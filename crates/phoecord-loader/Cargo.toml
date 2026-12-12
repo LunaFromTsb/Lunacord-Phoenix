@@ -1,6 +1,6 @@
 [package]
 name = "phoecord-loader"
-description = "PhoeCord native loader: proxy DLL (version.dll / winhttp.dll) on Windows, LD_PRELOAD shared object on Linux, AOB scanner, GPUI hooks"
+description = "Lunacord native loader: proxy DLL (version.dll / winhttp.dll) on Windows, LD_PRELOAD shared object on Linux, AOB scanner, GPUI hooks"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -62,7 +62,7 @@ windows-sys = { version = "0.101", features = [
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Environment",
     "Win32_System_Com",
-    # The Phoenix window's relaunch properties, so a taskbar pin starts through PhoeCord (#416).
+    # The Phoenix window's relaunch properties, so a taskbar pin starts through Lunacord (#416).
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Variant",
     "Win32_UI_Shell_PropertiesSystem",

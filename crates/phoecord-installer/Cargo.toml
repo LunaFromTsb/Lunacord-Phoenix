@@ -1,6 +1,6 @@
 [package]
 name = "phoecord-installer"
-description = "PhoeCord installer: finds the client, trusts the CA, installs the loader"
+description = "Lunacord installer: finds the client, trusts the CA, installs the loader"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

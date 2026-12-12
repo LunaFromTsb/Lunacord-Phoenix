@@ -1,6 +1,6 @@
-//! The open and save dialogs of PhoeCord's settings section on Linux (task 3.4.4): the desktop's
+//! The open and save dialogs of Lunacord's settings section on Linux (task 3.4.4): the desktop's
 //! own, through `zenity` (GNOME and most others) or else `kdialog` (KDE). Both block until the
-//! user answers, so call them on a thread of PhoeCord's, never the client's UI thread. Without
+//! user answers, so call them on a thread of Lunacord's, never the client's UI thread. Without
 //! either program a dialog is `None`, as a cancel, and says so once in `loader.log`.
 
 use std::path::PathBuf;

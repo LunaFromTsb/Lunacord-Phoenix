@@ -1,4 +1,4 @@
-// PhoeCord Plugin API v1 as a WebAssembly component-model contract.
+// Lunacord Plugin API v1 as a WebAssembly component-model contract.
 // License: MIT (plugin authors build against this file).
 //
 // Mirrors `crates/phoecord-core/src/plugin.rs` (`Manifest`, `Event`, `EventKind`, `Verdict`, `Host`).

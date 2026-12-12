@@ -1,7 +1,7 @@
-; PhoeCord's NSIS installer template (task 2.4.5, rulings Q3, Q6 and Q7).
+; Lunacord's NSIS installer template (task 2.4.5, rulings Q3, Q6 and Q7).
 ;
-; A copy of cargo-packager 0.11.8's `src/package/nsis/installer.nsi`; every PhoeCord change is
-; marked "PhoeCord:". Compare it with the new upstream file whenever the pinned cargo-packager
+; A copy of cargo-packager 0.11.8's `src/package/nsis/installer.nsi`; every Lunacord change is
+; marked "Lunacord:". Compare it with the new upstream file whenever the pinned cargo-packager
 ; version (PACKAGER_VERSION in .github/workflows/package.yml) changes.
 ;
 ; The upstream file is under the MIT license:
@@ -72,7 +72,7 @@ ${StrLoc}
 !define MANUPRODUCTKEY "Software\${MANUFACTURER}\${PRODUCTNAME}"
 !define UNINSTALLERSIGNCOMMAND "{{uninstaller_sign_cmd}}"
 !define ESTIMATEDSIZE "{{estimated_size}}"
-; PhoeCord: the loader is built as phoecord_loader.dll next to the window binary.
+; Lunacord: the loader is built as phoecord_loader.dll next to the window binary.
 !searchreplace PHOECORDLOADERSRC "${MAINBINARYSRCPATH}" "phoecord-installer.exe" "phoecord_loader.dll"
 
 Name "${PRODUCTNAME}"
@@ -303,7 +303,7 @@ Function PageLeaveReinstall
     ${Else}
       ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""
       ReadRegStr $R1 SHCTX "${UNINSTKEY}" "UninstallString"
-      ; PhoeCord: /UPDATE tells our uninstaller this is the first half of an upgrade, so it
+      ; Lunacord: /UPDATE tells our uninstaller this is the first half of an upgrade, so it
       ; keeps what `phoecord setup` did (CA, autostart, loader copies).
       ExecWait '$R1 /P /UPDATE _?=$4' $0
     ${EndIf}
@@ -505,10 +505,10 @@ SectionEnd
   app_check_done:
 !macroend
 
-; PhoeCord: stop PhoeCord's proxies before files are replaced: a running phoecord.exe is locked
+; Lunacord: stop Lunacord's proxies before files are replaced: a running phoecord.exe is locked
 ; (ruling Q7). `phoecord stop` stops the proxies of this install; a phoecord.exe older than 0.6
 ; has no `stop`, so whatever still runs under that name is ended after it.
-!macro PhoeCordStopProxies
+!macro LunacordStopProxies
   ${If} ${FileExists} "$INSTDIR\phoecord.exe"
     nsExec::Exec '"$INSTDIR\phoecord.exe" stop'
     Pop $R0
@@ -522,9 +522,9 @@ SectionEnd
   ${EndIf}
 !macroend
 
-; PhoeCord: `/LAUNCHCLIENT` runs `phoecord resume-launch`, which reads the arguments the launch
+; Lunacord: `/LAUNCHCLIENT` runs `phoecord resume-launch`, which reads the arguments the launch
 ; kept in `<data>\updates\relaunch.json` (task 2.4.5, owner 2026-12-11).
-!macro PhoeCordResumeLaunch
+!macro LunacordResumeLaunch
   ClearErrors
   ${GetOptions} $CMDLINE "/LAUNCHCLIENT" $R0
   ${IfNot} ${Errors}
@@ -537,13 +537,13 @@ Section Install
   SetOutPath $INSTDIR
 
   !insertmacro CheckIfAppIsRunning
-  !insertmacro PhoeCordStopProxies
+  !insertmacro LunacordStopProxies
 
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
 
-  ; PhoeCord: the loader goes into its own folder, never next to phoecord.exe, where the DLL
-  ; search order would load it into PhoeCord's own programs (ruling Q3).
+  ; Lunacord: the loader goes into its own folder, never next to phoecord.exe, where the DLL
+  ; search order would load it into Lunacord's own programs (ruling Q3).
   CreateDirectory "$INSTDIR\loader"
   ; A running Discord Phoenix has the loader mapped, so the file cannot be overwritten ("cannot
   ; open the file for writing"). Windows lets a mapped DLL be renamed: the old one moves aside
@@ -650,7 +650,7 @@ Function .onInstSuccess
       Exec '"$INSTDIR\${MAINBINARYNAME}.exe"'
   run_done:
 
-  ; PhoeCord: `/LAUNCHPROXY` (the automatic update, when the proxy starts at login) starts
+  ; Lunacord: `/LAUNCHPROXY` (the automatic update, when the proxy starts at login) starts
   ; `phoecord run` again, as the login entry would.
   ClearErrors
   ${GetOptions} $CMDLINE "/LAUNCHPROXY" $R0
@@ -660,15 +660,15 @@ Function .onInstSuccess
     Sleep 1500
   proxy_done:
 
-  ; PhoeCord: `/LAUNCHCLIENT` (an update `phoecord launch` handed over to) starts Discord the way
+  ; Lunacord: `/LAUNCHCLIENT` (an update `phoecord launch` handed over to) starts Discord the way
   ; that click asked, through the new phoecord.exe.
-  !insertmacro PhoeCordResumeLaunch
+  !insertmacro LunacordResumeLaunch
 FunctionEnd
 
-; PhoeCord: an update that fails still ends the user's click with Discord open, through the
+; Lunacord: an update that fails still ends the user's click with Discord open, through the
 ; phoecord.exe that is there.
 Function .onInstFailed
-  !insertmacro PhoeCordResumeLaunch
+  !insertmacro LunacordResumeLaunch
 FunctionEnd
 
 Function un.onInit
@@ -684,7 +684,7 @@ FunctionEnd
 Section Uninstall
   !insertmacro CheckIfAppIsRunning
 
-  ; PhoeCord: undo what `phoecord setup` and the window did (CA trust, autostart, shortcuts, the
+  ; Lunacord: undo what `phoecord setup` and the window did (CA trust, autostart, shortcuts, the
   ; loader copies in Discord's folders) before the program files go (ruling Q6). Skipped when
   ; this uninstall is the first half of an upgrade (`/UPDATE`, from the reinstall page).
   ClearErrors
@@ -724,7 +724,7 @@ Section Uninstall
     !endif
   {{/each}}
 
-  ; PhoeCord: the loader folder.
+  ; Lunacord: the loader folder.
   Delete "$INSTDIR\loader\version.dll"
   RMDir "$INSTDIR\loader"
 

@@ -17,7 +17,7 @@
 //! is an asset name of the app or a link), `buttonOneText`, `buttonOneURL`, `buttonTwoText`,
 //! `buttonTwoURL`, `partySize`, `partyMaxSize`.
 //!
-//! The settings are on PhoeCord's settings tab (2.4.2, every key above). The preview (P.21):
+//! The settings are on Lunacord's settings tab (2.4.2, every key above). The preview (P.21):
 //! the client's settings page is not located, so the preview Vencord draws under its settings is
 //! a window of its own, opened by a "Rich Presence" button under Home in the server list
 //! (`MenuKind::ServerList`, entry [`BUTTON`]). It shows the activity the settings build now: the

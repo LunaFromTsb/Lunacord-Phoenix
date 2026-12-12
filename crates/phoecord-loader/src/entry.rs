@@ -50,7 +50,7 @@ pub unsafe extern "system" fn DllMain(module: HMODULE, reason: u32, reserved: *m
                     return TRUE;
                 }
                 // Gate-only (2.4.30): the access gate's hook and nothing else, for a build
-                // PhoeCord was not checked on (`choice::ENV_GATE_ONLY`).
+                // Lunacord was not checked on (`choice::ENV_GATE_ONLY`).
                 let gate_only = crate::choice::gate_only_from_env();
                 // `full_ready` (2.2.7): `IDENTIFY` leaves before the worker could hook it, so this
                 // one hook goes in now, before the client's code runs (no logging here).
@@ -737,7 +737,7 @@ fn install_context_menus(
                 },
                 // Discord 2.0.x's server menu: entries without a handler of their own, clicks
                 // through the menu's id dispatcher (`phoecord-sigs` finds it only there), shown in
-                // one PhoeCord submenu filled by the menu's submenu builder (2.4.33).
+                // one Lunacord submenu filled by the menu's submenu builder (2.4.33).
                 (MenuKind::Server, closure) => {
                     match (found("server_menu_dispatch"), found("server_menu_submenu")) {
                         (Some(Ok(entry)), Some(Ok(submenu))) => IdSource::Dispatcher {
@@ -779,11 +779,11 @@ fn install_context_menus(
                     hide: None,
                 }),
                 // The 2.0.x server menu with no push helper (2.0.101441 inlines `Vec::push`): its
-                // PhoeCord record goes into its finished records, through the client's allocator.
+                // Lunacord record goes into its finished records, through the client's allocator.
                 Err(e) => match (ids, server_records(&scan, &found)) {
                     (IdSource::Dispatcher { entry, submenu, .. }, Ok(records)) => {
                         log.log(&format!(
-                            "context menu: server menu without a push helper ({e}); its PhoeCord record goes into its {:#x}-byte records",
+                            "context menu: server menu without a push helper ({e}); its Lunacord record goes into its {:#x}-byte records",
                             records.size
                         ));
                         server_size = Some(records.size);
@@ -850,7 +850,7 @@ fn install_context_menus(
             }
             Some(Err(e)) => {
                 log.log(&format!(
-                    "context menu: entry icons off, PhoeCord's entries keep the copied entry's ({e})"
+                    "context menu: entry icons off, Lunacord's entries keep the copied entry's ({e})"
                 ));
                 None
             }
@@ -1079,7 +1079,7 @@ fn check_entry(
     }
 }
 
-/// PhoeCord's section in the native settings (2.3.3, 2.3.24): the entries in the sidebar
+/// Lunacord's section in the native settings (2.3.3, 2.3.24): the entries in the sidebar
 /// (`crate::hooks::settings_sidebar`) and the pages they open (`crate::hooks::settings_page`),
 /// both or neither. Not yet run on Phoenix (2.5.1).
 fn install_settings_page(
@@ -1107,7 +1107,7 @@ fn install_settings_page(
             build: v.file_version.as_deref().unwrap_or(""),
         };
         // The page is text and switches: without the text element there is nothing to draw.
-        // Without the sidebar's functions no page of PhoeCord's can be opened, and without the
+        // Without the sidebar's functions no page of Lunacord's can be opened, and without the
         // click its buttons would do nothing: any of them missing turns the section off.
         let (builders, string, sidebar, clicks) = match scan.element_builders().and_then(|b| {
             Ok((
@@ -2580,7 +2580,7 @@ fn install_volume_booster(
 }
 
 /// UnlockedAvatarZoom (P.56), if the user switched it on: the avatar crop slider's maximum load
-/// reads PhoeCord's own value. Returns whether it did.
+/// reads Lunacord's own value. Returns whether it did.
 fn install_avatar_zoom(
     log: &Logger,
     sigs: &[signatures::Signature],
@@ -3102,7 +3102,7 @@ fn shortcut_surface(hooks: &mut crate::hooks::view_wrap::ViewHooks, log: &Logger
     shortcut::add(hooks, keys, |line: &str| Logger::from_env().log(line));
 }
 
-/// Ctrl+R restarts Phoenix through PhoeCord, the way "Restart now" in PhoeCord's settings does:
+/// Ctrl+R restarts Phoenix through Lunacord, the way "Restart now" in Lunacord's settings does:
 /// Phoenix 2.0.101321's own Ctrl+R (`nav::Restart`) did nothing live. Only in a client a
 /// `phoecord launch` started and said where it is, else the key stays the client's.
 #[cfg(target_arch = "x86_64")]
@@ -3116,7 +3116,7 @@ fn restart_key(log: &Logger) {
     }
     crate::hooks::shortcut::on_restart(|| {
         let log = Logger::from_env();
-        log.log("shortcuts: Ctrl+R, restarting Phoenix through PhoeCord");
+        log.log("shortcuts: Ctrl+R, restarting Phoenix through Lunacord");
         match Desktop.restart_client() {
             Ok(()) => {}
             Err(RestartError::NoLauncher) => log.log("shortcuts: Ctrl+R: the launcher is gone"),
@@ -3127,7 +3127,7 @@ fn restart_key(log: &Logger) {
             }
         }
     });
-    log.log("shortcuts: Ctrl+R restarts Phoenix through PhoeCord");
+    log.log("shortcuts: Ctrl+R restarts Phoenix through Lunacord");
 }
 
 /// ImageZoom on the client's media viewer (2.3.18): registered on `Viewer`'s render only when
@@ -3802,7 +3802,7 @@ fn structural() -> Option<&'static crate::structural::Structural> {
 
 /// Runs the structural locators on the mapped exe (its `.text` replaced by `pristine`, the
 /// file's, when another DLL patched the running code), or reads what they found on this build
-/// from `%LOCALAPPDATA%\PhoeCord\locators.json`, and logs each target.
+/// from `%LOCALAPPDATA%\Lunacord\locators.json`, and logs each target.
 fn locate_structural(log: &Logger, v: &version::ClientVersion, pristine: Option<&[u8]>) {
     if crate::structural::current().is_some() {
         return;

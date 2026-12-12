@@ -128,7 +128,7 @@ pub async fn handle(
         Ok(r) => Ok(r),
         Err(e) => {
             tracing::warn!("{what}: {e:#}");
-            let mut r = Response::new(full("PhoeCord could not reach Discord"));
+            let mut r = Response::new(full("Lunacord could not reach Discord"));
             *r.status_mut() = StatusCode::BAD_GATEWAY;
             Ok(r)
         }

@@ -12,7 +12,7 @@ export interface Link {
 export interface Member {
   name: string;
   role: Text;
-  /** What this person works on in PhoeCord. */
+  /** What this person works on in Lunacord. */
   area: Text;
   handle?: string;
   links: Link[];
@@ -36,7 +36,7 @@ export const TEAM: Member[] = [
       en: "Reverse engineering of Phoenix, the Plugin API, security and releases.",
       ru: "Реверс Phoenix, Plugin API, безопасность и релизы.",
     },
-    handle: "nandak070",
+    handle: "xaronplayz9624",
     links: [
       { label: "GitHub", href: gh("Nanda070") },
       { label: "Telegram", href: "https://t.me/nanda070" },
@@ -159,8 +159,8 @@ export const THANKS: { name: string; href: string; text: Text }[] = [
     name: "PDSTheme",
     href: "https://github.com/PrikolProvider/PDSTheme",
     text: {
-      en: "PrikolProvider's theme editor: its CSS generator, presets and palette randomizer are ported into PhoeCord's setup (MIT).",
-      ru: "Редактор тем от PrikolProvider: его генератор CSS, пресеты и случайные палитры перенесены в установщик PhoeCord (MIT).",
+      en: "PrikolProvider's theme editor: its CSS generator, presets and palette randomizer are ported into Lunacord's setup (MIT).",
+      ru: "Редактор тем от PrikolProvider: его генератор CSS, пресеты и случайные палитры перенесены в установщик Lunacord (MIT).",
     },
   },
   {
@@ -175,8 +175,8 @@ export const THANKS: { name: string; href: string; text: Text }[] = [
     name: "minisign",
     href: "https://jedisct1.github.io/minisign/",
     text: {
-      en: "Signs every release, so an installed PhoeCord only takes updates from us.",
-      ru: "Подписывает каждый релиз, поэтому установленный PhoeCord принимает обновления только от нас.",
+      en: "Signs every release, so an installed Lunacord only takes updates from us.",
+      ru: "Подписывает каждый релиз, поэтому установленный Lunacord принимает обновления только от нас.",
     },
   },
 ];

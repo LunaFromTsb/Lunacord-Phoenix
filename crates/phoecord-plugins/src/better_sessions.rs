@@ -22,7 +22,7 @@
 //! session then; a burst of alerts on first start is not useful here).
 //!
 //! The sessions window (P.23). The devices page of the client's settings is not located yet, so
-//! the list Vencord draws there is a window of its own, opened by a "Sessions" page of PhoeCord's
+//! the list Vencord draws there is a window of its own, opened by a "Sessions" page of Lunacord's
 //! settings section (`MenuKind::SettingsPage`, entry [`BUTTON`]). It lists every session with a
 //! platform mark (a desktop, phone or browser glyph), the custom name or `os · platform`, the
 //! location and the exact last-used time; a session first seen since the window was last closed

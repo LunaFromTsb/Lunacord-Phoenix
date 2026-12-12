@@ -1,4 +1,4 @@
-//! PhoeCord network layer: the local MITM proxy between the client and Discord.
+//! Lunacord network layer: the local MITM proxy between the client and Discord.
 //!
 //! [`Proxy`] is one transport of the plugin chain: it owns the TLS setup and the sockets and hands
 //! every event to the transport-neutral [`Engine`] (`phoecord-transport`), which owns the config,

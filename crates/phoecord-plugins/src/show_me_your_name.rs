@@ -27,7 +27,7 @@
 //! Settings (`[plugins.show_me_your_name]`), as in Vencord: `mode` (`0` username then the name
 //! shown, `1` the name shown then username, `2` username only, `3` the name shown only) and
 //! `displayNames` (the display name instead of the username). Not ported: `inReplies` (replies
-//! are not drawn by PhoeCord), `friendNicknames` and the streamer-mode shortening.
+//! are not drawn by Lunacord), `friendNicknames` and the streamer-mode shortening.
 
 use crate::names::{Names, User, Who, shared_names};
 use crate::state::{Members, dispatch_data_mut};

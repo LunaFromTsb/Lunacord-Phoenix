@@ -9,10 +9,10 @@
 //! thread of its own, with the channel last shown ([`crate::hooks::typing::shown_channel`]). Any
 //! other key, and every key before a channel was drawn, goes to the client untouched.
 //!
-//! **Ctrl+R** is PhoeCord's own key too (`on_restart`): Phoenix 2.0.101321 has an action for it
+//! **Ctrl+R** is Lunacord's own key too (`on_restart`): Phoenix 2.0.101321 has an action for it
 //! (`nav::Restart`, "Ctrl/Cmd+R, where the Electron app reloads", found in the exe's strings) but
 //! it did nothing live on Stable, so in a client a `phoecord launch` started the key is taken here
-//! and restarts Phoenix through PhoeCord, as "Restart now" in PhoeCord's settings does. Held down,
+//! and restarts Phoenix through Lunacord, as "Restart now" in Lunacord's settings does. Held down,
 //! it restarts once.
 //!
 //! The keys are asked of the [`MenuSink`] every few seconds, as the chat bar's buttons are.

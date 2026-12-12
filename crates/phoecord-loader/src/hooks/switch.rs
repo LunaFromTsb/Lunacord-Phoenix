@@ -1,4 +1,4 @@
-//! The client's switch row (Mana's labelled toggle) as an element with PhoeCord's own click
+//! The client's switch row (Mana's labelled toggle) as an element with Lunacord's own click
 //! (task 2.3.3), from the static pass on Phoenix `0.1.0.2208` (private recon note
 //! `ken-static-2.3.3-switch-row-2026-11-30.md`). Three client functions, in order:
 //!
@@ -9,9 +9,9 @@
 //! 3. **into_any** `(out, row)` consumes the row and writes its 32-byte `AnyElement`.
 //!
 //! The row keeps its `on_change` at [`RowLayout::on_change`]: an `Option<Rc<dyn Fn(bool, &mut Window,
-//! &mut App)>>` (two words, zero for none). PhoeCord writes its own `Rc` there: a static-shaped
+//! &mut App)>>` (two words, zero for none). Lunacord writes its own `Rc` there: a static-shaped
 //! `RcBox` of its own memory whose strong count is so large that the client can never bring it to
-//! zero, so the client never frees it (and never needs PhoeCord to allocate with the client's
+//! zero, so the client never frees it (and never needs Lunacord to allocate with the client's
 //! allocator). The vtable's `call` gets the data pointer in `rcx`, the new state in `dl`, and the
 //! window and app in `r8` and `r9`; the client's own listener reads exactly these.
 //!

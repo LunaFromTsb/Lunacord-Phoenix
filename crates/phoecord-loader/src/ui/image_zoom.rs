@@ -27,7 +27,7 @@
 //! 2.5), and the next render zooms by it.
 //!
 //! **Holding the left button** in the viewer shows the **lens**: the hook reads the button on
-//! the render's thread, and `lens_window` draws the [`Lens`] asked for in a window of PhoeCord's
+//! the render's thread, and `lens_window` draws the [`Lens`] asked for in a window of Lunacord's
 //! own over the client (the screen under the cursor, enlarged by [`Lens::magnification`]).
 //!
 //! **Not wired yet**:
@@ -40,7 +40,7 @@ pub const ID: &str = "image_zoom";
 
 /// Phoenix's "fit" zoom.
 pub const FIT: f32 = 1.0;
-/// PhoeCord's own bound on the viewer's zoom: the client's button and Ctrl+wheel stop at `2.5`;
+/// Lunacord's own bound on the viewer's zoom: the client's button and Ctrl+wheel stop at `2.5`;
 /// a write above that is not tried live yet (only `1.5` was), so the wheel does not go past this.
 pub const MAX_VIEWER_ZOOM: f32 = 8.0;
 /// A browser's wheel notch, the unit Vencord's `deltaY` counts in.

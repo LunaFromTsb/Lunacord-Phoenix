@@ -1,4 +1,4 @@
-//! PhoeCord native loader (UI layer). Windows first; Linux as an `LD_PRELOAD` shared object
+//! Lunacord native loader (UI layer). Windows first; Linux as an `LD_PRELOAD` shared object
 //! ([`linux`], task 3.4.3).
 //!
 //! Built as a `cdylib` named like a system DLL the client loads from its own folder (`version.dll`

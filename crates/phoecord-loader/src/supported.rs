@@ -1,8 +1,8 @@
-//! The Discord Phoenix build PhoeCord supports (task 2.4.22): `signatures/discord.json`, a
+//! The Discord Phoenix build Lunacord supports (task 2.4.22): `signatures/discord.json`, a
 //! manifest with the supported version per OS (`desktop`) and, per OS and CPU, Discord's own
 //! package of that build (`distros`: version, `full.distro` URL, SHA-256, size).
 //!
-//! The file in the repository is compiled in as the fallback ([`BUILTIN`]); the PhoeCord app reads
+//! The file in the repository is compiled in as the fallback ([`BUILTIN`]); the Lunacord app reads
 //! the same file from [`MANIFEST_URL`] so a new supported build reaches users without a release.
 //! Nothing here touches the network: [`Manifest::parse`] takes the bytes, and [`Distro::check`]
 //! refuses a package that is not on Discord's own download host, has no SHA-256 or an absurd size.
@@ -15,7 +15,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt;
 
-/// Where the PhoeCord app reads the current manifest. A single place so the owner can move it.
+/// Where the Lunacord app reads the current manifest. A single place so the owner can move it.
 pub const MANIFEST_URL: &str =
     "https://raw.githubusercontent.com/Nanda070/phoecord/main/signatures/discord.json";
 
@@ -197,8 +197,8 @@ pub fn mismatch_line(installed: Option<&str>, m: &Manifest) -> Option<String> {
         None => "not",
     };
     Some(format!(
-        "warning: Discord build {} is {how} the build this PhoeCord supports ({supported}); \
-         hooks whose signatures miss stay off. The PhoeCord app can download the supported build.",
+        "warning: Discord build {} is {how} the build this Lunacord supports ({supported}); \
+         hooks whose signatures miss stay off. The Lunacord app can download the supported build.",
         installed.unwrap_or("unknown"),
     ))
 }

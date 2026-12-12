@@ -1,7 +1,7 @@
-//! Windows' open and save dialogs for the pages of PhoeCord's settings section (task 2.3.24):
+//! Windows' open and save dialogs for the pages of Lunacord's settings section (task 2.3.24):
 //! the same dialog 2.3.3's install picks a package with. `comdlg32` is loaded from `System32` at
 //! the first use only: the loader sideloads as a system DLL and must not add imports. Both calls
-//! block until the user answers, so call them on a thread of PhoeCord's, never the client's UI
+//! block until the user answers, so call them on a thread of Lunacord's, never the client's UI
 //! thread.
 
 use std::os::windows::ffi::OsStringExt;
@@ -81,7 +81,7 @@ fn show(
     for (to, from) in file.iter_mut().zip(name.encode_utf16().take(255)) {
         *to = from;
     }
-    // SAFETY: this thread is PhoeCord's own; the dialog's shell parts want an apartment. A
+    // SAFETY: this thread is Lunacord's own; the dialog's shell parts want an apartment. A
     // failure only means one was set already.
     unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
     // SAFETY: an all-zero `OPENFILENAMEW` is its empty form.

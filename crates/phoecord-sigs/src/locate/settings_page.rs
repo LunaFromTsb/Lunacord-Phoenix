@@ -1,4 +1,4 @@
-//! What PhoeCord's native settings page calls besides the element builders: the user settings
+//! What Lunacord's native settings page calls besides the element builders: the user settings
 //! section's render (the hook) and the client's switch row, its label setter and its
 //! `into_any_element` (`phoecord-loader`'s `locators::settings_page`, whose masked AOBs miss on
 //! Discord 2.0.x). On 0.1.0.2498 each equals that locator's result.

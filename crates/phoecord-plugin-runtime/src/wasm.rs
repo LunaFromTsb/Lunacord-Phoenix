@@ -806,7 +806,7 @@ impl WasmPlugin {
         linker.allow_shadowing(true);
         linker.define_unknown_imports_as_traps(&component)?;
         wit_host::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)?;
-        // A component built against another WIT (a package for PhoeCord 0.5 or earlier, before
+        // A component built against another WIT (a package for Lunacord 0.5 or earlier, before
         // the v1 freeze added the `ui` event) fails these type checks.
         let pre = linker
             .instantiate_pre(&component)

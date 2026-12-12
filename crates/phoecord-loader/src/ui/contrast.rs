@@ -1,4 +1,4 @@
-//! Colours for PhoeCord's profile sections that read on the profile's own background (a Nitro
+//! Colours for Lunacord's profile sections that read on the profile's own background (a Nitro
 //! profile theme can be pale yellow as well as near black). The fixed tones of the kit are made
 //! for a dark client: muted grey text and the white connection icons vanish on a light theme.
 //!

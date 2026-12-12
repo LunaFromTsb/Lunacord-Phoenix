@@ -161,7 +161,7 @@ mod tests {
         let sys = FakeSystem::default();
         let log = InstallLog::in_dir(&e.data_dir);
         let pem = ensure_ca(&e, &sys, &log).unwrap();
-        // The log as an older PhoeCord wrote it: no fingerprint field.
+        // The log as an older Lunacord wrote it: no fingerprint field.
         let old = format!(
             "{{\"ts\":1,\"step\":\"ca_trusted\",\"ca_pem\":{}}}\n",
             serde_json::to_string(&pem).unwrap()

@@ -18,7 +18,7 @@
 //! Vencord) lists the strongest affinity first.
 //!
 //! On screen (P.4): the Friends page has no hook on Phoenix 0.1.0.2498 (not located), so the
-//! list is an "Implicit Friends" page of PhoeCord's settings section (`MenuKind::SettingsPage`,
+//! list is an "Implicit Friends" page of Lunacord's settings section (`MenuKind::SettingsPage`,
 //! entry `implicit`), listed only while the plugin is on, as Experiments and Sessions are. It
 //! carries Vencord's tab name and count ("Implicit — N"): each person's name and affinity,
 //! strongest first with `sortByAffinity`. Where no windows are drawn, the list comes as a
@@ -272,7 +272,7 @@ fn run(host: &mut dyn Host, state: &Shared<State>) -> String {
     if !st.ready {
         out.push_str(
             "\nNote: your friends list has not been seen yet (reload the client so READY passes \
-             through PhoeCord), so friends may be listed here too.",
+             through Lunacord), so friends may be listed here too.",
         );
     }
     out

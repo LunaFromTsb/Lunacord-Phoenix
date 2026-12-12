@@ -1,4 +1,4 @@
-//! PhoeCord's own updates in the window (task 2.4.5, ruling Q4): before the window opens, a
+//! Lunacord's own updates in the window (task 2.4.5, ruling Q4): before the window opens, a
 //! downloaded and verified update is installed (the setup or the new window takes over and this
 //! process exits); once it is open, a background check downloads the next one. The logic is
 //! `phoecord_installer::update`; nothing here runs in `--dry-run`.

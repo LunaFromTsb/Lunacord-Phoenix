@@ -1,5 +1,5 @@
 //! `phoecord launch --channel phoenix` on Linux (task 3.4.3): Discord Phoenix started with
-//! PhoeCord's loader preloaded (`LD_PRELOAD`), the same `PHOECORD_*` variables as the Windows
+//! Lunacord's loader preloaded (`LD_PRELOAD`), the same `PHOECORD_*` variables as the Windows
 //! launch, and the proxy in front of it.
 //!
 //! The client itself (`Client { exe, root }`) is what discovery found (task 3.4.5); this module only
@@ -65,7 +65,7 @@ pub fn full(
     Some(s)
 }
 
-/// `LD_PRELOAD` for a start: PhoeCord's loader first, then the user's other libraries, then what
+/// `LD_PRELOAD` for a start: Lunacord's loader first, then the user's other libraries, then what
 /// the variable already held (colon or space separated, as `ld.so` reads it).
 pub fn preload(dll: &Path, also: &[PathBuf], existing: Option<&str>) -> String {
     let mut parts: Vec<String> = std::iter::once(dll)

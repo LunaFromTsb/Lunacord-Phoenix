@@ -1,16 +1,16 @@
-//! Portable mode (groundwork for PhoeCord Portable, plan `phoecord-portable` M1; Windows only).
+//! Portable mode (groundwork for Lunacord Portable, plan `phoecord-portable` M1; Windows only).
 //!
 //! A file `portable.txt` beside the running `phoecord.exe`, or one folder up (the layout
-//! `<root>\app\phoecord.exe` + `<root>\portable.txt`), makes PhoeCord run from the folder that
-//! holds it: every path PhoeCord and the Discord Phoenix it starts use is inside that folder, so
+//! `<root>\app\phoecord.exe` + `<root>\portable.txt`), makes Lunacord run from the folder that
+//! holds it: every path Lunacord and the Discord Phoenix it starts use is inside that folder, so
 //! nothing is written to the real `%APPDATA%` / `%LOCALAPPDATA%`.
 //!
 //! ```text
 //! <root>\portable.txt
-//! <root>\app\phoecord.exe ...          PhoeCord itself (the launcher's business)
+//! <root>\app\phoecord.exe ...          Lunacord itself (the launcher's business)
 //! <root>\phoenix\DiscordPhoenix\app    the one place Phoenix is installed, updated and found
 //! <root>\data\phoecord\                PHOECORD_CONFIG (config.toml) and PHOECORD_DATA
-//! <root>\data\local\                   LOCALAPPDATA of the client (the loader's PhoeCord\ folder)
+//! <root>\data\local\                   LOCALAPPDATA of the client (the loader's Lunacord\ folder)
 //! <root>\data\roaming\                 APPDATA of the client
 //! <root>\data\temp\                    TEMP and TMP of the client
 //! <root>\data\phoenix\{local,roaming}  LIBDISCORD_DATA_DIR / LIBDISCORD_ROAMING_DIR
@@ -21,7 +21,7 @@
 //! paths through its environment ([`Portable::child_env`]), which the loader inside it reads the
 //! way it always did.
 //!
-//! PhoeCord's own code reads `LOCALAPPDATA` / `APPDATA` through [`local_app_data`] and
+//! Lunacord's own code reads `LOCALAPPDATA` / `APPDATA` through [`local_app_data`] and
 //! [`roaming_app_data`], and where Phoenix lives through [`phoenix_local_app_data`], so portable
 //! mode is one decision made here. No process-wide `set_var`: it is `unsafe` since edition 2024.
 
@@ -80,7 +80,7 @@ impl Portable {
         self.phoecord_data().join("config.toml")
     }
 
-    /// `%LOCALAPPDATA%` for PhoeCord and the client: `<root>\data\local`.
+    /// `%LOCALAPPDATA%` for Lunacord and the client: `<root>\data\local`.
     pub fn local(&self) -> PathBuf {
         self.data().join("local")
     }
@@ -103,7 +103,7 @@ impl Portable {
     }
 
     /// Stands for `%LOCALAPPDATA%` where Phoenix is looked for and installed: `<root>\phoenix`,
-    /// so PhoeCord's install is `<root>\phoenix\DiscordPhoenix\app` and the Phoenix or Discord
+    /// so Lunacord's install is `<root>\phoenix\DiscordPhoenix\app` and the Phoenix or Discord
     /// of the PC is never found.
     pub fn phoenix_local(&self) -> PathBuf {
         self.root.join("phoenix")

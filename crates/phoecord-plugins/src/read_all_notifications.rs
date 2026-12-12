@@ -185,7 +185,7 @@ fn mark_all(host: &mut dyn Host, reads: &Shared<Reads>) -> String {
         .clamp(1, BATCH) as usize;
     let unread = reads.lock().unread();
     if unread.is_empty() {
-        return "Nothing unread (as far as PhoeCord has seen since it started).".into();
+        return "Nothing unread (as far as Lunacord has seen since it started).".into();
     }
     let batch = &unread[..unread.len().min(max)];
     let mut states = Vec::with_capacity(batch.len());

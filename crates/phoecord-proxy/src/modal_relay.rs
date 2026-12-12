@@ -44,7 +44,7 @@ impl ModalRelay {
     fn push(&self, op: ModalOp) -> Result<(), String> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if state.asked.is_none_or(|at| at.elapsed() > GONE) {
-            return Err("no client window to show it in (PhoeCord's loader is not there)".into());
+            return Err("no client window to show it in (Lunacord's loader is not there)".into());
         }
         if state.queue.len() >= MAX_QUEUED {
             state.queue.pop_front();

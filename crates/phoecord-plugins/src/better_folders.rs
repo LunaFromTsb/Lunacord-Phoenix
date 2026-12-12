@@ -4,7 +4,7 @@
 //! 2022 Vendicated and contributors; authors juby, AutumnVN, Nuckyz). Vencord shows the servers
 //! of open folders in a second sidebar of their own, beside the server list.
 //!
-//! Phoenix draws one rail and PhoeCord cannot add a second one, so the part kept is the folders
+//! Phoenix draws one rail and Lunacord cannot add a second one, so the part kept is the folders
 //! set apart: the loader (task 2.3.19) shows every folder at the top of the rail, above the loose
 //! servers, each keeping its place among the folders, its servers and whether it is open
 //! ([`order`]). The servers' own order is not changed. Not ported: the second sidebar, closing

@@ -10,7 +10,7 @@
 //! The client's surfaces are opaque by default, so the picture shows only where the theme makes
 //! their background tokens translucent (alpha inside the app blends, checked live on 0.1.0.2208,
 //! `phoecord-recon` "3.1.4 prep"). Blur and brightness are baked into the file by the setup's
-//! "Save to PhoeCord": Phoenix cannot blur (docs/phase-3/ai/ledger.md, 3.1.4).
+//! "Save to Lunacord": Phoenix cannot blur (docs/phase-3/ai/ledger.md, 3.1.4).
 //!
 //! The hook is registered before the overlay's and the modals', so their layers stay over the
 //! picture and the content.

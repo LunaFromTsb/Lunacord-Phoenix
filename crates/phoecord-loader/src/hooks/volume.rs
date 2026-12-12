@@ -1,5 +1,5 @@
 //! VolumeBooster's patch (task 2.3.16): the instructions that use the volume ceiling are pointed
-//! at a value of PhoeCord's own ([`crate::ui::voice`] says why not the constant itself).
+//! at a value of Lunacord's own ([`crate::ui::voice`] says why not the constant itself).
 //!
 //! Only the four displacement bytes of each instruction change, after checking that the
 //! instruction is the expected one and that it reads exactly the client's `200.0`. The new value

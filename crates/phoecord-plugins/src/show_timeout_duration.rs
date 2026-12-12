@@ -9,7 +9,7 @@
 //! Here the plugin learns the end of each member's timeout from `MESSAGE_CREATE`,
 //! `GUILD_MEMBER_UPDATE` and `GUILD_MEMBERS_CHUNK`, and which server member wrote each message,
 //! and keeps them ([`shared_timeouts`]); a UI hook in the same process (task 2.4.13) draws the
-//! time left on the message's row, counting down. Phoenix has no timeout icon that PhoeCord can
+//! time left on the message's row, counting down. Phoenix has no timeout icon that Lunacord can
 //! reach, so the line stands under the message and `tooltip` shows it only while the row is
 //! hovered.
 

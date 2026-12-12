@@ -202,13 +202,13 @@ pub enum Proxy {
     PortTaken,
 }
 
-/// One Discord install and what PhoeCord has done for it.
+/// One Discord install and what Lunacord has done for it.
 #[derive(Clone, Debug)]
 pub struct ClientStatus {
     pub client: Client,
-    /// The PhoeCord shortcut for this channel exists (always true on macOS, which has none).
+    /// The Lunacord shortcut for this channel exists (always true on macOS, which has none).
     pub shortcut: bool,
-    /// A Phoenix build PhoeCord has no hooks for (no signature table and the structural locators
+    /// A Phoenix build Lunacord has no hooks for (no signature table and the structural locators
     /// do not find the core targets): it starts gate-only, with no plugins.
     pub gate_only: bool,
 }
@@ -265,7 +265,7 @@ pub struct Status {
     pub listen: String,
     pub proxy_exe: PathBuf,
     pub proxy_exe_found: bool,
-    /// PhoeCord's Run value that opens Discord at sign-in is in place (Windows).
+    /// Lunacord's Run value that opens Discord at sign-in is in place (Windows).
     pub discord_autostart: bool,
 }
 
@@ -281,7 +281,7 @@ impl Status {
             .find(|c| c.client.channel == p.channel && c.client.root == p.root)
     }
 
-    /// PhoeCord is set up for exactly this card: its own shortcut exists.
+    /// Lunacord is set up for exactly this card: its own shortcut exists.
     pub fn is_client_on(&self, c: &ClientStatus) -> bool {
         self.installed && c.shortcut
     }
@@ -309,7 +309,7 @@ pub fn read_status(mode: &Mode) -> Status {
         .map(|c| c.listen)
         .unwrap_or_else(|_| Config::default().listen);
     let proxy = match phoecord_installer::launch::probe_proxy(&listen) {
-        Occupant::PhoeCord(v) => Proxy::Running(v),
+        Occupant::Lunacord(v) => Proxy::Running(v),
         Occupant::Nobody => Proxy::Stopped,
         Occupant::Other => Proxy::PortTaken,
     };
@@ -382,7 +382,7 @@ pub enum Msg {
     DiscordAutostart(Result<(), String>),
     Launched(Result<(), Box<LaunchFailure>>),
     Plugin(crate::packages::Msg),
-    /// PhoeCord's own update (`crate::update`).
+    /// Lunacord's own update (`crate::update`).
     Update(crate::update::Note),
     /// The supported Discord build (`crate::discord_build`).
     DiscordBuild(crate::discord_build::Event),
@@ -471,7 +471,7 @@ impl Backend {
             .expect("cannot start a thread");
     }
 
-    /// Install (or repair) PhoeCord, with a shortcut for `target` (one exact install).
+    /// Install (or repair) Lunacord, with a shortcut for `target` (one exact install).
     pub fn install(&self, target: Option<Target>) {
         self.spawn("install", move |b| {
             let r = (|| -> Result<()> {
@@ -494,7 +494,7 @@ impl Backend {
         });
     }
 
-    /// Turn "open Discord with PhoeCord at sign-in" on (for `target`) or off, and say how it went.
+    /// Turn "open Discord with Lunacord at sign-in" on (for `target`) or off, and say how it went.
     pub fn set_discord_autostart(&self, on: bool, target: Option<Target>) {
         self.spawn("discord-autostart", move |b| {
             let r = (|| -> Result<()> {
@@ -530,7 +530,7 @@ impl Backend {
         });
     }
 
-    /// Start `channel` through PhoeCord (`phoecord launch --channel <c>`, detached) and watch the
+    /// Start `channel` through Lunacord (`phoecord launch --channel <c>`, detached) and watch the
     /// first seconds: [`Msg::Launched`] carries what `phoecord` said if it stopped.
     pub fn launch(&self, channel: Channel, client: Option<PathBuf>) {
         self.launch_client(channel, client, None);
@@ -644,7 +644,7 @@ fn start_client(
     let up = || {
         matches!(
             phoecord_installer::launch::probe_proxy(&listen),
-            Occupant::PhoeCord(_)
+            Occupant::Lunacord(_)
         )
     };
     let started = Instant::now();
@@ -926,7 +926,7 @@ mod tests {
         assert!(s.installed);
         assert_eq!(s.trusted, Some(true));
         if env.os == phoecord_installer::system::Os::MacOs {
-            // macOS has no per-install shortcut and install records no target: PhoeCord starts
+            // macOS has no per-install shortcut and install records no target: Lunacord starts
             // every client through the proxy, so once installed they are all on.
             assert!(s.clients.iter().all(|c| s.is_client_on(c)));
         } else {

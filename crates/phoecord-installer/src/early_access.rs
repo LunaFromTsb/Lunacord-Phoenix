@@ -3,15 +3,15 @@
 //! Turning on early access (User Settings → Phoenix → Switch to Phoenix) makes Discord install
 //! Phoenix into `%LOCALAPPDATA%\Discord\phoenix-<version>\` next to the Electron `app-<version>`
 //! folders, with its data in `Discord\phoenix`. That Phoenix resolves its static imports from
-//! System32 only, so a `version.dll` beside it is never loaded: PhoeCord gets in only through
+//! System32 only, so a `version.dll` beside it is never loaded: Lunacord gets in only through
 //! `phoecord launch --channel phoenix`, which starts the newest `phoenix-<version>` in place and
-//! injects the loader (the "Discord Phoenix (PhoeCord)" shortcut runs exactly that). Nothing of
-//! PhoeCord's goes into Discord's folder.
+//! injects the loader (the "Discord Phoenix (Lunacord)" shortcut runs exactly that). Nothing of
+//! Lunacord's goes into Discord's folder.
 //!
-//! - [`adopt_phoecord_install`] moves PhoeCord's own install (`%LOCALAPPDATA%\DiscordPhoenix\app`,
+//! - [`adopt_phoecord_install`] moves Lunacord's own install (`%LOCALAPPDATA%\DiscordPhoenix\app`,
 //!   no longer discovered by default) into the config's `clients`, once.
-//! - [`ensure_shortcuts`] keeps the "Discord Phoenix (PhoeCord)" shortcuts for the early-access
-//!   Phoenix (and, when both exist, a second one for PhoeCord's own install).
+//! - [`ensure_shortcuts`] keeps the "Discord Phoenix (Lunacord)" shortcuts for the early-access
+//!   Phoenix (and, when both exist, a second one for Lunacord's own install).
 //! - [`remove_all`]: an earlier build (0.10.x, #532) placed `version.dll` and `phoecord-loader.txt`
 //!   into the `phoenix-*` folders; uninstall still sweeps them.
 
@@ -25,8 +25,8 @@ use std::path::{Path, PathBuf};
 /// one to `attempts` and a clean exit puts it back to 0; at 5 the next start hands over to the
 /// ordinary Electron Discord (`install-state\handoff.toml`, `trigger = "boot_fallback"`). A
 /// Phoenix that was killed or crashed (a forced close, a PC shut down with Discord open, a test
-/// run) leaves its count, so after a few of those PhoeCord's shortcut would open Electron instead,
-/// stuck on "reconnecting" behind a proxy set up for Phoenix. A start through PhoeCord is a
+/// run) leaves its count, so after a few of those Lunacord's shortcut would open Electron instead,
+/// stuck on "reconnecting" behind a proxy set up for Phoenix. A start through Lunacord is a
 /// deliberate one: the count goes back to 0 first. Returns the count it found when it reset one.
 pub fn reset_boot_attempts(data: &Path) -> Option<u64> {
     let file = data.join(BOOT_STATE);
@@ -53,9 +53,9 @@ pub const BOOT_STATE: &str = "boot-state";
 pub const CHANNEL: &str = "phoenix-early-access";
 /// The file that earlier build wrote beside `version.dll`.
 const BESIDE_FILE: &str = "phoecord-loader.txt";
-/// In PhoeCord's data folder: marks that an existing PhoeCord install was added to `clients`.
+/// In Lunacord's data folder: marks that an existing Lunacord install was added to `clients`.
 const ADOPTED: &str = "phoenix-install-adopted";
-/// In PhoeCord's data folder: what [`ensure_shortcuts`] last made (`early`, `early+client=<path>`).
+/// In Lunacord's data folder: what [`ensure_shortcuts`] last made (`early`, `early+client=<path>`).
 const SHORTCUTS: &str = "phoenix-shortcuts";
 /// Markers earlier builds kept in the data folder; uninstall removes them if they are there.
 const OLD_MARKERS: [&str; 2] = ["phoenix-early-access-seen", "phoenix-shortcuts-retired"];
@@ -71,9 +71,9 @@ pub fn wanted(entries: &[Entry]) -> Option<PathBuf> {
     })
 }
 
-/// Removes PhoeCord's `version.dll` (by the hashes `entries` logged for it) and [`BESIDE_FILE`]
+/// Removes Lunacord's `version.dll` (by the hashes `entries` logged for it) and [`BESIDE_FILE`]
 /// from every `phoenix-*` folder in `discord_dir`, whatever was logged: Discord may have made
-/// folders PhoeCord placed the DLL in and the log missed. Returns what was removed.
+/// folders Lunacord placed the DLL in and the log missed. Returns what was removed.
 pub fn remove_all(discord_dir: &Path, entries: &[Entry]) -> Vec<PathBuf> {
     let ours: Vec<&str> = entries
         .iter()
@@ -109,8 +109,8 @@ pub fn remove_all(discord_dir: &Path, entries: &[Entry]) -> Vec<PathBuf> {
     removed
 }
 
-/// Removes the small marker files this module keeps in PhoeCord's data folder (uninstall; never
-/// logged, PhoeCord's by definition). Returns those that were there.
+/// Removes the small marker files this module keeps in Lunacord's data folder (uninstall; never
+/// logged, Lunacord's by definition). Returns those that were there.
 pub fn remove_markers(data_dir: &Path) -> Vec<PathBuf> {
     [ADOPTED, SHORTCUTS]
         .iter()
@@ -120,7 +120,7 @@ pub fn remove_markers(data_dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Adds PhoeCord's own Phoenix (`%LOCALAPPDATA%\DiscordPhoenix\app`, discovered by default up to
+/// Adds Lunacord's own Phoenix (`%LOCALAPPDATA%\DiscordPhoenix\app`, discovered by default up to
 /// 0.10.x) to `clients` once, so a PC that used it keeps it after the update: launches, its
 /// kept builds and data, the shortcut. `true` when `clients` changed (the caller saves the
 /// config). Asked again later (the marker is in `data_dir`), it changes nothing, so a folder the
@@ -149,7 +149,7 @@ pub fn adopt_phoecord_install(
     added
 }
 
-/// Adds PhoeCord's own Phoenix install in `app` to `clients` after PhoeCord installed it (it is
+/// Adds Lunacord's own Phoenix install in `app` to `clients` after Lunacord installed it (it is
 /// "installed somewhere else" for discovery). `true` when `clients` changed.
 pub fn list_phoecord_install(app: &Path, clients: &mut Vec<PathBuf>) -> bool {
     if clients.iter().any(|c| c == app) {
@@ -159,7 +159,7 @@ pub fn list_phoecord_install(app: &Path, clients: &mut Vec<PathBuf>) -> bool {
     true
 }
 
-/// The arguments of the "Discord Phoenix (PhoeCord)" shortcut that starts PhoeCord's own install
+/// The arguments of the "Discord Phoenix (Lunacord)" shortcut that starts Lunacord's own install
 /// in `app` by its folder.
 #[must_use]
 pub fn install_shortcut_arguments(app: &Path) -> String {
@@ -170,16 +170,16 @@ pub fn install_shortcut_arguments(app: &Path) -> String {
     )
 }
 
-/// The name of the second shortcut, for PhoeCord's own Phoenix install when the early-access one
+/// The name of the second shortcut, for Lunacord's own Phoenix install when the early-access one
 /// has the plain name.
 #[must_use]
 pub fn install_shortcut_name() -> String {
-    "Discord Phoenix (PhoeCord, other install)".to_string()
+    "Discord Phoenix (Lunacord, other install)".to_string()
 }
 
-/// Makes sure the "Discord Phoenix (PhoeCord)" shortcuts exist (Start menu, and `desktop`'s) for
+/// Makes sure the "Discord Phoenix (Lunacord)" shortcuts exist (Start menu, and `desktop`'s) for
 /// the early-access Phoenix: `phoecord launch --channel phoenix`, which starts the newest
-/// `phoenix-x.y.z` in place and injects the loader. When PhoeCord's own install is also there
+/// `phoenix-x.y.z` in place and injects the loader. When Lunacord's own install is also there
 /// (`phoecord_install`), it gets a second shortcut with [`install_shortcut_name`] that starts it
 /// by its folder. The files are logged, so `uninstall` removes them. Done once per state, and
 /// again when a file is gone (the build of 0.10.x removed or retargeted them). Returns the files
@@ -233,7 +233,7 @@ pub fn ensure_shortcuts(
             &file,
             &env.proxy_exe,
             &args,
-            &format!("Start {name} through PhoeCord"),
+            &format!("Start {name} through Lunacord"),
         )?;
         crate::shortcut::brand(sys, &file, Some(&env.proxy_exe));
         let logged = entries
@@ -249,7 +249,7 @@ pub fn ensure_shortcuts(
 }
 
 /// The shortcuts a Phoenix `client` of `listed` is started by: its own name (the plain one for the
-/// first Phoenix, a folder-tagged one for another) and, for PhoeCord's own install, the "other
+/// first Phoenix, a folder-tagged one for another) and, for Lunacord's own install, the "other
 /// install" one, each in the Start menu and on `desktop`. Only the files that exist.
 #[must_use]
 pub fn phoenix_shortcut_files(
@@ -278,7 +278,7 @@ pub fn phoenix_shortcut_files(
     files
 }
 
-/// Gives every existing Phoenix shortcut that lacks them the client's own icon and PhoeCord's
+/// Gives every existing Phoenix shortcut that lacks them the client's own icon and Lunacord's
 /// AppUserModel ID (a shortcut an earlier build made has neither, and the taskbar then shows a
 /// blank page for the running window). Nothing is touched when it already has both. Returns the
 /// files changed.
@@ -302,9 +302,9 @@ pub fn repair_shortcut_icons(
     changed
 }
 
-/// The `.desktop` entries "Discord Phoenix (PhoeCord)" on Linux, in `applications_dir`: the plain
+/// The `.desktop` entries "Discord Phoenix (Lunacord)" on Linux, in `applications_dir`: the plain
 /// name starts the first Phoenix of `clients` through `phoecord launch --channel phoenix` (Discord's
-/// early-access one first, as `launch` picks it), and when PhoeCord's own install is also there,
+/// early-access one first, as `launch` picks it), and when Lunacord's own install is also there,
 /// a second entry with [`install_shortcut_name`] starts it by its folder (`--client`). Each
 /// entry names the Phoenix package's icon when it ships one. The files are logged, so `uninstall`
 /// removes them; a file that already has the wanted text is not touched. Nothing is made when
@@ -422,7 +422,7 @@ mod tests {
         let local = t.path().join("Local");
         let data = t.path().join("data");
         let mut clients = Vec::new();
-        // No PhoeCord install: nothing added, and never asked again.
+        // No Lunacord install: nothing added, and never asked again.
         assert!(!adopt_phoecord_install(&local, &data, &mut clients));
         assert!(clients.is_empty());
         let t = tempfile::tempdir().unwrap();
@@ -435,7 +435,7 @@ mod tests {
         assert!(adopt_phoecord_install(&local, &data, &mut clients));
         assert_eq!(clients.len(), 2);
         assert_eq!(clients[1], app);
-        // Found through `clients` as before, and labelled as PhoeCord's.
+        // Found through `clients` as before, and labelled as Lunacord's.
         let found = discover::merge(Vec::new(), &clients);
         assert_eq!(found.len(), 1);
         assert!(discover::is_phoecord_install(&found[0]));
@@ -458,7 +458,7 @@ mod tests {
         let desktop = t.path().join("Desktop");
         std::fs::create_dir_all(&desktop).unwrap();
         let start = crate::shortcut::path(&e, crate::Channel::Phoenix).unwrap();
-        let on_desktop = desktop.join("Discord Phoenix (PhoeCord).lnk");
+        let on_desktop = desktop.join("Discord Phoenix (Lunacord).lnk");
         // Early access alone: the plain name, `launch --channel phoenix`.
         let made = ensure_shortcuts(&e, &sys, Some(&desktop), None).unwrap();
         assert_eq!(made, vec![start.clone(), on_desktop.clone()]);
@@ -504,11 +504,11 @@ mod tests {
             2
         );
         assert!(on_desktop.exists());
-        // PhoeCord's own install as well: a second name, never the same one twice.
+        // Lunacord's own install as well: a second name, never the same one twice.
         let app = t.path().join("Local/DiscordPhoenix/app");
         let both = ensure_shortcuts(&e, &sys, Some(&desktop), Some(&app)).unwrap();
         assert_eq!(both.len(), 4, "{both:?}");
-        let other = desktop.join("Discord Phoenix (PhoeCord, other install).lnk");
+        let other = desktop.join("Discord Phoenix (Lunacord, other install).lnk");
         assert!(both.contains(&other) && other.exists());
         assert!(
             sys.calls()
@@ -533,7 +533,7 @@ mod tests {
         let plain = crate::shortcut::path(&e, crate::Channel::Phoenix).unwrap();
         std::fs::create_dir_all(plain.parent().unwrap()).unwrap();
         std::fs::write(&plain, b"old").unwrap();
-        let on_desktop = desktop.join("Discord Phoenix (PhoeCord).lnk");
+        let on_desktop = desktop.join("Discord Phoenix (Lunacord).lnk");
         std::fs::write(&on_desktop, b"old").unwrap();
         let client = discover::Client {
             channel: crate::Channel::Phoenix,
@@ -549,7 +549,7 @@ mod tests {
         assert!(
             calls
                 .iter()
-                .all(|c| c.contains("Discord.exe PhoeCord.DiscordPhoenix")),
+                .all(|c| c.contains("Discord.exe Lunacord.DiscordPhoenix")),
             "{calls:?}"
         );
         // The next start leaves them alone; a missing file is not made.
@@ -633,10 +633,10 @@ mod linux_tests {
         let made = linux_shortcuts(&e, &clients).unwrap();
         let file = e
             .applications_dir
-            .join("Discord Phoenix (PhoeCord).desktop");
+            .join("Discord Phoenix (Lunacord).desktop");
         assert_eq!(made, vec![file.clone()]);
         let text = std::fs::read_to_string(&file).unwrap();
-        assert!(text.contains("Name=Discord Phoenix (PhoeCord)\n"), "{text}");
+        assert!(text.contains("Name=Discord Phoenix (Lunacord)\n"), "{text}");
         assert!(
             text.contains("Exec=\"/usr/bin/phoecord\" launch --channel phoenix\n"),
             "{text}"
@@ -693,7 +693,7 @@ mod linux_tests {
         assert_eq!(made.len(), 2, "{made:?}");
         let other = std::fs::read_to_string(
             e.applications_dir
-                .join("Discord Phoenix (PhoeCord, other install).desktop"),
+                .join("Discord Phoenix (Lunacord, other install).desktop"),
         )
         .unwrap();
         assert!(

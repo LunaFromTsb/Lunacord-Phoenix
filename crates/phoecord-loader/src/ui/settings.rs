@@ -1,4 +1,4 @@
-//! The PhoeCord settings tab in Phoenix (task 2.3.3): the part that does not depend on GPUI.
+//! The Lunacord settings tab in Phoenix (task 2.3.3): the part that does not depend on GPUI.
 //!
 //! The tab is drawn by the loader from what the engine and `config.toml` say (ruling 2026-11-26:
 //! no `SettingsRender` event, nothing in a plugin fills the tab). This module turns the plugins'
@@ -96,7 +96,7 @@ pub struct Source<'a> {
     pub config: &'a Config,
     /// The rights `plugin.toml` of package `id` asks for (names as written there).
     pub rights: &'a dyn Fn(&str) -> Vec<String>,
-    /// A string of the tab itself (`phoenix-settings-*`, `gui-right-*` in PhoeCord's bundle).
+    /// A string of the tab itself (`phoenix-settings-*`, `gui-right-*` in Lunacord's bundle).
     pub ui: &'a dyn Fn(&str) -> String,
     /// A plugin's own string (`SettingSpec::label`), the key itself when the plugin lacks it.
     pub plugin_t: &'a dyn Fn(&str, &str) -> String,
@@ -1171,7 +1171,7 @@ mod tests {
     #[test]
     fn the_proxy_list_becomes_the_same_page() {
         let p = ipc_page(&infos(), &Config::default(), "en", "");
-        assert_eq!(p.title, "PhoeCord");
+        assert_eq!(p.title, "Lunacord");
         assert_eq!(p.sections.len(), 2);
         let hello = row(&p, "hello_wasm");
         assert_eq!(hello.rights, ["Show notifications"]);

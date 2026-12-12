@@ -1,9 +1,9 @@
-//! The **Backup & Restore** page of PhoeCord's settings section (task 2.3.24): PhoeCord's
+//! The **Backup & Restore** page of Lunacord's settings section (task 2.3.24): Lunacord's
 //! settings in one file, and back.
 //!
 //! The file is TOML, marked `format = "phoecord-backup"` with a `version`. It holds
 //!
-//! * `[phoecord]`: the settings of the PhoeCord page ([`super::phoecord_page`]); an empty
+//! * `[phoecord]`: the settings of the Lunacord page ([`super::phoecord_page`]); an empty
 //!   `language` or `upstream` means unset, a missing one is left as it is on restore;
 //! * `[theme]`: `toml`, the contents of the active `theme.toml`; the table without it means the
 //!   client's own colours, no table leaves the theme as it is;
@@ -304,8 +304,8 @@ pub fn export(
     let body = toml::to_string_pretty(&file).map_err(|e| BackupError::Io(e.to_string()))?;
     Ok(Exported {
         text: format!(
-            "# PhoeCord backup: plugin settings and switches, the theme, PhoeCord's own settings.\n\
-             # It holds no tokens or keys. Restore it on PhoeCord's Backup & Restore page.\n\n{body}"
+            "# Lunacord backup: plugin settings and switches, the theme, Lunacord's own settings.\n\
+             # It holds no tokens or keys. Restore it on Lunacord's Backup & Restore page.\n\n{body}"
         ),
         theme_left_out,
     })

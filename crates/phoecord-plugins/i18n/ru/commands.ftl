@@ -1,6 +1,6 @@
 # Команда /phoecord. Ответ любой подкоманды `/phoecord <имя>` собирается, пока работает этот
 # плагин, поэтому тексты подкоманд других плагинов тоже лежат здесь, с id плагина в начале ключа.
-plugins-header = Плагины PhoeCord
+plugins-header = Плагины Lunacord
 plugin-off = Плагин `{ $id }` выключен. Включите его командой `/phoecord toggle { $id }`.
 unknown-command = Неизвестная команда `{ $name }`.
 toggle-unknown = Плагина `{ $id }` нет. Попробуйте `/phoecord plugins`.
@@ -47,7 +47,7 @@ rmcord-no-reply = Команда rmcord не сработала. Плагин в
 silent_delete-no-reply = Команда SilentDelete не сработала. Плагин включён? Включите: `/phoecord toggle silent_delete`.
 voice_chat_utilities-no-reply = Нечего показать: запустите как `/phoecord vcu`.
 # QuestMaster: `/phoecord quests`.
-quest_master-starting = QuestMaster запускается; прогресс пишется в журнал PhoeCord.
+quest_master-starting = QuestMaster запускается; прогресс пишется в журнал Lunacord.
 quest_master-already = QuestMaster уже работает. Состояние: `/phoecord quests status`; перезапуск: `/phoecord quests retry`.
 quest_master-stopping = QuestMaster останавливается.
 quest_master-not-running = QuestMaster не запущен.

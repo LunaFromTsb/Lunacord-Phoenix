@@ -2,7 +2,7 @@
   "name": "hello-plugin-ts",
   "version": "0.1.0",
   "private": true,
-  "description": "PhoeCord plugin template in TypeScript: logs the ids of every new message",
+  "description": "Lunacord plugin template in TypeScript: logs the ids of every new message",
   "license": "MIT",
   "type": "module",
   "scripts": {

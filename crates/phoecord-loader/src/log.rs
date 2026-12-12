@@ -1,5 +1,5 @@
-//! Append-only log file of the loader: `%LOCALAPPDATA%\PhoeCord\loader.log` on Windows,
-//! `loader.log` in PhoeCord's data folder on Linux ([`linux_data_dir`]: where the proxy and the
+//! Append-only log file of the loader: `%LOCALAPPDATA%\Lunacord\loader.log` on Windows,
+//! `loader.log` in Lunacord's data folder on Linux ([`linux_data_dir`]: where the proxy and the
 //! CLI keep `ca.pem` and the plugins, `~/.local/share/phoecord` by default).
 //!
 //! Plain `std::fs`, no logging framework: the loader lives inside someone else's process and must
@@ -13,13 +13,13 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-/// `<local app data>/PhoeCord/loader.log`.
+/// `<local app data>/Lunacord/loader.log`.
 pub fn log_path(local_app_data: Option<OsString>) -> Option<PathBuf> {
     let base = PathBuf::from(local_app_data?);
-    (!base.as_os_str().is_empty()).then(|| base.join("PhoeCord").join("loader.log"))
+    (!base.as_os_str().is_empty()).then(|| base.join("Lunacord").join("loader.log"))
 }
 
-/// PhoeCord's data folder on Linux, as `phoecord_transport::config::Paths::resolve` finds it:
+/// Lunacord's data folder on Linux, as `phoecord_transport::config::Paths::resolve` finds it:
 /// `$PHOECORD_DATA`, else `$XDG_DATA_HOME/phoecord` (an absolute one only, as the XDG spec and the
 /// `dirs` crate want), else `$HOME/.local/share/phoecord`. The loader runs inside the client, which
 /// `phoecord launch` started with its own environment, so both ends read the same variables.
@@ -49,7 +49,7 @@ pub fn data_dir_from_env() -> Option<PathBuf> {
     )
 }
 
-/// Default location: from the `LOCALAPPDATA` environment variable on Windows, in PhoeCord's data
+/// Default location: from the `LOCALAPPDATA` environment variable on Windows, in Lunacord's data
 /// folder on Linux.
 pub fn default_log_path() -> Option<PathBuf> {
     if cfg!(target_os = "linux") {
@@ -106,7 +106,7 @@ mod tests {
         assert_eq!(
             log_path(Some("C:/Users/x/AppData/Local".into())),
             Some(PathBuf::from(
-                "C:/Users/x/AppData/Local/PhoeCord/loader.log"
+                "C:/Users/x/AppData/Local/Lunacord/loader.log"
             ))
         );
         assert_eq!(log_path(None), None);
@@ -149,7 +149,7 @@ mod tests {
     #[test]
     fn appends_and_creates_folders() {
         let dir = std::env::temp_dir().join(format!("phoecord-log-test-{}", std::process::id()));
-        let path = dir.join("PhoeCord").join("loader.log");
+        let path = dir.join("Lunacord").join("loader.log");
         let log = Logger::new(Some(path.clone()));
         log.log("one");
         log.log("two");

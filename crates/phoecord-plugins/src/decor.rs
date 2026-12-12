@@ -9,7 +9,7 @@
 //! for `https://ugc.decor.fieryflames.dev/{asset}.png` through [`PictureOverrides`]. As in
 //! Vencord, a Decor decoration wins over a Discord one.
 //!
-//! **Privacy:** while it is on, PhoeCord asks Decor's server,
+//! **Privacy:** while it is on, Lunacord asks Decor's server,
 //! `https://decor.fieryflames.dev/api/users?ids=[…]`, through `Host::fetch_with`, for the
 //! decorations of the users it sees (your own when the gateway connects, the authors of messages,
 //! members, profiles), as Vencord does: in batches of at most [`BATCH`], a second after the
@@ -18,7 +18,7 @@
 //! are loaded by the client from `ugc.decor.fieryflames.dev`. Off by default.
 //!
 //! What is learnt shows the next time the user's data arrives (the next message, the next time
-//! the profile is opened), since the answer that made PhoeCord ask has already gone on. After a
+//! the profile is opened), since the answer that made Lunacord ask has already gone on. After a
 //! failed request the batch goes back to the front of the queue and the next try waits
 //! [`RETRY_MS`], doubled for each failure in a row up to the cooldown.
 //!

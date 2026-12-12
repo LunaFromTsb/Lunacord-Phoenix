@@ -49,7 +49,7 @@ impl EntryPoint {
 pub enum UiFeature {
     /// 2.3.1: the palette hook.
     Theme,
-    /// 2.3.3: the PhoeCord settings tab.
+    /// 2.3.3: the Lunacord settings tab.
     SettingsTab,
     /// 2.3.4: deleted messages and edit history.
     DeletedMessages,

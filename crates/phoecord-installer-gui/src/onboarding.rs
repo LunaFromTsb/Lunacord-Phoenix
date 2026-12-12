@@ -1,6 +1,6 @@
-//! First start: four short screens before the main window. What PhoeCord does, the terms (the
+//! First start: four short screens before the main window. What Lunacord does, the terms (the
 //! same screen as later updates of the terms), which Discord to use, and a last screen that starts
-//! the install. Shown once per machine, on the first start after PhoeCord is installed (a marker
+//! the install. Shown once per machine, on the first start after Lunacord is installed (a marker
 //! file in the data folder), not again after an update (ruling, 2026-11-26); when the terms were
 //! accepted before, the terms screen is skipped.
 
@@ -24,7 +24,7 @@ pub const DONE: u8 = 3;
 /// that finished it, for support; any version counts).
 const MARKER: &str = "onboarded";
 
-/// The onboarding is due: no version of PhoeCord has finished it on this machine. An update,
+/// The onboarding is due: no version of Lunacord has finished it on this machine. An update,
 /// automatic or by hand, never shows it again; a marker that cannot be read counts as missing.
 pub fn needed(data: &Path) -> bool {
     std::fs::read_to_string(data.join(MARKER)).is_err()
@@ -87,7 +87,7 @@ impl App {
         if !crate::splash::mark_in_flight(&ctx) {
             theme::paint_mark(&p, mark);
         }
-        let name = p.layout_no_wrap("PhoeCord".into(), theme::semibold(16.0), color::TEXT);
+        let name = p.layout_no_wrap("Lunacord".into(), theme::semibold(16.0), color::TEXT);
         let name_right = mark.right() + 10.0 + name.size().x;
         let cy = mark.center().y;
         let narrow = full.width() < 560.0;
@@ -454,7 +454,7 @@ mod tests {
         assert!(needed(&data), "nothing recorded yet");
         mark_done(&data).unwrap();
         assert!(!needed(&data));
-        // Finished by an older version, then PhoeCord updated itself: not shown again.
+        // Finished by an older version, then Lunacord updated itself: not shown again.
         std::fs::write(data.join(MARKER), "0.5.0\n").unwrap();
         assert!(!needed(&data));
     }

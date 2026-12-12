@@ -1,4 +1,4 @@
-//! Signature-table names of GPUI's elements as PhoeCord's own UI uses them (its pages' rows, marks
+//! Signature-table names of GPUI's elements as Lunacord's own UI uses them (its pages' rows, marks
 //! and text fields), found structurally (see [`super`]), and the `Interactivity` offsets the loader
 //! writes into a `Div`.
 //!

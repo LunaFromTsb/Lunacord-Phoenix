@@ -6,7 +6,7 @@
 //! client and of its voice driver, the volume slider of the menus and the stream volume button's
 //! own slider. Each is an instruction with a `[rip+disp32]` operand reading one shared literal
 //! ([`crate::found::VolumeSite`]). The literal is shared by many other places, so it is never
-//! changed: the hook (`hooks::volume`) points those instructions at a value of PhoeCord's own.
+//! changed: the hook (`hooks::volume`) points those instructions at a value of Lunacord's own.
 //!
 //! ```toml
 //! [plugins.volume_booster]

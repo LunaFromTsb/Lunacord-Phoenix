@@ -215,8 +215,8 @@ enum Action {
     Copy,
     Surprise,
     PickImage,
-    /// "Save to PhoeCord" (task 3.1.3): the Phoenix `theme.toml` and the Electron CSS together.
-    SaveToPhoeCord,
+    /// "Save to Lunacord" (task 3.1.3): the Phoenix `theme.toml` and the Electron CSS together.
+    SaveToLunacord,
 }
 
 impl App {
@@ -433,7 +433,7 @@ impl App {
                 });
                 self.theme_saved(ctx, res, "gui-theme-exported");
             }
-            Action::SaveToPhoeCord => {
+            Action::SaveToLunacord => {
                 self.sounds.play(Sfx::Click);
                 let s = self.themes.s().clone();
                 let baked = phoecord_theme::baked_background(&s);
@@ -448,7 +448,7 @@ impl App {
 
                 // The Phoenix side (task 3.1.3): `<data>/themes`, the folder
                 // `ui::themes_page::folder` and `ui::themes::select` watch (2.3.22, 2.3.24) —
-                // picking the theme there is the Phoenix half of "save to PhoeCord". Joined by
+                // picking the theme there is the Phoenix half of "save to Lunacord". Joined by
                 // hand, not through `themes_page` itself, since that module is behind the
                 // loader's `dll` feature (Windows hooking) this setup never turns on.
                 let dir = self.backend.mode.paths().data.join("themes");
@@ -907,7 +907,7 @@ fn general(ui: &mut egui::Ui, tr: &Tr, st: &mut State) -> Option<Action> {
                 .show(ui)
                 .clicked()
             {
-                action = Some(Action::SaveToPhoeCord);
+                action = Some(Action::SaveToLunacord);
             }
             let only = phoecord_theme::electron_only(st.s());
             if !only.is_empty() {

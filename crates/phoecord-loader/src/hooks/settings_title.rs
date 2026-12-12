@@ -1,10 +1,10 @@
-//! The title of PhoeCord's pages in the settings pane's header (task 2.3.24).
+//! The title of Lunacord's pages in the settings pane's header (task 2.3.24).
 //!
 //! The pane's header (`0x112255`) reads the client's page byte and asks the page-title function
-//! (`0x8b77abe`, `(out: *mut SharedString, page: u8)`) for the title of that page: with a PhoeCord
+//! (`0x8b77abe`, `(out: *mut SharedString, page: u8)`) for the title of that page: with a Lunacord
 //! page open the client is on the developer page, so the header says "Developer". Two inline
 //! detours: the header sets a flag while it runs, and the title function, when that flag is set
-//! and the page asked for is [`CARRIER`], writes the open PhoeCord page's name over what the
+//! and the page asked for is [`CARRIER`], writes the open Lunacord page's name over what the
 //! original gave. The title function is also used for the sidebar's rows (and 20 other places):
 //! without the flag they keep "Developer".
 //!
@@ -14,7 +14,7 @@
 use super::element::SharedString;
 use super::guard::{Breaker, LogFn};
 use super::settings_host::Host;
-use super::settings_sidebar::{CARRIER, PhoeCordPage, SELECTION, Selection};
+use super::settings_sidebar::{CARRIER, LunacordPage, SELECTION, Selection};
 use crate::hook::{HookError, HookSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -33,12 +33,12 @@ static IN_HEADER: AtomicBool = AtomicBool::new(false);
 static LOGGED: AtomicBool = AtomicBool::new(false);
 
 /// What the page title of `page` asked for from the header should be, if not the client's: the
-/// open PhoeCord page's name, for the carrier page only.
+/// open Lunacord page's name, for the carrier page only.
 pub fn title_for(
     in_header: bool,
     page: u8,
     selection: &Selection,
-    name: impl Fn(PhoeCordPage) -> Option<&'static str>,
+    name: impl Fn(LunacordPage) -> Option<&'static str>,
 ) -> Option<&'static str> {
     if !in_header || page != CARRIER {
         return None;
@@ -160,7 +160,7 @@ extern "C" fn title_after(out: usize, page: usize) {
             // to leak, and the new one is `'static`.
             unsafe { (out as *mut SharedString).write(SharedString::of(text)) };
             if !LOGGED.swap(true, Ordering::Relaxed) {
-                (state.log)("settings title: PhoeCord's page named in the header");
+                (state.log)("settings title: Lunacord's page named in the header");
             }
         },
     );
@@ -220,7 +220,7 @@ unsafe extern "C-unwind" fn title_entry(
 mod tests {
     use super::*;
 
-    fn name(p: PhoeCordPage) -> Option<&'static str> {
+    fn name(p: LunacordPage) -> Option<&'static str> {
         Some(["Main", "Plugins", "Themes", "Backup"][p as usize])
     }
 
@@ -229,7 +229,7 @@ mod tests {
         let selection = Selection::new();
         // No page open: the client's title stays.
         assert_eq!(title_for(true, CARRIER, &selection, name), None);
-        selection.select(Some(PhoeCordPage::Themes));
+        selection.select(Some(LunacordPage::Themes));
         assert_eq!(title_for(true, CARRIER, &selection, name), Some("Themes"));
         // The sidebar's Developer row and every other caller keep the client's title.
         assert_eq!(title_for(false, CARRIER, &selection, name), None);

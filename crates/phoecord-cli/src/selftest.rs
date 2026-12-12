@@ -31,7 +31,7 @@ const COMBOS: &[&str] = &[
 ];
 
 /// Open a CONNECT tunnel through the proxy and do TLS trusting ONLY the local CA, so the check fails
-/// unless PhoeCord really intercepted the connection.
+/// unless Lunacord really intercepted the connection.
 async fn via_proxy(
     proxy: &str,
     host: &str,
@@ -95,7 +95,7 @@ pub async fn run(paths: Paths, l10n: &Localizer) -> Result<()> {
         tokio::spawn(conn);
         let req = hyper::Request::get("/api/v10/gateway")
             .header("host", "discord.com")
-            .header("user-agent", "PhoeCord selftest")
+            .header("user-agent", "Lunacord selftest")
             .body(phoecord_proxy::rest::empty())?;
         let r = tx.send_request(req).await?;
         let status = r.status();
@@ -131,7 +131,7 @@ pub async fn run(paths: Paths, l10n: &Localizer) -> Result<()> {
         }
     }
 
-    // Gateway: every encoding × compression, decoded by PhoeCord, re-encoded, decoded again here.
+    // Gateway: every encoding × compression, decoded by Lunacord, re-encoded, decoded again here.
     for q in COMBOS {
         let one = async {
             let tls = via_proxy(&addr, "gateway.discord.gg", only_ca.clone(), l10n).await?;

@@ -53,6 +53,6 @@ custom_rpc-preview-left = { $time } left
 custom_rpc-preview-large-tooltip = Large image tooltip: { $text }
 custom_rpc-preview-small-tooltip = Small image tooltip: { $text }
 custom_rpc-preview-button = Button "{ $label }": { $url }
-custom_rpc-preview-hint = Change it on PhoeCord's settings tab, then press Show now.
+custom_rpc-preview-hint = Change it on Lunacord's settings tab, then press Show now.
 custom_rpc-preview-show = Show now
 custom_rpc-preview-close = Close

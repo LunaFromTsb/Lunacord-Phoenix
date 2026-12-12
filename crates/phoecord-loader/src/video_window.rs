@@ -1,4 +1,4 @@
-//! PictureInPicture's window (task 2.3.18): a message's video in a small window of PhoeCord's
+//! PictureInPicture's window (task 2.3.18): a message's video in a small window of Lunacord's
 //! own, over the others, as Vencord's plugin gets from the browser's picture-in-picture.
 //!
 //! Phoenix draws its videos itself, so there is no browser video to hand over. [`open`] makes a
@@ -13,7 +13,7 @@
 //! EdgeUpdate's `Clients\{F3017226-…}`), else the newest version folder of the runtime. The
 //! environment is made with that DLL's `CreateWebViewEnvironmentWithOptionsInternal`, with the
 //! arguments WebView2's own loader passes (`checkRunningInstance` true, the installed runtime, a
-//! user data folder, no options), in a folder of PhoeCord's own (`<data>/webview`), so the
+//! user data folder, no options), in a folder of Lunacord's own (`<data>/webview`), so the
 //! client's cookies and storage are never shared. A frame scripts hook (`hooks::frame_scripts`)
 //! sees this environment too; its scripts only run in their own origins.
 //!
@@ -197,7 +197,7 @@ mod win {
     /// `ICoreWebView2::NavigateToString`.
     const WEBVIEW_NAVIGATE_TO_STRING: usize = 6;
 
-    const CLASS: &str = "PhoeCordPictureInPicture";
+    const CLASS: &str = "LunacordPictureInPicture";
     /// Space between the window and the work area's corner, logical px.
     const MARGIN: i32 = 24;
 
@@ -247,7 +247,7 @@ mod win {
         }
     }
 
-    // ---- a completed handler of PhoeCord's own ----
+    // ---- a completed handler of Lunacord's own ----
 
     /// What a callback runs with the result.
     type Done = Box<dyn FnOnce(HRESULT, *mut c_void)>;

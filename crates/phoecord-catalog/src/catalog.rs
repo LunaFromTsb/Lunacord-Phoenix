@@ -6,7 +6,7 @@ use crate::net;
 use crate::store::{self, Candidate, Error, Store, Verify};
 use sha2::{Digest, Sha256};
 
-/// The index in the PhoeCord repository, as served from `main`.
+/// The index in the Lunacord repository, as served from `main`.
 pub const DEFAULT_URL: &str =
     "https://raw.githubusercontent.com/Nanda070/phoecord/main/catalog/plugins.json";
 /// Overrides [`DEFAULT_URL`] (a mirror, or a test server). Plain `http://` is accepted only for

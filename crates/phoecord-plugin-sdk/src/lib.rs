@@ -1,4 +1,4 @@
-//! PhoeCord plugin SDK: the crate third-party plugin authors depend on.
+//! Lunacord plugin SDK: the crate third-party plugin authors depend on.
 //!
 //! A plugin is a `wasm32-wasip2` component built against `wit/phoecord.wit`, which mirrors
 //! `phoecord_core::plugin`. With this crate it is one type, one `impl` and a `plugin.toml`:

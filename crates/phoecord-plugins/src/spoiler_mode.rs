@@ -1,6 +1,6 @@
 //! SpoilerMode: everything you send goes out behind a spoiler.
 //!
-//! No Vencord original in its official list; PhoeCord's own plugin, written for 2.4.23. While it
+//! No Vencord original in its official list; Lunacord's own plugin, written for 2.4.23. While it
 //! is armed, `POST /channels/{id}/messages` is changed on its way to Discord:
 //! - `content` is wrapped in `||…||`, unless it is empty, already has a `||` spoiler, or would
 //!   pass Discord's 2000 characters (then it is sent as it is, and a notification says so);

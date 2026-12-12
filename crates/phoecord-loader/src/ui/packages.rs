@@ -1,4 +1,4 @@
-//! Installing and removing WASM packages from the PhoeCord settings tab in Phoenix (task 2.3.3).
+//! Installing and removing WASM packages from the Lunacord settings tab in Phoenix (task 2.3.3).
 //!
 //! Ruling 2026-11-27 (issue #206, a1): the tab links `phoecord-catalog::Store` and works on local
 //! packages only. The user picks a `.zip` or a package folder, [`stage`] checks it into

@@ -1,4 +1,4 @@
-//! The **Themes** page of PhoeCord's settings section (task 2.3.24) as plain data, over 2.3.22's
+//! The **Themes** page of Lunacord's settings section (task 2.3.24) as plain data, over 2.3.22's
 //! [`super::themes`]: the local themes with the active one marked (a click is
 //! [`themes::select`]), and three actions: open the themes folder, load the shipped themes that
 //! are missing, import a Vencord CSS theme. No online themes.
@@ -93,9 +93,9 @@ pub fn open_folder(paths: &Paths, system: &dyn System) -> Result<(), String> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Imported {
     pub id: String,
-    /// CSS variables PhoeCord has no colour for.
+    /// CSS variables Lunacord has no colour for.
     pub unsupported: Vec<String>,
-    /// Known variables whose value is not a colour PhoeCord reads.
+    /// Known variables whose value is not a colour Lunacord reads.
     pub bad: Vec<String>,
 }
 

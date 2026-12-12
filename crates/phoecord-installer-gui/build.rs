@@ -10,8 +10,8 @@ fn main() {
     }
     let mut res = winresource::WindowsResource::new();
     res.set_icon("assets/icon/icon.ico")
-        .set("ProductName", "PhoeCord")
-        .set("FileDescription", "PhoeCord")
+        .set("ProductName", "Lunacord")
+        .set("FileDescription", "Lunacord")
         .set(
             "LegalCopyright",
             "Copyright (C) 2026 Cheterin Group. GPL-3.0-or-later.",

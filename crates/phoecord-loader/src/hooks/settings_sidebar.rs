@@ -1,4 +1,4 @@
-//! PhoeCord's section in Phoenix's settings sidebar (task 2.3.24): a "PhoeCord" heading with four
+//! Lunacord's section in Phoenix's settings sidebar (task 2.3.24): a "Lunacord" heading with four
 //! entries, from the static pass on Phoenix `0.1.0.2208` (private recon note
 //! `settings-sidebar-2.3.24-2026-12-01.md`).
 //!
@@ -8,15 +8,15 @@
 //! open page's row is not a plain item there: it comes boxed inside an item of its own, with its
 //! sub-pages, and is read through that box.
 //!
-//! **Which page is open is PhoeCord's own state ([`Selection`]), not the client's.** The client's
+//! **Which page is open is Lunacord's own state ([`Selection`]), not the client's.** The client's
 //! page value is an enum of 30 variants whose every `match` is a jump table with no range check:
-//! a value of PhoeCord's own in it would send the client into memory that is not code. So each of
-//! PhoeCord's rows carries a copy of a client row's click, set to the developer page
+//! a value of Lunacord's own in it would send the client into memory that is not code. So each of
+//! Lunacord's rows carries a copy of a client row's click, set to the developer page
 //! ([`CARRIER`], which loads nothing): the client itself navigates there and redraws, and
-//! [`crate::hooks::settings_page`] draws PhoeCord's page in place of it while the selection
+//! [`crate::hooks::settings_page`] draws Lunacord's page in place of it while the selection
 //! stands.
 //!
-//! Every page row, the client's and PhoeCord's, gets a vtable of PhoeCord's that sets the
+//! Every page row, the client's and Lunacord's, gets a vtable of Lunacord's that sets the
 //! selection (to none for a client row) and then calls the client's own click with the same
 //! arguments. Its drop glue, size and alignment are the client's, so the client frees the box as
 //! before.
@@ -34,7 +34,7 @@ use crate::hook::HookSet;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
-/// The client page PhoeCord's pages are shown on: developer (`nav::settings::user`, value 16). It
+/// The client page Lunacord's pages are shown on: developer (`nav::settings::user`, value 16). It
 /// has no sub-pages and loads nothing.
 pub const CARRIER: u8 = 16;
 /// How many pages the client has; its page value is below this.
@@ -111,7 +111,7 @@ fn structural_captures() -> Option<CaptureLayout> {
 
 /// The largest click closure of any build, for the buffer that holds one.
 const CAPTURES_MAX: usize = 0x60;
-/// The kinds of item PhoeCord makes. A page row's own kind is 0 or 1.
+/// The kinds of item Lunacord makes. A page row's own kind is 0 or 1.
 const HEADING: u32 = 2;
 const DIVIDER: u32 = 7;
 /// The open page's row comes boxed, with its sub-pages, in an item of this kind; the box's
@@ -121,9 +121,9 @@ const OPEN_ROW_BOX: usize = 0x50;
 /// A list longer than this is not the sidebar's.
 const MAX_ITEMS: usize = 512;
 
-/// One of PhoeCord's pages.
+/// One of Lunacord's pages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PhoeCordPage {
+pub enum LunacordPage {
     Main,
     Plugins,
     Themes,
@@ -133,24 +133,24 @@ pub enum PhoeCordPage {
     Implicit,
 }
 
-impl PhoeCordPage {
+impl LunacordPage {
     /// In the sidebar's order.
-    pub const ALL: [PhoeCordPage; 7] = [
-        PhoeCordPage::Main,
-        PhoeCordPage::Plugins,
-        PhoeCordPage::Themes,
-        PhoeCordPage::Backup,
-        PhoeCordPage::Experiments,
-        PhoeCordPage::Sessions,
-        PhoeCordPage::Implicit,
+    pub const ALL: [LunacordPage; 7] = [
+        LunacordPage::Main,
+        LunacordPage::Plugins,
+        LunacordPage::Themes,
+        LunacordPage::Backup,
+        LunacordPage::Experiments,
+        LunacordPage::Sessions,
+        LunacordPage::Implicit,
     ];
 
     /// The plugin whose page this is: listed only while it is on.
     pub fn plugin(self) -> Option<&'static str> {
         match self {
-            PhoeCordPage::Experiments => Some(crate::ui::plugin_pages::EXPERIMENTS),
-            PhoeCordPage::Sessions => Some(crate::ui::plugin_pages::SESSIONS),
-            PhoeCordPage::Implicit => Some(crate::ui::plugin_pages::IMPLICIT),
+            LunacordPage::Experiments => Some(crate::ui::plugin_pages::EXPERIMENTS),
+            LunacordPage::Sessions => Some(crate::ui::plugin_pages::SESSIONS),
+            LunacordPage::Implicit => Some(crate::ui::plugin_pages::IMPLICIT),
             _ => None,
         }
     }
@@ -158,26 +158,26 @@ impl PhoeCordPage {
     /// The i18n key of the page's name, in the sidebar and as the page's heading.
     pub fn title_key(self) -> &'static str {
         match self {
-            PhoeCordPage::Main => "phoenix-sidebar-phoecord",
-            PhoeCordPage::Plugins => "phoenix-sidebar-plugins",
-            PhoeCordPage::Themes => "phoenix-sidebar-themes",
-            PhoeCordPage::Backup => "phoenix-sidebar-backup",
-            PhoeCordPage::Experiments => "phoenix-sidebar-experiments",
-            PhoeCordPage::Sessions => "phoenix-sidebar-sessions",
-            PhoeCordPage::Implicit => "phoenix-sidebar-implicit",
+            LunacordPage::Main => "phoenix-sidebar-phoecord",
+            LunacordPage::Plugins => "phoenix-sidebar-plugins",
+            LunacordPage::Themes => "phoenix-sidebar-themes",
+            LunacordPage::Backup => "phoenix-sidebar-backup",
+            LunacordPage::Experiments => "phoenix-sidebar-experiments",
+            LunacordPage::Sessions => "phoenix-sidebar-sessions",
+            LunacordPage::Implicit => "phoenix-sidebar-implicit",
         }
     }
 
     /// The row's element id.
     fn element_id(self) -> &'static str {
         match self {
-            PhoeCordPage::Main => "phoecord-sidebar-main",
-            PhoeCordPage::Plugins => "phoecord-sidebar-plugins",
-            PhoeCordPage::Themes => "phoecord-sidebar-themes",
-            PhoeCordPage::Backup => "phoecord-sidebar-backup",
-            PhoeCordPage::Experiments => "phoecord-sidebar-experiments",
-            PhoeCordPage::Sessions => "phoecord-sidebar-sessions",
-            PhoeCordPage::Implicit => "phoecord-sidebar-implicit",
+            LunacordPage::Main => "phoecord-sidebar-main",
+            LunacordPage::Plugins => "phoecord-sidebar-plugins",
+            LunacordPage::Themes => "phoecord-sidebar-themes",
+            LunacordPage::Backup => "phoecord-sidebar-backup",
+            LunacordPage::Experiments => "phoecord-sidebar-experiments",
+            LunacordPage::Sessions => "phoecord-sidebar-sessions",
+            LunacordPage::Implicit => "phoecord-sidebar-implicit",
         }
     }
 
@@ -185,29 +185,29 @@ impl PhoeCordPage {
     /// and privacy, account, messaging permissions. No icon number is assumed.
     fn icon_of(self) -> u8 {
         match self {
-            PhoeCordPage::Main => CARRIER,
-            PhoeCordPage::Plugins => 23,
-            PhoeCordPage::Themes => 11,
-            PhoeCordPage::Backup => 2,
-            PhoeCordPage::Experiments => CARRIER,
-            PhoeCordPage::Sessions => 1,
-            PhoeCordPage::Implicit => 3,
+            LunacordPage::Main => CARRIER,
+            LunacordPage::Plugins => 23,
+            LunacordPage::Themes => 11,
+            LunacordPage::Backup => 2,
+            LunacordPage::Experiments => CARRIER,
+            LunacordPage::Sessions => 1,
+            LunacordPage::Implicit => 3,
         }
     }
 
-    /// 1 to 7; 0 stands for no page of PhoeCord's.
+    /// 1 to 7; 0 stands for no page of Lunacord's.
     const fn number(self) -> u8 {
         self as u8 + 1
     }
 
-    fn of_number(number: u8) -> Option<PhoeCordPage> {
-        PhoeCordPage::ALL
+    fn of_number(number: u8) -> Option<LunacordPage> {
+        LunacordPage::ALL
             .into_iter()
             .find(|page| page.number() == number)
     }
 }
 
-/// Which of PhoeCord's pages is open, if any.
+/// Which of Lunacord's pages is open, if any.
 pub struct Selection {
     page: AtomicU8,
     /// The settings view that first drew the page; 0 until one has.
@@ -222,20 +222,20 @@ impl Selection {
         }
     }
 
-    pub fn select(&self, page: Option<PhoeCordPage>) {
+    pub fn select(&self, page: Option<LunacordPage>) {
         self.page
-            .store(page.map_or(0, PhoeCordPage::number), Ordering::Release);
+            .store(page.map_or(0, LunacordPage::number), Ordering::Release);
         self.owner.store(0, Ordering::Release);
     }
 
-    pub fn current(&self) -> Option<PhoeCordPage> {
-        PhoeCordPage::of_number(self.page.load(Ordering::Acquire))
+    pub fn current(&self) -> Option<LunacordPage> {
+        LunacordPage::of_number(self.page.load(Ordering::Acquire))
     }
 
     /// What the settings view `view`, showing the client page `client_page`, draws. The selection
     /// is dropped when the client has left [`CARRIER`] (a refused or later navigation), and when
     /// another view asks than the one that first drew it (settings closed and opened again).
-    pub fn shown(&self, view: usize, client_page: u8) -> Option<PhoeCordPage> {
+    pub fn shown(&self, view: usize, client_page: u8) -> Option<LunacordPage> {
         let page = self.current()?;
         let ours = client_page == CARRIER
             && match self
@@ -262,7 +262,7 @@ impl Default for Selection {
 /// The process's selection: set by the rows' clicks, read by both hooks.
 pub static SELECTION: Selection = Selection::new();
 
-/// The heading and the pages' names, in [`PhoeCordPage::ALL`]'s order.
+/// The heading and the pages' names, in [`LunacordPage::ALL`]'s order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Labels {
     pub heading: &'static str,
@@ -273,7 +273,7 @@ impl Labels {
     /// `ui` gives a key's text. `None` when a string cannot be kept ([`intern`] is full).
     pub fn new(ui: &dyn Fn(&str) -> String) -> Option<Labels> {
         let mut pages = [""; 7];
-        for (slot, page) in pages.iter_mut().zip(PhoeCordPage::ALL) {
+        for (slot, page) in pages.iter_mut().zip(LunacordPage::ALL) {
             *slot = intern(&ui(page.title_key()))?;
         }
         Some(Labels {
@@ -282,7 +282,7 @@ impl Labels {
         })
     }
 
-    pub fn page(&self, page: PhoeCordPage) -> &'static str {
+    pub fn page(&self, page: LunacordPage) -> &'static str {
         self.pages[page as usize]
     }
 }
@@ -317,7 +317,7 @@ pub enum SidebarError {
     OtherVtable,
 }
 
-/// The client's side of the page rows: their vtable and PhoeCord's wrappers of it.
+/// The client's side of the page rows: their vtable and Lunacord's wrappers of it.
 pub struct Sidebar {
     functions: Functions,
     /// The address a client page row carries.
@@ -355,7 +355,7 @@ impl Sidebar {
         })
     }
 
-    /// Adds PhoeCord's section to the end of `list`, a `Vec` header `{cap, ptr, len}`, with
+    /// Adds Lunacord's section to the end of `list`, a `Vec` header `{cap, ptr, len}`, with
     /// `selected` shown as open. On an error the list is as it was and no client function has
     /// been called.
     ///
@@ -367,8 +367,8 @@ impl Sidebar {
         mem: &dyn Memory,
         list: usize,
         labels: &Labels,
-        pages: &[PhoeCordPage],
-        selected: Option<PhoeCordPage>,
+        pages: &[LunacordPage],
+        selected: Option<LunacordPage>,
     ) -> Result<(), SidebarError> {
         // Everything is read and checked before anything is written or called.
         trace(|| format!("list {list:#x}: cap/ptr/len {}", words(list, 3)));
@@ -498,7 +498,7 @@ impl Sidebar {
         Ok(rows)
     }
 
-    /// A row of PhoeCord's, built by the client with a counted copy of `captures` that goes to
+    /// A row of Lunacord's, built by the client with a counted copy of `captures` that goes to
     /// [`CARRIER`]. Its vtable is still the client's.
     ///
     /// # Safety
@@ -506,7 +506,7 @@ impl Sidebar {
     unsafe fn page_row(
         &self,
         captures: usize,
-        page: PhoeCordPage,
+        page: LunacordPage,
         label: &'static str,
         icon: u16,
         selected: bool,
@@ -622,7 +622,7 @@ fn looks_like_captures(mem: &dyn Memory, at: usize, layout: &CaptureLayout) -> b
 /// The client's three call slots, which the wrappers end in.
 static CLIENT_CALLS: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
 
-/// A wrapper of one call slot: `PAGE` is the number of PhoeCord's page, 0 for a client row.
+/// A wrapper of one call slot: `PAGE` is the number of Lunacord's page, 0 for a client row.
 unsafe extern "C-unwind" fn forward<const PAGE: u8, const SLOT: usize>(
     data: usize,
     window: usize,
@@ -631,9 +631,9 @@ unsafe extern "C-unwind" fn forward<const PAGE: u8, const SLOT: usize>(
 ) -> usize {
     // Before the client's click, which draws again. Nothing here may unwind into the client.
     let _ = std::panic::catch_unwind(|| {
-        let page = PhoeCordPage::of_number(PAGE);
+        let page = LunacordPage::of_number(PAGE);
         SELECTION.select(page);
-        let plugin = page.and_then(PhoeCordPage::plugin);
+        let plugin = page.and_then(LunacordPage::plugin);
         if crate::ui::plugin_pages::selected(plugin) {
             // The plugin answers from its own thread: watch the next frames for it.
             // SAFETY: a click runs on the client's UI thread, outside a draw.
@@ -654,7 +654,7 @@ fn calls<const PAGE: u8>() -> [usize; 3] {
     ]
 }
 
-/// PhoeCord's eight vtables, made once for the client's one: the client rows' first, then each
+/// Lunacord's eight vtables, made once for the client's one: the client rows' first, then each
 /// page's at its number.
 fn wrappers(
     drop_in_place: usize,
@@ -988,7 +988,7 @@ fn add_section(state: &State, list: usize) {
     };
     if !LOGGED.swap(true, Ordering::Relaxed) {
         (state.log)(&match added {
-            Ok(()) => "settings sidebar: PhoeCord's section added".to_string(),
+            Ok(()) => "settings sidebar: Lunacord's section added".to_string(),
             Err(e) => format!("settings sidebar: nothing added ({e:?})"),
         });
     }

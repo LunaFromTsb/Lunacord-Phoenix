@@ -146,7 +146,7 @@ pub fn overlay_surface(
     let paths = Paths::resolve();
     let config = Config::load(&paths.config).unwrap_or_default();
     let lang = crate::ui::settings::language(&config);
-    // PhoeCord's own updates, told as toasts (2.4.5, 2026-12-11).
+    // Lunacord's own updates, told as toasts (2.4.5, 2026-12-11).
     crate::ui::update_notice::watch(
         paths.data,
         paths.config,
@@ -184,7 +184,7 @@ pub fn overlay_surface(
 }
 
 /// The view wraps checked on Linux (3.4.4), on the root view's render: the overlay (toasts,
-/// PhoeCord's notices) for now, prepared in `set` (active once it is installed). Returns the
+/// Lunacord's notices) for now, prepared in `set` (active once it is installed). Returns the
 /// views prepared. Each view stands alone: one whose render is not located, or whose prologue the
 /// detour refuses, stays off.
 pub fn prepare_linux_views(
@@ -249,7 +249,7 @@ pub fn prepare_linux_views(
     typing_row_surface(&mut hooks, scan, base, log);
     streamer_mode_surface(&mut hooks, scan, base, log);
     title_bar_surface(&mut hooks, scan, base, log);
-    // The account panel's quick toggles and the toolbox build PhoeCord's switch rows with the
+    // The account panel's quick toggles and the toolbox build Lunacord's switch rows with the
     // settings page's functions.
     #[cfg(target_os = "linux")]
     {
@@ -847,7 +847,7 @@ pub fn profile_kit(
     })
 }
 
-/// What runs a plugin's menu entry for a click on PhoeCord's profile buttons, the avatars
+/// What runs a plugin's menu entry for a click on Lunacord's profile buttons, the avatars
 /// (2.4.16) and the role pills button (P.1): picked on each click, in process when this launch
 /// runs the plugins, else through the proxy's loader IPC, whose windows come back through
 /// [`relay_windows`].
@@ -1281,7 +1281,7 @@ pub fn located_images(
     })
 }
 
-/// What stands behind PhoeCord's switches: one for the process, shared by the settings page and
+/// What stands behind Lunacord's switches: one for the process, shared by the settings page and
 /// the account panel, because there is one click handler. The first call sets it.
 pub fn settings_host_of_process()
 -> Result<std::sync::Arc<crate::hooks::settings_host::Host>, String> {
@@ -1314,7 +1314,7 @@ pub fn settings_host_of_process()
         // draw.
         unsafe { crate::hooks::chat_bar::redraw(app) };
     });
-    // The buttons of PhoeCord's pages (2.3.24): a click on a block says only its key. The
+    // The buttons of Lunacord's pages (2.3.24): a click on a block says only its key. The
     // settings view is not rendered again by itself (0.9.3, the every-other-click report): the
     // click marks it dirty.
     let buttons = host.clone();
@@ -1331,7 +1331,7 @@ pub fn settings_host_of_process()
     Ok(host.clone())
 }
 
-/// PhoeCord's settings section on Linux (3.4.4), prepared into `set` with the other UI hooks:
+/// Lunacord's settings section on Linux (3.4.4), prepared into `set` with the other UI hooks:
 /// the section render and the pane's title as detours, the sidebar's list call afterwards
 /// ([`start_linux_settings`]). As on Windows (`entry::install_settings_page`), without the
 /// sidebar no page can be opened, so any of its parts missing leaves the section off.
@@ -1582,7 +1582,7 @@ pub struct LinuxSettings {
     base: usize,
 }
 
-/// Points the sidebar's list call at PhoeCord's section, once the page render it opens is hooked.
+/// Points the sidebar's list call at Lunacord's section, once the page render it opens is hooked.
 #[cfg(target_os = "linux")]
 pub fn start_linux_settings(log: &Logger, s: LinuxSettings) {
     let (load, bytes, reg) = s.load;
@@ -1596,7 +1596,7 @@ pub fn start_linux_settings(log: &Logger, s: LinuxSettings) {
             load - s.base
         )),
         Err(e) => log.log(&format!(
-            "settings sidebar: not installed ({e}); PhoeCord's pages cannot be opened"
+            "settings sidebar: not installed ({e}); Lunacord's pages cannot be opened"
         )),
     }
 }
@@ -1654,7 +1654,7 @@ pub fn prepare_linux_menus(
                     }
                 },
             },
-            // Discord 2.0.x's server menu: PhoeCord's entries in one submenu, clicks through the
+            // Discord 2.0.x's server menu: Lunacord's entries in one submenu, clicks through the
             // menu's id dispatcher (2.4.33), as on Windows.
             (MenuKind::Server, closure) => {
                 let found = |name| {

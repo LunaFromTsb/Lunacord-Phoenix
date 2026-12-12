@@ -13,7 +13,7 @@ window-close = Close
 window-is-owner = The server owner has every permission.
 perm-no-server = Open the user menu in a server to see their permissions there.
 perm-not-known = Not known yet: open the server or the member's profile once, then try again.
-perm-no-window = The permissions window needs PhoeCord inside Phoenix.
+perm-no-window = The permissions window needs Lunacord inside Phoenix.
 
 window-member-roles = { $name } Permissions
 

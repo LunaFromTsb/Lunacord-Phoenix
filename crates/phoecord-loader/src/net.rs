@@ -1,5 +1,5 @@
 //! The in-process [`Network`] behind `Host::rest`, `Host::rest_files`, `Host::fetch` and
-//! `Host::fetch_with` when PhoeCord runs inside the client (task 2.2.7).
+//! `Host::fetch_with` when Lunacord runs inside the client (task 2.2.7).
 //!
 //! The rules are the proxy's, from `phoecord_transport::net_rules`: the session from the client's
 //! own Discord API requests (`authorization` required, the `KEPT` headers, merged with an earlier

@@ -716,7 +716,7 @@ pub const LOCATORS: &[Locator] = &[
         families: DESKTOP,
         run: |ix| {
             if commands::absent(ix) {
-                // Discord 2.0.x removed the interface; nothing in PhoeCord calls it.
+                // Discord 2.0.x removed the interface; nothing in Lunacord calls it.
                 return Ok("none on this build (no JSON command runner)".to_owned());
             }
             commands::commands(ix).map(|found| format!("{found:x?}"))
@@ -800,7 +800,7 @@ pub const LOCATORS: &[Locator] = &[
                 Ok("arm64 serializes through the writer".to_owned())
             } else if message::message_json_absent(ix) {
                 // Discord 2.0.x: the field-name pool `to_value` loads is gone, and with it the
-                // serializer; nothing in PhoeCord calls it.
+                // serializer; nothing in Lunacord calls it.
                 Ok("none on this build (no Message to_value)".to_owned())
             } else {
                 message::message_json(ix).map(|found| format!("{found:x?}"))

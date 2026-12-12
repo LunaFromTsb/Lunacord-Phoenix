@@ -135,7 +135,7 @@ pub struct Theme {
 /// image = "midnight.png"   # next to theme.toml, or an absolute path
 /// ```
 ///
-/// The picture is drawn as it is: the setup's "Save to PhoeCord" bakes the theme's blur and
+/// The picture is drawn as it is: the setup's "Save to Lunacord" bakes the theme's blur and
 /// brightness into it, since Phoenix cannot blur (docs/phase-3/ai/ledger.md, 3.1.4). The client's
 /// surfaces cover it unless the theme makes their background tokens translucent.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,7 +1,7 @@
 //! ImageZoom's lens over the client's media viewer (task 2.3.18).
 //!
-//! Phoenix draws the viewer on the GPU with no element of PhoeCord's own in it, so the lens is a
-//! small window of PhoeCord's own: topmost, click-through (`WS_EX_LAYERED | WS_EX_TRANSPARENT`),
+//! Phoenix draws the viewer on the GPU with no element of Lunacord's own in it, so the lens is a
+//! small window of Lunacord's own: topmost, click-through (`WS_EX_LAYERED | WS_EX_TRANSPARENT`),
 //! never activated, and left out of screen capture (`WDA_EXCLUDEFROMCAPTURE`, Windows 10 2004
 //! and later). About 60 times a second, while the left button is held, it is centred on the
 //! cursor and shows the screen under it enlarged ([`blit`]), round or square, sharp or smoothed.
@@ -234,7 +234,7 @@ mod win {
     }
 
     fn run() {
-        let class = wide("PhoeCordLens");
+        let class = wide("LunacordLens");
         // SAFETY: plain Win32 calls on this thread's own window; the strings outlive them.
         unsafe {
             let instance = GetModuleHandleW(std::ptr::null());

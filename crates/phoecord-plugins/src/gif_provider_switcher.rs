@@ -11,7 +11,7 @@
 //!
 //! Setting, with Vencord's name: `provider` = `tenor` (default), `giphy` or `klipy` (leave the
 //! picker alone, as does any other value). The API keys are the ones Vencord ships (owner's
-//! ruling, 2026-11-26); `tenorApiKey` / `giphyApiKey` (PhoeCord's own settings) are tried when a
+//! ruling, 2026-11-26); `tenorApiKey` / `giphyApiKey` (Lunacord's own settings) are tried when a
 //! provider refuses the shipped key.
 //!
 //! Differences: Vencord shows an error in the picker when the provider fails; here the call goes

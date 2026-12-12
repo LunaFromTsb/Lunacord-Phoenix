@@ -2,7 +2,7 @@
 //!
 //! Ported from the owner's userplugin `FakeDeafen`
 //! (https://github.com/Nanda070/vencord-plugins/tree/main/plugins/FakeDeafen, GPL-3.0-or-later per
-//! the monorepo README, the files carry no header), modified for PhoeCord 2026-11-25.
+//! the monorepo README, the files carry no header), modified for Lunacord 2026-11-25.
 //!
 //! What the script does on the wire: while its switch is on, every outbound voice state update
 //! (gateway op 4) is copied and gets `self_mute = true` (setting `fakeMute`) and `self_deaf = true`

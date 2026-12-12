@@ -6,7 +6,7 @@
 //! is open. Per menu:
 //! - an inline detour (`retour`) on its append helper. The naked `push_entry_N` calls the
 //!   original, then [`on_pushed`] with the helper's index, the `Vec` and its own return address;
-//!   when that is the call right after the menu's native anchor entry, PhoeCord's records for that
+//!   when that is the call right after the menu's native anchor entry, Lunacord's records for that
 //!   menu are appended through the original helper, so the client's own code grows the `Vec`.
 //!   Several menus may share a helper copy; one detour per copy;
 //! - the ids of what the menu is for: the user, channel and server menus read them from the
@@ -16,7 +16,7 @@
 //!   [`build_entry`] ([`IdSource::BuildCall`]). No build function is patched: Sunbird already has
 //!   a jump on the message menu's.
 //!
-//! A record's click handler is an `Rc<dyn Fn>`: PhoeCord's points at an `RcBox` it keeps for the
+//! A record's click handler is an `Rc<dyn Fn>`: Lunacord's points at an `RcBox` it keeps for the
 //! life of the process (counts so high they never reach zero, so the client never frees it) and a
 //! vtable whose call slots are [`on_click`]. The click is handed to a [`MenuSink`] on a thread of
 //! its own, never the client's UI thread.
@@ -24,10 +24,10 @@
 //! The entries are read from a list a background thread refreshes ([`refresh`]); a frame never
 //! waits for the proxy.
 //!
-//! Discord 2.0.x's server menu gets one record, "PhoeCord", flagged to open a submenu as the menu's
+//! Discord 2.0.x's server menu gets one record, "Lunacord", flagged to open a submenu as the menu's
 //! own "Notification Settings" is ([`layout::RecordShape::set_submenu`]). The client fills a submenu
 //! when it opens by calling the menu's submenu builder with the opening record's element id; a
-//! detour on it ([`submenu_entry`]) answers PhoeCord's id with a `Vec` of PhoeCord's entries, copies
+//! detour on it ([`submenu_entry`]) answers Lunacord's id with a `Vec` of Lunacord's entries, copies
 //! of the menu's anchor pushed through the client's own push helper. A click on one goes to the
 //! menu's id dispatcher, as on any of the menu's entries.
 //!
@@ -67,11 +67,11 @@ pub enum IdSource {
     /// handler; a click goes to the menu's id dispatcher at this entry, `fn(&state, _, _, guild_id,
     /// id_ptr, id_len, cx) -> action` (the id as the fifth and sixth arguments, on the stack; the
     /// server's id by value in `r9`; `al = 0xff` answers "nothing to do"). A detour on it takes
-    /// PhoeCord's ids and passes the others through. PhoeCord's entries there are the items of one
+    /// Lunacord's ids and passes the others through. Lunacord's entries there are the items of one
     /// submenu (task 2.4.33), filled by a detour on the menu's submenu builder at `submenu`,
     /// `fn(out: &mut Vec<Item>, _, _, id_ptr, id_len) -> &mut Vec<Item>` (the opening record's id as
     /// the fourth and fifth arguments). `records`: on a build with no push helper to append
-    /// through (2.0.101441 inlines `Vec::push` into the builder), the PhoeCord record goes into the
+    /// through (2.0.101441 inlines `Vec::push` into the builder), the Lunacord record goes into the
     /// finished records instead ([`Records`]).
     Dispatcher {
         entry: usize,
@@ -82,9 +82,9 @@ pub enum IdSource {
 
 /// Discord 2.0.x's server menu without a push helper (2.0.101441): the record-to-item pass its
 /// builder's records are handed to, `fn(out, records: &mut Vec<Record>, ...)`, and the client's
-/// own allocator, which PhoeCord's records go through. A detour on the pass puts the "PhoeCord"
+/// own allocator, which Lunacord's records go through. A detour on the pass puts the "Lunacord"
 /// record into the Vec right after "Mark As Read" (a new buffer, the old one freed), and the
-/// submenu's items are a Vec PhoeCord allocates the same way.
+/// submenu's items are a Vec Lunacord allocates the same way.
 #[derive(Clone, Copy, Debug)]
 pub struct Records {
     /// Entry of the record-to-item pass.
@@ -139,7 +139,7 @@ pub struct HideDeleted {
     pub deleted: fn(u64) -> bool,
 }
 
-/// An entry PhoeCord made a record for once; kept for the life of the process, because the
+/// An entry Lunacord made a record for once; kept for the life of the process, because the
 /// client may still hold its label and handler.
 struct Slot {
     plugin: String,
@@ -155,7 +155,7 @@ struct Slot {
     id: [u8; 16],
 }
 
-/// Where this build's entry records keep their icon (issue #497): PhoeCord's records are copies
+/// Where this build's entry records keep their icon (issue #497): Lunacord's records are copies
 /// of a native one, so without writing it they show that entry's icon (the speaker of "Speak
 /// Message" on 2.0.101321).
 pub struct MenuIcons {
@@ -177,7 +177,7 @@ struct Menu {
     after_anchor: usize,
     anchor_id: Option<&'static str>,
     closure: Option<ClosureIds>,
-    /// The push helper PhoeCord's records are appended with.
+    /// The push helper Lunacord's records are appended with.
     append: usize,
     /// Its records' shape.
     shape: layout::RecordShape,
@@ -208,9 +208,9 @@ struct State {
     item_size: usize,
     /// The message menu's helper index, with what hiding needs.
     hide: Option<(usize, HideDeleted)>,
-    /// Where records keep their icon; `None`: PhoeCord's entries keep the copied record's.
+    /// Where records keep their icon; `None`: Lunacord's entries keep the copied record's.
     icons: Option<MenuIcons>,
-    /// The 2.0.x server menu's anchor record ("Mark As Read") as last seen, which its PhoeCord
+    /// The 2.0.x server menu's anchor record ("Mark As Read") as last seen, which its Lunacord
     /// submenu's items are copies of ([`on_submenu`]).
     server_template: Mutex<Option<Vec<u8>>>,
     /// The client's allocator, `(alloc, dealloc)`, where the server menu has no push helper
@@ -252,7 +252,7 @@ const LOG_SECTION: u32 = 2048;
 const LOG_DUPLICATE: u32 = 4096;
 const LOG_USER_MISS: u32 = 8192;
 
-/// A user menu was built and has not had PhoeCord's entries appended yet.
+/// A user menu was built and has not had Lunacord's entries appended yet.
 static USER_PENDING: AtomicBool = AtomicBool::new(false);
 /// The pushes through the user menu's helper since that build began (`return:id`), for the log
 /// when the build ends without an append (a place whose anchor is pushed elsewhere: the friends
@@ -265,7 +265,7 @@ const LOG_NO_TEMPLATE: u32 = 16384;
 
 /// How often the entry list is asked for again (plugins turned on or off, a language change).
 const REFRESH: Duration = Duration::from_secs(3);
-/// More than this many PhoeCord entries in one menu is a mistake; the rest are left out.
+/// More than this many Lunacord entries in one menu is a mistake; the rest are left out.
 const MAX_SHOWN: usize = 32;
 /// How many different helper copies the hook can detour.
 pub const MAX_HELPERS: usize = 4;
@@ -508,21 +508,21 @@ pub unsafe fn prepare(
     if let Some(entry) = dispatcher {
         // SAFETY: forwarded from the caller's contract: the entry of the server menu's id
         // dispatcher, whole relocatable instructions first; the detour passes every argument
-        // register and the stack on, or returns "nothing to do" for PhoeCord's own ids.
+        // register and the stack on, or returns "nothing to do" for Lunacord's own ids.
         let hook = unsafe { set.add(entry as *const (), dispatch_entry as *const ()) }?;
         DISPATCH_ORIGINAL.store(hook.original() as usize, Ordering::Release);
     }
     if let Some(entry) = submenu {
         // SAFETY: forwarded from the caller's contract: the entry of the server menu's submenu
         // builder, whole relocatable instructions first; the detour passes every argument register
-        // and the stack on, or fills the return slot itself for PhoeCord's own submenu.
+        // and the stack on, or fills the return slot itself for Lunacord's own submenu.
         let hook = unsafe { set.add(entry as *const (), submenu_entry as *const ()) }?;
         SUBMENU_ORIGINAL.store(hook.original() as usize, Ordering::Release);
     }
     if let Some(r) = records {
         // SAFETY: forwarded from the caller's contract: the entry of the server menu's
         // record-to-item pass, whole relocatable instructions first; the detour passes every
-        // argument register and the stack on after it has put PhoeCord's record into the Vec.
+        // argument register and the stack on after it has put Lunacord's record into the Vec.
         let hook = unsafe { set.add(r.entry as *const (), records_entry as *const ()) }?;
         RECORDS_ORIGINAL.store(hook.original() as usize, Ordering::Release);
     }
@@ -670,7 +670,7 @@ unsafe extern "C" fn user_entry() {
 #[cfg(windows)]
 /// The detour on the server menu's id dispatcher (Discord 2.0.x): hands the chosen element id
 /// (fifth and sixth arguments, `[rsp + 0x28]` and `[rsp + 0x30]` at the entry) and the server's id
-/// (`r9`) to [`on_dispatch`]. For one of PhoeCord's ids it returns `al = 0xff` ("nothing to do",
+/// (`r9`) to [`on_dispatch`]. For one of Lunacord's ids it returns `al = 0xff` ("nothing to do",
 /// as the caller tests it) without running the dispatcher; otherwise it jumps to the dispatcher with
 /// every register and the stack as they came. Alignment: four pushes and `0x28`.
 #[unsafe(naked)]
@@ -771,10 +771,10 @@ unsafe extern "C" fn dispatch_entry() {
     );
 }
 
-/// The longest element id compared with PhoeCord's (theirs are shorter than an inline id).
+/// The longest element id compared with Lunacord's (theirs are shorter than an inline id).
 const DISPATCH_ID_MAX: usize = 64;
 
-/// Whether the id at `id_ptr` (`id_len` bytes) is one of PhoeCord's server menu entries; when it
+/// Whether the id at `id_ptr` (`id_len` bytes) is one of Lunacord's server menu entries; when it
 /// is, sends that entry's click for the server `guild` (1), else 0 and the dispatcher runs.
 extern "C" fn on_dispatch(id_ptr: usize, id_len: usize, guild: u64) -> u32 {
     let Some(state) = STATE.get() else { return 0 };
@@ -825,7 +825,7 @@ extern "C" fn on_dispatch(id_ptr: usize, id_len: usize, guild: u64) -> u32 {
 #[cfg(windows)]
 /// The detour on the server menu's submenu builder (Discord 2.0.x): hands the return slot
 /// (`rcx`) and the opening record's element id (`r9`, and the fifth argument at `[rsp + 0x28]` at
-/// the entry) to [`on_submenu`]. When that filled the slot (PhoeCord's submenu), it returns the
+/// the entry) to [`on_submenu`]. When that filled the slot (Lunacord's submenu), it returns the
 /// slot as the builder does; otherwise it jumps to the builder with every register and the stack as
 /// they came. Alignment: four pushes and `0x28`.
 #[unsafe(naked)]
@@ -877,8 +877,8 @@ unsafe extern "C" fn submenu_entry() {
 /// allocates before it writes, and frees nothing).
 const EMPTY_VEC_PTR: usize = 0x10;
 
-/// When the id at `id_ptr` (`id_len` bytes) is PhoeCord's submenu ([`layout::SUBMENU_ID`]): writes
-/// a `Vec<Item>` (capacity, pointer, length) of PhoeCord's server menu entries to the return slot
+/// When the id at `id_ptr` (`id_len` bytes) is Lunacord's submenu ([`layout::SUBMENU_ID`]): writes
+/// a `Vec<Item>` (capacity, pointer, length) of Lunacord's server menu entries to the return slot
 /// `out` (1). Otherwise 0, and the client's builder runs.
 extern "C" fn on_submenu(out: usize, id_ptr: usize, id_len: usize) -> u32 {
     let Some(state) = STATE.get() else { return 0 };
@@ -903,7 +903,7 @@ extern "C" fn on_submenu(out: usize, id_ptr: usize, id_len: usize) -> u32 {
     )
 }
 
-/// Pushes PhoeCord's server menu entries into the empty `Vec<Item>` at `vec`: copies of the menu's
+/// Pushes Lunacord's server menu entries into the empty `Vec<Item>` at `vec`: copies of the menu's
 /// anchor record ([`State::server_template`]) with each entry's label and element id, none opening
 /// a submenu. A click on one goes to the menu's id dispatcher ([`on_dispatch`]).
 fn fill_submenu(state: &State, vec: usize) {
@@ -917,7 +917,7 @@ fn fill_submenu(state: &State, vec: usize) {
         .and_then(|kept| kept.clone());
     let Some(template) = template.filter(|t| t.len() == menu.shape.size) else {
         return once(state, LOG_NO_TEMPLATE, || {
-            "context menu: the server menu's PhoeCord submenu opened before its anchor was seen; empty"
+            "context menu: the server menu's Lunacord submenu opened before its anchor was seen; empty"
                 .into()
         });
     };
@@ -942,7 +942,7 @@ fn fill_submenu(state: &State, vec: usize) {
         .collect();
     let n = items.len();
     if menu.append == 0 {
-        // No push helper (2.0.101441): a Vec of PhoeCord's own, from the client's allocator.
+        // No push helper (2.0.101441): a Vec of Lunacord's own, from the client's allocator.
         if n > 0 && !client_vec(state, vec, menu.shape.size, &items) {
             return;
         }
@@ -959,7 +959,7 @@ fn fill_submenu(state: &State, vec: usize) {
         }
     }
     once(state, LOG_SUBMENU, || {
-        format!("context menu: the server menu's PhoeCord submenu opened with {n} entr(y/ies)")
+        format!("context menu: the server menu's Lunacord submenu opened with {n} entr(y/ies)")
     });
 }
 
@@ -1027,10 +1027,10 @@ extern "C" fn on_records(vec: usize) {
         .guard(&state.log, || (), || insert_record(state, vec));
 }
 
-/// Puts the "PhoeCord" record (a copy of "Mark As Read" that opens PhoeCord's submenu) into the
+/// Puts the "Lunacord" record (a copy of "Mark As Read" that opens Lunacord's submenu) into the
 /// finished server menu records at `vec`, right after "Mark As Read": a new buffer from the
 /// client's allocator with every record moved into it, the old one freed. Records holding one
-/// of PhoeCord's ids already, or no anchor, are left as they are.
+/// of Lunacord's ids already, or no anchor, are left as they are.
 fn insert_record(state: &State, vec: usize) {
     let Some(menu) = state.menus.iter().find(|m| m.dispatched && m.append == 0) else {
         return;
@@ -1043,7 +1043,7 @@ fn insert_record(state: &State, vec: usize) {
     }
     let Ok(shown) = state.shown.try_read() else {
         return once(state, LOG_BUSY, || {
-            "context menu: the entry list was being refreshed; one frame without PhoeCord entries"
+            "context menu: the entry list was being refreshed; one frame without Lunacord entries"
                 .into()
         });
     };
@@ -1069,14 +1069,14 @@ fn insert_record(state: &State, vec: usize) {
     let Some(anchor) = (0..len.min(SCAN_MAX))
         .find(|&i| mem.read(ptr + i * size, template) && shape.id_of(template) == menu.anchor_id)
     else {
-        // The pass also turns submenus' records into items ("Notification Settings", PhoeCord's
+        // The pass also turns submenus' records into items ("Notification Settings", Lunacord's
         // own): those have no anchor and pass through as they are.
         return;
     };
     if !layout::known_label_form(&shape, template) {
         return once(state, LOG_NO_IDS, || {
             format!(
-                "context menu: the server menu's anchor label is in no known form ({:#04x}); its PhoeCord entries are left out",
+                "context menu: the server menu's anchor label is in no known form ({:#04x}); its Lunacord entries are left out",
                 template[shape.label_ptr - 8]
             )
         });
@@ -1120,7 +1120,7 @@ fn insert_record(state: &State, vec: usize) {
     let head = (anchor + 1) * size;
     // SAFETY: `ptr` holds `len` records of `size` bytes (the Vec the pass was just entered with, on
     // this thread), `buf` holds `len + 1`; the records are moved (copied, the old buffer then
-    // freed without dropping them), PhoeCord's goes between.
+    // freed without dropping them), Lunacord's goes between.
     unsafe {
         std::ptr::copy_nonoverlapping(ptr as *const u8, buf, head);
         std::ptr::copy_nonoverlapping(parent.as_ptr(), buf.add(head), size);
@@ -1136,7 +1136,7 @@ fn insert_record(state: &State, vec: usize) {
     }
     if menu.appends_said.fetch_add(1, Ordering::Relaxed) < APPENDS_SAID {
         (state.log)(&format!(
-            "context menu: server menu: the PhoeCord submenu record put into its records after Mark As Read (length {len} -> {after})"
+            "context menu: server menu: the Lunacord submenu record put into its records after Mark As Read (length {len} -> {after})"
         ));
     }
 }
@@ -1299,7 +1299,7 @@ extern "C" fn on_pushed(helper: u32, vec: usize, ret: usize) {
         // Where the anchor's push is known by its return address, only that push counts: 2.0.x
         // copies a finished menu record by record into a fresh Vec through the same helper
         // (0x147402650 on 2.0.101321, dropping doubled separators), and matching the anchor's id
-        // there appended PhoeCord's entries a second time, before the copy of the first ones.
+        // there appended Lunacord's entries a second time, before the copy of the first ones.
         // The id is for builds where the return address is unknown (a shared push tail).
         if m.after_anchor != 0 {
             return m.after_anchor == ret;
@@ -1349,7 +1349,7 @@ thread_local! {
 const SECTION_MAX: usize = 64;
 
 /// When the record just pushed into `vec` is a section separator (no element id) and the section
-/// before it holds `menu`'s anchor id: takes the separator off, appends PhoeCord's entries at the
+/// before it holds `menu`'s anchor id: takes the separator off, appends Lunacord's entries at the
 /// end of that section, and puts the separator back after them. Every record keeps its bytes:
 /// the client's records are only ever moved (copied, then forgotten), as Rust moves them.
 fn before_separator(state: &State, menu: &Menu, vec: usize) {
@@ -1391,21 +1391,21 @@ fn before_separator(state: &State, menu: &Menu, vec: usize) {
     let Some(anchor_at) = found else {
         return;
     };
-    // The section's records may have been copied in with PhoeCord's own entries already among
+    // The section's records may have been copied in with Lunacord's own entries already among
     // them (appended right after the anchor's push, then moved here by `extend`).
     if already_appended(state, &shape, vec) {
         return;
     }
     once(state, LOG_SECTION, || {
         format!(
-            "context menu: the {} menu's anchor {anchor:?} is in a flattened section; PhoeCord's entries go at its end",
+            "context menu: the {} menu's anchor {anchor:?} is in a flattened section; Lunacord's entries go at its end",
             menu.kind.name()
         )
     });
     // SAFETY: `vec` is the client's `Vec<Item>` the helper was just called with on this thread;
     // its last record is the separator just copied in. The length goes down by one, so the
     // separator's bytes (kept in `separator`) are no longer the Vec's; `append` then pushes
-    // PhoeCord's records through the client's own helper (which may grow the Vec), and the
+    // Lunacord's records through the client's own helper (which may grow the Vec), and the
     // separator is pushed back last, moved, not dropped.
     unsafe { *((vec + 0x10) as *mut usize) = len - 1 };
     MOVING.with(|m| m.set(true));
@@ -1602,7 +1602,7 @@ fn log_pin_menu(state: &State, click: &MenuClick) {
 /// The most records [`already_appended`] looks through (a menu has a few dozen).
 const SCAN_MAX: usize = 256;
 
-/// Whether a record in `vec` already carries one of PhoeCord's element ids: its entries were
+/// Whether a record in `vec` already carries one of Lunacord's element ids: its entries were
 /// appended to this menu build already (by the anchor's push, at a separator, or copied in with a
 /// section), so none are appended again.
 fn already_appended(state: &State, shape: &layout::RecordShape, vec: usize) -> bool {
@@ -1618,7 +1618,7 @@ fn already_appended(state: &State, shape: &layout::RecordShape, vec: usize) -> b
     });
     if seen {
         once(state, LOG_DUPLICATE, || {
-            "context menu: PhoeCord's entries are already in this menu; not appended again".into()
+            "context menu: Lunacord's entries are already in this menu; not appended again".into()
         });
     }
     seen
@@ -1628,7 +1628,7 @@ fn append(state: &State, menu: &Menu, vec: usize) {
     append_from(state, menu, vec, None);
 }
 
-/// Appends PhoeCord's entries to `vec`, each a copy of the record at `template_at` (the anchor),
+/// Appends Lunacord's entries to `vec`, each a copy of the record at `template_at` (the anchor),
 /// or of the last record when `None`, so they take its row height and layout.
 fn append_from(state: &State, menu: &Menu, vec: usize, template_at: Option<usize>) {
     if already_appended(state, &menu.shape, vec) {
@@ -1637,7 +1637,7 @@ fn append_from(state: &State, menu: &Menu, vec: usize, template_at: Option<usize
     // A frame never waits for `refresh`: with the list being replaced, this frame shows none.
     let Ok(shown) = state.shown.try_read() else {
         return once(state, LOG_BUSY, || {
-            "context menu: the entry list was being refreshed; one frame without PhoeCord entries"
+            "context menu: the entry list was being refreshed; one frame without Lunacord entries"
                 .into()
         });
     };
@@ -1665,14 +1665,14 @@ fn append_from(state: &State, menu: &Menu, vec: usize, template_at: Option<usize
             "context menu: the native entry record is not readable".into()
         });
     }
-    // On the 2.0.x server menu PhoeCord's label is written whole in the `SharedString`'s static
+    // On the 2.0.x server menu Lunacord's label is written whole in the `SharedString`'s static
     // form, whose drop frees nothing (the native labels there are inline, seen live on
     // 2.0.101321). A template whose label is not a compact `SharedString` at all is a record laid
     // out otherwise: nothing is appended to it.
     if menu.dispatched && !layout::known_label_form(&shape, template) {
         return once(state, LOG_NO_IDS, || {
             format!(
-                "context menu: the {} menu's anchor label is in no known form ({:#04x}); its PhoeCord entries are left out",
+                "context menu: the {} menu's anchor label is in no known form ({:#04x}); its Lunacord entries are left out",
                 menu.kind.name(),
                 template[shape.label_ptr - 8]
             )
@@ -1681,7 +1681,7 @@ fn append_from(state: &State, menu: &Menu, vec: usize, template_at: Option<usize
     let Some(click) = click_of(menu, template) else {
         return once(state, LOG_NO_IDS, || {
             format!(
-                "context menu: the {} menu's anchor holds no ids; its PhoeCord entries are left out",
+                "context menu: the {} menu's anchor holds no ids; its Lunacord entries are left out",
                 menu.kind.name()
             )
         });
@@ -1715,7 +1715,7 @@ fn append_from(state: &State, menu: &Menu, vec: usize, template_at: Option<usize
     }
     let mut n = 0;
     if menu.dispatched {
-        // Discord 2.0.x's server menu: one "PhoeCord" record that opens a submenu, as the menu's
+        // Discord 2.0.x's server menu: one "Lunacord" record that opens a submenu, as the menu's
         // own "Notification Settings" does; its items are filled when it opens ([`on_submenu`]),
         // as copies of this anchor.
         if let Ok(mut kept) = state.server_template.lock() {
@@ -1795,7 +1795,7 @@ fn append_from(state: &State, menu: &Menu, vec: usize, template_at: Option<usize
             .map(|i| record_label(&shape, ptr + i * size).unwrap_or_else(|| "-".into()))
             .collect();
         (state.log)(&format!(
-            "context menu: {n} PhoeCord entr(y/ies) appended to a {} menu section [{}]",
+            "context menu: {n} Lunacord entr(y/ies) appended to a {} menu section [{}]",
             menu.kind.name(),
             labels.join(" | ")
         ));
@@ -1817,18 +1817,18 @@ fn record_label(shape: &layout::RecordShape, at: usize) -> Option<String> {
         .then(|| String::from_utf8_lossy(&b).into_owned())
 }
 
-/// Drop of the handler value: nothing to free (it lives in PhoeCord's `RcBox`).
+/// Drop of the handler value: nothing to free (it lives in Lunacord's `RcBox`).
 extern "C" fn noop_drop(_value: usize) {}
 
 /// The handler's call slots: `Fn(&ClickEvent, &mut Window, &mut App)` with `self` (the value in
-/// PhoeCord's `RcBox`: the slot index) first.
+/// Lunacord's `RcBox`: the slot index) first.
 extern "C" fn on_click(value: *const u64, _event: usize, window: usize, _app: usize) {
     let Some(state) = STATE.get() else { return };
     state.breaker.guard(
         &state.log,
         || (),
         || {
-            // SAFETY: the client calls this with `self` = the value of an `RcBox` PhoeCord made in
+            // SAFETY: the client calls this with `self` = the value of an `RcBox` Lunacord made in
             // `refresh` (leaked, so always valid); its first word is the slot index.
             let index = unsafe { *value } as usize;
             let slot = {
@@ -1849,7 +1849,7 @@ extern "C" fn on_click(value: *const u64, _event: usize, window: usize, _app: us
                     "context menu: a click without the menu's ids; not sent".into()
                 });
             };
-            // PinDMs: the pin applies to PhoeCord's own pins here, so the client's next draw of
+            // PinDMs: the pin applies to Lunacord's own pins here, so the client's next draw of
             // the DM list has it; the plugin (in the proxy) writes the store a moment later.
             // Nothing of the client's is touched from this handler (it crashed, 2026-12-10).
             if let MenuClick::User {

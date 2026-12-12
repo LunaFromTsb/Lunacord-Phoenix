@@ -1,4 +1,4 @@
-//! The client's sidebar functions, its list and its page rows' vtable, as far as PhoeCord
+//! The client's sidebar functions, its list and its page rows' vtable, as far as Lunacord
 //! touches them.
 
 use super::*;
@@ -23,7 +23,7 @@ pub struct Click {
     pub data: usize,
     pub window: usize,
     pub app: usize,
-    pub selected_then: Option<PhoeCordPage>,
+    pub selected_then: Option<LunacordPage>,
 }
 
 #[derive(Debug, Default)]

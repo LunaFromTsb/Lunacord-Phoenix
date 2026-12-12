@@ -9,7 +9,7 @@
 //! channel and the message the menu is for.
 //!
 //! So the hook (`hooks::context_menu`, Windows) appends, right after the native "Copy Message
-//! Link" entry, one record per plugin entry: a copy of that native record with PhoeCord's label,
+//! Link" entry, one record per plugin entry: a copy of that native record with Lunacord's label,
 //! element id and handler ([`build_record`]). This module has the layout and the pure steps, tested
 //! on plain bytes.
 
@@ -202,7 +202,7 @@ pub const HIDDEN_WHEN_DELETED: &[&str] = &[
 ];
 
 /// The user menu's entries drawn in the normal colour, by the element ids of the client's own
-/// records. PhoeCord's entries copy one of these where the menu has it: a copy of the anchor
+/// records. Lunacord's entries copy one of these where the menu has it: a copy of the anchor
 /// ("Block") is drawn red.
 pub const PLAIN_USER_ENTRIES: &[&str] = &["close-dm", "message-user", "user-profile"];
 
@@ -215,7 +215,7 @@ pub fn record_id(record: &[u8]) -> Option<&str> {
     RecordShape::ITEM.id_of(record)
 }
 
-/// Where one menu's entry records keep what PhoeCord writes.
+/// Where one menu's entry records keep what Lunacord writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecordShape {
     /// The record's size (what the menu's push helper copies).
@@ -228,7 +228,7 @@ pub struct RecordShape {
     pub label_len: usize,
     /// The inline element id: a length byte, then the bytes.
     pub element_id: usize,
-    /// Whether PhoeCord's label is written as a whole `SharedString` in its `&'static str` form
+    /// Whether Lunacord's label is written as a whole `SharedString` in its `&'static str` form
     /// ([`STATIC_FORM`] in the word before the pointer), whatever form the template's has. The
     /// 2.0.x server menu's labels are inline ("Mark As Read": its length in that first byte and
     /// the text after it), so writing only the pointer and length over one would be read back as
@@ -324,7 +324,7 @@ impl RecordShape {
         std::str::from_utf8(record.get(self.element_id + 1..=self.element_id + len)?).ok()
     }
 
-    /// PhoeCord's record: `template` with its label, element id and (where records have one) its
+    /// Lunacord's record: `template` with its label, element id and (where records have one) its
     /// handler; everything else of the native record is kept as it is.
     #[must_use]
     pub fn build(
@@ -355,7 +355,7 @@ impl RecordShape {
     }
 }
 
-/// Writes the icon `id` (a `u16`, the client's no-icon value for none) at `field` of PhoeCord's
+/// Writes the icon `id` (a `u16`, the client's no-icon value for none) at `field` of Lunacord's
 /// `record`, so it shows its own icon, not the one of the native entry it was copied from
 /// (issue #497). `false` when the field is not inside the record.
 pub fn write_icon(record: &mut [u8], field: usize, id: u16) -> bool {
@@ -387,11 +387,11 @@ pub fn known_label_form(shape: &RecordShape, record: &[u8]) -> bool {
 pub const SERVER_ANCHOR_ID: &str = "mark-guild-read";
 /// The user menu's second anchor, the "Add Note" entry: the friends list pushes only its first
 /// section (`user-profile`, `message-user`, `note`) through the helper and copies the rest in,
-/// so its anchor push never comes (Linux 2.0.101321, 3.4.4); PhoeCord's entries go at the end of
+/// so its anchor push never comes (Linux 2.0.101321, 3.4.4); Lunacord's entries go at the end of
 /// that section, before its separator.
 pub const USER_SECTION_ANCHOR_ID: &str = "note";
 
-/// Whether `id` (the element id a menu's id dispatcher was handed) is the one of PhoeCord's
+/// Whether `id` (the element id a menu's id dispatcher was handed) is the one of Lunacord's
 /// entries in `ids`; its index there.
 pub fn phoecord_entry(id: &[u8], ids: &[[u8; 16]]) -> Option<usize> {
     ids.iter().position(|inline| {
@@ -405,16 +405,16 @@ pub fn hidden_when_deleted(record: &[u8]) -> bool {
     record_id(record).is_some_and(|id| HIDDEN_WHEN_DELETED.contains(&id))
 }
 
-/// What every element id of PhoeCord's menu entries starts with.
+/// What every element id of Lunacord's menu entries starts with.
 pub const ID_PREFIX: &str = "phoecord-";
 
-/// The element id of PhoeCord's `n`-th menu entry (unique next to the native ones).
+/// The element id of Lunacord's `n`-th menu entry (unique next to the native ones).
 pub fn element_id(n: usize) -> String {
     format!("{ID_PREFIX}{n}")
 }
 
-/// Whether `id` is the element id of one of PhoeCord's entries ([`element_id`]) or of the
-/// server menu's PhoeCord submenu ([`SUBMENU_ID`]).
+/// Whether `id` is the element id of one of Lunacord's entries ([`element_id`]) or of the
+/// server menu's Lunacord submenu ([`SUBMENU_ID`]).
 pub fn is_phoecord_id(id: &str) -> bool {
     id == SUBMENU_ID
         || id
@@ -422,18 +422,18 @@ pub fn is_phoecord_id(id: &str) -> bool {
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// The element id of the one record that holds PhoeCord's entries in Discord 2.0.x's server menu
+/// The element id of the one record that holds Lunacord's entries in Discord 2.0.x's server menu
 /// (task 2.4.33): a submenu, like the menu's own "Notification Settings".
 pub const SUBMENU_ID: &str = "phoecord-menu";
 /// Its label (the project's name, the same in every language).
-pub const SUBMENU_LABEL: &str = "PhoeCord";
+pub const SUBMENU_LABEL: &str = "Lunacord";
 
-/// Whether the id a submenu builder was handed (`id_len` bytes) is PhoeCord's submenu.
+/// Whether the id a submenu builder was handed (`id_len` bytes) is Lunacord's submenu.
 pub fn is_submenu_id(id: &[u8]) -> bool {
     id == SUBMENU_ID.as_bytes()
 }
 
-/// PhoeCord's record: `template` (the native record just appended) with PhoeCord's handler
+/// Lunacord's record: `template` (the native record just appended) with Lunacord's handler
 /// (`rc`, `vtable`), label (`label_ptr`, `label_len`: a string that lives as long as the process)
 /// and element id. Everything else of the native record is kept as it is.
 pub fn build_record(
@@ -594,7 +594,7 @@ mod tests {
         assert_eq!(parent[0x477], 1);
         assert_eq!(parent[0x47b], 0);
         assert_eq!(shape.id_of(&parent), Some(SUBMENU_ID));
-        // Its id counts as PhoeCord's, so a copy pass of the menu does not append it again.
+        // Its id counts as Lunacord's, so a copy pass of the menu does not append it again.
         assert!(is_phoecord_id(SUBMENU_ID));
         assert!(is_submenu_id(b"phoecord-menu"));
         assert!(!is_submenu_id(b"guild-notifications"));

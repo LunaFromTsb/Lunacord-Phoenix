@@ -1,4 +1,4 @@
-//! The windows of the plugins whose window is a page of PhoeCord's settings section instead
+//! The windows of the plugins whose window is a page of Lunacord's settings section instead
 //! (Experiments and BetterSessions, as Vencord keeps both in Discord's settings, and
 //! ImplicitRelationships, whose Friends tab has no hook on Phoenix 0.1.0.2498): the plugin
 //! still builds a [`Modal`]; it is kept here and `ui::section` lays it out as the page. Opening

@@ -1,4 +1,4 @@
-//! The profile's PhoeCord sections drawn with the UI kit (task 2.4.9): the part that does not
+//! The profile's Lunacord sections drawn with the UI kit (task 2.4.9): the part that does not
 //! depend on GPUI. [`nodes`] turns [`Facts`] and the [`Section`]s of `ui::profile` into
 //! [`Node`]s: a small heading per section, then
 //!
@@ -98,7 +98,7 @@ pub struct Ctx<'a> {
     pub motions: &'a mut Motions,
     pub actions: &'a mut Actions<ProfileAction>,
     pub now: Instant,
-    /// A string of PhoeCord's bundle with its values.
+    /// A string of Lunacord's bundle with its values.
     pub ui: super::profile::Ui<'a>,
     pub clickable: bool,
     /// Plugins' menu entries can be run from a click (an in-process launch).

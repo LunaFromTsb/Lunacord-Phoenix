@@ -167,7 +167,7 @@ fn analyze(log: &Logger, launched: Option<&Launched>) -> Option<Report> {
     match launched.map(|l| l.mode) {
         Some(Mode::InProcess) => log.log(
             "in-process: not on Linux yet (the network detours read Win64 registers; their \
-             System V entries are task 3.4.4): this launch's traffic does not pass PhoeCord; \
+             System V entries are task 3.4.4): this launch's traffic does not pass Lunacord; \
              start with --transport proxy",
         ),
         mode => {

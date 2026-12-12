@@ -2,7 +2,7 @@
 //!
 //! Ported from the owner's userplugin `AntiRickroll`
 //! (https://github.com/Nanda070/vencord-plugins/tree/main/plugins/AntiRickroll, MIT, Copyright (c)
-//! 2024 ryanamay), modified for PhoeCord 2026-11-25. The MIT notice, as required:
+//! 2024 ryanamay), modified for Lunacord 2026-11-25. The MIT notice, as required:
 //!
 //! > MIT License. Copyright (c) 2024 ryanamay. Permission is hereby granted, free of charge, to any
 //! > person obtaining a copy of this software and associated documentation files (the "Software"),

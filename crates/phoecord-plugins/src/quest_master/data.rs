@@ -201,7 +201,7 @@ pub(super) fn sanitize(raw: &str, max: usize) -> String {
     }
 }
 
-/// `X` in milliseconds from the PhoeCord limiter's "... retry in X.Xs".
+/// `X` in milliseconds from the Lunacord limiter's "... retry in X.Xs".
 pub(super) fn retry_in_ms(msg: &str) -> Option<u64> {
     let rest = &msg[msg.find("retry in ")? + "retry in ".len()..];
     let secs: f64 = rest.split('s').next()?.trim().parse().ok()?;

@@ -17,7 +17,7 @@ pub struct UninstallReport {
     /// `(step, why)` for steps that could not be undone; they remain in the log. `why` is the
     /// system's own error text.
     pub failed: Vec<(Step, String)>,
-    /// Process ids of running PhoeCord proxies that were stopped first.
+    /// Process ids of running Lunacord proxies that were stopped first.
     pub stopped: Vec<u32>,
     /// Why the running proxies could not be stopped (the files are removed anyway).
     pub stop_failed: Option<String>,
@@ -30,7 +30,7 @@ pub enum Kept {
     NotEmpty,
     /// The data folder, which still holds the log of failed steps.
     HoldsLog,
-    /// A loader DLL whose content is no longer what PhoeCord wrote there: someone else's file now.
+    /// A loader DLL whose content is no longer what Lunacord wrote there: someone else's file now.
     NotOurs,
 }
 
@@ -102,7 +102,7 @@ fn undo(step: &Step, entries: &[Entry], sys: &dyn System) -> Result<Outcome> {
         Step::SystemdUnit { unit } => sys.systemd_disable(unit).map(|()| Outcome::Removed),
         // Only a record of the user's choice: nothing on disk to undo.
         Step::LoaderWanted { .. } => Ok(Outcome::Removed),
-        // Ours only while it still holds bytes PhoeCord wrote there (this copy or a later update of
+        // Ours only while it still holds bytes Lunacord wrote there (this copy or a later update of
         // it); anything else is someone else's file now and stays.
         Step::LoaderCopy { path, .. } => match crate::loader::file_sha256(path)? {
             None => Ok(Outcome::Kept(Kept::AlreadyGone)),
@@ -112,7 +112,7 @@ fn undo(step: &Step, entries: &[Entry], sys: &dyn System) -> Result<Outcome> {
     }
 }
 
-/// Stop the running PhoeCord proxies (`phoecord stop`): those of this binary and of every binary
+/// Stop the running Lunacord proxies (`phoecord stop`): those of this binary and of every binary
 /// the install log names. The Windows setup runs this before it replaces files (ruling 2.4.5 Q7);
 /// the autostart entry or the window starts the new one.
 pub fn stop_proxies(env: &Env, sys: &dyn System) -> Result<Vec<u32>> {
@@ -132,7 +132,7 @@ pub fn uninstall_all(env: &Env, sys: &dyn System) -> Result<UninstallReport> {
     }
     let mut failed: Vec<Entry> = Vec::new(); // newest first
     remove_own_ca_files(env, &entries, &mut report);
-    // The Phoenix check cache (2.2.8) is written by `launch`, never logged: PhoeCord's by definition.
+    // The Phoenix check cache (2.2.8) is written by `launch`, never logged: Lunacord's by definition.
     if crate::phoenix::remove_cache(&env.data_dir) {
         report.removed.push(Step::File {
             path: env.data_dir.join(crate::phoenix::CACHE_FILE),
@@ -237,7 +237,7 @@ fn proxy_exes(env: &Env, entries: &[Entry]) -> Vec<PathBuf> {
     out
 }
 
-/// `ca.pem` and `ca.key` in the data folder are PhoeCord's by definition, whichever command made them
+/// `ca.pem` and `ca.key` in the data folder are Lunacord's by definition, whichever command made them
 /// (`launch`, `run` and `paths` create the CA too, and only `setup` logs). Files the log lists are
 /// undone by their own step.
 fn remove_own_ca_files(env: &Env, entries: &[Entry], report: &mut UninstallReport) {
@@ -250,7 +250,7 @@ fn remove_own_ca_files(env: &Env, entries: &[Entry], report: &mut UninstallRepor
             report.removed.push(Step::File { path });
         }
     }
-    // Made while PhoeCord runs, never logged, and PhoeCord's own: the dev console token, the launch
+    // Made while Lunacord runs, never logged, and Lunacord's own: the dev console token, the launch
     // log, the window's onboarding marker (a reinstall shows the onboarding again) and the update
     // state with any downloaded installer. `plugins/` goes only when empty.
     for name in [
@@ -275,7 +275,7 @@ fn remove_own_ca_files(env: &Env, entries: &[Entry], report: &mut UninstallRepor
 }
 
 /// With every step undone: drop `install.log` if still there and the data folder if it is empty
-/// (it may predate PhoeCord's log). `config.toml` and anything else the user put there stays.
+/// (it may predate Lunacord's log). `config.toml` and anything else the user put there stays.
 fn remove_leftovers(env: &Env, log: &InstallLog, had_log: bool, report: &mut UninstallReport) {
     // The loop deletes the log itself once nothing is left to write to it; report it all the same.
     let _ = std::fs::remove_file(log.path());
@@ -342,7 +342,7 @@ mod tests {
 
             let calls = sys.calls();
             let undo_call = match os {
-                Os::Windows => "run_key_delete PhoeCord",
+                Os::Windows => "run_key_delete Lunacord",
                 Os::MacOs => "launchctl_unload",
                 Os::Linux => "systemd_disable phoecord.service",
             };
@@ -408,7 +408,7 @@ mod tests {
         // `launch` made the CA before `setup` ran, so the log never claimed it.
         phoecord_proxy::ca::Authority::load_or_create(&e.data_dir).unwrap();
         std::fs::write(e.data_dir.join("config.toml"), b"x").unwrap();
-        // What a running PhoeCord leaves: none of it is in the log.
+        // What a running Lunacord leaves: none of it is in the log.
         for f in ["dev-token", "launch.log", "onboarded"] {
             std::fs::write(e.data_dir.join(f), b"x").unwrap();
         }

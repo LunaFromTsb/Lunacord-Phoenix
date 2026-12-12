@@ -53,7 +53,7 @@ pub struct Imported {
     pub colors: BTreeMap<String, String>,
     /// Colour variables with no palette field, in file order, once each.
     pub unsupported: Vec<String>,
-    /// Mapped variables whose value is not a colour PhoeCord reads (`name: why`).
+    /// Mapped variables whose value is not a colour Lunacord reads (`name: why`).
     pub bad: Vec<String>,
 }
 

@@ -3,7 +3,7 @@
 //! AOB table of `signatures/*.toml` as the fallback ([`crate::found::Scan`]).
 //!
 //! Building the function index takes seconds on a 300 MB exe, so what it finds is kept per build
-//! in `%LOCALAPPDATA%\PhoeCord\locators.json` ([`Cache`]), keyed by the build (version and `.text`
+//! in `%LOCALAPPDATA%\Lunacord\locators.json` ([`Cache`]), keyed by the build (version and `.text`
 //! hash) and by [`phoecord_sigs::SOURCE`], the hash of the locators' own code: an entry found by
 //! other locator code is never trusted. The rule stays "exactly one match or off": a target whose
 //! locator misses here is looked up in the AOB table, and a miss in both turns off only the
@@ -238,7 +238,7 @@ struct Entry {
     targets: Targets,
 }
 
-/// The per-build cache, `%LOCALAPPDATA%\PhoeCord\locators.json`.
+/// The per-build cache, `%LOCALAPPDATA%\Lunacord\locators.json`.
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Cache {
     entries: Vec<Entry>,
@@ -248,11 +248,11 @@ pub struct Cache {
 const KEEP: usize = 8;
 
 impl Cache {
-    /// Where the cache lives: `%LOCALAPPDATA%\PhoeCord\locators.json`.
+    /// Where the cache lives: `%LOCALAPPDATA%\Lunacord\locators.json`.
     pub fn default_path(local_app_data: Option<std::ffi::OsString>) -> Option<PathBuf> {
         Some(
             PathBuf::from(local_app_data?)
-                .join("PhoeCord")
+                .join("Lunacord")
                 .join("locators.json"),
         )
     }
@@ -438,7 +438,7 @@ mod tests {
     #[test]
     fn the_cache_trusts_only_the_same_build_and_locator_code() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("PhoeCord").join("locators.json");
+        let path = dir.path().join("Lunacord").join("locators.json");
         let mut ran = 0;
         let (t, hit) = cached_or(Some(&path), "0.1.0.2498+ab", || {
             ran += 1;

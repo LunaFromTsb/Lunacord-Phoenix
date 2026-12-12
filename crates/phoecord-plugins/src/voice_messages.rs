@@ -6,7 +6,7 @@
 //! `voice-message.ogg` and posts a message with flag `1 << 13` (`IS_VOICE_MESSAGE`) and the
 //! attachment's `waveform` and `duration_secs`.
 //!
-//! **Recording (P.14).** `/phoecord voicemessage` with no link opens a PhoeCord window for the
+//! **Recording (P.14).** `/phoecord voicemessage` with no link opens a Lunacord window for the
 //! channel it was typed in: Record, then Stop (the time recorded is shown while it records), then
 //! Send, Record again or Cancel. The microphone is the loader's ([`set_microphone`]: the default
 //! input device, mono at [`RATE`]); the plugin encodes the take as Ogg Opus with `opus-pure`

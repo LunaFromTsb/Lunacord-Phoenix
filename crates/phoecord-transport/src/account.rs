@@ -1,4 +1,4 @@
-//! What PhoeCord knows about the signed-in account, learned from the gateway: your user, your servers
+//! What Lunacord knows about the signed-in account, learned from the gateway: your user, your servers
 //! and their emoji, which channel belongs to which server, and names for notifications.
 
 use phoecord_core::Val;

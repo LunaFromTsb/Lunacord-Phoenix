@@ -1,6 +1,6 @@
 [package]
 name = "phoecord-core"
-description = "PhoeCord core: value model (JSON/ETF), Plugin API, shared types"
+description = "Lunacord core: value model (JSON/ETF), Plugin API, shared types"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

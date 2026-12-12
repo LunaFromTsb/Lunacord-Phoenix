@@ -25,7 +25,7 @@
 //! client's own startup code runs at all, so every launch felt that same delay in full READY,
 //! member lists, everything (owner, live, 2026-12-05). [`Cache`] fixes this the same way
 //! `crate::structural::Cache` already does for the bigger structural-locator result: the rva is
-//! found once per build and kept in `%LOCALAPPDATA%\PhoeCord\access-gate.json`, keyed by file
+//! found once per build and kept in `%LOCALAPPDATA%\Lunacord\access-gate.json`, keyed by file
 //! version alone (the `.text` hash is not known this early either — the same early-phase trust
 //! `client_state` and `structural::early_tables` already place in a version string, not a new
 //! risk this hook adds).
@@ -56,11 +56,11 @@ mod imp {
     }
 
     impl Cache {
-        /// Where the cache lives: `%LOCALAPPDATA%\PhoeCord\access-gate.json`.
+        /// Where the cache lives: `%LOCALAPPDATA%\Lunacord\access-gate.json`.
         fn default_path(local_app_data: Option<std::ffi::OsString>) -> Option<PathBuf> {
             Some(
                 PathBuf::from(local_app_data?)
-                    .join("PhoeCord")
+                    .join("Lunacord")
                     .join("access-gate.json"),
             )
         }
@@ -270,7 +270,7 @@ mod imp {
         #[test]
         fn a_round_trip_through_disk_survives_and_a_broken_file_is_an_empty_cache() {
             let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().join("PhoeCord").join("access-gate.json");
+            let path = dir.path().join("Lunacord").join("access-gate.json");
             let mut cache = Cache::default();
             cache.put("0.1.0.2498", 0x737cd8d);
             cache.save(&path).unwrap();
@@ -286,7 +286,7 @@ mod imp {
             assert_eq!(
                 path,
                 std::path::PathBuf::from(
-                    "C:\\Users\\x\\AppData\\Local\\PhoeCord\\access-gate.json"
+                    "C:\\Users\\x\\AppData\\Local\\Lunacord\\access-gate.json"
                 )
             );
         }

@@ -2,7 +2,7 @@
 //!
 //! Ported from the owner's userplugin `VoiceChatUtilities`
 //! (https://github.com/Nanda070/vencord-plugins/tree/main/plugins/VoiceChatUtilities,
-//! GPL-3.0-or-later, Copyright (c) 2024 Vendicated and contributors), modified for PhoeCord
+//! GPL-3.0-or-later, Copyright (c) 2024 Vendicated and contributors), modified for Lunacord
 //! 2026-11-25.
 //!
 //! What the script does: the channel context menu "Voice Tools" patches every member who is in

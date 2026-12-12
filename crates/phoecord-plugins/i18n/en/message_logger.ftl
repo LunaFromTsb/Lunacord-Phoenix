@@ -28,4 +28,4 @@ window-empty = (no text)
 window-removed = Removed attachments: { $files }
 window-close = Close
 history-none = Nothing logged for this message: no edit or deletion seen.
-history-no-window = The history window needs PhoeCord inside Phoenix.
+history-no-window = The history window needs Lunacord inside Phoenix.

@@ -1,6 +1,6 @@
 //! The message context menu's hook sites (`hooks::context_menu`), from the menu builder
 //! [`locate::menu::message_context_menu`] decodes: where the native "Copy Link" entry is appended
-//! (PhoeCord's entries go right after it) and the call of the builder whose menu is drawn. Then the
+//! (Lunacord's entries go right after it) and the call of the builder whose menu is drawn. Then the
 //! user, channel and server menus' append helpers and anchors ([`target_menu_sites`]).
 
 use crate::{
@@ -176,7 +176,7 @@ pub struct ServerParts {
     /// The record-to-item pass the builder's records are handed to (`server_menu_records`),
     /// `fn(out, records: &mut Vec<Record>, dispatch closure, its vtable, submenu closure, its
     /// vtable)`, which makes each record a `MenuItem`. A build that inlines `Vec::push` into the
-    /// builder (Canary 2.0.101441) leaves the loader no push helper: it adds PhoeCord's record to
+    /// builder (Canary 2.0.101441) leaves the loader no push helper: it adds Lunacord's record to
     /// the Vec here instead.
     pub records: Found<usize>,
 }

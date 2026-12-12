@@ -1,5 +1,5 @@
-# The smallest PhoeCord plugin written with the SDK (built for wasm32-wasip2).
-# Its own workspace, not a member of the PhoeCord workspace.
+# The smallest Lunacord plugin written with the SDK (built for wasm32-wasip2).
+# Its own workspace, not a member of the Lunacord workspace.
 [package]
 name = "hello-plugin"
 version = "0.1.0"

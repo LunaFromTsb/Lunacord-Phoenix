@@ -1,4 +1,4 @@
-//! The keys of PhoeCord's strings for what the plugins' models hand a UI (task 2.4.9): platforms,
+//! The keys of Lunacord's strings for what the plugins' models hand a UI (task 2.4.9): platforms,
 //! pictures, permissions and FakeNitro's notices. The models say what there is; these name it, in
 //! the bundle of `phoecord-i18n` (`main.ftl`, en and ru).
 

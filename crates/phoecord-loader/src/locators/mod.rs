@@ -19,7 +19,7 @@
 //! Part 2 adds the locators for the hook targets themselves ([`allocator`], [`http_transport`],
 //! [`gateway`]) and, for stage 2.3, the theme global ([`theme`], 2.3.1), the generic
 //! view-construction dispatcher ([`anyview`], 2.3.10) and the app root's render entry
-//! ([`discord_app`], 2.3.21, PhoeCord's own overlay injection point), each a masked AOB anchor
+//! ([`discord_app`], 2.3.21, Lunacord's own overlay injection point), each a masked AOB anchor
 //! derived from the private `phoecord-recon` notes (never raw bytes of the dump, per
 //! `docs/AGENTS.md`, "Never commit … disassembly"). Every one is checked against this one build
 //! of Phoenix (`0.1.0.2208`) only; cross-build verification is task 2.2.9. [`gateway::find`] and

@@ -124,7 +124,7 @@ fn signatures() -> PathBuf {
         .unwrap_or_default()
 }
 
-/// Whether PhoeCord has a signature table for `version` (2.4.30): a build without one starts
+/// Whether Lunacord has a signature table for `version` (2.4.30): a build without one starts
 /// gate-only (`[phoenix] gate_only = "auto"`).
 pub fn has_table(version: &str) -> bool {
     static SET: std::sync::OnceLock<phoecord_loader::signatures::SignatureSet> =
@@ -244,7 +244,7 @@ impl State {
     }
 
     /// Installs the newest build of `release` on a PC without Phoenix, into Discord's own
-    /// folder, with shortcuts through PhoeCord.
+    /// folder, with shortcuts through Lunacord.
     pub fn install(&mut self, backend: &Backend, release: PhoenixRelease) {
         if self.busy() {
             return;
@@ -357,7 +357,7 @@ fn install_phoenix(
         report,
     )
     .map_err(other)?;
-    // PhoeCord's own install is no longer found by itself (the early-access Phoenix in
+    // Lunacord's own install is no longer found by itself (the early-access Phoenix in
     // `Discord\phoenix-*` is the default): list it among the config's clients, as the CLI does.
     let config = mode.paths().config;
     let mut cfg = phoecord_proxy::config::Config::load_or_init(&config).map_err(other)?;

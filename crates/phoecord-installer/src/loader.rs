@@ -8,7 +8,7 @@
 //!
 //! Ownership is decided by content. Every copy is logged as [`Step::LoaderCopy`] with the SHA-256 of
 //! what was written. A `version.dll` that is already in the target folder is overwritten only when
-//! its hash is one PhoeCord recorded for that file; any other file belongs to someone else and is
+//! its hash is one Lunacord recorded for that file; any other file belongs to someone else and is
 //! left alone ([`Outcome::Foreign`]). `uninstall` removes every logged copy (old app folders
 //! included) that still holds our bytes, and nothing else.
 //!
@@ -38,7 +38,7 @@ pub enum Outcome {
     Installed { path: PathBuf },
     /// Our DLL, with the current content, is already at `path`.
     UpToDate { path: PathBuf },
-    /// `path` holds a `version.dll` PhoeCord did not write; it was left alone.
+    /// `path` holds a `version.dll` Lunacord did not write; it was left alone.
     Foreign { path: PathBuf },
     /// The DLL to copy is not at `source` (it ships next to the `phoecord` binary).
     SourceMissing { source: PathBuf },
@@ -62,7 +62,7 @@ pub struct Reconciled {
 }
 
 /// The folder of the Windows install that holds the DLL (ruling 2.4.5 Q3): a `version.dll` next
-/// to `phoecord.exe` would be loaded into PhoeCord's own programs by the DLL search order.
+/// to `phoecord.exe` would be loaded into Lunacord's own programs by the DLL search order.
 pub const DLL_DIR: &str = "loader";
 
 /// The Linux loader, a shared object `phoecord launch` preloads into Phoenix (`LD_PRELOAD`).
@@ -131,7 +131,7 @@ pub fn file_sha256(path: &Path) -> Result<Option<String>> {
     }
 }
 
-/// Whether `entries` record that PhoeCord wrote content with hash `sha256` to `path`.
+/// Whether `entries` record that Lunacord wrote content with hash `sha256` to `path`.
 pub fn is_our_copy(entries: &[Entry], path: &Path, sha256: &str) -> bool {
     entries.iter().any(
         |e| matches!(&e.step, Step::LoaderCopy { path: p, sha256: h } if p == path && h == sha256),
@@ -279,7 +279,7 @@ mod tests {
     use crate::system::fake::{FakeSystem, env};
     use crate::uninstall::{Kept, uninstall_all};
 
-    /// A temp root with an installed PhoeCord (`install`), our DLL next to the binary, and a
+    /// A temp root with an installed Lunacord (`install`), our DLL next to the binary, and a
     /// Discord Canary channel folder holding `app-<version>` builds.
     struct World {
         _t: tempfile::TempDir,
@@ -480,7 +480,7 @@ mod tests {
 
     #[test]
     fn our_own_bytes_we_never_wrote_there_count_as_foreign() {
-        // Copied by hand, not by PhoeCord: uninstall must not take it, so setup does not claim it.
+        // Copied by hand, not by Lunacord: uninstall must not take it, so setup does not claim it.
         let w = World::new(Os::Windows);
         std::fs::copy(&w.source, w.dll("1.0.10")).unwrap();
         assert_eq!(
@@ -567,7 +567,7 @@ mod tests {
         assert!(ensure_loader(&w.env, &w.source).is_empty());
         assert!(!w.dll("1.0.10").exists());
         assert_eq!(w.log().read().unwrap(), before);
-        // No data folder at all (PhoeCord never set up): still nothing, still no error.
+        // No data folder at all (Lunacord never set up): still nothing, still no error.
         let t = tempfile::tempdir().unwrap();
         assert!(ensure_loader(&env(Os::Windows, t.path()), &w.source).is_empty());
     }

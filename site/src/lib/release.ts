@@ -55,7 +55,7 @@ async function load(): Promise<Release> {
   }
 }
 
-// PhoeCord Portable (github.com/Nanda070/phoecord-portable): its latest release, if it has one.
+// Lunacord Portable (github.com/Nanda070/phoecord-portable): its latest release, if it has one.
 // Before the first release `zip` is null and the download page shows "coming soon" with a link
 // to the repository; the daily rebuild turns the button on once a release is out.
 export const PORTABLE_REPO = "https://github.com/Nanda070/phoecord-portable";
@@ -82,7 +82,7 @@ async function loadPortable(): Promise<PortableRelease> {
     });
     if (!res.ok) return { tag: null, zip: null };
     const data = (await res.json()) as { tag_name: string; assets: { name: string; browser_download_url: string }[] };
-    const hit = data.assets.find((a) => /^PhoeCord-Portable-.*-win-x64\.zip$/.test(a.name));
+    const hit = data.assets.find((a) => /^Lunacord-Portable-.*-win-x64\.zip$/.test(a.name));
     return { tag: data.tag_name, zip: hit ? hit.browser_download_url : null };
   } catch {
     return { tag: null, zip: null };

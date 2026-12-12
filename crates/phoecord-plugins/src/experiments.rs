@@ -9,7 +9,7 @@
 //! What this port does:
 //! - It reads the experiment assignments from `READY` (`experiments`, `guild_experiments`,
 //!   `apex_experiments`) and from `GET /experiments`.
-//! - The "Experiments" page of PhoeCord's settings section (`MenuKind::SettingsPage`, entry
+//! - The "Experiments" page of Lunacord's settings section (`MenuKind::SettingsPage`, entry
 //!   `experiments`), as Vencord's tab: a warning, a search field, and a row per experiment with its
 //!   name, id and whether it is an account's or a server's. A click on a row opens "Variant
 //!   Override" (Not Eligible, Control, Variant 1..N) with what is assigned now.
@@ -1077,7 +1077,7 @@ mod tests {
         assert!(matches!(&m.body[1], ModalItem::Alert(t) if t.contains("riskiest")));
         assert!(
             texts(m)
-                .contains(&"Staff flag: set by PhoeCord (\"Act as Discord staff\").".to_string())
+                .contains(&"Staff flag: set by Lunacord (\"Act as Discord staff\").".to_string())
         );
     }
 

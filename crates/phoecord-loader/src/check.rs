@@ -1,7 +1,7 @@
 //! Offline signature check (task 2.2.6): run the signature table of a client exe against the exe
 //! on disk, the way the loader would inside the process. `phoecord check` prints the result and
 //! touches nothing of the exe or Phoenix's own files; the one write is [`structural`]'s own
-//! `%LOCALAPPDATA%\PhoeCord\locators.json` cache, the same one the loader keeps live (2.4.22).
+//! `%LOCALAPPDATA%\Lunacord\locators.json` cache, the same one the loader keeps live (2.4.22).
 //!
 //! The AOB signatures of `signatures/*.toml` are checked, and so are the typed locators of the
 //! hook targets (2.2.5 part 2, [`crate::locators`]): [`Report::locators`], one row each, with the
@@ -197,7 +197,7 @@ impl Report {
     }
 }
 
-/// The structural targets of the exe in `exe`, from `%LOCALAPPDATA%\PhoeCord\locators.json`
+/// The structural targets of the exe in `exe`, from `%LOCALAPPDATA%\Lunacord\locators.json`
 /// when this locator code already ran on the same build, else located now (seconds) and
 /// remembered there.
 pub fn structural(exe: &[u8], version: &ClientVersion) -> Option<Targets> {
@@ -212,7 +212,7 @@ pub fn structural(exe: &[u8], version: &ClientVersion) -> Option<Targets> {
 }
 
 /// Whether the structural locators find on the exe at `exe` everything a full start rests on
-/// ([`Targets::core_found`]), from `%LOCALAPPDATA%\PhoeCord\locators.json` when this locator
+/// ([`Targets::core_found`]), from `%LOCALAPPDATA%\Lunacord\locators.json` when this locator
 /// code already ran on the build. A build without a signature table of its own (Discord 2.0.x
 /// Stable and Canary) then starts with every hook instead of gate-only. `false` when the exe
 /// cannot be read.
@@ -266,11 +266,11 @@ fn file_stamp(path: &Path) -> Option<FileStamp> {
     Some((m.len(), u64::try_from(ns).ok()?))
 }
 
-/// `%LOCALAPPDATA%\PhoeCord\structural-ready.json`.
+/// `%LOCALAPPDATA%\Lunacord\structural-ready.json`.
 fn ready_memo_path(local_app_data: Option<&std::ffi::OsStr>) -> Option<std::path::PathBuf> {
     Some(
         std::path::PathBuf::from(local_app_data?)
-            .join("PhoeCord")
+            .join("Lunacord")
             .join("structural-ready.json"),
     )
 }
@@ -437,7 +437,7 @@ mod tests {
     #[test]
     fn the_memo_survives_a_save_and_a_load() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("PhoeCord").join("structural-ready.json");
+        let file = dir.path().join("Lunacord").join("structural-ready.json");
         let mut m = ReadyMemo::default();
         m.put(Path::new("a.exe"), (1, 2), "src", true);
         m.save(&file).unwrap();

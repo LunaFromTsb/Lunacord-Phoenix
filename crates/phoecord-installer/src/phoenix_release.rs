@@ -1,10 +1,10 @@
 //! Following Discord Phoenix's **Stable** or **Canary** release (2.4.31): which build a launch
-//! starts, downloading the newest one, and falling back when PhoeCord cannot run it.
+//! starts, downloading the newest one, and falling back when Lunacord cannot run it.
 //!
 //! The candidates of a release are the installed build, when it is that release, and the builds
 //! kept beside it (`discord_build::beside_root`). The newest one that passes `phoecord check`
 //! with a signature table is started ([`pick`]); a newer one that does not is held back. When
-//! none passes, the newest starts, gate-only if PhoeCord downloaded it.
+//! none passes, the newest starts, gate-only if Lunacord downloaded it.
 //!
 //! The builds of one release share one data folder ([`data_for`]), so an update keeps the
 //! sign-in and settings. Development is not supported: [`development_pinned`] finds a config
@@ -26,13 +26,13 @@ use std::time::Duration;
 #[cfg(not(windows))]
 use std::time::SystemTime;
 
-/// The folder under PhoeCord's data folder an update is downloaded into: its own, so it never
+/// The folder under Lunacord's data folder an update is downloaded into: its own, so it never
 /// removes what the app staged to install in place.
 const UPDATE_DIR: &str = "phoenix-update";
-/// Marks a build kept beside the installed one that PhoeCord downloaded by itself: only those
+/// Marks a build kept beside the installed one that Lunacord downloaded by itself: only those
 /// are ever removed without being asked.
 const AUTO_MARK: &str = ".phoecord-auto";
-/// Where check results are remembered, under PhoeCord's data folder.
+/// Where check results are remembered, under Lunacord's data folder.
 const CHECKS_DIR: &str = "phoenix-checks";
 /// The folder beside the builds that holds the data folder of each release.
 const DATA_DIR: &str = "data";
@@ -148,7 +148,7 @@ pub fn builds_of(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pick {
     pub build: Build,
-    /// No build passed and this one PhoeCord downloaded: start it gate-only.
+    /// No build passed and this one Lunacord downloaded: start it gate-only.
     pub gate_only: bool,
     /// The newer version left aside because it did not pass.
     pub held_back: Option<String>,
@@ -181,7 +181,7 @@ pub fn passes_check(exe: &Path, signatures: &Path) -> bool {
         .is_some_and(|r| r.table.is_some() && r.passed() && r.locators_passed())
 }
 
-/// [`passes_check`], remembered in `data_dir` until PhoeCord, the signature folder or the exe
+/// [`passes_check`], remembered in `data_dir` until Lunacord, the signature folder or the exe
 /// changes.
 pub fn cached_check(
     data_dir: &Path,
@@ -296,7 +296,7 @@ pub fn install_fresh(
     Ok(distro.version)
 }
 
-/// The Start menu and desktop shortcuts that start Phoenix through PhoeCord, logged so
+/// The Start menu and desktop shortcuts that start Phoenix through Lunacord, logged so
 /// `uninstall` removes them.
 pub fn create_shortcuts(
     env: &Env,
@@ -321,7 +321,7 @@ pub fn create_shortcuts(
             &file,
             &env.proxy_exe,
             &shortcut::arguments(Channel::Phoenix),
-            &format!("Start {name} through PhoeCord"),
+            &format!("Start {name} through Lunacord"),
         )?;
         shortcut::brand(sys, &file, Some(&env.proxy_exe));
         if !existed {
@@ -399,7 +399,7 @@ impl Drop for Lock {
     }
 }
 
-/// Removes the builds PhoeCord downloaded itself that are older than `used`, except `pinned`.
+/// Removes the builds Lunacord downloaded itself that are older than `used`, except `pinned`.
 /// Their data stays: it is the release's, not the build's. A running build is left.
 pub fn prune(release: PhoenixRelease, app: &Path, used: &str, pinned: Option<&str>) {
     let older = supported::parts(used);
@@ -732,7 +732,7 @@ mod tests {
         let local = t.path().join("local");
         let app = crate::discover::phoenix_app_dir(&local);
         let data = t.path().join("data");
-        // PhoeCord's install is one of the user's `clients` (`early_access::list_phoecord_install`).
+        // Lunacord's install is one of the user's `clients` (`early_access::list_phoecord_install`).
         let find = || crate::discover::merge(Vec::new(), std::slice::from_ref(&app));
         assert!(find().is_empty());
         let mut http = Fake::new();

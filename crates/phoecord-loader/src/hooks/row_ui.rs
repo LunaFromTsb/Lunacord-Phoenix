@@ -17,7 +17,7 @@
 //! block whose text is not found keeps the card under the message.
 //!
 //! This replaces the 2.3.4 marks and the unstyled translation lines (`super::message_row`) when
-//! the style functions are found: without them PhoeCord cannot colour, hide or pin anything, and
+//! the style functions are found: without them Lunacord cannot colour, hide or pin anything, and
 //! the loader keeps the older hooks. Not run on Phoenix (2.5.1).
 
 use super::abi::Memory;
@@ -961,7 +961,7 @@ mod tests {
             !text.contains(&"rust".to_string()),
             "no card with its language"
         );
-        // The client's leaf went into a new `div`, and the slot now holds PhoeCord's column.
+        // The client's leaf went into a new `div`, and the slot now holds Lunacord's column.
         assert!(
             calls
                 .iter()

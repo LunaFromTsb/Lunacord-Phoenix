@@ -16,7 +16,7 @@
 //! cover is only known on a running client. **Not run on Phoenix** (2.5.1).
 //!
 //! With the client's text and click functions the toolbox is a button with a menu, as Vencord
-//! draws it (2.3.23): a "PhoeCord" button ([`crate::ui::kit`], the chat bar's kind, which ran on
+//! draws it (2.3.23): a "Lunacord" button ([`crate::ui::kit`], the chat bar's kind, which ran on
 //! 0.1.0.2208) whose click opens a card of the listed plugins' switches under it. The click is
 //! routed here ([`route`]) and flips the same note the old first switch did. Without either
 //! function the first switch and the row beside it stay as they were. The menu below the title
@@ -473,7 +473,7 @@ mod tests {
         stand_in::take();
         // Closed: the button alone, no switch under it.
         surface.after(&call(at));
-        assert_eq!(texts(), ["PhoeCord \u{25be}"]);
+        assert_eq!(texts(), ["Lunacord \u{25be}"]);
         assert!(switches::take().is_empty());
         assert_ne!(out, [0x11, 0x22, 0x33, 0]);
         // Open: the button points up and the plugin's switch is in the menu.
@@ -483,7 +483,7 @@ mod tests {
         let (mut surface, ..) = (surface, ());
         surface.memory = Out(at);
         surface.after(&call(at));
-        assert_eq!(texts(), ["PhoeCord \u{25b4}"]);
+        assert_eq!(texts(), ["Lunacord \u{25b4}"]);
         let rows: Vec<String> = switches::take().into_iter().map(|r| r.id).collect();
         assert_eq!(rows, ["phoecord-box-plugin-a"]);
         assert!(lines.lock().unwrap().is_empty());

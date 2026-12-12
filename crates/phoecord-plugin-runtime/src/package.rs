@@ -28,7 +28,7 @@
 //! kind = "message"             # optional: message (default), user, channel or server
 //! icon = "Copy"                # optional: a client icon (icons/<Name>.svg); none by default
 //!
-//! # Settings shown in the PhoeCord settings tab, in this order. Values are still read with
+//! # Settings shown in the Lunacord settings tab, in this order. Values are still read with
 //! # `Host::setting(key)` from the plugin's `config.toml` section; this only describes them.
 //! [[setting]]
 //! key = "mode"                 # the config key, unique in the plugin
@@ -544,7 +544,7 @@ pub struct PackagePlugin {
     runtime: Arc<WasmRuntime>,
     dir: PathBuf,
     /// The manifest of the first load. The id never changes; other fields (name, version, …) show
-    /// the first load until PhoeCord restarts, because [`Plugin::manifest`] hands out a reference.
+    /// the first load until Lunacord restarts, because [`Plugin::manifest`] hands out a reference.
     manifest: Manifest,
     current: RwLock<WasmPlugin>,
     /// Where the package's `i18n/<lang>.ftl` files go (the host's plugin strings), if anywhere.
@@ -753,7 +753,7 @@ impl PackageSet {
         let plugin = PackagePlugin::load_with(&self.runtime, &dir, self.strings.clone())?;
         if plugin.manifest().id != id {
             return Err(format!(
-                "the package in {} now has the id {}: restart PhoeCord to rename a plugin",
+                "the package in {} now has the id {}: restart Lunacord to rename a plugin",
                 dir.display(),
                 plugin.manifest().id
             ));

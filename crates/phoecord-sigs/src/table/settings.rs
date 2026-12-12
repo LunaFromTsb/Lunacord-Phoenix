@@ -1,4 +1,4 @@
-//! The settings sidebar's names of `signatures/phoenix.toml` (PhoeCord's settings section, 2.3.24)
+//! The settings sidebar's names of `signatures/phoenix.toml` (Lunacord's settings section, 2.3.24)
 //! and the layout of a page row's click closure, found from the sidebar's render.
 //!
 //! The render builds one row per page in a loop: it clones the view's weak handle

@@ -1,6 +1,6 @@
 //! RadialStatus: the status as a coloured ring around the avatar (BetterDiscord: RadialStatus).
 //!
-//! A port of the idea of Gibbu's RadialStatus theme for BetterDiscord, asked for in PhoeCord's
+//! A port of the idea of Gibbu's RadialStatus theme for BetterDiscord, asked for in Lunacord's
 //! #feature-request (task P.85). The theme hides the small status dot on an avatar and draws the
 //! status as a ring around the whole avatar instead: green online, yellow idle, red do not
 //! disturb. Phoenix has no CSS, so here it is a plugin: the loader (`hooks::radial_status`) hooks

@@ -10,7 +10,7 @@
 //! platform. Its closure then looks that word up in a registry of the client's own animations.
 //!
 //! [`Frames::request`] calls it with the rendered view's entity id, then gives the box it just
-//! pushed PhoeCord's own vtable ([`VTABLE`]): the client's own drop glue, same size, same
+//! pushed Lunacord's own vtable ([`VTABLE`]): the client's own drop glue, same size, same
 //! alignment, and a `call_once` that calls `App::notify` (signature `app_notify`) with that id.
 //! GPUI calls a `Box<dyn FnOnce>` through its vtable and frees it with the vtable's size and
 //! alignment, so the client's allocation is freed as it would have been. The drop word is copied
@@ -227,7 +227,7 @@ type Task = Box<dyn Fn(usize, usize) + Send + Sync>;
 static TASKS: std::sync::Mutex<Vec<Task>> = std::sync::Mutex::new(Vec::new());
 
 /// Adds a task the watch chain runs after every frame, on the client's UI thread, outside a draw
-/// (no entity is being updated): where PhoeCord calls client code that updates entities. It runs
+/// (no entity is being updated): where Lunacord calls client code that updates entities. It runs
 /// only while a chain runs ([`watching`]).
 pub fn add_task(task: impl Fn(usize, usize) + Send + Sync + 'static) {
     if let Ok(mut tasks) = TASKS.lock() {
@@ -247,7 +247,7 @@ pub fn watching(now: u32) -> bool {
 }
 
 /// Starts a chain on `window`'s frames that runs [`set_watch`]'s function after every frame,
-/// whether or not anything is drawn: how something a thread of PhoeCord's changes reaches the
+/// whether or not anything is drawn: how something a thread of Lunacord's changes reaches the
 /// screen without input (the overlay's toasts on 2.0.x, whose root view renders only when it is
 /// notified). An older chain ends at its next call. `false` when no watch is set or nothing was
 /// pushed.
@@ -321,7 +321,7 @@ unsafe extern "C-unwind" fn on_next_frame(data: usize, _window: usize, app: usiz
     // it, whose first word is an entity id, and its own `&mut App`.
     let id = unsafe { (data as *const u64).read() };
     if let Some(notify) = NOTIFY.get() {
-        // SAFETY: the client's own `App::notify`, with its own app and an id it gave PhoeCord.
+        // SAFETY: the client's own `App::notify`, with its own app and an id it gave Lunacord.
         unsafe { notify(app, id as u32, (id >> 32) as u32) };
     }
 }
@@ -353,7 +353,7 @@ unsafe extern "C-unwind" fn on_delayed(data: usize, window: usize, app: usize) {
     }
     // Due, or no way to wait one more frame: the view is rendered again now.
     if let Some(notify) = NOTIFY.get() {
-        // SAFETY: the client's own `App::notify`, with its own app and an id it gave PhoeCord.
+        // SAFETY: the client's own `App::notify`, with its own app and an id it gave Lunacord.
         unsafe { notify(app, id as u32, (id >> 32) as u32) };
     }
 }
@@ -377,7 +377,7 @@ unsafe extern "C-unwind" fn on_poll(data: usize, window: usize, app: usize) {
     };
 }
 
-/// The same box with [`on_run`] as its `call_once` (P.73): a function of PhoeCord's run once,
+/// The same box with [`on_run`] as its `call_once` (P.73): a function of Lunacord's run once,
 /// after the frame, with the client's `&mut App`.
 #[cfg(native_hooks)]
 static RUN_VTABLE: VTable = VTable {
@@ -391,7 +391,7 @@ static RUN_VTABLE: VTable = VTable {
 #[cfg(native_hooks)]
 unsafe extern "C-unwind" fn on_run(data: usize, _window: usize, app: usize) {
     // SAFETY: the box `run_after_draw` gave the client, whose first word is a `fn(usize)` of
-    // PhoeCord's.
+    // Lunacord's.
     let run = unsafe { std::mem::transmute::<usize, fn(usize)>((data as *const usize).read()) };
     // Called from a client callback: a panic must not leave it.
     let _ = std::panic::catch_unwind(|| run(app));
@@ -471,7 +471,7 @@ pub unsafe fn poll(window: usize, frames: u64) -> bool {
 pub unsafe fn notify(app: usize, entity: u64) -> bool {
     match NOTIFY.get() {
         Some(notify) => {
-            // SAFETY: the caller's contract; an id the client gave PhoeCord.
+            // SAFETY: the caller's contract; an id the client gave Lunacord.
             unsafe { notify(app, entity as u32, (entity >> 32) as u32) };
             true
         }
@@ -575,7 +575,7 @@ impl Frames {
             let due =
                 now_ms().wrapping_add(delay.as_millis().min(u128::from(u32::MAX >> 1)) as u32);
             // SAFETY: the box the client has just made: 16 bytes, the word then a `u32` that
-            // nothing but PhoeCord's vtable reads.
+            // nothing but Lunacord's vtable reads.
             unsafe { ((data + 8) as *mut u32).write(due) };
             Ok(())
         }
@@ -735,7 +735,7 @@ mod tests {
         let [data, vtable] = items[0];
         assert_eq!(vtable, (&raw const VTABLE) as usize);
         // What GPUI does with it next frame.
-        // SAFETY: the vtable PhoeCord wrote, with the box the stand-in made.
+        // SAFETY: the vtable Lunacord wrote, with the box the stand-in made.
         unsafe { (VTABLE.call_once)(data, 0, 0xA99) };
         assert!(NOTIFIED.lock().unwrap().contains(&(0xA99, 42, 3)));
         assert_eq!((VTABLE.size, VTABLE.align), (CLOSURE_SIZE, 8));
@@ -783,7 +783,7 @@ mod tests {
         assert!(!has_come(now_ms(), due));
         // A frame passes: nothing is rendered, the box is on the list again with the same time.
         // (Other tests notify in parallel: look for this test's own entry, not at the count.)
-        // SAFETY: the vtable PhoeCord wrote, with the box the stand-in made.
+        // SAFETY: the vtable Lunacord wrote, with the box the stand-in made.
         unsafe { (DELAY_VTABLE.call_once)(data, w, 0xA77) };
         assert!(!NOTIFIED.lock().unwrap().contains(&(0xA77, 77, 4)));
         assert_eq!(list.len, 2);
@@ -819,7 +819,7 @@ mod tests {
         let [first, vtable] = items[0];
         assert_eq!(vtable, (&raw const WATCH_VTABLE) as usize);
         // A frame: the function runs with the app, and the box is on the list again.
-        // SAFETY: the vtable PhoeCord wrote, with the box the stand-in made.
+        // SAFETY: the vtable Lunacord wrote, with the box the stand-in made.
         unsafe { (WATCH_VTABLE.call_once)(first, w, 0xB01) };
         assert!(WATCHED.lock().unwrap().contains(&0xB01));
         assert!(watching(now_ms()));

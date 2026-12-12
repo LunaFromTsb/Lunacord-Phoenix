@@ -1,4 +1,4 @@
-//! Localization for PhoeCord: Fluent bundles embedded in the binary.
+//! Localization for Lunacord: Fluent bundles embedded in the binary.
 //!
 //! Lookup order for a key: requested language, then English, then the key itself
 //! (a missing key is logged once). Other crates keep their own strings in

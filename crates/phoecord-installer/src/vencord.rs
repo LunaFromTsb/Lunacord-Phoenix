@@ -1,6 +1,6 @@
 //! Import a Vencord user's plugin choices (task 1.2.9). Reads the `settings.json` of Vencord, Vesktop
-//! or Equicord and works out which PhoeCord plugins match the Vencord plugins that are switched on.
-//! Names are mapped through `Manifest::vencord`; a Vencord setting is copied to the PhoeCord plugin's
+//! or Equicord and works out which Lunacord plugins match the Vencord plugins that are switched on.
+//! Names are mapped through `Manifest::vencord`; a Vencord setting is copied to the Lunacord plugin's
 //! setting of the same name (or the same name in `snake_case`) when its type fits ([`import`]).
 
 use anyhow::{Context, Result, bail};
@@ -64,11 +64,11 @@ pub fn enabled_plugins(text: &str) -> Result<BTreeSet<String>> {
 /// What an import would do.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Plan {
-    /// PhoeCord plugin ids to switch on.
+    /// Lunacord plugin ids to switch on.
     pub enable: Vec<String>,
     /// Of those, the ones that were already on.
     pub already_on: Vec<String>,
-    /// Vencord plugins that are on but have no PhoeCord counterpart.
+    /// Vencord plugins that are on but have no Lunacord counterpart.
     pub unmatched: Vec<String>,
 }
 
@@ -91,7 +91,7 @@ pub fn plan(enabled: &BTreeSet<String>, known: &[(String, Option<String>, bool)]
     p
 }
 
-/// One PhoeCord plugin as the import sees it.
+/// One Lunacord plugin as the import sees it.
 #[derive(Clone, Debug)]
 pub struct Known {
     pub id: String,
@@ -110,7 +110,7 @@ pub struct Imported {
     pub enable: Vec<(String, String)>,
     /// Names of the matched plugins that were on already.
     pub already_on: Vec<String>,
-    /// Vencord plugins that are on and have no PhoeCord counterpart.
+    /// Vencord plugins that are on and have no Lunacord counterpart.
     pub unmatched: Vec<String>,
     /// `(plugin id, key, value)` settings to write, for every matched plugin.
     pub settings: Vec<(String, String, toml::Value)>,
@@ -171,7 +171,7 @@ fn convert(spec: &SettingSpec, v: &serde_json::Value) -> Option<toml::Value> {
     }
 }
 
-/// Work out the import of a Vencord `settings.json` text against the PhoeCord plugins. Nothing is
+/// Work out the import of a Vencord `settings.json` text against the Lunacord plugins. Nothing is
 /// switched off; settings of a type that does not fit are skipped without a word.
 pub fn import(text: &str, known: &[Known]) -> Result<Imported> {
     let enabled = enabled_plugins(text)?;

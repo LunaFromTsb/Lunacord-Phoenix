@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Nanda070/phoecord/main/catalog/plugins.schema.json",
-  "title": "PhoeCord plugin catalog",
+  "title": "Lunacord plugin catalog",
   "description": "The index of community WASM plugins. Entries are added by pull request; see catalog/README.md.",
   "type": "object",
   "additionalProperties": false,

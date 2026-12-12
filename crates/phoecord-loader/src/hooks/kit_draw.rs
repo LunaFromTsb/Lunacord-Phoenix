@@ -1,5 +1,5 @@
 //! [`crate::ui::kit`]'s nodes as the client's elements (task 2.4.9): every box is a `div` of
-//! PhoeCord's own ([`Builders::block`]), every text a text element in a `div` that sets its size
+//! Lunacord's own ([`Builders::block`]), every text a text element in a `div` that sets its size
 //! and colour. Without the style functions the boxes are plain and the text unstyled; without
 //! the click functions a box is not clickable (a caller that needs the click checks
 //! [`Builders::clicks`] first and leaves the button out).

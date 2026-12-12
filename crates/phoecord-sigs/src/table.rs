@@ -286,7 +286,7 @@ pub struct Layouts {
     /// pending value).
     #[serde(default = "not_decoded")]
     pub text_field: Found<TextField>,
-    /// The `Interactivity` offsets `hooks::element` writes into PhoeCord's divs.
+    /// The `Interactivity` offsets `hooks::element` writes into Lunacord's divs.
     #[serde(default = "not_decoded")]
     pub interactivity: Found<elements::InteractivityLayout>,
     /// Where `modifier_update` keeps Shift (`hooks::behaviour`, ShowAllMessageButtons): the

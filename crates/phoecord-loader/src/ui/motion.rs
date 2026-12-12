@@ -1,4 +1,4 @@
-//! Motion for what PhoeCord draws into the client's views (task 2.4.9): the part that does not
+//! Motion for what Lunacord draws into the client's views (task 2.4.9): the part that does not
 //! depend on GPUI. A surface asks, on each draw, how far along an element's entrance is, and
 //! writes that into the element's style (opacity, a margin that slides it into place).
 //!

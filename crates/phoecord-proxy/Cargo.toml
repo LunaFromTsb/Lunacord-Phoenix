@@ -1,6 +1,6 @@
 [package]
 name = "phoecord-proxy"
-description = "PhoeCord network layer: local MITM proxy, gateway codecs, local CA"
+description = "Lunacord network layer: local MITM proxy, gateway codecs, local CA"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

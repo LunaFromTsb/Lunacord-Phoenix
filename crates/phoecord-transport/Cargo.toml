@@ -1,6 +1,6 @@
 [package]
 name = "phoecord-transport"
-description = "PhoeCord transport boundary: the one entry a transport (proxy or in-process) calls to run the plugin chain"
+description = "Lunacord transport boundary: the one entry a transport (proxy or in-process) calls to run the plugin chain"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,8 +1,8 @@
-//! What PhoeCord's settings pages ask of Windows (task 2.3.24): open a folder or a link, and
+//! What Lunacord's settings pages ask of Windows (task 2.3.24): open a folder or a link, and
 //! restart the client. Behind [`System`], so the pages' models are tested without either.
 //!
-//! **Restart.** Phoenix gets PhoeCord only when `phoecord launch` injects the loader (2.1.7), so
-//! a process that merely starts its own exe again would come back without PhoeCord. The launcher
+//! **Restart.** Phoenix gets Lunacord only when `phoecord launch` injects the loader (2.1.7), so
+//! a process that merely starts its own exe again would come back without Lunacord. The launcher
 //! tells the loader where it is ([`ENV_LAUNCHER`]); [`Desktop`] starts it again with
 //! `--after-exit <this process>` and ends the client. The new launch waits for the old process to
 //! be gone, so Phoenix's single-instance check does not hand it back to the old one, and then
@@ -27,7 +27,7 @@ pub enum RestartError {
 pub trait System {
     /// Shows `target`, a folder or an `https://` link, in the program Windows has for it.
     fn open(&self, target: &OsStr) -> Result<(), String>;
-    /// Starts the client again with PhoeCord and ends this one. On success it does not return
+    /// Starts the client again with Lunacord and ends this one. On success it does not return
     /// on the real system.
     fn restart_client(&self) -> Result<(), RestartError>;
 }

@@ -2,7 +2,7 @@
 //!
 //! Ported from the owner's userplugin `QuestMaster`
 //! (https://github.com/Nanda070/vencord-plugins/tree/main/plugins/QuestMaster, GPL-3.0-or-later,
-//! Copyright (c) 2026 Nandak070), modified for PhoeCord 2026-11-25.
+//! Copyright (c) 2026 Nandak070), modified for Lunacord 2026-11-25.
 //!
 //! **Risk, stated plainly.** This plugin fakes quest progress: it tells Discord you watched a
 //! video, played a game, streamed or used an activity when you did not. That is inauthentic
@@ -20,7 +20,7 @@
 //! - `/phoecord quests consent <app id>` / `consent-always <app id>` / `deny`: the bypass's
 //!   "Authorize application?" dialog (Authorize, "don't ask again this session", Cancel; 60 s).
 //!
-//! Progress and the script's log lines go to the PhoeCord log; with `fileLogging` every line,
+//! Progress and the script's log lines go to the Lunacord log; with `fileLogging` every line,
 //! debug included, is also appended to `data/plugins/quest_master/questmaster.log` (the script's
 //! `Documents/QuestMaster/questmaster.log`). A completed quest raises a desktop notification, as
 //! the script's `Notification` does; its toasts are notifications too.
@@ -33,7 +33,7 @@
 //!   was queued, 2.5–4.5 s between cycles or 1–30 min with `randomDelay`;
 //! - the request queue (`Traffic`): every quest POST goes through one FIFO, 1.2–1.8 s apart;
 //!   429/5xx/408 are retried up to 3 times after `retry_after` (or 2^n s) plus 200–800 ms jitter,
-//!   in place for a global limit, re-queued later otherwise. A local PhoeCord limiter refusal
+//!   in place for a global limit, re-queued later otherwise. A local Lunacord limiter refusal
 //!   (`retry in X.Xs`) is handled as a 429 with `retry_after` X. Calls the script makes outside
 //!   the queue (`GET /quests/@me`, `GET /applications/public`, `POST .../claim-reward`) wait
 //!   `retry_after` and try again on a 429, as Discord's own API client does for the script;
@@ -76,7 +76,7 @@
 //!
 //! Not ported: the completion sound (`playSound`), the dashboard, picker filters and the cosmetic
 //! 1 s video ticker (UI, Phase 2); the bypass's local relay (127.0.0.1:43210) and DiscordNative
-//! fallbacks (PhoeCord sends the native.ts request itself).
+//! fallbacks (Lunacord sends the native.ts request itself).
 //!
 //! Unverified against a live account (shapes taken from the script and the client's known
 //! formats, checked only with synthetic payloads): the desktop heartbeat body

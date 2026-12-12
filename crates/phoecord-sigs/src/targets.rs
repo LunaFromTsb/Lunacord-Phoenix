@@ -147,7 +147,7 @@ pub struct Targets {
     pub table: Vec<(String, Found<usize>)>,
     /// The struct layouts the hooks read ([`crate::table::Layouts`]).
     pub layouts: crate::table::Layouts,
-    /// What PhoeCord's settings page hooks and calls, as RVAs
+    /// What Lunacord's settings page hooks and calls, as RVAs
     /// ([`crate::locate::settings_page`]), where the loader's own AOBs miss (Discord 2.0.x).
     #[serde(default = "settings_page_not_run")]
     pub settings_page: Found<SettingsPageFns>,
@@ -297,7 +297,7 @@ pub struct Tweaks {
     /// (`locate::animate::sticker_patch`).
     #[serde(default = "animate_not_run")]
     pub animate_stickers: Found<Patch>,
-    /// The `Svg` element builders, as RVAs: what draws PhoeCord's icon buttons with the client's
+    /// The `Svg` element builders, as RVAs: what draws Lunacord's icon buttons with the client's
     /// bundled icons (`locate::svg`). Not a patch; here so a miss is no failed build check.
     pub svg: Found<crate::locate::svg::SvgBuilders>,
 }

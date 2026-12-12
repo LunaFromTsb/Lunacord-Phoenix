@@ -28,7 +28,7 @@ use crate::hooks::element::{
 
 /// Size of the client's image element; its alignment is 8.
 pub const IMAGE_SIZE: usize = 0x320;
-/// The element id PhoeCord's pictures carry: a `&'static str`, as the client's are.
+/// The element id Lunacord's pictures carry: a `&'static str`, as the client's are.
 pub const IMAGE_ID: &str = "phoecord-image";
 /// The longest URL taken.
 pub const MAX_URL: usize = 2048;

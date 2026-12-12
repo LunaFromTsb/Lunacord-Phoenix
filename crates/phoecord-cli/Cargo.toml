@@ -1,6 +1,6 @@
 [package]
 name = "phoecord-cli"
-description = "PhoeCord command line: phoecord run / launch / setup / plugins"
+description = "Lunacord command line: phoecord run / launch / setup / plugins"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

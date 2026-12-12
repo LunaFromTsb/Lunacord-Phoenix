@@ -7,7 +7,7 @@
 //! registers every tag as its own slash command and manages them with `/tags create | list |
 //! delete` (create opens a modal).
 //!
-//! PhoeCord's commands are fixed subcommands of `/phoecord`, so here:
+//! Lunacord's commands are fixed subcommands of `/phoecord`, so here:
 //!
 //! - `/phoecord tags action:create name:<tag> message:<text>` makes or overwrites a tag (the
 //!   argument name `ephemeral` is reserved, as in Vencord's modal);

@@ -10,7 +10,7 @@ use crate::system::{Env, Os, System};
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
-pub const RUN_KEY_NAME: &str = "PhoeCord";
+pub const RUN_KEY_NAME: &str = "Lunacord";
 pub const LAUNCH_AGENT_LABEL: &str = "dev.phoecord.proxy";
 pub const SYSTEMD_UNIT: &str = "phoecord.service";
 
@@ -48,7 +48,7 @@ pub(crate) fn plist_text(exe: &Path) -> String {
 
 pub(crate) fn unit_text(exe: &Path) -> String {
     format!(
-        "[Unit]\nDescription=PhoeCord local proxy\n\n\
+        "[Unit]\nDescription=Lunacord local proxy\n\n\
          [Service]\nExecStart=\"{}\" run\nRestart=on-failure\n\n\
          [Install]\nWantedBy=default.target\n",
         exe.display()

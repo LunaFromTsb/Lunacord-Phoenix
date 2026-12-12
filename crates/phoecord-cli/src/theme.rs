@@ -1,5 +1,5 @@
 //! `phoecord theme import <vencord-theme.css> [--out <file>] [--name <name>]` (task 2.3.2): a
-//! Vencord CSS theme to a PhoeCord `theme.toml`. The work is in `phoecord_loader::theme::import`.
+//! Vencord CSS theme to a Lunacord `theme.toml`. The work is in `phoecord_loader::theme::import`.
 
 use crate::tf;
 use anyhow::{Context, Result};

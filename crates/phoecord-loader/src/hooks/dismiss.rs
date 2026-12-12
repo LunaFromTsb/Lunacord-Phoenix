@@ -1,11 +1,11 @@
 //! Joining the client's dismiss stack (`mana_gpui::components::dismiss::Stacks`), so Escape
-//! closes PhoeCord's modal and not the User Settings it is drawn in.
+//! closes Lunacord's modal and not the User Settings it is drawn in.
 //!
 //! The client closes the top entry of this stack on Escape before any keybinding runs. An entry
 //! is registered anew by every render of the view that shows the layer, and is gone with the
 //! first render that does not register it. [`Dismiss::register`] does what the client's own
 //! modal in User Settings does: `build` makes the entry's config around an on-dismiss closure,
-//! PhoeCord puts its own vtable where the builder put the closure's, and `register` takes the
+//! Lunacord puts its own vtable where the builder put the closure's, and `register` takes the
 //! config. The two functions and the kind are those `phoecord-sigs`' `dismiss_stack` finds
 //! (static, Phoenix `0.1.0.2498`).
 //!
@@ -25,7 +25,7 @@ pub type OnDismiss = unsafe extern "C-unwind" fn(usize, usize, usize);
 pub const VTABLE_LEA: usize = 330;
 /// The entry's kind, as the client's User Settings modal passes it.
 const KIND: usize = 0x0F;
-/// The entry's name: one layer of PhoeCord's at a time. The client keeps the pointer.
+/// The entry's name: one layer of Lunacord's at a time. The client keeps the pointer.
 static NAME: &str = "phoecord-settings-modal";
 /// Room for a config (`0x88` bytes on this build) and for the closure the builder copies.
 const CONFIG_WORDS: usize = 0x20;
@@ -50,7 +50,7 @@ struct VTable {
 
 unsafe extern "C-unwind" fn no_drop(_: usize) {}
 
-/// The client's functions and PhoeCord's closure.
+/// The client's functions and Lunacord's closure.
 pub struct Dismiss {
     build: BuildFn,
     register: RegisterFn,

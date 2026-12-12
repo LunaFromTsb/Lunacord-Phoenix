@@ -1,4 +1,4 @@
-//! The **Plugins** page of PhoeCord's settings section (task 2.3.24) as plain data: search and a
+//! The **Plugins** page of Lunacord's settings section (task 2.3.24) as plain data: search and a
 //! filter over the plugin cards, the modal a card's cog or info icon opens (the plugin, and an
 //! editor for each setting), and removing a package behind a confirm step.
 //!

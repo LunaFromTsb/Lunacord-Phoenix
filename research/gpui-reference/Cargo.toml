@@ -1,4 +1,4 @@
-# Out-of-tree research project (stage 1.6.2). Not a member of the PhoeCord workspace.
+# Out-of-tree research project (stage 1.6.2). Not a member of the Lunacord workspace.
 [package]
 name = "gpui-reference"
 version = "0.0.0"

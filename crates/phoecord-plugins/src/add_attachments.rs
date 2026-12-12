@@ -13,7 +13,7 @@
 //! then the system's open dialog asks for one file (`outside::pick`, the loader's dialog, on a
 //! thread of its own), which the plugin collects on its timer. The message is read again and
 //! edited with one `PATCH` carrying the file (`Host::rest_files`, as the client uploads) and the
-//! attachments it has then. A file over [`MAX_BYTES`] is refused (what PhoeCord's upload sends).
+//! attachments it has then. A file over [`MAX_BYTES`] is refused (what Lunacord's upload sends).
 //! Differences from Vencord: one file per click (Vencord: several); no chat bar button while
 //! editing and no paste of files (Phoenix's message box is native and not hooked); where no dialog
 //! can be shown (the proxy transport's `phoecord.exe`) a notification says so.

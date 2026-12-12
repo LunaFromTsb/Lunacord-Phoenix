@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        A leak of personal data or secrets, or a vulnerability? **Do not open an issue**: DM `nandak070` on Discord (user ID 1219803151180370021), see [SECURITY.md](https://github.com/Nanda070/phoecord/blob/main/SECURITY.md).
+        A leak of personal data or secrets, or a vulnerability? **Do not open an issue**: DM `xaronplayz9624` on Discord, see [SECURITY.md](https://github.com/Nanda070/phoecord/blob/main/SECURITY.md).
         Never paste Discord tokens, `ca.key` or private messages into logs.
   - type: textarea
     id: what
@@ -43,7 +43,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: PhoeCord version
+      label: Lunacord version
       description: "`phoecord --version` or a commit."
     validations:
       required: true

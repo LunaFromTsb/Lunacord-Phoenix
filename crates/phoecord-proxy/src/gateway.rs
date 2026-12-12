@@ -1,4 +1,4 @@
-//! The gateway websocket: PhoeCord sits between client and Discord, decodes each payload, lets plugins
+//! The gateway websocket: Lunacord sits between client and Discord, decodes each payload, lets plugins
 //! change it and re-encodes it with the client's own encoding and compression.
 
 use crate::Proxy;

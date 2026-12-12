@@ -1,6 +1,6 @@
 //! BlockKeywords: hide messages that contain words or patterns you choose.
 //!
-//! No Vencord original in its official list; PhoeCord's own plugin, written for 2.4.23. Messages
+//! No Vencord original in its official list; Lunacord's own plugin, written for 2.4.23. Messages
 //! are taken out on the way in:
 //! - a matching `MESSAGE_CREATE` is dropped, so the client never sees it;
 //! - a matching `MESSAGE_UPDATE` is turned into a `MESSAGE_DELETE` for the same id instead of

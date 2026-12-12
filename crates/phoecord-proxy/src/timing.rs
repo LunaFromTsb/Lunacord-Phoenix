@@ -1,7 +1,7 @@
-//! How long PhoeCord holds traffic: one log line per REST call and per gateway dispatch.
+//! How long Lunacord holds traffic: one log line per REST call and per gateway dispatch.
 //!
 //! The lines are `debug` (turn them on with `PHOECORD_LOG=phoecord_proxy=debug,phoecord=info`, or
-//! only these with `phoecord_proxy::timing=debug`); one where PhoeCord's own share reaches
+//! only these with `phoecord_proxy::timing=debug`); one where Lunacord's own share reaches
 //! [`SLOW`] is `info`, so it is in `phoecord.log` without any setting. Ids in routes are written
 //! as `{id}`. Gateway dispatches other than messages are `trace` unless they took 1 ms or more
 //! (presence updates come by the hundred).
@@ -14,7 +14,7 @@
 use crate::pool::Sent;
 use std::time::Duration;
 
-/// PhoeCord's own share at or above this is logged at `info`.
+/// Lunacord's own share at or above this is logged at `info`.
 pub const SLOW: Duration = Duration::from_millis(50);
 /// A gateway dispatch that is not a message is logged at `debug` from this much on.
 const GATEWAY_NOTABLE: Duration = Duration::from_millis(1);
@@ -56,7 +56,7 @@ pub struct Rest<'a> {
 }
 
 impl Rest<'_> {
-    /// PhoeCord's own share: everything but waiting for the host's answer.
+    /// Lunacord's own share: everything but waiting for the host's answer.
     pub fn own(&self) -> Duration {
         self.total.saturating_sub(self.sent.wait)
     }

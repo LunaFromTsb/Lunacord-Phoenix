@@ -1,4 +1,4 @@
-//! The small design system of what PhoeCord draws inside the client's own views (task 2.4.9):
+//! The small design system of what Lunacord draws inside the client's own views (task 2.4.9):
 //! message-row accessories, profile sections. Pure data; `hooks::kit_draw` turns a [`Node`] into
 //! the client's elements.
 //!

@@ -168,7 +168,7 @@ pub struct App {
     pub sounds: crate::sound::Sounds,
     /// The themes tab (`tabs/themes.rs`).
     pub themes: crate::tabs::themes::State,
-    /// PhoeCord's own updates: the latest note and the last error (`crate::update`).
+    /// Lunacord's own updates: the latest note and the last error (`crate::update`).
     pub update_note: Option<crate::update::Note>,
     pub update_error: Option<String>,
     /// Phoenix Stable and Canary and their downloads (`crate::discord_build`).
@@ -348,7 +348,7 @@ impl App {
         self.dialog = Some(d);
     }
 
-    /// Start `c` through PhoeCord, once at a time; the answer comes as [`Msg::Launched`].
+    /// Start `c` through Lunacord, once at a time; the answer comes as [`Msg::Launched`].
     pub fn open_discord(&mut self, c: Channel, client: Option<PathBuf>) {
         if !self.launching {
             self.launching = true;
@@ -556,7 +556,7 @@ impl App {
     }
 
     /// The name of one client: Phoenix that lives anywhere but Discord's own early-access folder
-    /// (PhoeCord's `DiscordPhoenix\app`, a folder the user chose) says so.
+    /// (Lunacord's `DiscordPhoenix\app`, a folder the user chose) says so.
     pub fn client_name(&self, c: &Client) -> String {
         if c.channel == Channel::Phoenix && !is_early_access_phoenix(c) {
             self.tr.t("gui-client-phoenix-elsewhere")
@@ -617,7 +617,7 @@ impl App {
             p.text(
                 pos2(mark.right() + 10.0, mark.center().y),
                 Align2::LEFT_CENTER,
-                "PhoeCord",
+                "Lunacord",
                 theme::semibold(16.0),
                 color::TEXT,
             );
@@ -1220,7 +1220,7 @@ pub fn button_row(ui: &mut egui::Ui, buttons: Vec<Button<'_>>) -> Option<usize> 
 }
 
 /// The pick after a refresh: the same card when it is still listed, else the first card with
-/// PhoeCord on, else the first card.
+/// Lunacord on, else the first card.
 pub fn keep_pick(current: Option<Pick>, s: &Status) -> Option<Pick> {
     if let Some(p) = current
         && s.client_of(&p).is_some()
@@ -1270,7 +1270,7 @@ mod early_access_tests {
             r"C:\Users\a\AppData\Local\DiscordPhoenix\app"
         )));
         assert!(!is_early_access_phoenix(&phoenix(r"D:\Games\Phoenix")));
-        // Linux: any channel's config folder; PhoeCord's own install is "elsewhere".
+        // Linux: any channel's config folder; Lunacord's own install is "elsewhere".
         assert!(is_early_access_phoenix(&phoenix(
             "/home/a/.config/discordptb/phoenix-2.0.101321"
         )));

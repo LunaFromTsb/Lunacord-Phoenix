@@ -2,7 +2,7 @@
 //!
 //! The Discord client finds slash commands by asking the REST API (`application-commands/search`
 //! and `application-command-index`). This plugin adds one command, `/phoecord`, to those answers.
-//! Every PhoeCord command is a **subcommand** of it. When the user runs one, the client posts
+//! Every Lunacord command is a **subcommand** of it. When the user runs one, the client posts
 //! `POST /interactions`; the plugin answers it itself (status 204, nothing reaches Discord) and
 //! shows the result as a message only the user sees, made with `Host::emit_dispatch`.
 //!
@@ -176,7 +176,7 @@ impl Subcommand for PluginsCmd {
         "plugins"
     }
     fn description(&self) -> &str {
-        "List PhoeCord plugins and whether they are on"
+        "List Lunacord plugins and whether they are on"
     }
     fn run(&self, host: &mut dyn Host, _args: &Args) -> String {
         let mut out = format!("**{}**", host.t("plugins-header", &[]));
@@ -311,7 +311,7 @@ impl Commands {
             ("version", s(COMMAND_ID)),
             ("type", Val::Int(1)),
             ("name", s(COMMAND_NAME)),
-            ("description", s("PhoeCord: plugins and settings")),
+            ("description", s("Lunacord: plugins and settings")),
             ("dm_permission", Val::Bool(true)),
             // Without these a DM's picker, fed only by the user's own command list, drops it.
             ("integration_types", ints(&[0, 1])),
@@ -329,9 +329,9 @@ impl Commands {
     pub fn application() -> Val {
         obj(vec![
             ("id", s(APP_ID)),
-            ("name", s("PhoeCord")),
+            ("name", s("Lunacord")),
             ("icon", Val::Null),
-            ("description", s("PhoeCord, local to your client")),
+            ("description", s("Lunacord, local to your client")),
             ("bot_id", s(APP_ID)),
             ("flags", Val::Int(0)),
         ])
@@ -425,7 +425,7 @@ impl Commands {
                 "author",
                 obj(vec![
                     ("id", s(APP_ID)),
-                    ("username", s("PhoeCord")),
+                    ("username", s("Lunacord")),
                     ("discriminator", s("0000")),
                     ("avatar", Val::Null),
                     ("bot", Val::Bool(true)),
@@ -457,7 +457,7 @@ impl Commands {
     }
 }
 
-/// A `MESSAGE_CREATE` frame that shows `text` in `channel` as a PhoeCord message only the user
+/// A `MESSAGE_CREATE` frame that shows `text` in `channel` as a Lunacord message only the user
 /// sees, for answers that do not come from a command (a click on a message context menu entry,
 /// task 2.4.2 d). Hand it to `Host::emit_dispatch`.
 pub fn local_message(channel: u64, text: &str) -> Val {
@@ -489,7 +489,7 @@ pub fn local_message(channel: u64, text: &str) -> Val {
                 "author",
                 obj(vec![
                     ("id", s(APP_ID)),
-                    ("username", s("PhoeCord")),
+                    ("username", s("Lunacord")),
                     ("discriminator", s("0000")),
                     ("avatar", Val::Null),
                     ("bot", Val::Bool(true)),

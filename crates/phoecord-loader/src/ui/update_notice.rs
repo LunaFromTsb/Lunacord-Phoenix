@@ -1,13 +1,13 @@
-//! PhoeCord's own updates, told inside Discord (task 2.4.5, owner 2026-12-11): a toast of the
+//! Lunacord's own updates, told inside Discord (task 2.4.5, owner 2026-12-11): a toast of the
 //! overlay (2.3.21), from `<data>/updates/state.json`, the file `phoecord_installer::update`
 //! keeps.
 //!
 //! Two toasts, each once:
 //!
 //! - **Updated**: the update that went in is this build (`applied.to`), and Discord has not said
-//!   so yet (`applied.toast_shown`): "PhoeCord updated to {version}" with the release's page.
+//!   so yet (`applied.toast_shown`): "Lunacord updated to {version}" with the release's page.
 //! - **Ready**: a verified download waits (`pending`, newer than this build, not given up on),
-//!   automatic updates are on, and this version has not been toasted (`ready_toast`): "PhoeCord
+//!   automatic updates are on, and this version has not been toasted (`ready_toast`): "Lunacord
 //!   {version} is ready: it installs the next time you start Discord".
 //!
 //! The loader writes only those two marks, into the JSON as it finds it, so every other field the

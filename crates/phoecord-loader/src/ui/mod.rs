@@ -7,9 +7,9 @@
 //! `hooks::message_row`.
 //! `modal` (2.3.12) is the modals plugins open: the stack, clicks, Escape and what the plugin
 //! hears; `hooks::modal` draws the top one over the layer stack.
-//! `overlay` (2.3.21) is the content of PhoeCord's overlay over the whole client (toasts and
+//! `overlay` (2.3.21) is the content of Lunacord's overlay over the whole client (toasts and
 //! notices); its hook (`hooks::overlay`) writes the cards' text after the root view's element.
-//! `settings` (2.3.3) is the PhoeCord settings tab as plain data: the page, its controls and the
+//! `settings` (2.3.3) is the Lunacord settings tab as plain data: the page, its controls and the
 //! edits written to `config.toml`. `settings_view` flattens it into the lines of text and the
 //! switch rows that `hooks::settings_page` draws inside Phoenix (`hooks::switch`,
 //! `hooks::settings_host`).
@@ -22,11 +22,11 @@
 //! icons after it); the hooks on the renders that draw names ask it.
 //! `lists` (2.3.19) is the order PinDMs and BetterFolders give the DM list and the rail, and a
 //! pinned DM's mark; `hooks::lists` hands it to the client.
-//! `labels` (2.4.9) names, in PhoeCord's strings, what the top plugins' models hand a UI.
+//! `labels` (2.4.9) names, in Lunacord's strings, what the top plugins' models hand a UI.
 //! `themes` (2.3.22) is the themes page in that same settings tab: list, preview, switch and
 //! import, over `themes/*.toml` and `crate::theme`; needs no Phoenix function of its own.
 //! `phoecord_page`, `plugins_page`, `themes_page` and `backup` (2.3.24) are the four pages of
-//! PhoeCord's own settings section as plain data; `system` (open a folder or link, restart the
+//! Lunacord's own settings section as plain data; `system` (open a folder or link, restart the
 //! client) and `file_dialog` are what they ask of Windows. `section` lays the four pages out
 //! and says what a click does; `hooks::section_draw` draws them.
 
@@ -109,7 +109,7 @@ pub mod toolbox;
 pub mod transitions;
 #[cfg(feature = "dll")]
 pub mod translation;
-/// PhoeCord's own updates as overlay toasts (2.4.5, 2026-12-11).
+/// Lunacord's own updates as overlay toasts (2.4.5, 2026-12-11).
 #[cfg(feature = "dll")]
 pub mod update_notice;
 #[cfg(feature = "dll")]

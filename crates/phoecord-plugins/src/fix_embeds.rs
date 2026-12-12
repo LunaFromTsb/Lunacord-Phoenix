@@ -1,7 +1,7 @@
 //! FixEmbeds: rewrite X / Twitter, Instagram, TikTok and your own sites' links in the messages you
 //! send to mirrors that give Discord a working embed.
 //!
-//! No Vencord original in its official list; PhoeCord's own plugin, written for 2.4.23. Not the
+//! No Vencord original in its official list; Lunacord's own plugin, written for 2.4.23. Not the
 //! same as FixImagesQuality (which changes how pictures are loaded, not links): this one changes
 //! the text you send. On `POST /channels/{id}/messages` and `PATCH /channels/{id}/messages/{id}`
 //! the host of every `http(s)://` link in `content` is replaced when a rule matches; the path,

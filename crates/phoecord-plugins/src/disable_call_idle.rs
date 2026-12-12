@@ -1,4 +1,4 @@
-//! DisableCallIdle: Discord stops leaving calls on its own (no Vencord original; PhoeCord's own
+//! DisableCallIdle: Discord stops leaving calls on its own (no Vencord original; Lunacord's own
 //! plugin for Phoenix).
 //!
 //! Phoenix leaves a DM call after 3 minutes with nobody else in it (`dmCall`) and moves idle

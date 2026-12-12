@@ -6,7 +6,7 @@ Checked against code: file paths and names by script on 2026-12-12 (0.10.4); the
 
 | Who | Role | Discord | Telegram |
 |:---|:---|:---|:---|
-| **Nanda** | Project lead | `nandak070` | [@nanda070](https://t.me/nanda070) |
+| **Nanda** | Project lead | `xaronplayz9624` | [@nanda070](https://t.me/nanda070) |
 
 Copyright holder: **Cheterin Group** (see [`NOTICE`](../NOTICE)). License: GPL-3.0-or-later ([`LICENSE`](../LICENSE)); the plugin SDK, `wit/` and templates are MIT.
 
@@ -16,7 +16,7 @@ Copyright holder: **Cheterin Group** (see [`NOTICE`](../NOTICE)). License: GPL-3
 - **Contributors** work through branches and Pull Requests ([`CONTRIBUTING.md`](../CONTRIBUTING.md)); plugins, tests, fixtures, docs and research are open to everyone. Every pull request is assigned to Nanda070 and goes through Nanda070's review (`.github/CODEOWNERS` and the `assign` workflow do this automatically).
 - Disputed technical questions are decided by Nanda, recorded as a `Ruling:` line in the plan's ledger ([`_template/ruling.md`](_template/ruling.md)) and collected in [`DECISIONS.md`](DECISIONS.md).
 - Changes to the CA, TLS, trust stores, the proxy and the loader always need the owner's review ([`SECURITY.md`](../SECURITY.md)).
-- Every problem, bug and plugin idea: [Issues](https://github.com/Nanda070/phoecord/issues). Leaks of personal data or secrets, and vulnerabilities: privately, [DM `nandak070` on Discord](https://discord.com/users/1219803151180370021) (user ID `1219803151180370021`), per [`SECURITY.md`](../SECURITY.md).
+- Every problem, bug and plugin idea: [Issues](https://github.com/Nanda070/phoecord/issues). Leaks of personal data or secrets, and vulnerabilities: privately, [DM `xaronplayz9624` on Discord](https://discord.com), per [`SECURITY.md`](../SECURITY.md).
 
 ## Secrets
 
@@ -24,8 +24,8 @@ Copyright holder: **Cheterin Group** (see [`NOTICE`](../NOTICE)). License: GPL-3
 
 | Secret | Where | Who holds it | Who uses it |
 |:---|:---|:---|:---|
-| Local CA key (`ca.key`) of each user | The user's own PhoeCord data folder, owner-only permissions | Each user, never the project | The user's proxy |
-| Dev console token (`dev-token`) | The user's own PhoeCord data folder, new at every proxy start, owner-only permissions on Unix | Each user, never the project | `phoecord dev console` against the user's own proxy (loopback only) |
+| Local CA key (`ca.key`) of each user | The user's own Lunacord data folder, owner-only permissions | Each user, never the project | The user's proxy |
+| Dev console token (`dev-token`) | The user's own Lunacord data folder, new at every proxy start, owner-only permissions on Unix | Each user, never the project | `phoecord dev console` against the user's own proxy (loopback only) |
 | GitHub repository admin | GitHub account `Nanda070` | Nanda | Repository settings, secrets, releases |
 | The user's Discord session header (`Authorization`) | In the proxy's memory only, never on disk | Each user, never the project | `Host::rest` (30 min TTL, dropped on 401) |
 | Other GitHub Actions secrets | Repository settings → Secrets; none yet | Nanda | CI |

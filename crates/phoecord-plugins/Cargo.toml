@@ -1,6 +1,6 @@
 [package]
 name = "phoecord-plugins"
-description = "PhoeCord built-in plugins (native)"
+description = "Lunacord built-in plugins (native)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

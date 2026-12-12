@@ -1,6 +1,6 @@
 [package]
 name = "phoecord-plugin-sdk-macros"
-description = "The `#[phoecord::plugin]` attribute of the PhoeCord plugin SDK"
+description = "The `#[phoecord::plugin]` attribute of the Lunacord plugin SDK"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

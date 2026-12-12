@@ -1,4 +1,4 @@
-//! What PhoeCord adds to a user's profile (task 2.3.14): the part that does not depend on GPUI.
+//! What Lunacord adds to a user's profile (task 2.3.14): the part that does not depend on GPUI.
 //!
 //! [`sections`] turns what is known about one user ([`Facts`]) into the sections and rows the
 //! enabled plugins put on the profile, as plain data. The sections are those of the v1.0 plugins
@@ -171,7 +171,7 @@ pub const PLUGINS: &[&str] = &[
     "better_activities",
 ];
 
-/// A string of PhoeCord's bundle with its `{ $name }` values.
+/// A string of Lunacord's bundle with its `{ $name }` values.
 pub type Ui<'a> = &'a dyn Fn(&str, &[(&str, &str)]) -> String;
 
 /// The keys of these strings, so a test can check both languages have them.
@@ -432,7 +432,7 @@ fn profile_user(url: &str) -> Option<u64> {
 pub trait ProfileClient: Send + Sync + 'static {
     /// What is known about the user the view shows, `None` when that is not known.
     fn facts(&self, call: &RenderCall) -> Option<Facts>;
-    /// A string of PhoeCord's bundle, as [`Ui`].
+    /// A string of Lunacord's bundle, as [`Ui`].
     fn text(&self, key: &str, args: &[(&str, &str)]) -> String;
     /// Whether the plugin of this id is on.
     fn enabled(&self, plugin: &str) -> bool;

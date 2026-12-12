@@ -88,7 +88,7 @@ impl App {
             .inner_margin(egui::Margin::symmetric(16, 14))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                // First the early access in Discord's own settings; PhoeCord's own install is the
+                // First the early access in Discord's own settings; Lunacord's own install is the
                 // fallback below.
                 widgets::text(
                     ui,

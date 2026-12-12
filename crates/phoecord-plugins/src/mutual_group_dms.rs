@@ -10,7 +10,7 @@
 //!
 //! Switching it on: `[plugins.mutual_group_dms] enabled = true`, or
 //! `/phoecord toggle mutual_group_dms`. It only knows group DMs it saw arrive, so switch it on
-//! and reload the client (so `READY` passes through PhoeCord) before asking.
+//! and reload the client (so `READY` passes through Lunacord) before asking.
 //!
 //! `<user>` is a user id or a mention (`<@123>`): the Plugin API has no way to search users by
 //! name. A group DM with no name of its own is shown by its members' names (from `state::Users`,

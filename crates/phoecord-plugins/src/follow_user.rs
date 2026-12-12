@@ -2,7 +2,7 @@
 //!
 //! Ported from the owner's userplugin `FollowUser`
 //! (https://github.com/Nanda070/vencord-plugins/tree/main/plugins/FollowUser, GPL-3.0-or-later,
-//! Copyright (c) 2024 Vendicated and contributors), modified for PhoeCord 2026-11-25.
+//! Copyright (c) 2024 Vendicated and contributors), modified for Lunacord 2026-11-25.
 //!
 //! What the script does: it watches voice state changes. When the followed user joins or moves to
 //! a channel you are not in, it joins that channel; when they leave voice and `followLeave` is on,

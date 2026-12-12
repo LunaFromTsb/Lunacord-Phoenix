@@ -1,7 +1,7 @@
 // Frozen copy of wit/phoecord.wit as of Plugin API v1 (task 2.4.3). Never edit this file: a
 // change here would hide a breaking change to wit/phoecord.wit from the runtime tests.
 //
-// PhoeCord Plugin API v1 as a WebAssembly component-model contract.
+// Lunacord Plugin API v1 as a WebAssembly component-model contract.
 // License: MIT (plugin authors build against this file).
 //
 // Mirrors `crates/phoecord-core/src/plugin.rs` (`Manifest`, `Event`, `EventKind`, `Verdict`, `Host`).

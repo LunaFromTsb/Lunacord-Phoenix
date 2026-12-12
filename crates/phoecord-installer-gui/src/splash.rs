@@ -40,7 +40,7 @@ const UNDERLINE: (f32, f32) = (0.55, 0.85);
 const NAME_AT: f32 = 0.30;
 const NAME_STEP: f32 = 0.035;
 const NAME_LEN: f32 = 0.38;
-const NAME: &str = "PhoeCord";
+const NAME: &str = "Lunacord";
 /// When the iris starts opening, unless skipped earlier.
 const HOLD_UNTIL: f32 = 0.95;
 /// How long the iris takes to reach the corners.

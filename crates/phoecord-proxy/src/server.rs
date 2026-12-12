@@ -20,7 +20,7 @@ pub async fn bind(addr: &str) -> Result<TcpListener> {
     Ok(TcpListener::bind(addr).await?)
 }
 
-/// `GET` this path on the listener to learn that a PhoeCord proxy (and which version) is there. Like
+/// `GET` this path on the listener to learn that a Lunacord proxy (and which version) is there. Like
 /// everything the listener serves, it answers loopback peers only.
 pub const IDENTITY_PATH: &str = "/__phoecord";
 
@@ -39,7 +39,7 @@ pub async fn serve(app: Arc<Proxy>, listener: TcpListener) -> Result<()> {
     loop {
         let (sock, peer) = listener.accept().await?;
         if !allowed(&peer) {
-            tracing::warn!("refused a connection from {peer}: PhoeCord only serves this computer");
+            tracing::warn!("refused a connection from {peer}: Lunacord only serves this computer");
             continue;
         }
         sock.set_nodelay(true).ok();
@@ -85,7 +85,7 @@ async fn front(
     }
     if req.method() != Method::CONNECT {
         let mut r = Response::new(full(
-            "PhoeCord is an HTTPS proxy: use it as the client's proxy (CONNECT).\n",
+            "Lunacord is an HTTPS proxy: use it as the client's proxy (CONNECT).\n",
         ));
         *r.status_mut() = StatusCode::METHOD_NOT_ALLOWED;
         return Ok(r);
@@ -147,7 +147,7 @@ async fn mitm(app: Arc<Proxy>, io: TokioIo<hyper::upgrade::Upgraded>, host: Stri
             if gateway::is_upgrade(&req) {
                 Ok::<_, Infallible>(gateway::upgrade(app, req, host).await.unwrap_or_else(|e| {
                     tracing::warn!("gateway: {e:#}");
-                    let mut r = Response::new(full("PhoeCord could not reach the gateway"));
+                    let mut r = Response::new(full("Lunacord could not reach the gateway"));
                     *r.status_mut() = StatusCode::BAD_GATEWAY;
                     r
                 }))

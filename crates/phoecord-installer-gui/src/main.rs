@@ -1,4 +1,4 @@
-//! PhoeCord installer window (stage 1.4.3): terms of use, install / repair / uninstall per
+//! Lunacord installer window (stage 1.4.3): terms of use, install / repair / uninstall per
 //! Discord client, and plugin packages, without a terminal. The work itself is done by
 //! `phoecord-installer`, the same code `phoecord setup` and `phoecord uninstall` run.
 //!
@@ -31,7 +31,7 @@ mod window;
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let mode = backend::Mode::from_args(&args);
-    // A downloaded PhoeCord update is installed before the window opens (exits when it takes over).
+    // A downloaded Lunacord update is installed before the window opens (exits when it takes over).
     let notes = update::at_start(&mode);
     // Debug builds: `PHOECORD_GUI_SIZE` (crate::devshot) fixes the size, ignoring the saved one.
     #[cfg(debug_assertions)]
@@ -41,7 +41,7 @@ fn main() -> eframe::Result<()> {
     let size = fixed.unwrap_or(window::DEFAULT);
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("PhoeCord")
+            .with_title("Lunacord")
             .with_app_id("dev.phoecord.installer")
             .with_inner_size(size)
             .with_min_inner_size([480.0, 520.0])
@@ -50,7 +50,7 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
     eframe::run_native(
-        "PhoeCord",
+        "Lunacord",
         options,
         Box::new(move |cc| Ok(Box::new(app::App::new(cc, mode, notes)))),
     )

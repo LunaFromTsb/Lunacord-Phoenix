@@ -7,7 +7,7 @@
 //! `phoecord-loader` `hooks/cdn.rs`) swaps the URL Phoenix builds for a user's banner, and this
 //! plugin tells it which URL through [`PictureOverrides`].
 //!
-//! **Privacy:** while it is on, PhoeCord downloads the whole USRBG list,
+//! **Privacy:** while it is on, Lunacord downloads the whole USRBG list,
 //! `https://usrbg.is-hardly.online/users` (every user with a USRBG banner), through
 //! `Host::fetch_with`: when the gateway connects and again every [`REFRESH_MS`] (after
 //! [`RETRY_MS`] when it failed). That server sees your IP address and when you connect; it is never

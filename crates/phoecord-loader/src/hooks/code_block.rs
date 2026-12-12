@@ -11,7 +11,7 @@
 //!
 //! [`replace`] then writes a column `div` into that slot: the client's leaf, kept in a `div` that
 //! takes no room and is not drawn (so the client still drops it with the rest of the frame), then
-//! PhoeCord's lines ([`draw`]), each run a `div` that sets only its colour. The font and size come
+//! Lunacord's lines ([`draw`]), each run a `div` that sets only its colour. The font and size come
 //! from the block's own element, the leaf's parent, so the code keeps the client's monospace look.
 //!
 //! Where no leaf holds the code (a build that draws it per line, a block over

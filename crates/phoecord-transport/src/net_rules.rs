@@ -55,11 +55,11 @@ pub const SHOWN: &[&str] = &[
 ];
 
 /// `User-Agent` of a plugin's `fetch` (never the client's).
-pub const FETCH_USER_AGENT: &str = concat!("PhoeCord/", env!("CARGO_PKG_VERSION"));
+pub const FETCH_USER_AGENT: &str = concat!("Lunacord/", env!("CARGO_PKG_VERSION"));
 
 /// The error of a `rest` call before the client's session is known.
 pub const NOT_SIGNED_IN: &str =
-    "client not signed in yet: Discord has not made an authenticated API request through PhoeCord";
+    "client not signed in yet: Discord has not made an authenticated API request through Lunacord";
 
 /// The Discord hosts whose `/api/` requests carry the client's session.
 pub fn is_api_host(h: &str) -> bool {

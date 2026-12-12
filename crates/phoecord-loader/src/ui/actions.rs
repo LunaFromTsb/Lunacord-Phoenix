@@ -1,4 +1,4 @@
-//! The keys of the clicks on what PhoeCord draws into the client's views (task 2.4.9).
+//! The keys of the clicks on what Lunacord draws into the client's views (task 2.4.9).
 //!
 //! A click reports only a number, and each number costs one listener box that is never freed
 //! (`hooks::click::CALLBACKS` for the whole process). A message row's buttons are about one

@@ -1,4 +1,4 @@
-//! Locator for what PhoeCord's native settings page (task 2.3.3) hooks and calls, apart from the
+//! Locator for what Lunacord's native settings page (task 2.3.3) hooks and calls, apart from the
 //! element builders of the signature table, checked against Phoenix `0.1.0.2208` and `0.1.0.2498`.
 //!
 //! * the user settings section **render**: its own prologue (`RENDER_AOBS`: the 2208 one, from the

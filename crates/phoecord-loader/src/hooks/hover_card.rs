@@ -1,7 +1,7 @@
 //! A card shown while the pointer is over a view's element (task P.25), on GPUI's group hover
 //! ([`BlockHover`]): the element is wrapped in a `div` that names a group, and the card is pinned
 //! over it, invisible until that group is hovered. The client does the hit testing and the
-//! repaint; there is no mouse listener and no state of PhoeCord's.
+//! repaint; there is no mouse listener and no state of Lunacord's.
 //!
 //! What it cannot do: the card is part of the view's own paint, so what is drawn after the view
 //! (the next rows of a list, the column beside it) covers whatever sticks out of it. A card must

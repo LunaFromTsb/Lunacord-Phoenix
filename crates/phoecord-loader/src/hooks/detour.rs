@@ -15,14 +15,14 @@
 //! ([`abi::read_response`]) and asks the sink.
 //!
 //! Verdicts (part 2):
-//! - a changed **request** body becomes a `Bytes` with `bytes`'s static vtable over memory PhoeCord
+//! - a changed **request** body becomes a `Bytes` with `bytes`'s static vtable over memory Lunacord
 //!   keeps for the life of the process (the old body is dropped through its own vtable), so no
 //!   host allocation is needed;
 //! - a changed **response** body is a `Vec<u8>` the client frees, so it is allocated and the old
 //!   one freed through the host's `__rust_alloc` / `__rust_dealloc`; without them it is not applied;
 //! - a **local reply** (`Verdict::Reply`, ruling 2026-11-27) replaces the future `send` returns.
 //!   `send` hands back a `Box<dyn Future>` fat pointer, and a caller only ever calls `poll` and
-//!   `drop` through its vtable, so the reply is PhoeCord's own future: [`REPLY_VTABLE`] with
+//!   `drop` through its vtable, so the reply is Lunacord's own future: [`REPLY_VTABLE`] with
 //!   [`reply_poll`], which writes a ready answer at once ([`abi::ready_output`]). The original `send`
 //!   still runs, so the request is dropped the way the client drops it: its future is an `async`
 //!   body that does nothing before its first `poll`, and it is dropped unpolled through its own

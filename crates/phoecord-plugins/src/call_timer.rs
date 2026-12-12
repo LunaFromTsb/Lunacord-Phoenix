@@ -24,7 +24,7 @@
 //! new `READY` starts from nothing, as the old session's note says nothing about the new one.
 //! Until a `READY` has been seen the session is unknown and no state is ruled out.
 //!
-//! A timer that is not running when PhoeCord starts begins when it next learns of a connection;
+//! A timer that is not running when Lunacord starts begins when it next learns of a connection;
 //! being in a call at start is only noticed through a state that lists you.
 
 use crate::state::Bounded;

@@ -1,4 +1,4 @@
-//! What PhoeCord's native settings page draws (task 2.3.3): a [`Page`] flattened into the two
+//! What Lunacord's native settings page draws (task 2.3.3): a [`Page`] flattened into the two
 //! things the loader can make inside Phoenix, a line of text and a switch row
 //! ([`crate::hooks::switch`]), and the words of the install dialog. Plain data in, plain data
 //! out; [`children`] is the one step that calls the client, through the functions it is given.
@@ -9,7 +9,7 @@
 //! its settings. A yes/no setting is a switch; any other kind is shown as "label: value" and
 //! changed in `config.toml`. The last section is the themes picker (task 2.3.22): a switch per
 //! theme, on for the active one, and under it the theme's colours as text (`#rrggbb`). This is the
-//! plain fallback page: the Themes page of PhoeCord's settings section (2.3.24,
+//! plain fallback page: the Themes page of Lunacord's settings section (2.3.24,
 //! [`super::section::themes`]) draws the same colours as swatches.
 
 use super::packages::Confirm;
@@ -303,7 +303,7 @@ mod tests {
         );
         mode.options = vec![(Val::Str("a".into()), "Option A".into())];
         Page {
-            title: "PhoeCord".into(),
+            title: "Lunacord".into(),
             subtitle: "sub".into(),
             sections: vec![Section {
                 title: "Built-in".into(),
@@ -383,7 +383,7 @@ mod tests {
         assert_eq!(
             items(&page(), &themes_page(), &ui),
             [
-                text("PhoeCord"),
+                text("Lunacord"),
                 text("sub"),
                 switch("phoenix-settings-install", false, Action::Install),
                 text("Built-in"),
@@ -471,7 +471,7 @@ mod tests {
         // SAFETY: the switch functions are the stand-ins and nothing is drawn.
         let first = unsafe { children(&built, &stand_in::SWITCHES, &mut actions) };
         assert_eq!(first.len(), built.len());
-        assert!(matches!(first[0], Child::Text("PhoeCord")));
+        assert!(matches!(first[0], Child::Text("Lunacord")));
         assert!(matches!(first[2], Child::Ready(_)));
         let rows = stand_in::take();
         let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();

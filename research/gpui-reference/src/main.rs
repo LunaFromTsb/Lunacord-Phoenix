@@ -1,4 +1,4 @@
-//! Reference GPUI app for PhoeCord research (stage 1.6.2): a themed message list and a tabbed
+//! Reference GPUI app for Lunacord research (stage 1.6.2): a themed message list and a tabbed
 //! settings-like view. It mimics Zed's `ActiveTheme` pattern with a tiny theme global so the
 //! binary stays small; see docs/research/gpui.md for the mapping to Zed's real `theme` crate.
 
@@ -175,7 +175,7 @@ impl Render for Settings {
                 .into_any_element(),
             Tab::About => div()
                 .p_4()
-                .child("PhoeCord GPUI reference app")
+                .child("Lunacord GPUI reference app")
                 .into_any_element(),
         };
         div()

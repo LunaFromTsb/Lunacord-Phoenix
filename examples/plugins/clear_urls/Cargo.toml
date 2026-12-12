@@ -1,5 +1,5 @@
 # Example third-party plugin: ClearURLs as a WASM component (built for wasm32-wasip2).
-# Its own workspace, not a member of the PhoeCord workspace.
+# Its own workspace, not a member of the Lunacord workspace.
 [package]
 name = "clear-urls-wasm"
 version = "0.1.0"

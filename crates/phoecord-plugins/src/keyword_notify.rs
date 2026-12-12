@@ -1,6 +1,6 @@
 //! KeywordNotify: a notification when someone says one of your keywords in a server you watch.
 //!
-//! No Vencord original in its official list; PhoeCord's own plugin, written for 2.4.23. Every
+//! No Vencord original in its official list; Lunacord's own plugin, written for 2.4.23. Every
 //! `MESSAGE_CREATE` in a watched server is matched against your keywords; the first hit gives a
 //! desktop notification ("keyword" in Server · #channel, author: text) and goes into a list of the
 //! last 50 matches, kept across restarts in the plugin's store. `/phoecord keywords` shows that
@@ -460,14 +460,14 @@ mod tests {
             &p,
             &mut h,
             "MESSAGE_CREATE",
-            &msg(5, 1, 2, "I love PhoeCord!"),
+            &msg(5, 1, 2, "I love Lunacord!"),
         );
         assert_eq!(h.notes.len(), 1);
-        assert!(h.notes[0].0.contains("PhoeCord"), "{:?}", h.notes);
+        assert!(h.notes[0].0.contains("Lunacord"), "{:?}", h.notes);
         assert!(h.notes[0].0.contains("Home · #general"), "{:?}", h.notes);
-        assert_eq!(h.notes[0].1, "ann: I love PhoeCord!");
+        assert_eq!(h.notes[0].1, "ann: I love Lunacord!");
         // The same message again, another server, your own, a bot, a part of a word, a comment.
-        send(&p, &mut h, "MESSAGE_CREATE", &msg(5, 1, 2, "PhoeCord"));
+        send(&p, &mut h, "MESSAGE_CREATE", &msg(5, 1, 2, "Lunacord"));
         send(&p, &mut h, "MESSAGE_CREATE", &msg(6, 2, 2, "phoecord"));
         send(&p, &mut h, "MESSAGE_CREATE", &msg(7, 1, 99, "phoecord"));
         send(

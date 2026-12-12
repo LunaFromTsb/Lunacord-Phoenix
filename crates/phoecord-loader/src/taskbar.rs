@@ -1,4 +1,4 @@
-//! Taskbar pins of a running Phoenix start through PhoeCord (issue #416).
+//! Taskbar pins of a running Phoenix start through Lunacord (issue #416).
 //!
 //! Desktop Phoenix gets the loader only when `phoecord launch --channel phoenix` starts it. If a
 //! user pins the running window to the taskbar, Windows pins plain `Discord.exe`, and every start
@@ -9,7 +9,7 @@
 //! `ID`). A pin made from the window afterwards runs `phoecord launch --channel phoenix`.
 //!
 //! A window with an explicit ID takes its taskbar icon from a Start menu shortcut with the same
-//! ID, so the "Discord Phoenix (PhoeCord)" shortcuts `phoecord` makes carry [`APP_ID`] and the
+//! ID, so the "Discord Phoenix (Lunacord)" shortcuts `phoecord` makes carry [`APP_ID`] and the
 //! client's icon (`phoecord_installer::shortcut::brand`); `RelaunchIconResource` is the fallback.
 //!
 //! Plan §2.4 item 6 stays: Discord's own files and shortcuts are not touched, and there is no
@@ -25,10 +25,10 @@
 use std::path::Path;
 
 /// The AppUserModel ID given to the Phoenix window, and to the Start menu shortcuts that start it.
-pub const APP_ID: &str = "PhoeCord.DiscordPhoenix";
+pub const APP_ID: &str = "Lunacord.DiscordPhoenix";
 
 /// The name a pin shows: the same as the Start menu shortcut `phoecord install` creates.
-pub const DISPLAY_NAME: &str = "Discord Phoenix (PhoeCord)";
+pub const DISPLAY_NAME: &str = "Discord Phoenix (Lunacord)";
 
 /// The command a pin runs: `"<launcher>" launch --channel phoenix`. `None` when the path is not
 /// valid Unicode or holds a `"`, which cannot be quoted.
@@ -330,10 +330,10 @@ mod tests {
 
     #[test]
     fn command_quotes_the_path() {
-        let p = PathBuf::from(r"C:\Program Files\PhoeCord\phoecord.exe");
+        let p = PathBuf::from(r"C:\Program Files\Lunacord\phoecord.exe");
         assert_eq!(
             relaunch_command(&p).as_deref(),
-            Some(r#""C:\Program Files\PhoeCord\phoecord.exe" launch --channel phoenix"#)
+            Some(r#""C:\Program Files\Lunacord\phoecord.exe" launch --channel phoenix"#)
         );
     }
 

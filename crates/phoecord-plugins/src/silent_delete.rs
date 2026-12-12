@@ -3,7 +3,7 @@
 //!
 //! Ported from the owner's userplugin `SilentDelete`
 //! (https://github.com/Nanda070/vencord-plugins/tree/main/plugins/SilentDelete, GPL-3.0-or-later,
-//! Copyright (c) 2026 Vendicated and contributors), modified for PhoeCord 2026-11-25.
+//! Copyright (c) 2026 Vendicated and contributors), modified for Lunacord 2026-11-25.
 //!
 //! What the script does, step by step (`silentDeleteMessage`): it sends a NEW message
 //! `POST /channels/{id}/messages` with `content` = `replacementText`, `flags` 4096 (suppress
@@ -301,7 +301,7 @@ fn bot_message(st: &mut State, channel: &str, text: &str) -> Val {
             "author",
             obj(vec![
                 ("id", Val::Str(APP_ID.into())),
-                ("username", Val::Str("PhoeCord".into())),
+                ("username", Val::Str("Lunacord".into())),
                 ("discriminator", Val::Str("0000".into())),
                 ("avatar", Val::Null),
                 ("bot", Val::Bool(true)),

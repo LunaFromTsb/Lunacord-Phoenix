@@ -1,4 +1,4 @@
-//! The catalog index: `catalog/plugins.json` in the PhoeCord repository. Entries are added by pull
+//! The catalog index: `catalog/plugins.json` in the Lunacord repository. Entries are added by pull
 //! request and reviewed like code (`catalog/README.md`); this module reads the file and checks every
 //! field, so a bad entry is rejected both in CI and on the user's machine.
 
@@ -167,7 +167,7 @@ impl Index {
         let i: Index = serde_json::from_str(text).map_err(|e| e.to_string())?;
         if i.schema != SCHEMA {
             return Err(format!(
-                "index format {} is not supported (this PhoeCord reads {SCHEMA}); update PhoeCord",
+                "index format {} is not supported (this Lunacord reads {SCHEMA}); update Lunacord",
                 i.schema
             ));
         }

@@ -1,7 +1,7 @@
 //! No console window for `run` and `launch` (owner, 2026-12-08: "it must not be visible").
 //!
 //! `phoecord.exe` is a console program, so Windows opens a console window for it whenever it is
-//! not started from a terminal: the "Discord Phoenix (PhoeCord)" shortcut, autostart (`run`), a
+//! not started from a terminal: the "Discord Phoenix (Lunacord)" shortcut, autostart (`run`), a
 //! double click. Such a window has no other process on it. Then `run` and `launch` start
 //! themselves again with the same arguments and no window ([`ENV`] marks the copy, so it never
 //! does this twice), their output going to `<data>/phoecord.log`, and the first copy exits at

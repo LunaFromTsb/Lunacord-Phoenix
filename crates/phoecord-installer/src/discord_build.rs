@@ -19,7 +19,7 @@
 //!   launch` applies it before it starts Phoenix, and the app applies it at once when Discord is
 //!   not running.
 //!
-//! The Discord build itself is never changed: PhoeCord installs exactly the package Discord's
+//! The Discord build itself is never changed: Lunacord installs exactly the package Discord's
 //! servers sent, after its hash matched. Nothing downloaded is ever run here. The network is
 //! behind [`Http`], so tests use a fake and never touch it.
 
@@ -41,7 +41,7 @@ pub const RETRIES: u32 = 3;
 pub const MAX_UNPACKED: u64 = 4 << 30;
 /// The most files a package may hold (0.1.0.2498 has 24).
 pub const MAX_FILES: usize = 10_000;
-/// The folder under PhoeCord's data folder that holds staged builds.
+/// The folder under Lunacord's data folder that holds staged builds.
 pub const DIR: &str = "discord";
 /// Where a package names its executable (2.0.x packages; 0.1.0.2498's has none).
 const PACKAGING: &str = "discord-packaging.json";
@@ -70,7 +70,7 @@ pub trait Http: Sync {
     }
 }
 
-/// The real network, through the same client as PhoeCord's own updates: `https://` only, no
+/// The real network, through the same client as Lunacord's own updates: `https://` only, no
 /// redirects (Discord's download host answers ranges itself).
 pub struct HttpRange;
 
@@ -80,7 +80,7 @@ impl HttpRange {
             .https_only(true)
             .max_redirects(redirects)
             .timeout_global(Some(Duration::from_secs(120)))
-            .user_agent(concat!("PhoeCord/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("Lunacord/", env!("CARGO_PKG_VERSION")))
             .build()
             .into()
     }
@@ -174,7 +174,7 @@ pub enum Platform {
 }
 
 impl Platform {
-    /// The OS PhoeCord runs on.
+    /// The OS Lunacord runs on.
     #[must_use]
     pub const fn current() -> Platform {
         if cfg!(windows) {

@@ -6,7 +6,7 @@
 //! the click outside, and the panel on it, whose own hits do not reach the scrim (a click in the
 //! panel is not outside). The client's own layer stack ([`mana_gpui::components::layers::Layers`]
 //! in the private recon notes) is not used: pushing a layer needs its spec and a body view of
-//! PhoeCord's own, neither of which can be made from outside. So a PhoeCord modal is not one of
+//! Lunacord's own, neither of which can be made from outside. So a Lunacord modal is not one of
 //! its layers, and the client does not know it is there.
 //!
 //! **Escape.** The client's key dispatch is not reached either; [`ModalClient::escape_pressed`]

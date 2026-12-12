@@ -12,13 +12,13 @@
 //!   pasted (`<:name:123>` or `<a:name:123>`) or as `name:123`.
 //!
 //! Why not track `MESSAGE_REACTION_ADD`/`REMOVE` instead: the gateway only tells what changes
-//! while PhoeCord is running, never who reacted before, so the list would be wrong for almost
+//! while Lunacord is running, never who reacted before, so the list would be wrong for almost
 //! every message. The REST lookup is complete. The cost is the host's limit of one API call per
 //! second per plugin, which is why one command makes one call (it would otherwise need a sleep).
 //!
 //! Switching it on: `[plugins.who_reacted] enabled = true`, or `/phoecord toggle who_reacted`.
 //!
-//! **The avatars (P.7).** Where PhoeCord draws the message rows, each reaction of a message gets
+//! **The avatars (P.7).** Where Lunacord draws the message rows, each reaction of a message gets
 //! the avatars of up to five people who reacted, with "+N" for the rest, under the message (the
 //! client's own reaction pills cannot be reached). As in Vencord the reactors are fetched for the
 //! reactions on screen only: the row asks ([`Reactors::show`]) and the plugin fetches them a few

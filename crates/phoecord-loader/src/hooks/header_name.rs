@@ -12,7 +12,7 @@
 //! points at, or one pointer away) and takes the first **leaf** whose `SharedString` near its
 //! start ([`NAME_WITHIN`]) is exactly one of the names the author may be shown under, reached
 //! inline or through a `Vec` (a slot the parent owns). Nothing build-specific is used: no
-//! vtable, no offset. [`place`] then moves that element into a row `div` followed by PhoeCord's
+//! vtable, no offset. [`place`] then moves that element into a row `div` followed by Lunacord's
 //! children, written back into the same slot, so the header's own layout keeps its place.
 //!
 //! Not run on Phoenix (2.5.1). The first placement and the first miss are logged with the

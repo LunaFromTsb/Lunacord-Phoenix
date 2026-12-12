@@ -5,7 +5,7 @@
 //! `xmm3` = value), loading `1.0` and `2.0` from shared literals just before the call
 //! ([`crate::found::AvatarCropZoom`]). The literal `2.0` is used by many other places, so it is
 //! never changed: as for VolumeBooster ([`crate::ui::voice`]), the hook (`hooks::volume`) points
-//! the `movss xmm2` at a value of PhoeCord's own.
+//! the `movss xmm2` at a value of Lunacord's own.
 //!
 //! ```toml
 //! [plugins.unlocked_avatar_zoom]

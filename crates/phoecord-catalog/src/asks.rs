@@ -1,5 +1,5 @@
 //! How a package's asks read in a confirm dialog, shared by the installer window's Plugins tab and
-//! the PhoeCord settings tab in Phoenix (2.3.3), so the two never disagree.
+//! the Lunacord settings tab in Phoenix (2.3.3), so the two never disagree.
 
 /// Rights that act as the user on Discord: the dialogs mark them as a warning.
 pub const STRONG_RIGHTS: &[&str] = &["rest", "emit_send"];

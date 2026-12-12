@@ -1,4 +1,4 @@
-//! The generic view-render wrap (task 2.3.10): run PhoeCord code around a Phoenix view's
+//! The generic view-render wrap (task 2.3.10): run Lunacord code around a Phoenix view's
 //! `Render::render`, keyed by [`View`].
 //!
 //! A surface implements [`ViewHook`] and adds it to a [`ViewHooks`] registry:
@@ -60,7 +60,7 @@ pub struct RenderCall {
 /// redraw: be quick, and never block.
 ///
 /// A panic in either is caught and logged, and turns off every callback of that view for the rest
-/// of the run; the client's render runs and returns as without PhoeCord. A panic cannot undo what
+/// of the run; the client's render runs and returns as without Lunacord. A panic cannot undo what
 /// the callback already wrote, and a bad memory write is not a panic: it crashes the client.
 pub trait ViewHook: Send + Sync + 'static {
     /// Before the client's render.

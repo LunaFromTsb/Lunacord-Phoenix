@@ -29,7 +29,7 @@
 //! on the render's thread, [`crate::lens_window::left_held_here`]), the render passes
 //! `held: true`; the wheel then sizes the lens (the message hook takes it with only the left
 //! button down), and the lens the session asks for is armed in [`crate::lens_window`], a window
-//! of PhoeCord's own that follows the cursor until the button is let go. Not run live yet.
+//! of Lunacord's own that follows the cursor until the button is let go. Not run live yet.
 
 use crate::hooks::guard::LogFn;
 use crate::hooks::theme::MemoryWrite;

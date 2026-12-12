@@ -30,7 +30,7 @@ rights = ["kv", "notify"]
 # id = "example_action"          # snake_case, unique in the plugin
 # label = "menu-example-action"  # a key of i18n/<lang>.ftl, shown through Host::t
 
-# Settings shown in the PhoeCord settings tab (task 2.3.3), in this order. The user's values still live
+# Settings shown in the Lunacord settings tab (task 2.3.3), in this order. The user's values still live
 # under [plugins.<id>] in config.toml and the plugin reads them with Host::setting; this only describes them.
 # [[setting]]
 # key = "example_mode"           # the config key, unique in the plugin

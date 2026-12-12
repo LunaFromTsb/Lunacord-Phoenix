@@ -9,17 +9,17 @@
 //! the user turns on early access (User Settings → Phoenix → Switch to Phoenix, 2026-12-11):
 //! `%LOCALAPPDATA%\Discord\phoenix-<version>\Discord.exe` next to the Electron `app-<version>`
 //! folders, with its data in `%LOCALAPPDATA%\Discord\phoenix`. The newest such folder with a client
-//! in it is the one found ([`early_access_in`]). Every other Phoenix, PhoeCord's own install in
+//! in it is the one found ([`early_access_in`]). Every other Phoenix, Lunacord's own install in
 //! `%LOCALAPPDATA%\DiscordPhoenix\app` included, is "installed somewhere else": the user's
 //! `clients` in `config.toml` ([`discover_with`], [`clients_at`]); `crate::early_access`
-//! moves an existing PhoeCord install there once. A Phoenix version comes from the executable's
+//! moves an existing Lunacord install there once. A Phoenix version comes from the executable's
 //! own version resource ([`crate::pe_version`]).
 //!
 //! On Linux Discord's early-access Phoenix lives in the config folders:
 //! `~/.config/discord/phoenix-<version>/` (also `discordptb`, `discordcanary`, `discorddevelopment`,
 //! and under Flatpak `~/.var/app/com.discordapp.Discord/config/discord`), with a `Discord` shell
 //! script and `bin/discord-phoenix`, the ELF the loader is preloaded into: that is the client's
-//! `exe`. PhoeCord's own install ([`linux_phoenix_app_dir`]) is a listed `clients` folder, as on
+//! `exe`. Lunacord's own install ([`linux_phoenix_app_dir`]) is a listed `clients` folder, as on
 //! Windows. Where Phoenix lives on macOS is not known yet, so nothing is looked for there.
 
 use crate::{Channel, pe_version};
@@ -201,7 +201,7 @@ pub fn clients_at(dir: &Path) -> Vec<Client> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    // PhoeCord's Phoenix folder: `DiscordPhoenix/app`, or `DiscordPhoenix` itself.
+    // Lunacord's Phoenix folder: `DiscordPhoenix/app`, or `DiscordPhoenix` itself.
     let parent_name = dir.parent().and_then(Path::file_name);
     if name == PHOENIX_APP
         && (parent_name == Some(PHOENIX_DIR.as_ref())
@@ -235,7 +235,7 @@ pub fn clients_at(dir: &Path) -> Vec<Client> {
         }];
     }
     // The folder holds the channel folders, the `.app` bundles or the Linux executable, or
-    // PhoeCord's `DiscordPhoenix` (a whole `%LOCALAPPDATA%` picked, or a copy of it).
+    // Lunacord's `DiscordPhoenix` (a whole `%LOCALAPPDATA%` picked, or a copy of it).
     let mut found = discover_in(&Roots {
         local_app_data: Some(dir.to_path_buf()),
         applications: vec![dir.to_path_buf()],
@@ -329,8 +329,8 @@ fn windows(roots: &Roots, out: &mut Vec<Client>) {
     }
 }
 
-/// PhoeCord's Phoenix folder in `%LOCALAPPDATA%` and the folder of the build inside it (no version
-/// in its name: PhoeCord updates it in place).
+/// Lunacord's Phoenix folder in `%LOCALAPPDATA%` and the folder of the build inside it (no version
+/// in its name: Lunacord updates it in place).
 const PHOENIX_DIR: &str = "DiscordPhoenix";
 const PHOENIX_APP: &str = "app";
 
@@ -374,7 +374,7 @@ fn linux_phoenix(roots: &Roots, out: &mut Vec<Client>) {
     }
 }
 
-/// Where PhoeCord installs Phoenix itself on Linux, for a user whose Discord has no early access
+/// Where Lunacord installs Phoenix itself on Linux, for a user whose Discord has no early access
 /// (`~/.local/share/phoecord-phoenix/app`, with `bin/discord-phoenix` in it). Like the Windows
 /// one it is a `clients` folder, not looked in by [`discover`].
 #[must_use]
@@ -385,7 +385,7 @@ pub fn linux_phoenix_app_dir(data_local: &Path) -> PathBuf {
 /// The folder [`linux_phoenix_app_dir`] puts the build in.
 const LINUX_PHOENIX_DIR: &str = "phoecord-phoenix";
 
-/// Where PhoeCord installs its own Phoenix on this OS: [`phoenix_app_dir`] on Windows,
+/// Where Lunacord installs its own Phoenix on this OS: [`phoenix_app_dir`] on Windows,
 /// [`linux_phoenix_app_dir`] elsewhere, both under `local_data` (`%LOCALAPPDATA%`,
 /// `~/.local/share`).
 #[must_use]
@@ -501,7 +501,7 @@ pub fn distribution(discord_dir: &Path) -> Option<String> {
 
 /// The early-access Phoenix that stands in for `client` (an Electron Stable install in
 /// `…\Discord\app-x.y.z`) when Discord is switched to Phoenix (`distribution = "phoenix"` in
-/// `launcher_settings.toml`): Discord's own shortcut starts Phoenix then, and so must PhoeCord.
+/// `launcher_settings.toml`): Discord's own shortcut starts Phoenix then, and so must Lunacord.
 /// `None` for anything else, `distribution = "app"` included.
 #[must_use]
 pub fn switched_to_phoenix(client: &Client) -> Option<Client> {
@@ -517,7 +517,7 @@ pub fn switched_to_phoenix(client: &Client) -> Option<Client> {
         .flatten()
 }
 
-/// Where PhoeCord installs Phoenix itself for a user who has no early access
+/// Where Lunacord installs Phoenix itself for a user who has no early access
 /// (`%LOCALAPPDATA%\DiscordPhoenix\app`). Not looked in by [`discover`]: it is one of the
 /// user's `clients` (`crate::early_access::adopt_phoecord_install`).
 #[must_use]
@@ -525,7 +525,7 @@ pub fn phoenix_app_dir(local_app_data: &Path) -> PathBuf {
     local_app_data.join(PHOENIX_DIR).join(PHOENIX_APP)
 }
 
-/// Whether `client` is a Phoenix PhoeCord installed (`…\DiscordPhoenix\app`, on Linux
+/// Whether `client` is a Phoenix Lunacord installed (`…\DiscordPhoenix\app`, on Linux
 /// `…/phoecord-phoenix/app`).
 #[must_use]
 pub fn is_phoecord_install(client: &Client) -> bool {
@@ -850,7 +850,7 @@ mod tests {
         }
     }
 
-    /// PhoeCord's own Phoenix install under `local`, listed in `clients` as after the update.
+    /// Lunacord's own Phoenix install under `local`, listed in `clients` as after the update.
     fn picked(local: &Path) -> Vec<Client> {
         merge(Vec::new(), &[phoenix_app_dir(local)])
     }
@@ -874,7 +874,7 @@ mod tests {
         touch(&discord.join("phoenix/device_prefs.json"));
         fs::create_dir_all(discord.join("phoenix-2.0.101500")).unwrap();
         touch(&discord.join("phoenix-old/Discord.exe"));
-        // PhoeCord's own install is no longer looked for by default.
+        // Lunacord's own install is no longer looked for by default.
         phoenix_exe(t.path(), Some((0, 1, 0, 2208)));
         let got = discover_in(&roots(t.path()));
         assert_eq!(got.len(), 2, "{got:?}");

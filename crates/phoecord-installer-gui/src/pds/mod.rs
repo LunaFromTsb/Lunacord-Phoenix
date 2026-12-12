@@ -1,5 +1,5 @@
 //! The theme core (task 3.1.1): PDSTheme's projects, CSS generator, presets and palette
-//! randomizer in Rust, for the setup's themes tab (3.1.2) and saving as a PhoeCord theme
+//! randomizer in Rust, for the setup's themes tab (3.1.2) and saving as a Lunacord theme
 //! (3.1.3).
 //!
 //! A port of PDSTheme by PrikolProvider (https://github.com/PrikolProvider/PDSTheme, MIT, at

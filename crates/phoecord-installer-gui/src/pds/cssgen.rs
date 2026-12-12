@@ -193,11 +193,11 @@ pub struct Derived {
 
 impl Derived {
     #[cfg_attr(not(test), allow(dead_code))]
-    // used by the tests only: saving as a PhoeCord theme
+    // used by the tests only: saving as a Lunacord theme
     // (3.1.3, `phoecord_theme::color_tokens`) reads `chat`, `sidebar` and `rail` straight off
     // `Derived`'s fields instead — Phoenix's palette (2.3.1) has a token for only those three
     // of these 19 surfaces (`background-base-low/lower/lowest`), so the full ordered list has
-    // no PhoeCord use.
+    // no Lunacord use.
     /// Every surface under PDSTheme's name for it, in its order.
     pub fn entries(&self) -> [(&'static str, &Shade); 19] {
         [

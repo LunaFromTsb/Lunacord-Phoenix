@@ -1,6 +1,6 @@
 [package]
 name = "phoecord-installer-gui"
-description = "PhoeCord installer window: terms, install / repair / uninstall, plugin packages"
+description = "Lunacord installer window: terms, install / repair / uninstall, plugin packages"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -49,16 +49,16 @@ tempfile = "3"
 workspace = true
 
 # Native installers (`cargo packager --release`, see scripts/package/README.md): the NSIS setup
-# .exe on Windows (the one Windows installer, ruling 2.4.5 Q1), PhoeCord.app in a .dmg on macOS,
+# .exe on Windows (the one Windows installer, ruling 2.4.5 Q1), Lunacord.app in a .dmg on macOS,
 # a .deb on Linux; the .rpm comes from `cargo generate-rpm` ([package.metadata.generate-rpm]
 # below, ruling Q2). Both binaries ship together: the window finds `phoecord` next to itself.
 [package.metadata.packager]
-product-name = "PhoeCord"
+product-name = "Lunacord"
 identifier = "dev.phoecord.installer"
 publisher = "Cheterin Group"
 copyright = "Copyright (C) 2026 Cheterin Group. GPL-3.0-or-later."
 category = "Utility"
-description = "Native mod loader for Discord: install, repair and remove PhoeCord and its plugins"
+description = "Native mod loader for Discord: install, repair and remove Lunacord and its plugins"
 homepage = "https://github.com/Nanda070/phoecord"
 license-file = "../../LICENSE"
 icons = ["assets/icon/icon.icns", "assets/icon/icon.ico", "assets/icon/icon-256.png"]
@@ -89,8 +89,8 @@ minimum-system-version = "13.0"
 [package.metadata.packager.nsis]
 # Per-user install (no administrator prompt), like Discord itself.
 installer-mode = "currentUser"
-# PhoeCord's copy of cargo-packager's template: ships the loader in `loader\`, stops the proxy
-# before files are replaced, runs `phoecord uninstall` when PhoeCord is removed (rulings Q3, Q6, Q7)
+# Lunacord's copy of cargo-packager's template: ships the loader in `loader\`, stops the proxy
+# before files are replaced, runs `phoecord uninstall` when Lunacord is removed (rulings Q3, Q6, Q7)
 # and understands the updater's `/LAUNCHPROXY`.
 template = "assets/installer/nsis/installer.nsi"
 installer-icon = "assets/icon/icon.ico"
@@ -123,7 +123,7 @@ desktop-template = "assets/linux/phoecord-installer.desktop"
 # files as the .deb: both binaries in /usr/bin, a menu entry for the window, its icon, the licences.
 [package.metadata.generate-rpm]
 name = "phoecord"
-summary = "PhoeCord: Vencord-style plugins for Discord (installer window and proxy)"
+summary = "Lunacord: Vencord-style plugins for Discord (installer window and proxy)"
 release = "1"
 assets = [
     { source = "target/release/phoecord-installer", dest = "/usr/bin/phoecord-installer", mode = "755" },

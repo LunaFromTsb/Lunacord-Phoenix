@@ -11,7 +11,7 @@
 //! 5. text is `into_any_element` of a 24-byte `SharedString`, used here only in its
 //!    `&'static str` form.
 //!
-//! So the output is read, put into a new unstyled `Div` before PhoeCord's [`Child`]ren, and that
+//! So the output is read, put into a new unstyled `Div` before Lunacord's [`Child`]ren, and that
 //! `Div` is written back as the output.
 //!
 //! # Using it
@@ -35,9 +35,9 @@
 //! **Not run on Phoenix** (2.5.1): whether the client's message text takes the inherited
 //! strike-through is not known.
 //!
-//! # PhoeCord's own divs
+//! # Lunacord's own divs
 //!
-//! [`Builders::block`] builds a `div` of PhoeCord's own for its pages (2.3.24): layout and colours
+//! [`Builders::block`] builds a `div` of Lunacord's own for its pages (2.3.24): layout and colours
 //! ([`crate::hooks::style`], with [`Builders::with_layout`]) and a click
 //! ([`crate::hooks::click`], with [`Builders::with_clicks`]). What cannot be done is left out and
 //! said in [`Built`]. [`Builders::text_input`] ([`Builders::with_inputs`]) is a child too: the
@@ -178,7 +178,7 @@ pub struct Icons {
 #[repr(C, align(16))]
 struct SvgSlot([u8; 0x1000]);
 
-/// A `div` of PhoeCord's own ([`Builders::block`]).
+/// A `div` of Lunacord's own ([`Builders::block`]).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Block<'a> {
     pub style: Style,
@@ -499,7 +499,7 @@ pub struct Marking<'a> {
     pub on_hover: &'a [Child],
 }
 
-/// The `core::panic::Location` PhoeCord gives `div()`: a file string, a line and a column.
+/// The `core::panic::Location` Lunacord gives `div()`: a file string, a line and a column.
 #[repr(C)]
 struct Location {
     file: *const u8,
@@ -555,7 +555,7 @@ fn address<T>(slot: &mut T) -> usize {
 /// The words of an `AnyElement`.
 pub const ANY_ELEMENT_WORDS: usize = 4;
 
-/// A child PhoeCord adds to an element.
+/// A child Lunacord adds to an element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Child {
     /// An unstyled, empty `div`.
@@ -1588,7 +1588,7 @@ impl Builders {
         Ok(element)
     }
 
-    /// [`Builders::append`] of one empty `div`: PhoeCord's mark on a view while a surface has
+    /// [`Builders::append`] of one empty `div`: Lunacord's mark on a view while a surface has
     /// nothing else to draw.
     ///
     /// # Safety
@@ -1688,7 +1688,7 @@ pub(crate) mod stand_in {
         }
     }
 
-    /// The memory behind a `Div` handle, as far as PhoeCord touches it.
+    /// The memory behind a `Div` handle, as far as Lunacord touches it.
     #[repr(C, align(16))]
     struct Arena {
         interactivity: [u8; 0x4e8],
@@ -1702,7 +1702,7 @@ pub(crate) mod stand_in {
         static LOOKS: RefCell<Vec<Look>> = const { RefCell::new(Vec::new()) };
         /// Makes the stand-in allocator fail.
         pub static NO_MEMORY: Cell<bool> = const { Cell::new(false) };
-        /// Makes `div()` hand out a layout PhoeCord does not know.
+        /// Makes `div()` hand out a layout Lunacord does not know.
         pub static OTHER_LAYOUT: Cell<bool> = const { Cell::new(false) };
     }
 
@@ -1714,7 +1714,7 @@ pub(crate) mod stand_in {
         LOOKS.with(|l| std::mem::take(&mut *l.borrow_mut()))
     }
 
-    /// `StyleRefinement::default()`, as far as PhoeCord reads it.
+    /// `StyleRefinement::default()`, as far as Lunacord reads it.
     unsafe fn fresh_style(at: *mut u8) {
         // SAFETY: the caller passes `STYLE_SIZE` writable bytes.
         unsafe {

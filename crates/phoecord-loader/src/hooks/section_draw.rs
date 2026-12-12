@@ -1,5 +1,5 @@
-//! PhoeCord's settings pages as the client's elements (task 2.3.24): the [`Node`]s of
-//! [`crate::ui::section`] drawn with PhoeCord's own `div`s ([`Builders::block`]: layout, colours,
+//! Lunacord's settings pages as the client's elements (task 2.3.24): the [`Node`]s of
+//! [`crate::ui::section`] drawn with Lunacord's own `div`s ([`Builders::block`]: layout, colours,
 //! a click) and the client's switch rows ([`crate::hooks::switch`]), after Vencord's pages:
 //! cards with padding, a border and rounded corners, buttons as filled blocks, the plugin cards
 //! all of one size ([`PLUGIN_CARD_HEIGHT`]) two to a row, and a page's modal ([`Draw::modal`]) as
@@ -130,7 +130,7 @@ const SHADE_PADDING: f32 = 24.0;
 
 /// The least height of the area that closes the modal on a click: about the window's. A share
 /// of the pane is not enough: where the pane gives no height it comes to nothing, the area ends
-/// with the panel, and a click below it reaches no element of PhoeCord's.
+/// with the panel, and a click below it reaches no element of Lunacord's.
 pub fn shade_min_height(viewport: Option<f32>) -> f32 {
     modal_max_height(viewport) + 2.0 * SHADE_PADDING
 }
@@ -598,7 +598,7 @@ impl Draw<'_> {
     }
 
     /// Vencord's "Support the Project" card: a coloured banner, scattered hearts and bubbles behind
-    /// the text, its buttons of one size, and PhoeCord's mascot in a white circle on the right.
+    /// the text, its buttons of one size, and Lunacord's mascot in a white circle on the right.
     ///
     /// # Safety
     /// As [`Draw::page`].
@@ -698,8 +698,8 @@ impl Draw<'_> {
         }
     }
 
-    /// PhoeCord's mascot, a little flame with a face, in a white circle: built from blocks, since
-    /// the client draws no picture of PhoeCord's on 0.1.0.2498 (`element_image_into_any`).
+    /// Lunacord's mascot, a little flame with a face, in a white circle: built from blocks, since
+    /// the client draws no picture of Lunacord's on 0.1.0.2498 (`element_image_into_any`).
     ///
     /// # Safety
     /// As [`Draw::page`].

@@ -1,9 +1,9 @@
-//! Start a Discord client that sends its traffic through PhoeCord.
+//! Start a Discord client that sends its traffic through Lunacord.
 //!
 //! Which client: `--channel` names one; without it, the only installed client is used, and with
 //! several installed [`ChooseError::Several`] asks the user to pick, so the main client is never run
 //! through the proxy by accident. Desktop Phoenix is a different kind of client (its own folder and
-//! updater, a native TLS stack that needs PhoeCord's CA in the system store): it is started only by
+//! updater, a native TLS stack that needs Lunacord's CA in the system store): it is started only by
 //! an explicit `--channel phoenix` and never counts as "the only installed client", so adding it
 //! to a machine does not change what a bare `phoecord launch` does.
 
@@ -93,7 +93,7 @@ pub fn choose(clients: &[Client], want: Option<Channel>) -> Result<Client> {
 }
 
 /// [`choose`], or with `root` the client of `want` in that folder (`phoecord launch --client`:
-/// PhoeCord's own Phoenix install next to the early-access one). A folder that holds no such
+/// Lunacord's own Phoenix install next to the early-access one). A folder that holds no such
 /// client any more (Discord replaced an early-access build) falls back to [`choose`].
 pub fn choose_in(clients: &[Client], want: Option<Channel>, root: Option<&Path>) -> Result<Client> {
     if let Some(root) = root
@@ -145,7 +145,7 @@ impl std::error::Error for BuildError {}
 /// The Phoenix `launch` starts for an explicit `--client` or `--build`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Requested {
-    /// The client to start: Discord's early-access Phoenix, or PhoeCord's own install, whose
+    /// The client to start: Discord's early-access Phoenix, or Lunacord's own install, whose
     /// executable the launch replaces with the build kept beside it.
     pub client: Client,
     /// The build to start (`--build`, or the version of the kept build `--client` points at);
@@ -158,7 +158,7 @@ pub struct Requested {
 /// [`crate::discover::discover_with`] found, early-access Phoenix first.
 ///
 /// - `dir` is a Phoenix client's folder (or a folder holding one): that client.
-/// - `dir` is a build kept beside PhoeCord's install (`…\DiscordPhoenix\phoecord-builds\<version>`,
+/// - `dir` is a build kept beside Lunacord's install (`…\DiscordPhoenix\phoecord-builds\<version>`,
 ///   whose executable may be `DiscordCanary.exe`): that install, with that build.
 /// - `build` names a version: the client that is that build, else the install that keeps it.
 ///   `latest` and `installed` are not versions: the launch handles them.
@@ -233,7 +233,7 @@ fn is_build(client: &Client, version: &str) -> bool {
         .is_some_and(|i| crate::discord_build::same_build(i, version))
 }
 
-/// Whether `client` (PhoeCord's install; Discord's early-access one keeps nothing) keeps build
+/// Whether `client` (Lunacord's install; Discord's early-access one keeps nothing) keeps build
 /// `version` beside it.
 fn keeps(client: &Client, version: &str) -> bool {
     !crate::discover::is_early_access(client)
@@ -272,8 +272,8 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 pub enum Occupant {
     /// Nothing listens there.
     Nobody,
-    /// A PhoeCord proxy, with its version.
-    PhoeCord(String),
+    /// A Lunacord proxy, with its version.
+    Lunacord(String),
     /// Something else holds the port.
     Other,
 }
@@ -291,7 +291,7 @@ fn parse_identity(answer: &str) -> Option<String> {
 /// How long [`probe_proxy`] waits for a loopback connection.
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(150);
 
-/// Ask whoever listens on `addr` (a loopback `host:port`) whether it is a PhoeCord proxy.
+/// Ask whoever listens on `addr` (a loopback `host:port`) whether it is a Lunacord proxy.
 pub fn probe_proxy(addr: &str) -> Occupant {
     use std::io::{Read, Write};
     use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
@@ -324,7 +324,7 @@ pub fn probe_proxy(addr: &str) -> Occupant {
         let _ = s.take(4096).read_to_end(&mut answer);
     }
     match parse_identity(&String::from_utf8_lossy(&answer)) {
-        Some(v) => Occupant::PhoeCord(v),
+        Some(v) => Occupant::Lunacord(v),
         None => Occupant::Other,
     }
 }
@@ -345,8 +345,8 @@ fn app_bundle(exe: &std::path::Path) -> Option<PathBuf> {
 }
 
 /// macOS: start `app` through LaunchServices (`open`), so the client is its own responsible process.
-/// A child of PhoeCord.app would make TCC treat its reads of `~/Library/Application Support/discord`
-/// as PhoeCord.app reaching into another app's data, and deny them. `open` returns at once; the
+/// A child of Lunacord.app would make TCC treat its reads of `~/Library/Application Support/discord`
+/// as Lunacord.app reaching into another app's data, and deny them. `open` returns at once; the
 /// environment goes with `--env` because `open` does not pass its own on.
 fn mac_open_command(app: &std::path::Path, url: &str, flag: &str) -> Command {
     let mut c = Command::new("open");
@@ -486,7 +486,7 @@ mod tests {
         );
         let port = one_shot(ours);
         match probe_proxy(&format!("127.0.0.1:{port}")) {
-            Occupant::PhoeCord(v) => assert_eq!(v, env!("CARGO_PKG_VERSION")),
+            Occupant::Lunacord(v) => assert_eq!(v, env!("CARGO_PKG_VERSION")),
             other => panic!("{other:?}"),
         }
     }
@@ -750,7 +750,7 @@ mod tests {
     }
 
     /// The machine the 2.4.32 probes ran on (2026-12-12): ordinary Discord's early-access Phoenix
-    /// 2.0.101321 (listed first), PhoeCord's install, and beside it Stable 2.0.101321 and Canary
+    /// 2.0.101321 (listed first), Lunacord's install, and beside it Stable 2.0.101321 and Canary
     /// 2.0.101441, whose executable is `DiscordCanary.exe`.
     struct Machine {
         _t: tempfile::TempDir,

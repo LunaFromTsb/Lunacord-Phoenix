@@ -1,7 +1,7 @@
 //! The unified Plugin API (v1).
 //!
 //! The v0 proxy gave each plugin a trait with eight hook methods and compiled every plugin into the binary.
-//! PhoeCord replaces that with **one entry point, one event enum and one verdict**, so the same
+//! Lunacord replaces that with **one entry point, one event enum and one verdict**, so the same
 //! contract can be implemented by a native Rust plugin today and by a sandboxed WASM plugin through
 //! `phoecord-plugin-runtime` (a single exported `on_event` function), without a stable Rust ABI.
 //!
@@ -89,7 +89,7 @@ pub struct Manifest {
     /// [`MenuKind`]) with its [`MenuEntry::id`]. WASM packages declare them as `[[menu]]` in
     /// `plugin.toml`.
     pub menu: Vec<MenuEntry>,
-    /// The plugin's settings, in the order the PhoeCord settings tab shows them (task 2.3.3).
+    /// The plugin's settings, in the order the Lunacord settings tab shows them (task 2.3.3).
     /// Only a description: values still come from [`Host::setting`], and a key missing here is
     /// still read. WASM packages declare them as `[[setting]]` in `plugin.toml`.
     pub settings: Vec<SettingSpec>,
@@ -292,7 +292,7 @@ pub enum MenuKind {
     /// Not a menu: a button under Home in the server list (task 2.4.24):
     /// [`UiEvent::ServerListAction`]. The label is the button's text.
     ServerList,
-    /// Not a menu: a page of the plugin's in PhoeCord's section of the settings sidebar, shown
+    /// Not a menu: a page of the plugin's in Lunacord's section of the settings sidebar, shown
     /// while the plugin is on. Opening the page sends [`UiEvent::SettingsPageAction`]; what the
     /// plugin then gives [`crate::Host::open_modal`] is the page's content.
     SettingsPage,

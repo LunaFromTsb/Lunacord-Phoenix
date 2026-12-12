@@ -1,8 +1,8 @@
-//! The themes page inside PhoeCord's own settings tab (task 2.3.22): list, preview, switch,
+//! The themes page inside Lunacord's own settings tab (task 2.3.22): list, preview, switch,
 //! import (2.3.1, 2.3.2).
 //!
 //! `docs/phase-2/README.md`'s scoping note (confirmed, 2026-11-27) stands: this page is
-//! PhoeCord's own, drawn by the same native settings page `ui::settings` already builds
+//! Lunacord's own, drawn by the same native settings page `ui::settings` already builds
 //! (task 2.3.3) — it needs no Phoenix function of its own, only data. Like `ui::settings`
 //! and `ui::packages`, everything here is plain data; the native page only draws it.
 //!
@@ -23,7 +23,7 @@
 //!   (`phoecord-cli`), as a tab action instead of a command.
 //! * [`save_new`]: the same new-file-named-after step `import` uses, public so the setup's
 //!   PDSTheme editor (`phoecord-installer-gui`) writes its own `theme.toml` text straight into
-//!   the themes directory ("Save to PhoeCord", task 3.1.3) without going through CSS at all.
+//!   the themes directory ("Save to Lunacord", task 3.1.3) without going through CSS at all.
 
 use crate::theme::{Hsla, Theme, import};
 use std::fmt;
@@ -116,7 +116,7 @@ pub enum ThemeError {
     /// `id` names no file in the themes directory (or is not a bare file stem at all).
     NotFound(String),
     Io(std::io::Error),
-    /// [`import::import`] read not one colour PhoeCord knows.
+    /// [`import::import`] read not one colour Lunacord knows.
     NothingImported,
 }
 
@@ -197,7 +197,7 @@ fn slug(name: &str) -> String {
 /// named after `name` ([`slug`]); an id already in use gets `-2`, `-3`, … appended so an import
 /// never overwrites an existing theme (the file is created with `create_new`, so not even one
 /// written between the check and the write). Returns the saved id and what did not carry over
-/// (unsupported variables, then ones with a value PhoeCord could not read as a colour).
+/// (unsupported variables, then ones with a value Lunacord could not read as a colour).
 pub fn import(
     dir: &Path,
     css: &str,
@@ -214,7 +214,7 @@ pub fn import(
 /// `text` as a new theme file in `dir`, named after `name` ([`slug`]). An id already in use gets
 /// `-2`, `-3`, …: an existing theme is never overwritten. Returns the id.
 ///
-/// Public so the setup's "Save to PhoeCord" (task 3.1.3, `phoecord-installer-gui`) writes
+/// Public so the setup's "Save to Lunacord" (task 3.1.3, `phoecord-installer-gui`) writes
 /// straight into the themes directory this crate already watches, the same way [`import`] does.
 pub fn save_new(dir: &Path, name: &str, text: &str) -> Result<String, ThemeError> {
     std::fs::create_dir_all(dir)?;
@@ -241,7 +241,7 @@ fn create(path: &Path, text: &str) -> std::io::Result<bool> {
     }
 }
 
-/// The themes PhoeCord ships (`themes/*.toml`), as `(id, contents)`. The loader carries them
+/// The themes Lunacord ships (`themes/*.toml`), as `(id, contents)`. The loader carries them
 /// because the release has no `themes/` folder (ruling, 2026-12-01).
 pub const SHIPPED: &[(&str, &str)] = &[
     ("default", include_str!("../../../../themes/default.toml")),

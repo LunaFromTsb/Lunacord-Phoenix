@@ -1,6 +1,6 @@
 # The /phoecord command. Every `/phoecord <name>` answer is rendered while this plugin runs, so
 # the answers of other plugins' subcommands live here too, with the plugin id as key prefix.
-plugins-header = PhoeCord plugins
+plugins-header = Lunacord plugins
 plugin-off = The `{ $id }` plugin is off. Switch it on with `/phoecord toggle { $id }`.
 unknown-command = Unknown command `{ $name }`.
 toggle-unknown = No plugin named `{ $id }`. Try `/phoecord plugins`.
@@ -47,7 +47,7 @@ rmcord-no-reply = The rmcord command did not run. Is the plugin on? Switch it on
 silent_delete-no-reply = The SilentDelete command did not run. Is the plugin on? Switch it on with `/phoecord toggle silent_delete`.
 voice_chat_utilities-no-reply = Nothing to show: run it as `/phoecord vcu`.
 # QuestMaster: `/phoecord quests`.
-quest_master-starting = QuestMaster is starting; progress goes to the PhoeCord log.
+quest_master-starting = QuestMaster is starting; progress goes to the Lunacord log.
 quest_master-already = QuestMaster is already running. `/phoecord quests status` shows it; `/phoecord quests retry` restarts it.
 quest_master-stopping = QuestMaster is stopping.
 quest_master-not-running = QuestMaster is not running.

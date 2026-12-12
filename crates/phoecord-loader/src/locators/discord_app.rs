@@ -1,4 +1,4 @@
-//! Locator for `DiscordApp::render`'s entry (task 2.3.21: PhoeCord's own overlay).
+//! Locator for `DiscordApp::render`'s entry (task 2.3.21: Lunacord's own overlay).
 //!
 //! `docs/re/gpui-lifecycle.md` §4 names the global UI injection point: "hook the exit of
 //! `DiscordApp::render` (`0x144a44984`). Once the root `Div` is built..., call `Div::child`

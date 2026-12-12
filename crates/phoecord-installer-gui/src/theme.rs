@@ -83,7 +83,7 @@ pub const RAIL_W: f32 = 64.0;
 /// Below this window width the sidebar is a rail.
 pub const SIDEBAR_BREAK: f32 = 820.0;
 
-/// Where the PhoeCord mark sits in the sidebar and on the onboarding's top bar, from the window's
+/// Where the Lunacord mark sits in the sidebar and on the onboarding's top bar, from the window's
 /// top-left corner. The splash's mark lands exactly here.
 pub fn brand_rect(window: egui::Rect) -> egui::Rect {
     egui::Rect::from_min_size(window.min + egui::vec2(18.0, 20.0), egui::vec2(28.0, 28.0))
@@ -206,7 +206,7 @@ pub fn icon_data() -> egui::IconData {
         .expect("the bundled icon is a valid PNG")
 }
 
-/// The PhoeCord mark (the app icon without its transparent margin), loaded once per window.
+/// The Lunacord mark (the app icon without its transparent margin), loaded once per window.
 fn mark_texture(ctx: &egui::Context) -> egui::TextureHandle {
     let id = egui::Id::new("phoecord-mark");
     if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
@@ -228,7 +228,7 @@ const MARK_UV: egui::Rect = egui::Rect {
     max: egui::pos2(480.0 / 512.0, 480.0 / 512.0),
 };
 
-/// The PhoeCord mark filling `rect`.
+/// The Lunacord mark filling `rect`.
 pub fn paint_mark(painter: &egui::Painter, rect: egui::Rect) {
     paint_mark_tinted(painter, rect, Color32::WHITE);
 }

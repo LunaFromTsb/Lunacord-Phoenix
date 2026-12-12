@@ -20,7 +20,7 @@ pub fn register_outside() {
     phoecord_plugins::outside::set_app_opener(open_app_url);
     // P.49: DirectFileDownload saves attachments to the Downloads folder.
     phoecord_plugins::outside::set_downloader(crate::download::start);
-    // 2.3.18: PictureInPicture plays a video in a window of PhoeCord's own.
+    // 2.3.18: PictureInPicture plays a video in a window of Lunacord's own.
     phoecord_plugins::outside::set_player(crate::video_window::open);
     // P.26: AddAttachments asks for a file in the system's open dialog.
     #[cfg(all(feature = "dll", any(windows, target_os = "linux")))]

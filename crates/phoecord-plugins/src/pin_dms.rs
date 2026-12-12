@@ -12,9 +12,9 @@
 //! [`KV_CATEGORIES`], so they survive a restart). The flat list of before ([`KV_PINNED`], and
 //! Vencord's older `pinnedDMs` setting) becomes one category "Pinned" the first time
 //! ([`categories::migrate`]); the flat list is still written beside the categories, so an older
-//! PhoeCord keeps the pins.
+//! Lunacord keeps the pins.
 //!
-//! **The menu.** Phoenix's context menu has no submenu PhoeCord can build yet (Phase 2's 2.4.33),
+//! **The menu.** Phoenix's context menu has no submenu Lunacord can build yet (Phase 2's 2.4.33),
 //! so Vencord's "Pin DMs" submenu is flat in the DM's user menu ([`menu_lines`], the one place
 //! that decides it): "Pin DMs › New category", then "Pin DMs › <name>" for the first
 //! [`MENU_CATEGORIES`] categories; on a pinned DM "Pin DMs › Unpin DM" and "Pin DMs › Edit
@@ -724,7 +724,7 @@ impl PinDms {
         }
     }
 
-    /// Writes the categories, and the flat list beside them for an older PhoeCord.
+    /// Writes the categories, and the flat list beside them for an older Lunacord.
     fn save(&self, host: &mut dyn Host) {
         let cats = self.pins.categories();
         host.kv_set(KV_CATEGORIES, categories::categories_value(&cats));

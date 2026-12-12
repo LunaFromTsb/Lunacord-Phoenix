@@ -1,5 +1,5 @@
 //! "Import plugins from Vencord" on the Plugins tab: finds the settings of Vencord, Equicord or
-//! Vesktop, switches on the PhoeCord plugins whose Vencord counterpart is on and copies the
+//! Vesktop, switches on the Lunacord plugins whose Vencord counterpart is on and copies the
 //! settings that fit. The logic is `phoecord_installer::vencord`; this is the window around it.
 
 use crate::app::{App, Dialog, button_row};

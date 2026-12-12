@@ -1,4 +1,4 @@
-//! The client's text field on PhoeCord's pages (task 2.3.24): the state of a field, Mana's
+//! The client's text field on Lunacord's pages (task 2.3.24): the state of a field, Mana's
 //! `FieldState` (built on the client's rich-text state), drawn by the hosted search bar, from the
 //! static pass on Phoenix `0.1.0.2208` and the first live runs (private recon note
 //! `gpui-primitives-2.3.24-2026-12-01.md`). On `0.1.0.2208` it is the search bar, magnifier and
@@ -48,7 +48,7 @@ const SEARCH_BAR_LEN: usize = 0xe8;
 /// Size of the search bar the client's constructor writes, per build: its last store is at
 /// `+0xe0` (a byte) on 0.1.0.2208, whose `into_any` copies `0xe8` bytes of it, and at `+0xe8` on
 /// 0.1.0.2498, whose `into_any` copies `0xf0` (2.4.21, read from both). `BAR_ID` and the other
-/// words PhoeCord reads sit at the same offsets on both. Any other build: the `TextInput` size
+/// words Lunacord reads sit at the same offsets on both. Any other build: the `TextInput` size
 /// decoded from its code ([`structural_text_field`]; 0x310 on 2.0.101321 and 2.0.101329), else
 /// `None`.
 pub fn bar_len_for_build(file_version: Option<&str>) -> Option<usize> {
@@ -961,7 +961,7 @@ pub(crate) mod stand_in {
         pub static STATES_MADE: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
         /// The size of each heap string freed.
         pub static FREED: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
-        /// Makes `value` hand out a string form PhoeCord does not know.
+        /// Makes `value` hand out a string form Lunacord does not know.
         pub static OTHER_STRING: Cell<bool> = const { Cell::new(false) };
     }
 

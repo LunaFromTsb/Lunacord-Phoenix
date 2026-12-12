@@ -264,7 +264,7 @@ impl App {
                 let how = self.tr.t("gui-how-to-get-phoenix");
                 let again = self.tr.t("gui-check-again");
                 let anyway = self.tr.t("gui-install-anyway");
-                // Where PhoeCord installs Phoenix itself the card below is the main action; elsewhere
+                // Where Lunacord installs Phoenix itself the card below is the main action; elsewhere
                 // the FAQ says how to get it.
                 let mut b = vec![
                     Button::new(
@@ -304,7 +304,7 @@ impl App {
         }
     }
 
-    /// Whether PhoeCord itself can install Discord Phoenix here (Windows and Linux; the demo mode
+    /// Whether Lunacord itself can install Discord Phoenix here (Windows and Linux; the demo mode
     /// too).
     fn can_install_phoenix(&self) -> bool {
         cfg!(any(windows, target_os = "linux")) || self.backend.mode.is_dry()
@@ -542,13 +542,13 @@ impl App {
         }
     }
 
-    /// The shortcut target of the picked card, for an install; with `only_on` only when PhoeCord
+    /// The shortcut target of the picked card, for an install; with `only_on` only when Lunacord
     /// is already on for it (a repair).
     pub(crate) fn picked_target(&self, status: &Status, only_on: bool) -> Option<Target> {
         pick_target(self.selected.as_ref(), status, only_on)
     }
 
-    /// Two short facts under the main action: what PhoeCord adds, what it never does.
+    /// Two short facts under the main action: what Lunacord adds, what it never does.
     fn facts(&self, ui: &mut egui::Ui) {
         let w = ui.available_width();
         let two = w >= 560.0;
@@ -1027,7 +1027,7 @@ impl App {
     }
 }
 
-/// PhoeCord's FAQ, the "I never had Discord Phoenix" answer (the `using` section).
+/// Lunacord's FAQ, the "I never had Discord Phoenix" answer (the `using` section).
 const PHOENIX_FAQ: &str = "https://phoecord.dev/faq#using";
 
 /// Where discovery looks on this OS, for the "nothing found" screen.
@@ -1077,7 +1077,7 @@ fn listed_clients(status: &Status) -> Vec<Client> {
 }
 
 /// What an install for `pick` makes a shortcut for: that exact install, with `only_on` only when
-/// PhoeCord is already on for it.
+/// Lunacord is already on for it.
 pub(crate) fn pick_target(pick: Option<&Pick>, status: &Status, only_on: bool) -> Option<Target> {
     let p = pick?;
     if only_on && !status.is_pick_on(p) {
@@ -1150,7 +1150,7 @@ mod tests {
         assert!(!s.is_client_on(&s.clients[1]));
         assert!(s.is_pick_on(&Pick::of(&s.clients[0].client)));
         assert!(!s.is_pick_on(&Pick::of(&s.clients[1].client)));
-        // A repair of the custom card with PhoeCord off for it targets nothing.
+        // A repair of the custom card with Lunacord off for it targets nothing.
         let custom = Pick::of(&s.clients[1].client);
         assert_eq!(pick_target(Some(&custom), &s, true), None);
     }

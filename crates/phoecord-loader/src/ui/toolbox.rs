@@ -1,8 +1,8 @@
-//! The PhoeCord toolbox in Phoenix's title bar (task 2.3.23; Vencord: VencordToolbox, which
+//! The Lunacord toolbox in Phoenix's title bar (task 2.3.23; Vencord: VencordToolbox, which
 //! Vendicated and contributors, GPL-3.0-or-later, draw as a button with a menu), as plain data.
 //! The hook that draws it is [`crate::hooks::toolbox`].
 //!
-//! A switch named "PhoeCord"; while it is on, the switches of the listed plugins are beside it,
+//! A switch named "Lunacord"; while it is on, the switches of the listed plugins are beside it,
 //! in one row (the title bar is one row high, and what is below it is cut off).
 //!
 //! ```toml
@@ -25,7 +25,7 @@ use phoecord_transport::config::Config;
 /// The table in `config.toml`.
 pub const ID: &str = "toolbox";
 /// The name on the switch that opens the toolbox.
-pub const TITLE: &str = "PhoeCord";
+pub const TITLE: &str = "Lunacord";
 /// Where it sits without `top`, `left` and `right`: near the top, after the back and forward
 /// arrows.
 pub const TOP: f32 = 4.0;

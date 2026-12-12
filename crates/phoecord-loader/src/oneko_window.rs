@@ -1,4 +1,4 @@
-//! oneko's cat on screen (P.79): a small window of PhoeCord's own over the client, not an
+//! oneko's cat on screen (P.79): a small window of Lunacord's own over the client, not an
 //! element of the client's views, so it needs no signature and costs the client no redraws.
 //!
 //! Vencord's oneko puts a `position: fixed` element over Discord's page and moves it every
@@ -252,7 +252,7 @@ mod win {
             }
             std::thread::sleep(Duration::from_millis(500));
         };
-        let class = wide("PhoeCordOneko");
+        let class = wide("LunacordOneko");
         // SAFETY: a window class of this module, registered once per process run.
         let window = unsafe {
             let instance = GetModuleHandleW(std::ptr::null());

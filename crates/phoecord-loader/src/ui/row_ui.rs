@@ -12,7 +12,7 @@
 //! "Translating…" pulses until the answer is drawn.
 //!
 //! AntiRickroll (task P.8): a message with a rickroll link gets the script's red line under it
-//! ("⚠️ This link is a known rickroll."), and, where clicks reach PhoeCord, a "Details" link
+//! ("⚠️ This link is a known rickroll."), and, where clicks reach Lunacord, a "Details" link
 //! that opens the plugin's Rickroll Check window.
 //!
 //! FakeNitro (task 2.4.11): a message whose links stand for emoji or stickers
@@ -34,7 +34,7 @@ use phoecord_plugins::translate::MessageTranslation;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-/// The hover group of a row PhoeCord composed.
+/// The hover group of a row Lunacord composed.
 pub const ROW_GROUP: &str = "phoecord-row";
 
 /// The keys of the row's strings, so a test can check both languages have them.
@@ -162,7 +162,7 @@ pub struct Ctx<'a> {
     pub tr: &'a Localizer,
     /// An ISO time as a short local one.
     pub time: &'a dyn Fn(&str) -> Option<String>,
-    /// Clicks reach PhoeCord: else no button is drawn.
+    /// Clicks reach Lunacord: else no button is drawn.
     pub clickable: bool,
 }
 
@@ -283,7 +283,7 @@ pub fn plan(row: &Row<'_>, s: &RowSettings, state: &RowState, ctx: &mut Ctx<'_>)
 }
 
 /// AntiRickroll's line: the script's warning in red, and a "Details" link to its window when
-/// clicks reach PhoeCord.
+/// clicks reach Lunacord.
 fn rickroll(id: u64, hit: &Rickroll, ctx: &mut Ctx<'_>) -> Node {
     let key = if hit.custom {
         "phoenix-row-rickroll-custom"
@@ -1036,7 +1036,7 @@ mod tests {
     }
 
     /// P.8: the script's red line under a rickroll, by kind, with "Details" only where clicks
-    /// reach PhoeCord.
+    /// reach Lunacord.
     #[test]
     fn a_rickroll_gets_the_warning_and_a_details_link() {
         let known = Rickroll {

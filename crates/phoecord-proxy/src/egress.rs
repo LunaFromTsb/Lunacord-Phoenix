@@ -1,5 +1,5 @@
 //! Outgoing connections of the proxy. With `upstream` set in `config.toml` (`socks5://host:port` or
-//! `http://host:port`), every connection PhoeCord opens to the internet, intercepted or tunnelled,
+//! `http://host:port`), every connection Lunacord opens to the internet, intercepted or tunnelled,
 //! goes through that proxy; unset means a direct connection. Meant for VPN and zapret users.
 
 use anyhow::{Context, Result, bail};

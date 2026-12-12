@@ -30,7 +30,7 @@ impl Os {
 #[derive(Clone, Debug)]
 pub struct Env {
     pub os: Os,
-    /// PhoeCord's data folder (`ca.pem`, `ca.key`, `install.log`).
+    /// Lunacord's data folder (`ca.pem`, `ca.key`, `install.log`).
     pub data_dir: PathBuf,
     /// The user's home folder (macOS LaunchAgents live under it).
     pub home: PathBuf,
@@ -82,7 +82,7 @@ pub trait System {
     /// Linux: `systemctl --user enable --now <unit>`.
     fn systemd_enable(&self, unit: &str) -> Result<()>;
     fn systemd_disable(&self, unit: &str) -> Result<()>;
-    /// Stop the PhoeCord proxy processes (`<exe> run` or `<exe> launch ...`) of the binaries in
+    /// Stop the Lunacord proxy processes (`<exe> run` or `<exe> launch ...`) of the binaries in
     /// `exes`, except the calling process. Returns the process ids stopped; none running is `Ok([])`.
     fn stop_proxies(&self, exes: &[PathBuf]) -> Result<Vec<u32>>;
     /// Windows: create (or overwrite) the shortcut `lnk` that runs `target` with `args`.

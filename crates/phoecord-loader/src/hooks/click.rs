@@ -1,4 +1,4 @@
-//! A click on a `Div` PhoeCord built (task 2.3.24), from the static pass on Phoenix `0.1.0.2208`
+//! A click on a `Div` Lunacord built (task 2.3.24), from the static pass on Phoenix `0.1.0.2208`
 //! (private recon note `gpui-primitives-2.3.24-2026-12-01.md`).
 //!
 //! GPUI calls a `Div`'s click listeners on a left click that went down and up on it. It keeps the
@@ -7,7 +7,7 @@
 //! `Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>` at [`CLICK_LISTENERS`].
 //!
 //! The listener list is a `Vec` the client frees, so its buffer comes from the client's
-//! allocator. The `Rc` is built as in [`crate::hooks::switch`]: a box of PhoeCord's memory with a
+//! allocator. The `Rc` is built as in [`crate::hooks::switch`]: a box of Lunacord's memory with a
 //! strong count the client can never bring to zero, so it is never dropped or freed there. A click
 //! only tells [`set_handler`]'s handler the key. The page shows a change at its next render, which
 //! GPUI's click handling asks for; that is **not confirmed on a running Phoenix** (2.5.1), and

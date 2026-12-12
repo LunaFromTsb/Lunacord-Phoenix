@@ -22,7 +22,7 @@ pub struct InstallReport {
     pub added: usize,
     /// What happened to the menu shortcut.
     pub shortcut: Outcome,
-    /// What happened to "open Discord with PhoeCord at sign-in"; `None`: no install was chosen.
+    /// What happened to "open Discord with Lunacord at sign-in"; `None`: no install was chosen.
     pub discord_autostart: Option<crate::discord_autostart::Outcome>,
 }
 
@@ -50,7 +50,7 @@ pub enum Phase {
     Autostart,
     /// The menu shortcut for the chosen channel.
     Shortcut,
-    /// Windows: open Discord through PhoeCord at sign-in instead of Discord's own Run value.
+    /// Windows: open Discord through Lunacord at sign-in instead of Discord's own Run value.
     DiscordAutostart,
 }
 
@@ -202,7 +202,7 @@ mod tests {
     #[test]
     fn windows_sets_run_key() {
         let (_t, e, sys, _r) = run(Os::Windows);
-        let want = format!("run_key_set PhoeCord \"{}\" run", e.proxy_exe.display());
+        let want = format!("run_key_set Lunacord \"{}\" run", e.proxy_exe.display());
         assert!(sys.calls().contains(&want), "{:?}", sys.calls());
     }
 

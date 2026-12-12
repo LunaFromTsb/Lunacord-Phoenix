@@ -3,7 +3,7 @@
 //!
 //! Ported from the owner's userplugin `rmcord`
 //! (https://github.com/Nanda070/vencord-plugins/tree/main/plugins/rmcord, GPL-3.0-or-later,
-//! Copyright (c) 2024 Vendicated and contributors), modified for PhoeCord 2026-11-25. The
+//! Copyright (c) 2024 Vendicated and contributors), modified for Lunacord 2026-11-25. The
 //! script's README and LEGAL.md (GPL-3.0 licence text included there) travel with this port in
 //! spirit: the warning below is shown by `/phoecord rmcord` (`action: help`, and on start).
 //!

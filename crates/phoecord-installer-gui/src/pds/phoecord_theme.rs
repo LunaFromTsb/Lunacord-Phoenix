@@ -1,4 +1,4 @@
-//! Saving the theme project as a PhoeCord theme (task 3.1.3): a `theme.toml` of Phoenix palette
+//! Saving the theme project as a Lunacord theme (task 3.1.3): a `theme.toml` of Phoenix palette
 //! tokens (2.3.1) next to the project's own CSS, so the same look applies to the native client
 //! too, not only to Electron ones.
 //!
@@ -44,7 +44,7 @@ pub fn color_tokens(s: &Settings) -> Vec<(&'static str, String)> {
 /// `name` for a `theme.toml`, empty text falling back as [`Theme::from_toml`] would.
 fn theme_name(s: &Settings) -> &str {
     let t = s.theme_name.trim();
-    if t.is_empty() { "PhoeCord theme" } else { t }
+    if t.is_empty() { "Lunacord theme" } else { t }
 }
 
 /// A TOML string literal: PDSTheme's own project may hold quotes or backslashes in its text
@@ -183,7 +183,7 @@ mod tests {
             ..Settings::default()
         };
         let (theme, _) = Theme::from_toml(&to_toml(&s, None), "x").unwrap();
-        assert_eq!(theme.name, "PhoeCord theme");
+        assert_eq!(theme.name, "Lunacord theme");
     }
 
     #[test]

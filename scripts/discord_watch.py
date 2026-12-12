@@ -27,10 +27,10 @@ API = (
     "https://discord.com/api/updates/distributions/phoenix/manifests/latest"
     "?channel={channel}&platform=win&arch=x64"
 )
-# The releases PhoeCord supports (2.4.31); Development and PTB are not followed.
+# The releases Lunacord supports (2.4.31); Development and PTB are not followed.
 CHANNELS = ["stable", "canary"]
 HOSTS = ("dl.discordapp.net", "dl2.discordapp.net")
-AGENT = "PhoeCord-discord-watch"
+AGENT = "Lunacord-discord-watch"
 
 
 def get(url, limit=None):
@@ -132,7 +132,7 @@ def cmd_report(args):
     body += [
         "",
         "What to do: RUNBOOK, \"A new Discord build\". Until a signature table exists for this "
-        "build, PhoeCord starts it gate-only.",
+        "build, Lunacord starts it gate-only.",
     ]
     print(json.dumps({"title": title, "body": "\n".join(body), "all": found == total and total > 0}))
 

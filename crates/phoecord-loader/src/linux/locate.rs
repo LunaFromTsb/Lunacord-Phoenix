@@ -10,7 +10,7 @@
 //!
 //! The build is told by its install folder (`phoenix-2.0.101321`) and the SHA-256 of its code
 //! segment as stored in the file ([`version_of_file`]), so the launcher and the loader key the
-//! cache ([`crate::structural::Cache`], `locators.json` in PhoeCord's data folder) the same way.
+//! cache ([`crate::structural::Cache`], `locators.json` in Lunacord's data folder) the same way.
 
 use super::elf;
 use crate::version::ClientVersion;
@@ -19,8 +19,8 @@ use sha2::{Digest, Sha256};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-/// The cache's file name in PhoeCord's data folder (the Windows loader's is in
-/// `%LOCALAPPDATA%\PhoeCord`).
+/// The cache's file name in Lunacord's data folder (the Windows loader's is in
+/// `%LOCALAPPDATA%\Lunacord`).
 pub const CACHE_FILE: &str = "locators.json";
 
 /// `locators.json` in `data_dir`.

@@ -1,6 +1,6 @@
 //! Gateway transport: payload encoding (JSON / ETF) and stream compression (zlib-stream / zstd-stream).
 //!
-//! Compression contexts are shared across a whole connection, so once PhoeCord changes one message it
+//! Compression contexts are shared across a whole connection, so once Lunacord changes one message it
 //! has to re-compress everything it sends to the client with its own context.
 
 use anyhow::{Context, Result, bail};
@@ -135,7 +135,7 @@ impl Inflater {
     }
 }
 
-/// Compresses plaintext payloads for the client with PhoeCord's own stream context.
+/// Compresses plaintext payloads for the client with Lunacord's own stream context.
 pub enum Deflater {
     None,
     Zlib(Box<Compress>),

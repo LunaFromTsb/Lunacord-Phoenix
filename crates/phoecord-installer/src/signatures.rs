@@ -212,7 +212,7 @@ mod tests {
         let env = env(Os::Windows, t.path());
         let source = t.path().join("download");
         std::fs::create_dir_all(&source).unwrap();
-        let target = t.path().join("Local/PhoeCord/signatures");
+        let target = t.path().join("Local/Lunacord/signatures");
         let log = InstallLog::in_dir(&env.data_dir);
         World {
             _t: t,

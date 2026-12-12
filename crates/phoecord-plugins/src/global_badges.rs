@@ -1,11 +1,11 @@
 //! GlobalBadges: badges from other client mods (Vencord, Equicord, Aliucord, BetterDiscord and
 //! more) on everyone's profile.
 //!
-//! No Vencord original in its official list; PhoeCord's own plugin, written for 2.4.23. Not the
+//! No Vencord original in its official list; Lunacord's own plugin, written for 2.4.23. Not the
 //! same as localDevBadges (which adds Discord's own badges to your own profile, with nothing
 //! fetched): this one shows other people's community badges and needs a third-party server.
 //!
-//! **Privacy:** while it is on, PhoeCord downloads the whole badge list,
+//! **Privacy:** while it is on, Lunacord downloads the whole badge list,
 //! `https://badges.equicord.org/users` (Equibadges, run by the Equicord project; about 2 MB, every
 //! user with a badge), through `Host::fetch_with`: once when the gateway connects and again every
 //! six hours (after 30 seconds when it failed). That server sees your IP address and when you
@@ -38,7 +38,7 @@ const API: &str = "https://badges.equicord.org/users";
 const REFRESH_MS: u64 = 6 * 60 * 60 * 1000;
 const RETRY_MS: u64 = 30 * 1000;
 const TAG: &str = "refresh";
-/// Badge ids PhoeCord makes up start here, away from Discord's own names.
+/// Badge ids Lunacord makes up start here, away from Discord's own names.
 const ID_PREFIX: &str = "phoecord_global_";
 const ART_HOSTS: &[&str] = &[
     "*.equicord.org",

@@ -4,7 +4,7 @@
 //! * [`found`]: typed locators (`Found<T>`) over the `signatures/*.toml` entries; each one that
 //!   fails turns off only its own hook.
 //! * [`guard`]: the panic guard every hook entry runs under.
-//! * [`view_wrap`]: PhoeCord code around a Phoenix view's render, keyed by view (2.3.10).
+//! * [`view_wrap`]: Lunacord code around a Phoenix view's render, keyed by view (2.3.10).
 //! * [`theme`]: writes a loaded theme into the live `ManaTheme` palette by token name, from a detour on the accessor (2.3.1).
 //! * [`mana_theme`]: the theme from the client's start, a detour on `App::set_global::<ManaTheme>` (2.4.20); [`theme`] is its fallback.
 //! * [`http`], [`gateway`]: client data in, `Engine` call, verdict out.
@@ -79,7 +79,7 @@ pub mod character_counter;
 /// Translate's chat bar button over the chat input, drawn with the UI kit (task 2.4.11).
 #[cfg(feature = "dll")]
 pub mod chat_bar;
-/// A click on a `div` of PhoeCord's own (task 2.3.24).
+/// A click on a `div` of Lunacord's own (task 2.3.24).
 pub mod click;
 pub mod client_state;
 /// ShikiCodeblocks' colours in the client's own code block (P.9).
@@ -139,7 +139,7 @@ pub mod gateway;
 pub mod gif_paste;
 pub mod guard;
 pub mod http;
-/// The client's text field on PhoeCord's pages (task 2.3.24).
+/// The client's text field on Lunacord's pages (task 2.3.24).
 pub mod input;
 pub mod input_handler;
 /// The rail's and the DM list's order, and PinDMs' pin on a DM row (task 2.3.19).
@@ -174,7 +174,7 @@ pub mod patched_entry;
 pub mod profile;
 /// A log-only probe of `ProfileView`'s state where the viewed user's offset is not known.
 pub mod profile_probe;
-/// Phoenix's own restart (Ctrl+R) goes through `phoecord launch`, so it keeps PhoeCord.
+/// Phoenix's own restart (Ctrl+R) goes through `phoecord launch`, so it keeps Lunacord.
 #[cfg(windows)]
 pub mod restart;
 /// PermissionsViewer's button beside the client's own role pills, on the roles section's builder
@@ -183,7 +183,7 @@ pub mod role_button;
 /// MessageLogger's and Translate's message row, drawn with the UI kit (task 2.4.9).
 #[cfg(feature = "dll")]
 pub mod row_ui;
-/// PhoeCord's settings pages as the client's elements (task 2.3.24).
+/// Lunacord's settings pages as the client's elements (task 2.3.24).
 pub mod section_draw;
 /// Plugin buttons under Home in the server list (task 2.4.24).
 #[cfg(feature = "dll")]
@@ -192,10 +192,10 @@ pub mod server_list;
 pub mod settings_host;
 #[cfg(native_hooks)]
 pub mod settings_page;
-/// PhoeCord's section in the settings sidebar (task 2.3.24).
+/// Lunacord's section in the settings sidebar (task 2.3.24).
 #[cfg(native_hooks)]
 pub mod settings_sidebar;
-/// The settings pane's title for PhoeCord's pages (task 2.3.24).
+/// The settings pane's title for Lunacord's pages (task 2.3.24).
 #[cfg(native_hooks)]
 pub mod settings_title;
 /// Plugin keys in the chat, QuickReply's Ctrl+Up and Ctrl+Down (task 2.3.15).
@@ -204,7 +204,7 @@ pub mod shortcut;
 pub mod skip;
 /// StreamerModeOnStream's switch: the client's own streamer mode setter at the next frame (P.73).
 pub mod streamer_mode;
-/// Layout and colours of a `div` of PhoeCord's own (task 2.3.24).
+/// Layout and colours of a `div` of Lunacord's own (task 2.3.24).
 pub mod style;
 pub mod switch;
 /// The live theme palette (task 2.3.1): [`theme::write_theme`] writes a loaded theme into it.

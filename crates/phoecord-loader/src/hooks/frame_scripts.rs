@@ -7,10 +7,10 @@
 //!
 //! 1. [`install`] asks `ntdll` to be told when a DLL is loaded (`LdrRegisterDllNotification`),
 //!    or hooks at once when that DLL is already there.
-//! 2. A detour on that export wraps the environment's completed handler in one of PhoeCord's own
+//! 2. A detour on that export wraps the environment's completed handler in one of Lunacord's own
 //!    (a small COM object that forwards to the client's).
 //! 3. When the environment arrives, the slots of its vtable that create a controller
-//!    ([`ENV_SLOTS`]) are pointed at PhoeCord's functions, which wrap the controller's completed
+//!    ([`ENV_SLOTS`]) are pointed at Lunacord's functions, which wrap the controller's completed
 //!    handler the same way.
 //! 4. When a controller arrives, before the client sees it, each script is added to its web view
 //!    with `AddScriptToExecuteOnDocumentCreated`; the client then navigates as it would have.
@@ -108,7 +108,7 @@ pub fn page_script(plugin: &str, frame: &FrameScript, values: &[(String, String)
         path = quote(&frame.path),
         settings = settings.join(", "),
         source = frame.source,
-        tag = quote(&format!("[PhoeCord] {plugin}:")),
+        tag = quote(&format!("[Lunacord] {plugin}:")),
     )
 }
 
@@ -272,9 +272,9 @@ mod com {
         }
     }
 
-    // ---- PhoeCord's completed handler ----
+    // ---- Lunacord's completed handler ----
 
-    /// A completed handler of PhoeCord's own around the client's: `Invoke` runs `on_done` with
+    /// A completed handler of Lunacord's own around the client's: `Invoke` runs `on_done` with
     /// the result, then the client's `Invoke` with the same arguments.
     #[repr(C)]
     struct Handler {
@@ -358,7 +358,7 @@ mod com {
         }
     }
 
-    /// PhoeCord's handler around `inner`, with one reference for the caller, or `None` when
+    /// Lunacord's handler around `inner`, with one reference for the caller, or `None` when
     /// `inner` is not a handler of `iid` (then the call goes on untouched).
     ///
     /// # Safety
@@ -383,7 +383,7 @@ mod com {
         Some(Box::into_raw(h).cast())
     }
 
-    /// Runs `call` with PhoeCord's handler around `handler` (or `handler` itself when it cannot
+    /// Runs `call` with Lunacord's handler around `handler` (or `handler` itself when it cannot
     /// be wrapped), then drops the reference `wrap` gave.
     ///
     /// # Safety
@@ -429,7 +429,7 @@ mod com {
         }
     }
 
-    /// Points the [`ENV_SLOTS`] of the new environment's vtable at PhoeCord's functions.
+    /// Points the [`ENV_SLOTS`] of the new environment's vtable at Lunacord's functions.
     unsafe fn on_environment(env: *mut c_void) {
         for (i, (interface, index, creates)) in ENV_SLOTS.iter().enumerate() {
             let iid = match interface {
@@ -793,7 +793,7 @@ mod tests {
         ));
         assert!(s.contains("const settings = Object.freeze({\"volume\": 10, \"on\": true});"));
         assert!(s.contains("(function (settings) {\ngo();\n})(settings);"));
-        assert!(s.contains("console.error(\"[PhoeCord] p:\", e);"));
+        assert!(s.contains("console.error(\"[Lunacord] p:\", e);"));
         assert!(s.starts_with("(function () {") && s.ends_with("})();\n"));
     }
 
