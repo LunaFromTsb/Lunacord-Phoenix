@@ -1,9 +1,10 @@
 // The latest GitHub release, read once at build time. The site rebuilds on every published
 // release (.github/workflows/pages.yml), so the buttons always point at current files.
-// Any failure (offline, rate limit, a missing asset) falls back to the releases/latest page.
+// If GitHub cannot be reached, keep the download linked to the last known Windows EXE.
 
 export const REPO = "https://github.com/LunaFromTsb/Lunacord-Phoenix";
 export const LATEST = `${REPO}/releases/latest`;
+const WINDOWS_INSTALLER = `${REPO}/releases/download/v1.0.6/lunacord-phoenix-installer_1.0.6_x64-setup.exe`;
 
 export type Target = "windows";
 
@@ -18,7 +19,7 @@ const PATTERNS: Record<Target, RegExp> = {
 };
 
 function fallback(): Release {
-  const assets = Object.fromEntries(Object.keys(PATTERNS).map((k) => [k, LATEST])) as Record<Target, string>;
+  const assets: Record<Target, string> = { windows: WINDOWS_INSTALLER };
   return { tag: null, url: LATEST, assets };
 }
 
