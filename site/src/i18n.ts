@@ -24,7 +24,7 @@ const en = {
     about: "About",
     version: "Latest release",
   },
-  stats: { ready: "plugins working today", planned: "more on the way", systems: "Windows only", downloads: "Windows downloads", downloadsHint: "Installer downloads reported by GitHub, refreshed about every 15 minutes. Includes repeat downloads; completion and installation are not verified." },
+  stats: { ready: "plugins working today", planned: "more on the way", systems: "Windows only", downloads: "downloads", downloadsHint: "Installer downloads reported by GitHub, refreshed about every 15 minutes. Includes repeat downloads; completion and installation are not verified." },
   fig: {
     you: "You",
     discord: "Discord",
@@ -184,7 +184,7 @@ const ru: typeof en = {
     about: "О программе",
     version: "Последний релиз",
   },
-  stats: { ready: "плагинов работают уже сейчас", planned: "ещё в работе", systems: "Только Windows", downloads: "скачиваний для Windows", downloadsHint: "Скачивания установщика по данным GitHub, обновление примерно раз в 15 минут. Повторные скачивания учитываются; завершение скачивания и установки не проверяется." },
+  stats: { ready: "плагинов работают уже сейчас", planned: "ещё в работе", systems: "Только Windows", downloads: "скачиваний", downloadsHint: "Скачивания установщика по данным GitHub, обновление примерно раз в 15 минут. Повторные скачивания учитываются; завершение скачивания и установки не проверяется." },
   fig: {
     you: "Вы",
     discord: "Discord",
