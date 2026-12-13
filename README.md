@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="Lunacord" width="88" height="88" />
+  <img src="assets/logo.svg" alt="PhoeCord" width="88" height="88" />
 </p>
 
-<h1 align="center">Lunacord</h1>
+<h1 align="center">PhoeCord</h1>
 
 <p align="center">
   <strong>Plugins and themes for Discord's native client.</strong><br />
@@ -32,7 +32,7 @@
 
 ## Why
 
-Phoenix is a compiled Rust binary: there is no JavaScript to patch and no stable ABI between builds. So Lunacord does the job in two layers, and an update can break at most the smaller one.
+Phoenix is a compiled Rust binary: there is no JavaScript to patch and no stable ABI between builds. So PhoeCord does the job in two layers, and an update can break at most the smaller one.
 
 | | |
 |:---|:---|
@@ -44,11 +44,11 @@ Phoenix is a compiled Rust binary: there is no JavaScript to patch and no stable
 
 ## Install
 
-Grab the installer for your system from **[phoecord.dev/download](https://phoecord.dev/download)** or the [latest release](https://github.com/Nanda070/phoecord/releases/latest): `.exe` for Windows, `.dmg` for macOS (Apple Silicon only since 0.10.1; on an Intel Mac, build from source), `.deb` and `.rpm` for Linux (x86_64; other distributions use the `phoecord-*-linux-x86_64.tar.gz` archive: command line, loader included). Pick the Discord you use, press **Install Lunacord**, and start Discord through Lunacord. On Windows the setup installs to `%LOCALAPPDATA%\Lunacord`, makes the **Discord Phoenix (Lunacord)** shortcut (it runs `phoecord launch --channel phoenix`), starts Lunacord's proxy at sign-in and, if you leave the option on, opens Discord with Lunacord at sign-in in place of Discord's own autostart (`phoecord autostart discord on|off`). On Linux, install the package (`sudo apt install ./Lunacord_<version>_amd64.deb` or `sudo dnf install ./Lunacord_<version>_x86_64.rpm`), open **Lunacord** from the app menu, press **Install Lunacord**, and start Discord Phoenix with the **Discord Phoenix (Lunacord)** entry (it makes the entry; with no Phoenix on the PC, **Install Discord Phoenix** or `phoecord phoenix install` downloads it; the certificate needs NSS `certutil`, and Phoenix itself needs `libxkbcommon-x11`). `phoecord uninstall` (or Installed apps on Windows) removes everything again.
+Grab the installer for your system from **[phoecord.dev/download](https://phoecord.dev/download)** or the [latest release](https://github.com/Nanda070/phoecord/releases/latest): `.exe` for Windows, `.dmg` for macOS (Apple Silicon only since 0.10.1; on an Intel Mac, build from source), `.deb` and `.rpm` for Linux (x86_64; other distributions use the `phoecord-*-linux-x86_64.tar.gz` archive: command line, loader included). Pick the Discord you use, press **Install PhoeCord**, and start Discord through PhoeCord. On Windows the setup installs to `%LOCALAPPDATA%\PhoeCord`, makes the **Discord Phoenix (PhoeCord)** shortcut (it runs `phoecord launch --channel phoenix`), starts PhoeCord's proxy at sign-in and, if you leave the option on, opens Discord with PhoeCord at sign-in in place of Discord's own autostart (`phoecord autostart discord on|off`). On Linux, install the package (`sudo apt install ./PhoeCord_<version>_amd64.deb` or `sudo dnf install ./PhoeCord_<version>_x86_64.rpm`), open **PhoeCord** from the app menu, press **Install PhoeCord**, and start Discord Phoenix with the **Discord Phoenix (PhoeCord)** entry (it makes the entry; with no Phoenix on the PC, **Install Discord Phoenix** or `phoecord phoenix install` downloads it; the certificate needs NSS `certutil`, and Phoenix itself needs `libxkbcommon-x11`). `phoecord uninstall` (or Installed apps on Windows) removes everything again.
 
-**Portable (planned):** [Lunacord Portable](https://github.com/Nanda070/phoecord-portable) is Discord Phoenix with Lunacord built in, in one folder: no installer, no admin rights, nothing left in AppData, and it updates Lunacord and Phoenix by itself. Windows first; not released yet, see [its plan](https://github.com/Nanda070/phoecord-portable/blob/main/docs/PLAN.md).
+**Portable (planned):** [PhoeCord Portable](https://github.com/Nanda070/phoecord-portable) is Discord Phoenix with PhoeCord built in, in one folder: no installer, no admin rights, nothing left in AppData, and it updates PhoeCord and Phoenix by itself. Windows only; not released yet, see [its plan](https://github.com/Nanda070/phoecord-portable/blob/main/docs/PLAN.md).
 
-> **Status: 1.0.2 (12 December 2026).** The network layer runs on today's Discord with 60+ plugins, WASM plugins load without a restart, and releases install and update themselves on Windows, macOS and Linux. On Discord Phoenix **Stable 2.0.101321** (Windows, the default) Lunacord finds all its hooks from the client's own code, and many on-screen plugins and the settings pages work; **Canary 2.0.101441** is supported too, with most hooks found (its server menu has no Lunacord entries yet); it works with the early-access Phoenix from Discord's own settings (**Settings → Phoenix → Switch to Phoenix**, then open it with the **Discord Phoenix (Lunacord)** shortcut) and installs Phoenix if that is not available to you. Development builds are not supported, and a build whose hooks it cannot find (a newer Canary, for now) starts gate-only, without plugins. On Stable the server menu's Lunacord entries sit in one "Lunacord" submenu. Since 1.0.0 Discord Phoenix **Stable 2.0.101321** on Linux gets the UI layer too, through the proxy: Lunacord's settings pages, plugin entries in the right-click menus, profile sections, plugin windows, themes and the plugins' parts in the chat ([Phase 3](docs/phase-3/README.md), stage 3.4); not on Linux yet: the in-process transport, the owner crown and streamer mode's automatic switch. macOS has the network layer only. CharacterCounter is back since 1.0.2 (off by default; it reads the draft from memory only). The rest of the plugins come in 1.x releases ([Phase 2 plugins](docs/phase-2-plugins/README.md)). Client mods break Discord's Terms, as Vencord does: use at your own risk.
+> **Status: 1.0.3 (13 December 2026).** The network layer runs on today's Discord with 60+ plugins, WASM plugins load without a restart, and releases install and update themselves on Windows, macOS and Linux. On Discord Phoenix **Stable 2.0.101321** (Windows, the default) PhoeCord finds all its hooks from the client's own code, and many on-screen plugins and the settings pages work; **Canary 2.0.101441** is supported too, with most hooks found (its server menu has no PhoeCord entries yet); it works with the early-access Phoenix from Discord's own settings (**Settings → Phoenix → Switch to Phoenix**, then open it with the **Discord Phoenix (PhoeCord)** shortcut) and installs Phoenix if that is not available to you. Development builds are not supported, and a build whose hooks it cannot find (a newer Canary, for now) starts gate-only, without plugins. On Stable the server menu's PhoeCord entries sit in one "PhoeCord" submenu. Since 1.0.0 Discord Phoenix **Stable 2.0.101321** on Linux gets the UI layer too, through the proxy: PhoeCord's settings pages, plugin entries in the right-click menus, profile sections, plugin windows, themes and the plugins' parts in the chat ([Phase 3](docs/phase-3/README.md), stage 3.4); not on Linux yet: the in-process transport, the owner crown, streamer mode's automatic switch and CharacterCounter. macOS has the network layer only. CharacterCounter is back since 1.0.2 (off by default, Windows only; it reads the draft from memory only). The rest of the plugins come in 1.x releases ([Phase 2 plugins](docs/phase-2-plugins/README.md)). Client mods break Discord's Terms, as Vencord does: use at your own risk.
 
 ## Plugins
 
@@ -58,8 +58,9 @@ Plugin names match Vencord's, so settings carry over 1:1 (the **Import from Venc
 |:---|:---|:---:|
 | `NoTrack` | Blocks Discord's analytics and crash reports (on by default) | ✅ |
 | `FakeNitro` · `MessageLogger` · `SilentTyping` · `ClearURLs` · `TextReplace` | The everyday favourites | ✅ |
-| `PinDMs` (with categories) · `BetterFolders` · `PermissionsViewer` · `CallTimer` · `ShowConnections` · `ViewIcons` · `ForceOwnerCrown` · `TypingTweaks` | On screen in Discord Phoenix Stable 2.0.101321 | ✅ |
+| `PinDMs` (with categories) · `PermissionsViewer` · `CallTimer` · `ShowConnections` · `ViewIcons` · `ForceOwnerCrown` · `TypingTweaks` | On screen in Discord Phoenix Stable 2.0.101321 | ✅ |
 | `AlwaysAnimate` · `QuickMention` · `AddAttachments` · `NoTypingAnimation` | New in 1.0.2: animated emojis, GIFs, stickers and server icons without hovering; mention an author, add a file to your message, still typing dots | ✅ |
+| `VoiceChatDoubleClick` · `CtrlEnterSend` · `MemberCount` · `ViewIcons` copy and save | New in 1.0.3: join a voice channel on a double click, Ctrl+Enter sends, member counts in a server's tooltip, copy and save from the avatar viewer; plugin entries show in a message's menu only where they fit, plugin buttons are icons | ✅ |
 | Settings pages | Plugin switches and settings with Vencord's filters, "Manage plugin UI elements", Themes, Experiments, Sessions | ✅ |
 | Discord builds | Latest Phoenix Stable or Canary, updated automatically, kept on the previous build until the new one passes the check | ✅ |
 | Everything else on screen | UI layer on Phoenix, see the plugin list | ⏳ Phase 2 |
@@ -78,11 +79,11 @@ cargo run                       # Rust 1.88+
 bash scripts/check.sh           # all checks (Windows: powershell -File scripts/check.ps1)
 ```
 
-Branches, commits and PRs: [`CONTRIBUTING.md`](CONTRIBUTING.md). Rules for people and AI agents: [`AGENTS.md`](docs/AGENTS.md). Where every file lives: [`docs/CODE_MAP.md`](docs/CODE_MAP.md). Porting a plugin into Lunacord: [`docs/PORTING_PLUGINS.md`](docs/PORTING_PLUGINS.md). Writing your own WASM plugin (Rust or TypeScript): [`docs/plugins/`](docs/plugins/README.md).
+Branches, commits and PRs: [`CONTRIBUTING.md`](CONTRIBUTING.md). Rules for people and AI agents: [`AGENTS.md`](docs/AGENTS.md). Where every file lives: [`docs/CODE_MAP.md`](docs/CODE_MAP.md). Porting a plugin into PhoeCord: [`docs/PORTING_PLUGINS.md`](docs/PORTING_PLUGINS.md). Writing your own WASM plugin (Rust or TypeScript): [`docs/plugins/`](docs/plugins/README.md).
 
 ## Team
 
-Lunacord is built by a team, not by one person. [Nanda](https://github.com/Nanda070) founded the project and maintains it; everyone below develops it.
+PhoeCord is built by a team, not by one person. [Nanda](https://github.com/Nanda070) founded the project and maintains it; everyone below develops it.
 
 | Who | Role | What they work on |
 |:---|:---|:---|

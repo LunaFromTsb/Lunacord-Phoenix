@@ -65,6 +65,8 @@ pub mod ask;
 /// FixImagesQuality's default mode on Phoenix (task 2.3.9).
 pub mod attachment_size;
 pub mod avatar;
+/// ViewIcons' copy and save of an avatar in the client's media viewer (P.1).
+pub mod avatar_viewer;
 /// The theme's background picture behind the client, on the view-render wrap (task 3.1.4).
 pub mod background;
 /// ViewIcons' click on a profile's banner, on `BaseUserProfileBanner`'s render closures (P.1).
@@ -84,8 +86,6 @@ pub mod click;
 pub mod client_state;
 /// ShikiCodeblocks' colours in the client's own code block (P.9).
 pub mod code_block;
-/// CollapseChannels: the channel column's width function replaced as a whole (task 2.4.23).
-pub mod collapse_channels;
 /// Colours outside the palette: `[remap]` on the client's colour builder (task 3.1.4).
 pub mod colour_remap;
 pub mod composer_probe;
@@ -97,7 +97,6 @@ pub mod detour;
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub mod early;
 pub mod element;
-pub mod font;
 /// Plugins' scripts in the client's embedded web pages, through WebView2.
 #[cfg(feature = "dll")]
 pub mod frame_scripts;
@@ -126,10 +125,13 @@ pub mod menu_gate;
 /// What a menu hook shows and where its clicks go, on every target (`context_menu`, `chat_bar`, `shortcut`).
 pub mod menu_sink;
 pub mod radial_status;
-pub mod sound_volume;
 /// SpotifyControls' now-playing card over the account panel (task 2.3.17).
 pub mod spotify_player;
+/// VoiceChatDoubleClick (P.74): a voice channel joins on the second click.
+pub mod voice_join;
 pub use crate::found;
+/// CtrlEnterSend (P.87): Enter and Ctrl+Enter swap in the message box.
+pub mod ctrl_enter;
 /// Env switches to find which half of the settings section a crash needs (task 2.3.24).
 pub mod diag;
 /// Joining the client's dismiss stack, so Escape closes a modal alone (task 2.3.24).
@@ -188,6 +190,9 @@ pub mod section_draw;
 /// Plugin buttons under Home in the server list (task 2.4.24).
 #[cfg(feature = "dll")]
 pub mod server_list;
+/// MemberCount's online and total counts in the server list's tooltip (task P.81).
+#[cfg(feature = "dll")]
+pub mod server_tooltip;
 #[cfg(native_hooks)]
 pub mod settings_host;
 #[cfg(native_hooks)]
@@ -219,6 +224,8 @@ pub mod tweaks;
 #[cfg(feature = "dll")]
 pub mod typing;
 pub mod typing_row;
+/// CallTimer's time inside the user area's panel stack, on the stack's own `Div` (Sunbird's way).
+pub mod user_stack;
 pub mod view_layout;
 pub mod view_wrap;
 /// UserVoiceShow's speaker icon on the DM list (task P.82).

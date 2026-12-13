@@ -1,8 +1,8 @@
 //! `run` and `launch`'s side of early-access Phoenix inside ordinary Stable Discord
-//! (`phoecord_installer::early_access`): adopt Lunacord's own install into `clients` once, keep
-//! the "Discord Phoenix (Lunacord)" shortcut for the early-access Phoenix, and start the early
-//! access Phoenix when ordinary Discord is switched to it. Nothing of Lunacord's is placed in
-//! Discord's folder: Lunacord loads through `phoecord launch` only.
+//! (`phoecord_installer::early_access`): adopt PhoeCord's own install into `clients` once, keep
+//! the "Discord Phoenix (PhoeCord)" shortcut for the early-access Phoenix, and start the early
+//! access Phoenix when ordinary Discord is switched to it. Nothing of PhoeCord's is placed in
+//! Discord's folder: PhoeCord loads through `phoecord launch` only.
 
 use crate::tf;
 use phoecord_i18n::Localizer;
@@ -19,12 +19,28 @@ fn local_app_data() -> Option<PathBuf> {
     phoecord_core::portable::phoenix_local_app_data().map(PathBuf::from)
 }
 
-/// Once per start of `run`, `launch` or `setup` (Windows): moves Lunacord's own Phoenix install
-/// into `clients` the first time (saving the config), and, on a PC where Lunacord is set up and
-/// has an early-access Phoenix, makes sure the "Discord Phoenix (Lunacord)" shortcut is there
+/// Portable mode adopts nothing, looks for no Discord of the PC and makes no shortcut: `true`
+/// (and `portable: skipped ...` said once in the log) when `portable`.
+fn skip_in_portable(portable: bool) -> bool {
+    if portable
+        && let Some(line) = phoecord_core::portable::note_skipped(
+            "early-access setup (adopting an install, Phoenix shortcuts)",
+        )
+    {
+        tracing::info!("{line}");
+    }
+    portable
+}
+
+/// Once per start of `run`, `launch` or `setup` (Windows): moves PhoeCord's own Phoenix install
+/// into `clients` the first time (saving the config), and, on a PC where PhoeCord is set up and
+/// has an early-access Phoenix, makes sure the "Discord Phoenix (PhoeCord)" shortcut is there
 /// (also when an earlier build removed or retargeted it). Returns the config to go on with when
 /// it changed.
 pub(crate) fn startup(paths: &Paths, cfg: &Config, l10n: &Localizer) -> Option<Config> {
+    if skip_in_portable(phoecord_core::portable::current().is_some()) {
+        return None;
+    }
     if cfg!(target_os = "linux") {
         linux_startup(cfg);
         return None;
@@ -72,8 +88,8 @@ pub(crate) fn startup(paths: &Paths, cfg: &Config, l10n: &Localizer) -> Option<C
     changed
 }
 
-/// Linux: on a PC where Lunacord is set up (its install log has entries) and a Phoenix is found,
-/// keeps the "Discord Phoenix (Lunacord)" `.desktop` entries in `~/.local/share/applications`.
+/// Linux: on a PC where PhoeCord is set up (its install log has entries) and a Phoenix is found,
+/// keeps the "Discord Phoenix (PhoeCord)" `.desktop` entries in `~/.local/share/applications`.
 fn linux_startup(cfg: &Config) {
     let Ok(env) = Env::system() else { return };
     if !InstallLog::in_dir(&env.data_dir)
@@ -90,7 +106,7 @@ fn linux_startup(cfg: &Config) {
     }
 }
 
-/// Phoenix shortcuts of an earlier build get the client's icon and Lunacord's AppUserModel ID, so
+/// Phoenix shortcuts of an earlier build get the client's icon and PhoeCord's AppUserModel ID, so
 /// the running window's taskbar button shows Discord's icon, not a blank page. Only a shortcut
 /// that lacks them is touched.
 fn shortcut_icons(env: &Env, cfg: &Config) {
@@ -106,8 +122,8 @@ fn shortcut_icons(env: &Env, cfg: &Config) {
     }
 }
 
-/// The "Discord Phoenix (Lunacord)" shortcut for the early-access Phoenix, and a second one for
-/// Lunacord's own install when that is still listed.
+/// The "Discord Phoenix (PhoeCord)" shortcut for the early-access Phoenix, and a second one for
+/// PhoeCord's own install when that is still listed.
 fn shortcuts(env: &Env, cfg: &Config) {
     let clients = discover::discover_with(&cfg.clients);
     let own = clients
@@ -148,4 +164,15 @@ pub(crate) fn stable_runs_phoenix(
         )
     );
     Some(phoenix)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn portable_mode_skips_the_early_access_setup() {
+        assert!(skip_in_portable(true));
+        assert!(!skip_in_portable(false));
+    }
 }

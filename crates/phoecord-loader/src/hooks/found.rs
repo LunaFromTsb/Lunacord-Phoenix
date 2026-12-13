@@ -35,6 +35,7 @@
 //! | `rail_items_clone` | entry of the `to_vec` the rail's sync makes of the shared rail items, `(out, ptr, len)` (inline hook, calls through with a reordered copy; live probe, `re-2-3-19-list-ids-2026-12-05.md`) | rail order (2.3.19) |
 //! | `member_row_build` | entry of the builder of a member list row (inline hook, sets the row's "is owner" flag, calls through; 0.1.0.2498) | ForceOwnerCrown |
 //! | `voice_user_row` | entry of the builder of a voice user's row under a voice channel (inline hook, calls through, then draws over the element in `out`; static on 0.1.0.2498) | CallTimer's hover card (P.25) |
+//! | `user_panel_render`, `user_panel_wrap` | entry of the user area's panel stack render (`user-panels-host`), and of the function its last call wraps the finished stack `Div` with (inline hooks: the render only marks its return slot, the wrapper pins the call time onto the stack when called with that slot, then calls through; structural only, Discord 2.0.x Windows) | CallTimer's time in the panel stack |
 //! | `dm_list_ids` | entry of the function that returns the DM list's channel ids as a `&[u64]` (inline hook, calls through and may return a reordered copy) | DM list order (2.3.19) |
 //! | `<view>_render` ([`View`]) | entry of a view's `Render::render` (no hook yet) | UI surfaces 2.3.4, 2.3.14, 2.3.15, 2.3.17–2.3.19, 2.3.21, 2.3.23 |
 //! | `volume_*` ([`VolumeSite`]) | the instructions that use the 200 % volume ceiling: clamps and sliders, [`VolumeSite::offset`] bytes into the match (per build), the menu slider's [`VolumeSite::in_callee`] bytes into the function called there (operand patch) | VolumeBooster (2.3.16) |
@@ -93,6 +94,9 @@ pub const REACTION_COMMAND_STEP_TWIN: &str = "reaction_command_step_twin";
 pub const RAIL_ITEMS_CLONE: &str = "rail_items_clone";
 pub const DM_LIST_IDS: &str = "dm_list_ids";
 pub const VOICE_USER_ROW: &str = "voice_user_row";
+/// The user panel render and the wrapper its last call reaches (CallTimer's panel stack).
+pub const USER_PANEL_RENDER: &str = "user_panel_render";
+pub const USER_PANEL_WRAP: &str = "user_panel_wrap";
 pub const MEMBER_ROW_BUILD: &str = "member_row_build";
 /// Not a signature: the name [`Scan::menu_item_drop`] reports its misses under.
 pub const MENU_ITEM_DROP: &str = "message_menu_item_drop";
@@ -314,6 +318,11 @@ pub struct DmListIds;
 /// The builder of a voice user's row in the channel list (P.25).
 #[derive(Debug, PartialEq, Eq)]
 pub struct VoiceUserRow;
+/// The user area's panel stack: the wrapper function (`Found::rva` is the render's).
+#[derive(Debug, PartialEq, Eq)]
+pub struct UserPanel {
+    pub wrap_rva: u32,
+}
 /// The builder of a member list row (ForceOwnerCrown).
 #[derive(Debug, PartialEq, Eq)]
 pub struct MemberRowBuild;
@@ -562,10 +571,14 @@ pub enum View {
     /// element to `out` (`phoecord_sigs::locate::composer::composer_buttons`). Found
     /// structurally only: no build's table has a pattern for it.
     ComposerButtons,
+    /// What draws a server's tooltip in the server list (P.81): the render of what is under its
+    /// line, `(out: &mut Option<AnyElement>, &self, window, cx)`, whose `self` keeps the
+    /// server's id (`phoecord_sigs::locate::server_tooltip`). Found structurally only.
+    ServerTooltip,
 }
 
 impl View {
-    pub const ALL: [View; 29] = [
+    pub const ALL: [View; 30] = [
         View::Composer,
         View::AccountPanel,
         View::MediaViewer,
@@ -595,6 +608,7 @@ impl View {
         View::ProfileRoles,
         View::Typing,
         View::ComposerButtons,
+        View::ServerTooltip,
     ];
 
     /// The name of the signature that finds this view's render function.
@@ -629,6 +643,7 @@ impl View {
             View::ProfileRoles => "profile_roles_render",
             View::Typing => "typing_render",
             View::ComposerButtons => "composer_buttons_render",
+            View::ServerTooltip => "server_tooltip_render",
         }
     }
 }
@@ -1056,6 +1071,17 @@ impl Scan<'_> {
         Ok(Found {
             rva: self.rva(VOICE_USER_ROW)?,
             target: VoiceUserRow,
+        })
+    }
+
+    /// The user panel render and the wrapper its last call reaches, both or none: the render
+    /// marks its return slot, the wrapper pins the call time onto the finished stack.
+    pub fn user_panel(&self) -> Result<Found<UserPanel>, LocatorError> {
+        Ok(Found {
+            rva: self.rva(USER_PANEL_RENDER)?,
+            target: UserPanel {
+                wrap_rva: self.rva(USER_PANEL_WRAP)?,
+            },
         })
     }
 
@@ -2417,13 +2443,17 @@ mod view_tests {
             text_len: 0,
         };
         let (_, sigs) = set.select(&version).unwrap();
-        // The chat input's button row is found structurally only (2.0.x); on 0.1.0.x the chat
-        // bar keeps its place over the whole composer. The avatar closure's twin exists only
+        // The chat input's button row and the server tooltip are found structurally only (2.0.x);
+        // on 0.1.0.x the chat bar keeps its place over the whole composer. The avatar closure's twin exists only
         // where the client compiles a second copy (Linux 2.0.101321).
         for view in View::ALL.into_iter().filter(|v| {
             !matches!(
                 v,
-                View::ComposerButtons | View::Avatar2 | View::Avatar3 | View::Avatar4
+                View::ComposerButtons
+                    | View::ServerTooltip
+                    | View::Avatar2
+                    | View::Avatar3
+                    | View::Avatar4
             )
         }) {
             assert!(

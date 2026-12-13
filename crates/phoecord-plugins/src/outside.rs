@@ -55,7 +55,6 @@ pub struct Video {
 }
 
 static OPENER: OnceLock<Opener> = OnceLock::new();
-static APP_OPENER: OnceLock<Opener> = OnceLock::new();
 static COPIER: OnceLock<Copier> = OnceLock::new();
 static PASTER: OnceLock<Paster> = OnceLock::new();
 static DOWNLOADER: OnceLock<Downloader> = OnceLock::new();
@@ -65,12 +64,6 @@ static PICKER: OnceLock<Picker> = OnceLock::new();
 /// How links are opened. The first one set stays.
 pub fn set_opener(open: Opener) {
     let _ = OPENER.set(open);
-}
-
-/// How an app's link is opened in its app (P.54, OpenInApp's only: the shared [`open`] keeps to
-/// `https`). The first one set stays.
-pub fn set_app_opener(open: Opener) {
-    let _ = APP_OPENER.set(open);
 }
 
 /// How texts are copied. The first one set stays.
@@ -120,11 +113,6 @@ pub fn open(url: &str) -> bool {
     OPENER.get().is_some_and(|open| open(url))
 }
 
-/// Opens an app's link `url` in its app; `false` when there is no app opener or it refused.
-pub fn open_app(url: &str) -> bool {
-    APP_OPENER.get().is_some_and(|open| open(url))
-}
-
 /// Copies `text`; `false` when there is no copier or it refused.
 pub fn copy(text: &str) -> bool {
     COPIER.get().is_some_and(|copy| copy(text))
@@ -149,6 +137,10 @@ pub fn open_or_tell(host: &mut dyn Host, title: &str, url: &str) -> bool {
 pub fn copy_or_tell(host: &mut dyn Host, title: &str, text: &str) -> bool {
     let copied = copy(text);
     if !copied {
+        // Said in the log too: a notification may not be seen (the proxy's is a desktop toast).
+        host.log(&format!(
+            "{title}: the clipboard was not written; shown as a notification"
+        ));
         host.notify(title, text);
     }
     copied

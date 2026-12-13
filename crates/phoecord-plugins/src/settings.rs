@@ -14,22 +14,18 @@ pub const KNOWN: &[&str] = &[
     "view_icons",
     "show_connections",
     "expression_manager",
-    "better_role_context",
     "image_filename",
     "copy_emoji_markdown",
     "one_ping_per_dm",
     "sort_friend_requests",
     "permission_free_will",
     "replace_google_search",
-    "open_in_app",
     "permissions_viewer",
     "anonymise_file_names",
     "anti_rickroll",
-    "auto_dnd_while_playing",
     "better_activities",
     "better_sessions",
     "clear_urls",
-    "custom_idle",
     "custom_rpc",
     "dearrow",
     "experiments",
@@ -41,7 +37,6 @@ pub const KNOWN: &[&str] = &[
     "gif_provider_switcher",
     "gif_names",
     "server_list_indicators",
-    "ignore_activities",
     "implicit_relationships",
     "message_latency",
     "message_link_embeds",
@@ -52,7 +47,6 @@ pub const KNOWN: &[&str] = &[
     "no_reply_mention",
     "override_forum_defaults",
     "quest_master",
-    "questify",
     "read_all_notifications_button",
     "relationship_notifier",
     "review_db",
@@ -65,14 +59,12 @@ pub const KNOWN: &[&str] = &[
     "translate",
     "valid_reply",
     "valid_user",
-    "vc_narrator",
     "voice_chat_utilities",
     "volume_booster",
     "unlocked_avatar_zoom",
     "image_zoom",
     "picture_in_picture",
     "voice_download",
-    "blur_nsfw",
     "call_timer",
     "message_click_actions",
     "shiki_codeblocks",
@@ -90,10 +82,9 @@ pub const KNOWN: &[&str] = &[
     "no_f1",
     "no_pending_count",
     "no_animations",
-    "notification_volume",
+    "voice_chat_double_click",
     "fix_spotify_embeds",
     "better_youtube_embeds",
-    "font_changer",
     "more_quick_reactions",
     "hide_composer_buttons",
     "character_counter",
@@ -130,6 +121,12 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 SettingKind::Text,
                 Val::Str("image".into()),
                 "setting-consistent",
+            ),
+            SettingSpec::new(
+                "prefix",
+                SettingKind::Text,
+                Val::Str("".into()),
+                "setting-prefix",
             ),
         ],
         "anti_rickroll" => vec![
@@ -172,17 +169,6 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-ba-render-gifs",
             ),
         ],
-        "auto_dnd_while_playing" => vec![SettingSpec::choice(
-            "statusToSet",
-            vec![
-                Val::Str("online".into()),
-                Val::Str("idle".into()),
-                Val::Str("dnd".into()),
-                Val::Str("invisible".into()),
-            ],
-            Val::Str("dnd".into()),
-            "setting-status-to-set",
-        )],
         "better_sessions" => vec![
             SettingSpec::new(
                 "backgroundCheck",
@@ -203,20 +189,6 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             Val::List(vec![]),
             "setting-extra-rules",
         )],
-        "custom_idle" => vec![
-            SettingSpec::new(
-                "idleTimeout",
-                SettingKind::Number,
-                Val::Int(10),
-                "setting-idle-timeout",
-            ),
-            SettingSpec::new(
-                "remainInIdle",
-                SettingKind::Bool,
-                Val::Bool(true),
-                "setting-remain-in-idle",
-            ),
-        ],
         "custom_rpc" => vec![
             SettingSpec::new(
                 "enablePresence",
@@ -513,70 +485,12 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             Val::Str("tenor".into()),
             "setting-provider",
         )],
-        "ignore_activities" => vec![
-            SettingSpec::choice(
-                "listMode",
-                vec![Val::Str("whitelist".into()), Val::Str("blacklist".into())],
-                Val::Str("whitelist".into()),
-                "setting-list-mode",
-            ),
-            SettingSpec::new(
-                "idsList",
-                SettingKind::Text,
-                Val::Str("".into()),
-                "setting-ids-list",
-            ),
-            SettingSpec::new(
-                "ignorePlaying",
-                SettingKind::Bool,
-                Val::Bool(false),
-                "setting-ignore-playing",
-            ),
-            SettingSpec::new(
-                "ignoreStreaming",
-                SettingKind::Bool,
-                Val::Bool(false),
-                "setting-ignore-streaming",
-            ),
-            SettingSpec::new(
-                "ignoreListening",
-                SettingKind::Bool,
-                Val::Bool(false),
-                "setting-ignore-listening",
-            ),
-            SettingSpec::new(
-                "ignoreWatching",
-                SettingKind::Bool,
-                Val::Bool(false),
-                "setting-ignore-watching",
-            ),
-            SettingSpec::new(
-                "ignoreCompeting",
-                SettingKind::Bool,
-                Val::Bool(false),
-                "setting-ignore-competing",
-            ),
-        ],
         "implicit_relationships" => vec![SettingSpec::new(
             "sortByAffinity",
             SettingKind::Bool,
             Val::Bool(true),
             "setting-sort-by-affinity",
         )],
-        "questify" => vec![
-            SettingSpec::new(
-                "notify",
-                SettingKind::Bool,
-                Val::Bool(true),
-                "setting-notify",
-            ),
-            SettingSpec::new(
-                "hide",
-                SettingKind::Text,
-                Val::Str("none".into()),
-                "setting-hide",
-            ),
-        ],
         "user_voice_show" => vec![
             SettingSpec::new(
                 "showInUserProfileModal",
@@ -869,21 +783,6 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             "setting-call-timer-format",
         )],
         // The loader's key (2.3.16): the plugin itself caps what is synced.
-        "blur_nsfw" => vec![
-            SettingSpec::new(
-                "ignoredChannels",
-                SettingKind::Text,
-                Val::Str("".into()),
-                "setting-blur-ignored-channels",
-            ),
-            // P.15: how strongly the proxy blurs a picture (Vencord's default and slider top).
-            SettingSpec::new(
-                "blurAmount",
-                SettingKind::Number,
-                Val::Int(crate::blur_nsfw::BLUR_AMOUNT),
-                "setting-blur-amount",
-            ),
-        ],
         "message_click_actions" => vec![
             SettingSpec::new(
                 "enableDeleteOnClick",
@@ -1345,75 +1244,6 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-max-per-minute",
             ),
         ],
-        "vc_narrator" => vec![
-            SettingSpec::new(
-                "say_own_name",
-                SettingKind::Bool,
-                Val::Bool(false),
-                "setting-say-own-name",
-            ),
-            SettingSpec::new(
-                "voice",
-                SettingKind::Text,
-                Val::Str(String::new()),
-                "setting-voice",
-            ),
-            SettingSpec::new("rate", SettingKind::Number, Val::Float(1.0), "setting-rate"),
-            SettingSpec::new(
-                "volume",
-                SettingKind::Number,
-                Val::Float(1.0),
-                "setting-volume",
-            ),
-            SettingSpec::new(
-                "latin_only",
-                SettingKind::Bool,
-                Val::Bool(false),
-                "setting-latin-only",
-            ),
-            SettingSpec::new(
-                "join_message",
-                SettingKind::Text,
-                Val::Str("{{USER}} joined".into()),
-                "setting-join-message",
-            ),
-            SettingSpec::new(
-                "leave_message",
-                SettingKind::Text,
-                Val::Str("{{USER}} left".into()),
-                "setting-leave-message",
-            ),
-            SettingSpec::new(
-                "move_message",
-                SettingKind::Text,
-                Val::Str("{{USER}} moved to {{CHANNEL}}".into()),
-                "setting-move-message",
-            ),
-            SettingSpec::new(
-                "mute_message",
-                SettingKind::Text,
-                Val::Str("{{USER}} muted".into()),
-                "setting-mute-message",
-            ),
-            SettingSpec::new(
-                "unmute_message",
-                SettingKind::Text,
-                Val::Str("{{USER}} unmuted".into()),
-                "setting-unmute-message",
-            ),
-            SettingSpec::new(
-                "deafen_message",
-                SettingKind::Text,
-                Val::Str("{{USER}} deafened".into()),
-                "setting-deafen-message",
-            ),
-            SettingSpec::new(
-                "undeafen_message",
-                SettingKind::Text,
-                Val::Str("{{USER}} undeafened".into()),
-                "setting-undeafen-message",
-            ),
-        ],
         "voice_chat_utilities" => vec![
             SettingSpec::new(
                 "waitAfter",
@@ -1504,25 +1334,6 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-replacement-engine",
             ),
         ],
-        "open_in_app" => crate::open_in_app::RULES
-            .iter()
-            .map(|r| {
-                SettingSpec::new(
-                    r.key,
-                    SettingKind::Bool,
-                    Val::Bool(true),
-                    format!("setting-open-in-app-{}", r.key),
-                )
-            })
-            .collect(),
-        "better_role_context" => vec![SettingSpec::choice(
-            "roleIconFileFormat",
-            crate::better_role_context::ICON_FORMATS
-                .map(|v| Val::Str(v.into()))
-                .to_vec(),
-            Val::Str("png".into()),
-            "setting-role-icon-file-format",
-        )],
         "show_connections" => vec![
             SettingSpec::new(
                 "iconSize",
@@ -1802,20 +1613,6 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             Val::Bool(true),
             "setting-no-animations-message-fade",
         )],
-        "font_changer" => vec![
-            SettingSpec::new(
-                "mainFont",
-                SettingKind::Text,
-                Val::Str(String::new()),
-                "setting-font-changer-main",
-            ),
-            SettingSpec::new(
-                "monoFont",
-                SettingKind::Text,
-                Val::Str(String::new()),
-                "setting-font-changer-mono",
-            ),
-        ],
         "fix_spotify_embeds" => vec![SettingSpec::new(
             "volume",
             SettingKind::Number,
@@ -1836,12 +1633,20 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-better-youtube-embeds-ads",
             ),
         ],
-        "notification_volume" => vec![SettingSpec::new(
-            "volume",
-            SettingKind::Number,
-            Val::Int(50),
-            "setting-notification-volume",
-        )],
+        "voice_chat_double_click" => vec![
+            SettingSpec::new(
+                "windowMs",
+                SettingKind::Number,
+                Val::Int(500),
+                "setting-voice-double-click-window",
+            ),
+            SettingSpec::new(
+                "showHint",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-voice-double-click-hint",
+            ),
+        ],
         "no_pending_count" => vec![SettingSpec::new(
             "hideFriendRequestsCount",
             SettingKind::Bool,

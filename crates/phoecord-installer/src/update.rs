@@ -5,7 +5,7 @@
 //! 1. **Check** ([`Updater::check`], at most once a day, in the background of the installer window
 //!    and of `phoecord run`): read the release list, take the newest release that is not a draft,
 //!    not marked prerelease and has no `-` in its tag; if it is newer than this build, download the
-//!    installer that matches how Lunacord was installed ([`Kind`]), the release's `SHA256SUMS` and
+//!    installer that matches how PhoeCord was installed ([`Kind`]), the release's `SHA256SUMS` and
 //!    its minisign signature `SHA256SUMS.minisig`; the signature must verify with the public key
 //!    compiled into this build ([`UPDATE_KEY`]) and its trusted comment must name the release's
 //!    version ([`trusted_comment`]); the installer is kept in `<data>/updates/` only when its hash
@@ -170,12 +170,16 @@ pub fn newest_after<'a>(releases: &'a [Release], current: &Version) -> Option<&'
         .max_by(|a, b| a.version.cmp(&b.version))
 }
 
-/// How this copy of Lunacord was installed, which decides the file an update needs.
+/// Said once in the log when portable mode skips the self-update.
+pub const PORTABLE_NOTE: &str =
+    "PhoeCord's self-update (updates come from the PhoeCord Portable launcher)";
+
+/// How this copy of PhoeCord was installed, which decides the file an update needs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// Windows, from the NSIS setup: `uninstall.exe` next to the binaries.
     Nsis,
-    /// macOS, the binaries inside `app` (`…/Lunacord.app`).
+    /// macOS, the binaries inside `app` (`…/PhoeCord.app`).
     MacApp { app: PathBuf },
     /// Linux, from the `.deb` (dpkg knows the package `phoecord`).
     Deb,
@@ -226,13 +230,13 @@ pub fn detect(os: Os, exe: &Path, exists: &dyn Fn(&Path) -> bool) -> Kind {
 /// `std::env::consts::ARCH`. `None`: this kind is not updated automatically.
 pub fn asset_name(kind: &Kind, version: &Version, arch: &str) -> Option<String> {
     Some(match kind {
-        Kind::Nsis => format!("Lunacord_{version}_x64-setup.exe"),
+        Kind::Nsis => format!("PhoeCord_{version}_x64-setup.exe"),
         Kind::MacApp { .. } => {
             let a = if arch == "aarch64" { "aarch64" } else { "x64" };
-            format!("Lunacord_{version}_{a}.dmg")
+            format!("PhoeCord_{version}_{a}.dmg")
         }
-        Kind::Deb => format!("Lunacord_{version}_amd64.deb"),
-        Kind::Rpm => format!("Lunacord_{version}_x86_64.rpm"),
+        Kind::Deb => format!("PhoeCord_{version}_amd64.deb"),
+        Kind::Rpm => format!("PhoeCord_{version}_x86_64.rpm"),
         Kind::Portable => return None,
     })
 }
@@ -335,7 +339,7 @@ fn http_get(url: &str, limit: u64, timeout: std::time::Duration) -> Result<Vec<u
         .https_only(!local)
         .max_redirects(if local { 0 } else { 5 })
         .timeout_global(Some(timeout))
-        .user_agent(concat!("Lunacord/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("PhoeCord/", env!("CARGO_PKG_VERSION")))
         .build()
         .into();
     let mut resp = agent
@@ -410,7 +414,7 @@ pub struct Applied {
     pub page: String,
     #[serde(default)]
     pub shown: bool,
-    /// Discord's "Lunacord updated" toast was shown (the loader writes it); apart from `shown`,
+    /// Discord's "PhoeCord updated" toast was shown (the loader writes it); apart from `shown`,
     /// which is the window's.
     #[serde(default)]
     pub toast_shown: bool,
@@ -424,6 +428,9 @@ pub enum Checked {
     UpToDate,
     /// Downloaded and verified; installed at the next start.
     Ready(Pending),
+    /// Portable mode: PhoeCord never updates itself (and asks nobody); the PhoeCord Portable
+    /// launcher does ([`PORTABLE_NOTE`]).
+    Portable,
     /// A newer release exists, but this kind of install is not updated automatically.
     Manual {
         version: String,
@@ -454,7 +461,7 @@ impl std::fmt::Display for Refused {
         match self {
             Refused::NoKey => write!(f, "this build has no update signing key"),
             Refused::NoSignature => write!(f, "the release has no {SUMS_SIG}"),
-            Refused::BadSignature => write!(f, "{SUMS_SIG} does not verify with Lunacord's key"),
+            Refused::BadSignature => write!(f, "{SUMS_SIG} does not verify with PhoeCord's key"),
             Refused::WrongRelease(c) => {
                 write!(f, "{SUMS_SIG} was made for another release ({c:?})")
             }
@@ -462,7 +469,7 @@ impl std::fmt::Display for Refused {
             Refused::NoIntelMac => write!(
                 f,
                 "macOS Intel builds are no longer published (Apple Silicon only); \
-                 build Lunacord from source to keep up to date"
+                 build PhoeCord from source to keep up to date"
             ),
             Refused::NoSums => write!(f, "the release has no {SUMS}"),
             Refused::NotListed(n) => write!(f, "{n} is not listed in {SUMS}"),
@@ -487,6 +494,8 @@ pub struct Updater<'a> {
     /// `minisign.pub` text; [`UPDATE_KEY`] outside tests.
     pub key: String,
     pub fetch: &'a dyn Fetch,
+    /// Portable mode (`phoecord_core::portable`): never asks for, downloads or runs a setup.
+    pub portable: bool,
 }
 
 impl<'a> Updater<'a> {
@@ -501,6 +510,7 @@ impl<'a> Updater<'a> {
             site: site_url(),
             key: UPDATE_KEY.to_string(),
             fetch,
+            portable: phoecord_core::portable::current().is_some(),
         }
     }
 
@@ -523,6 +533,9 @@ impl<'a> Updater<'a> {
     /// Look for a newer release and download it. `now` is Unix seconds; `force` ignores
     /// [`CHECK_EVERY`]. The error text is also kept in [`State::error`].
     pub fn check(&self, now: u64, force: bool) -> Result<Checked> {
+        if self.skip_portable() {
+            return Ok(Checked::Portable);
+        }
         let mut s = self.state();
         if !force
             && s.last_check
@@ -555,6 +568,16 @@ impl<'a> Updater<'a> {
         };
         self.save(&s)?;
         r
+    }
+
+    /// Portable mode: `true`, and the skip said once in the log. No request, no download, no setup.
+    pub fn skip_portable(&self) -> bool {
+        if self.portable
+            && let Some(line) = phoecord_core::portable::note_skipped(PORTABLE_NOTE)
+        {
+            tracing::info!("{line}");
+        }
+        self.portable
     }
 
     fn check_now(&self, s: &mut State) -> Result<Checked> {
@@ -691,6 +714,9 @@ impl<'a> Updater<'a> {
     /// The downloaded installer to apply now, hashed again; a file that changed on disk is
     /// deleted and forgotten.
     pub fn ready(&self) -> Result<Option<(Pending, PathBuf)>> {
+        if self.skip_portable() {
+            return Ok(None);
+        }
         let mut s = self.state();
         let Some(p) = s.pending.clone() else {
             return Ok(None);
@@ -738,7 +764,7 @@ impl<'a> Updater<'a> {
             p.attempts += 1;
             if p.attempts >= MAX_ATTEMPTS {
                 s.error = Some(format!(
-                    "Lunacord {} did not install after {} tries; run `phoecord upgrade` to try again, or install it by hand",
+                    "PhoeCord {} did not install after {} tries; run `phoecord upgrade` to try again, or install it by hand",
                     p.version, p.attempts
                 ));
             }
@@ -764,7 +790,7 @@ impl<'a> Updater<'a> {
 }
 
 /// Who applies the update: the installer window, `phoecord run` (autostart), or `phoecord launch`
-/// (the "Discord Phoenix (Lunacord)" shortcut) before it starts the client.
+/// (the "Discord Phoenix (PhoeCord)" shortcut) before it starts the client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Who {
     Window,
@@ -783,13 +809,13 @@ pub enum Action {
     Run { program: PathBuf, args: Vec<String> },
     /// macOS: replace the bundle `app` by the one in `dmg`.
     ReplaceApp { dmg: PathBuf, app: PathBuf },
-    /// Stop Lunacord's proxies so the autostart service starts the new binary.
+    /// Stop PhoeCord's proxies so the autostart service starts the new binary.
     RestartProxy,
     /// Start this window again (the new build) and exit.
     Relaunch { program: PathBuf },
 }
 
-/// The NSIS switches Lunacord's template understands (`assets/installer/nsis/installer.nsi`):
+/// The NSIS switches PhoeCord's template understands (`assets/installer/nsis/installer.nsi`):
 /// `/S` silent, `/R` start the window afterwards, `/LAUNCHPROXY` start `phoecord run` afterwards
 /// (no flag of its own may start with `P`, `R` or `S`: NSIS `GetOptions` matches prefixes).
 pub const NSIS_SILENT: &str = "/S";
@@ -829,7 +855,7 @@ pub fn plan(
             .collect(),
     };
     Some(match (kind, who) {
-        // The setup stops Lunacord's proxies (`phoecord stop`) and the window before it copies
+        // The setup stops PhoeCord's proxies (`phoecord stop`) and the window before it copies
         // anything (ruling Q7): the files of a running program are locked on Windows.
         (Kind::Nsis, Who::Window) if autostart => {
             vec![spawn(&[NSIS_SILENT, NSIS_RELAUNCH, NSIS_RUN_PROXY])]
@@ -885,7 +911,7 @@ pub fn plan(
     })
 }
 
-/// Carry out [`plan`]'s actions. `restart_proxy` stops Lunacord's proxies (the autostart service
+/// Carry out [`plan`]'s actions. `restart_proxy` stops PhoeCord's proxies (the autostart service
 /// starts them again). Returns `true` when the caller must exit now (a spawned installer or a
 /// relaunched window takes over).
 pub fn execute(actions: &[Action], restart_proxy: &dyn Fn() -> Result<()>) -> Result<bool> {
@@ -1072,7 +1098,7 @@ pub fn apply_at_launch(auto: bool, ready: bool, client_running: bool) -> Result<
 }
 
 /// Whether a running `phoecord run` may install a download now: nobody uses it. `loaders` is the
-/// loader IPC connections it serves (one per Phoenix through Lunacord), `client_running` whether
+/// loader IPC connections it serves (one per Phoenix through PhoeCord), `client_running` whether
 /// any Discord client runs (an Electron client through the proxy has no loader).
 pub fn proxy_may_apply(auto: bool, loaders: usize, client_running: bool) -> bool {
     auto && loaders == 0 && !client_running
@@ -1219,7 +1245,7 @@ mod tests {
 
     /// A fake GitHub with release 0.6.0 carrying the Windows setup, SHA256SUMS and its signature.
     fn github(setup: &[u8], listed: Option<&[u8]>) -> FakeFetch {
-        let name = "Lunacord_0.6.0_x64-setup.exe";
+        let name = "PhoeCord_0.6.0_x64-setup.exe";
         let list = serde_json::json!([
             release("v0.7.0-rc.1", false, true, &[name]),
             release("v0.6.0", false, false, &[name, SUMS, SUMS_SIG]),
@@ -1230,7 +1256,7 @@ mod tests {
         f.bodies
             .insert(format!("https://dl.test/v0.6.0/{name}"), setup.to_vec());
         let sums = format!(
-            "{}  {name}\n{}  Lunacord_0.6.0_amd64.deb\n",
+            "{}  {name}\n{}  PhoeCord_0.6.0_amd64.deb\n",
             sha256_hex(listed.unwrap_or(setup)),
             "0".repeat(64)
         );
@@ -1248,6 +1274,7 @@ mod tests {
             site: None,
             key: owner().public(),
             fetch,
+            portable: false,
         }
     }
 
@@ -1258,11 +1285,11 @@ mod tests {
     #[test]
     fn only_a_release_signed_with_the_compiled_key_is_downloaded() {
         let t = tempfile::tempdir().unwrap();
-        let setup_url = "https://dl.test/v0.6.0/Lunacord_0.6.0_x64-setup.exe";
+        let setup_url = "https://dl.test/v0.6.0/PhoeCord_0.6.0_x64-setup.exe";
 
         // No signature file in the release.
         let mut f = github(b"setup", None);
-        let name = "Lunacord_0.6.0_x64-setup.exe";
+        let name = "PhoeCord_0.6.0_x64-setup.exe";
         let list = serde_json::json!([release("v0.6.0", false, false, &[name, SUMS])]);
         f.bodies.insert(LIST.into(), list.to_string().into_bytes());
         let e = updater(t.path(), Kind::Nsis, &f)
@@ -1393,7 +1420,7 @@ mod tests {
 
     /// GitHub's pages without its API: release 0.6.0 signed with `key` under `comment`.
     fn pages_only(key: &TestKey, comment: &str) -> FakeFetch {
-        let name = "Lunacord_0.6.0_x64-setup.exe";
+        let name = "PhoeCord_0.6.0_x64-setup.exe";
         let sums = format!("{}  {name}\n", sha256_hex(b"setup"));
         let sig = key.sign(sums.as_bytes(), comment);
         let mut f = FakeFetch::default();
@@ -1417,7 +1444,7 @@ mod tests {
         match u.check(1, true).unwrap() {
             Checked::Ready(p) => {
                 assert_eq!(p.version, "0.6.0");
-                assert_eq!(p.file, "Lunacord_0.6.0_x64-setup.exe");
+                assert_eq!(p.file, "PhoeCord_0.6.0_x64-setup.exe");
                 assert_eq!(p.page, format!("{SITE}/releases/tag/v0.6.0"));
             }
             other => panic!("expected a download, got {other:?}"),
@@ -1486,14 +1513,14 @@ mod tests {
     fn the_install_kind_follows_where_the_binary_is() {
         let none = |_: &Path| false;
         let all = |_: &Path| true;
-        let w = Path::new(r"C:\Users\u\AppData\Local\Lunacord\phoecord.exe");
+        let w = Path::new(r"C:\Users\u\AppData\Local\PhoeCord\phoecord.exe");
         assert_eq!(detect(Os::Windows, w, &all), Kind::Nsis);
         assert_eq!(detect(Os::Windows, w, &none), Kind::Portable);
-        let m = Path::new("/Applications/Lunacord.app/Contents/MacOS/phoecord");
+        let m = Path::new("/Applications/PhoeCord.app/Contents/MacOS/phoecord");
         assert_eq!(
             detect(Os::MacOs, m, &none),
             Kind::MacApp {
-                app: PathBuf::from("/Applications/Lunacord.app")
+                app: PathBuf::from("/Applications/PhoeCord.app")
             }
         );
         assert_eq!(
@@ -1514,27 +1541,27 @@ mod tests {
     fn asset_names_match_the_release_files() {
         let v = Version::new(1, 0, 0);
         let app = Kind::MacApp {
-            app: PathBuf::from("/Applications/Lunacord.app"),
+            app: PathBuf::from("/Applications/PhoeCord.app"),
         };
         assert_eq!(
             asset_name(&Kind::Nsis, &v, "x86_64").unwrap(),
-            "Lunacord_1.0.0_x64-setup.exe"
+            "PhoeCord_1.0.0_x64-setup.exe"
         );
         assert_eq!(
             asset_name(&app, &v, "aarch64").unwrap(),
-            "Lunacord_1.0.0_aarch64.dmg"
+            "PhoeCord_1.0.0_aarch64.dmg"
         );
         assert_eq!(
             asset_name(&app, &v, "x86_64").unwrap(),
-            "Lunacord_1.0.0_x64.dmg"
+            "PhoeCord_1.0.0_x64.dmg"
         );
         assert_eq!(
             asset_name(&Kind::Deb, &v, "x86_64").unwrap(),
-            "Lunacord_1.0.0_amd64.deb"
+            "PhoeCord_1.0.0_amd64.deb"
         );
         assert_eq!(
             asset_name(&Kind::Rpm, &v, "x86_64").unwrap(),
-            "Lunacord_1.0.0_x86_64.rpm"
+            "PhoeCord_1.0.0_x86_64.rpm"
         );
         assert_eq!(asset_name(&Kind::Portable, &v, "x86_64"), None);
     }
@@ -1574,13 +1601,13 @@ mod tests {
         let e = u.check(1_000, false).unwrap_err();
         assert_eq!(
             e.downcast_ref::<Refused>(),
-            Some(&Refused::Mismatch("Lunacord_0.6.0_x64-setup.exe".into()))
+            Some(&Refused::Mismatch("PhoeCord_0.6.0_x64-setup.exe".into()))
         );
         assert!(u.ready().unwrap().is_none());
         assert!(
             !t.path()
                 .join(DIR)
-                .join("Lunacord_0.6.0_x64-setup.exe")
+                .join("PhoeCord_0.6.0_x64-setup.exe")
                 .exists()
         );
         assert!(u.state().error.unwrap().contains("does not match"));
@@ -1592,7 +1619,7 @@ mod tests {
         // The .dmg is not in the release.
         let f = github(b"x", None);
         let mac = Kind::MacApp {
-            app: PathBuf::from("/Applications/Lunacord.app"),
+            app: PathBuf::from("/Applications/PhoeCord.app"),
         };
         let mut u = updater(t.path(), mac, &f);
         u.arch = "aarch64".into();
@@ -1614,7 +1641,7 @@ mod tests {
             "v0.6.0",
             false,
             false,
-            &["Lunacord_0.6.0_x64-setup.exe"]
+            &["PhoeCord_0.6.0_x64-setup.exe"]
         )]);
         f.bodies.insert(LIST.into(), list.to_string().into_bytes());
         let e = updater(t.path(), Kind::Nsis, &f)
@@ -1639,7 +1666,7 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let f = github(b"x", None);
         let mac = Kind::MacApp {
-            app: PathBuf::from("/Applications/Lunacord.app"),
+            app: PathBuf::from("/Applications/PhoeCord.app"),
         };
         let mut u = updater(t.path(), mac, &f);
         u.arch = "x86_64".into();
@@ -1766,13 +1793,27 @@ mod tests {
     }
 
     #[test]
+    fn portable_mode_never_asks_downloads_or_applies() {
+        let t = tempfile::tempdir().unwrap();
+        let f = github(b"setup", None);
+        let mut u = updater(t.path(), Kind::Nsis, &f);
+        u.portable = true;
+        assert_eq!(u.check(1, true).unwrap(), Checked::Portable);
+        assert_eq!(u.check(2, false).unwrap(), Checked::Portable);
+        assert!(u.ready().unwrap().is_none());
+        // No request, no state, no download in the data folder.
+        assert!(f.asked.borrow().is_empty());
+        assert!(!t.path().join(DIR).exists());
+    }
+
+    #[test]
     fn a_file_changed_on_disk_is_not_applied() {
         let t = tempfile::tempdir().unwrap();
         let f = github(b"setup", None);
         let u = updater(t.path(), Kind::Nsis, &f);
         u.check(1, false).unwrap();
         std::fs::write(
-            t.path().join(DIR).join("Lunacord_0.6.0_x64-setup.exe"),
+            t.path().join(DIR).join("PhoeCord_0.6.0_x64-setup.exe"),
             b"evil",
         )
         .unwrap();
@@ -1781,7 +1822,7 @@ mod tests {
         assert!(
             !t.path()
                 .join(DIR)
-                .join("Lunacord_0.6.0_x64-setup.exe")
+                .join("PhoeCord_0.6.0_x64-setup.exe")
                 .exists()
         );
     }
@@ -1823,7 +1864,7 @@ mod tests {
         assert!(
             !t.path()
                 .join(DIR)
-                .join("Lunacord_0.6.0_x64-setup.exe")
+                .join("PhoeCord_0.6.0_x64-setup.exe")
                 .exists()
         );
         assert_eq!(u.settle().unwrap(), Some(a), "still unshown");
@@ -1847,7 +1888,7 @@ mod tests {
         assert_eq!(args(&p), ["/S", "/LAUNCHPROXY", "/D=/app"]);
 
         let app = Kind::MacApp {
-            app: PathBuf::from("/Applications/Lunacord.app"),
+            app: PathBuf::from("/Applications/PhoeCord.app"),
         };
         let m = plan(&app, file, Who::Window, win, true).unwrap();
         assert!(matches!(m[0], Action::ReplaceApp { .. }));
@@ -1878,9 +1919,9 @@ mod tests {
         let l = plan(&Kind::Nsis, file, Who::Launch, win, false).unwrap();
         assert_eq!(args(&l), ["/S", "/LAUNCHCLIENT", "/D=/app"]);
         // /D= is last, and the folder is not quoted (a space stays inside the one argument).
-        let spaced = Path::new("/My Apps/Lunacord/phoecord-installer");
+        let spaced = Path::new("/My Apps/PhoeCord/phoecord-installer");
         let l = plan(&Kind::Nsis, file, Who::Launch, spaced, false).unwrap();
-        assert_eq!(args(&l).last().unwrap(), "/D=/My Apps/Lunacord");
+        assert_eq!(args(&l).last().unwrap(), "/D=/My Apps/PhoeCord");
         assert_eq!(nsis_install_dir(Path::new("phoecord-installer")), None);
         assert_eq!(plan(&app, file, Who::Launch, win, true), None);
         assert_eq!(plan(&Kind::Deb, file, Who::Launch, win, true), None);
@@ -1934,7 +1975,7 @@ mod tests {
         assert!(!proxy_may_apply(false, 0, false), "auto off");
         assert!(
             !proxy_may_apply(true, 1, false),
-            "a Phoenix through Lunacord"
+            "a Phoenix through PhoeCord"
         );
         assert!(
             !proxy_may_apply(true, 0, true),

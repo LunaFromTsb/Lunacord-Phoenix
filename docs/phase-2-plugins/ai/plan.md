@@ -6,7 +6,7 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 ### P.1. PermissionsViewer / ViewIcons (owner: ken; v1.0)
 
-**Left:** the click on group DM icons (to find in RE on 0.1.0.2498: the group DM header icon, `dm-header-avatar` in `ui/dm_header_name.rs`, drawn through GPUI's dynamic dispatch, wants a live look). Done: the banner's click (`hooks::banner`, #505, not checked live); the button beside the client's own role pills (`hooks::role_button` on the roles section's builder, not checked live); the popout's sort-order switch in the user window, saved with the additive `Host::set_setting` (Nanda's review). **Where:** profile. **From:** 2.4.16.
+**Closed (owner's ruling, 2026-12-13) without the click on group DM icons; it is not ported and not planned.** Was left: the click on group DM icons (to find in RE on 0.1.0.2498: the group DM header icon, `dm-header-avatar` in `ui/dm_header_name.rs`, drawn through GPUI's dynamic dispatch, wants a live look). Done: the banner's click (`hooks::banner`, #505, not checked live); the button beside the client's own role pills (`hooks::role_button` on the roles section's builder, not checked live); the popout's sort-order switch in the user window, saved with the additive `Host::set_setting` (Nanda's review). **Where:** profile. **From:** 2.4.16.
 
 ### P.2. MutualGroupDMs (owner: ken; v1.0)
 
@@ -18,9 +18,11 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 ### P.4. ImplicitRelationships (owner: ken; v1.0)
 
-**Left:** a live check (2.5.1); the tab inside the Friends page (not located; to find in RE: the Friends page's tab bar and list render) and the avatars (#438) left out. Done: an "Implicit Friends" page in Lunacord's settings section, listed while the plugin is on (owner ruling 2026-12-09, as Experiments and Sessions in #442). **Where:** Friends page. **From:** PLUGINS.md.
+**Left:** a live check (2.5.1); the tab inside the Friends page (not located; to find in RE: the Friends page's tab bar and list render) and the avatars (#438) left out. Done: an "Implicit Friends" page in PhoeCord's settings section, listed while the plugin is on (owner ruling 2026-12-09, as Experiments and Sessions in #442). **Where:** Friends page. **From:** PLUGINS.md.
 
 ### P.5. BetterFolders (owner: meeeooooowwwwwww; v1.0)
+
+**Removed (owner's ruling, 2026-12-13); nothing is left to do.** What follows is the old text.
 
 **Left:** the live checks (2.5.1): the folder order a drag saves, and a closed pinned DM back in the DM list (PinDMs' own `CHANNEL_CREATE` after `READY`). **Where:** server rail, DM list. **From:** 2.4.24.
 
@@ -62,6 +64,8 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 ### P.15. BlurNSFW (owner: jinjer; v1.0)
 
+**Removed (owner's ruling, 2026-12-13); nothing is left to do.** What follows is the old text.
+
 **Left:** a real blur of the picture (today the row is dimmed). **Where:** media. **From:** PLUGINS.md.
 
 ### P.16. VoiceDownload (owner: jinjer; v1.0)
@@ -82,9 +86,13 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 ### P.20. BetterRoleContext (owner: ctyzc; v1.0)
 
+**Removed (owner's ruling, 2026-12-13); nothing is left to do.** What follows is the old text.
+
 **Left:** the role menu entries (the code is done; the role menu is not located). **Where:** role menu. **From:** PLUGINS.md.
 
 ### P.21. CustomRPC (owner: ctyzc; v1.0)
+
+**Archived (owner's ruling, 2026-12-13); nothing is left to do.** What follows is the old text.
 
 **Left:** the settings page and the preview (the RPC and `/phoecord rpc` are done). **Where:** settings. **From:** PLUGINS.md.
 
@@ -220,7 +228,7 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 ### P.54. OpenInApp (owner: jinjer; 1.x)
 
-**Left:** everything. **Where:** pictures, GIFs, embeds, downloads, links. **From:** 3.2.2.
+**Removed (owner's ruling, 2026-12-13):** the plugin is deleted, nothing is left to do. (Was: everything.) **Where:** pictures, GIFs, embeds, downloads, links. **From:** 3.2.2.
 
 ### P.55. ReplaceGoogleSearch (owner: jinjer; 1.x)
 
@@ -308,9 +316,11 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 **Left:** the switch: find Phoenix 0.1.0.2498's streamer mode toggle in RE (the toggle in the client's settings and the state it writes), implement `Host::set_streamer_mode` in the loader's host, then add the plugin to `OBSERVER_PLUGINS` so the loader's copy switches it behind the proxy; live run in 2.5.1. **Where:** voice, calls, sounds. **From:** 3.2.5.
 
-### P.74. VoiceChatDoubleClick (owner: not assigned; 1.x)
+### P.74. VoiceChatDoubleClick (owner: Nanda, main session; 1.x)
 
-**Left:** everything. **Where:** voice, calls, sounds. **From:** 3.2.5.
+**Done:** `voice_chat_double_click` (off by default; `windowMs` 500, `showHint` false): the locator `locate::voice_join` (Sunbird's, EUPL-1.2) finds the join a sidebar click reaches, the loader's `hooks::voice_join` detours it and joins only on a second click on the same channel inside the window; stand-in tests for the locator and the click logic.
+
+**Left:** the live run (2.5.1) on Stable and Canary; the hint toast shows only when the loader runs in the client's process. **Where:** voice, calls, sounds. **From:** 3.2.5.
 
 ### P.75. BetterSearch (owner: ctyzc; 1.x)
 
@@ -338,15 +348,15 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 ### P.80. TypingIndicator (owner: buslan; v1.0)
 
-**Left:** the icon or dots in the channel list while someone types (the data and `/phoecord typing` are done); needs a GPUI decoration on the channel row. **Where:** channel list. **From:** 2.4.27 (its source code needs a GPUI layer Lunacord does not have, so it is written here).
+**Left:** the icon or dots in the channel list while someone types (the data and `/phoecord typing` are done); needs a GPUI decoration on the channel row. **Where:** channel list. **From:** 2.4.27 (its source code needs a GPUI layer PhoeCord does not have, so it is written here).
 
 ### P.81. MemberCount (owner: buslan; v1.0)
 
-**Left:** the online and total counts in the server tooltip and lists (the data and `/phoecord members` are done); needs a GPUI tooltip layer. **Where:** server rail tooltip, member list. **From:** 2.4.27 (its source code needs a GPUI layer Lunacord does not have, so it is written here).
+**Left:** the live run (2.5.1) of the counts under the server list's tooltip (done 2026-12-13, ported from Sunbird: `hooks/server_tooltip.rs` on the view wrap, the `server_tooltip` locator, `members.get` over the pipe); the member list's counters are not done. **Where:** server rail tooltip, member list. **From:** 2.4.27 (its source code needs a GPUI layer PhoeCord does not have, so it is written here).
 
 ### P.82. UserVoiceShow (owner: buslan; v1.0)
 
-**Left:** the voice icon in the DM list and the profile popout (the member list icon is done, 2.4.27). **Where:** DM list, profile popout. **From:** 2.4.27 (its source code needs a GPUI layer Lunacord does not have, so it is written here).
+**Left:** the voice icon in the DM list and the profile popout (the member list icon is done, 2.4.27). **Where:** DM list, profile popout. **From:** 2.4.27 (its source code needs a GPUI layer PhoeCord does not have, so it is written here).
 
 ### P.83. PictureInPicture (owner: jinjer; 1.x)
 

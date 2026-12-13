@@ -242,6 +242,7 @@ pub fn prepare_linux_views(
         log.log("view wrap: member rows off (no member row view on this build)");
     }
     voice_row_surface(&mut hooks, scan, base, log);
+    member_count_surface(&mut hooks, scan, base, log);
     dm_pin_surface(&mut hooks, scan, base, log);
     chat_bar_surface(&mut hooks, scan, base, log);
     character_counter_surface(&mut hooks, scan, base, log);
@@ -1140,6 +1141,7 @@ impl crate::hooks::menu_sink::MenuSink for IpcMenu {
                         label: i.label,
                         menu: i.menu,
                         icon: i.icon,
+                        when: i.when,
                     })
                     .collect(),
             ),
@@ -1252,6 +1254,7 @@ impl crate::hooks::menu_sink::MenuSink for InProcessMenu {
                 label: i.label,
                 menu: i.menu,
                 icon: i.icon,
+                when: i.when,
             })
             .collect()
     }
@@ -2042,12 +2045,10 @@ pub fn message_row_surface(
     use crate::hooks::message_row;
     use phoecord_transport::config::{Config, Paths};
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
-    let veil = config.is_enabled("blur_nsfw");
     let timeouts = config.is_enabled("show_timeout_duration");
     let marks = header_marks_on(&config);
     if !config.is_enabled("message_logger")
         && !config.is_enabled("translate")
-        && !veil
         && !timeouts
         && !marks.0
         && !marks.1
@@ -2103,7 +2104,7 @@ pub fn message_row_surface(
     if builders.styling.is_some()
         && let Ok(_) = scan.element_layout()
     {
-        row_ui_surface(hooks, scan, base, log, builders, &config, &lang, veil);
+        row_ui_surface(hooks, scan, base, log, builders, &config, &lang);
         return;
     }
     // SAFETY: the builders are the client's own, and `add` puts the hook on `RowView`'s render
@@ -2124,15 +2125,6 @@ pub fn message_row_surface(
             phoecord_i18n::Localizer::new(&lang),
             message_row::translated,
         );
-        // Last, so the veil covers what the hooks above put into the row.
-        if veil {
-            message_row::add_veil(
-                hooks,
-                crate::hooks::ProcessMemory,
-                builders,
-                message_row::blurred,
-            );
-        }
     }
 }
 
@@ -2481,6 +2473,120 @@ pub fn voice_row_surface(
     }
 }
 
+/// How long a server's counts asked of the proxy are kept before they are asked again, and how
+/// soon a server the proxy knows nothing of is asked about again.
+const MEMBER_COUNTS_STALE: Duration = Duration::from_secs(60);
+const MEMBER_COUNTS_RETRY: Duration = Duration::from_secs(10);
+
+/// MemberCount's counts on the server list's tooltip (P.81), registered when `member_count` is on
+/// at start and the tooltip's render and the element functions (with their layout, to compose)
+/// are found. On a proxy launch the plugin that has the exact counts runs in the proxy: they are
+/// asked of it over the pipe, off the UI thread, and the tooltip draws what it last got.
+pub fn member_count_surface(
+    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+) {
+    use phoecord_plugins::member_count::{Counts, shared_counts};
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    if !config.is_enabled("member_count") {
+        return;
+    }
+    let guild = match crate::structural::current().map(|s| &s.targets.server_tooltip) {
+        Some(Ok(found)) => found.guild,
+        Some(Err(e)) => return log.log(&format!("member count: tooltip off ({e})")),
+        None => return log.log("member count: tooltip off (no structural locators)"),
+    };
+    if let Err(e) = scan.view_render(crate::found::View::ServerTooltip) {
+        return log.log(&format!("member count: tooltip off ({e})"));
+    }
+    let found = match scan.element_builders() {
+        Ok(found) => found,
+        Err(e) => return log.log(&format!("member count: tooltip off ({e})")),
+    };
+    let text = match scan.element_text() {
+        Ok(text) => text,
+        Err(e) => return log.log(&format!("member count: tooltip off ({e})")),
+    };
+    let styling = match scan
+        .element_styling()
+        .and_then(|styling| Ok((styling, scan.element_layout()?)))
+    {
+        Ok((styling, _)) => styling,
+        Err(e) => return log.log(&format!("member count: tooltip off, no style ({e})")),
+    };
+    // SAFETY: each address is the unique match of that function's locator in this image, and the
+    // style's layout was located in it.
+    let builders = unsafe {
+        crate::hooks::element::Builders::at(
+            base + found.rva as usize,
+            base + found.target.push_child_rva as usize,
+            base + found.target.into_any_rva as usize,
+        )
+        .with_text(base + text.rva as usize)
+        .with_styling(crate::hooks::element::Styling::at(
+            base + styling.rva as usize,
+            base + styling.target.interactivity_rva as usize,
+            base + styling.target.default_style_rva as usize,
+            base + styling.target.alloc_rva as usize,
+        ))
+        .with_layout()
+    };
+    let fetch = |guild: u64| {
+        let name = pipe::current_pipe_name().ok()?;
+        match pipe::request(&name, &Msg::MembersGet { id: 1, guild }).ok()? {
+            Msg::MembersValue {
+                members, online, ..
+            } => {
+                Some((members.is_some() || online.is_some()).then_some(Counts { members, online }))
+            }
+            _ => None,
+        }
+    };
+    let remote = match crate::hooks::ask::spawn(
+        "phoecord-member-counts",
+        MEMBER_COUNTS_STALE,
+        MEMBER_COUNTS_RETRY,
+        fetch,
+    ) {
+        Ok(asked) => Some(asked),
+        Err(e) => {
+            log.log(&format!("member count: no thread to ask the proxy ({e})"));
+            None
+        }
+    };
+    let local = shared_counts();
+    let counts: crate::hooks::server_tooltip::CountsOf = Box::new(move |guild| {
+        let here = local.of(guild).unwrap_or_default();
+        // What the proxy knows wins: it has the exact counts, this process only the gateway's.
+        let there = remote
+            .as_ref()
+            .and_then(|asked| asked.get(guild, std::time::Instant::now()))
+            .unwrap_or_default();
+        let merged = Counts {
+            members: there.members.or(here.members),
+            online: there.online.or(here.online),
+        };
+        (merged != Counts::default()).then_some(merged)
+    });
+    let lang = crate::ui::settings::language(&config);
+    log.log("member count: counts in the server tooltip on");
+    // SAFETY: the builders are the client's own, `guild` is the offset the locator found, and
+    // `add` puts the hook on the tooltip's render only.
+    unsafe {
+        crate::hooks::server_tooltip::add(
+            hooks,
+            crate::hooks::ProcessMemory,
+            builders,
+            guild,
+            counts,
+            crate::hooks::server_tooltip::separator(&lang),
+        );
+    }
+}
+
 /// PinDMs' pin on a DM row (2.3.19), or its category sections: a header above each category's
 /// first DM and the DMs of a collapsed one left out. Registered only when `pin_dms` is on at
 /// start and the element functions (with their layout, to pin) are found; the headers' clicks
@@ -2640,31 +2746,6 @@ pub fn chat_bar_surface(
             builders
         }
     };
-    let translations = phoecord_plugins::translate::shared_translations();
-    let shown = translations.clone();
-    let translate = config.is_enabled("translate").then(|| chat_bar::Translate {
-        on: Box::new(move || translations.auto_translate()),
-        flip: Box::new(move |on| {
-            shown.expect_auto_translate(on);
-            // The plugin keeps the switch in its kv store: never on the UI thread.
-            std::thread::spawn(|| {
-                if let Some(transport) = in_process() {
-                    let click = phoecord_transport::menu::MenuClick::Channel {
-                        channel_id: 0,
-                        guild_id: None,
-                    };
-                    if let Err(e) = transport.menu_action(
-                        "translate",
-                        phoecord_plugins::translate::MENU_AUTO_TRANSLATE,
-                        click,
-                    ) {
-                        Logger::from_env().log(&format!("chat bar: auto-translate: {e}"));
-                    }
-                }
-            });
-        }),
-    });
-    let with_translate = translate.is_some();
     // The states the loader can read: the built-in plugins' own, in this process.
     let silent = phoecord_plugins::silent_message_toggle::shared_armed();
     let spoiler = phoecord_plugins::spoiler_mode::shared_armed();
@@ -2697,12 +2778,7 @@ pub fn chat_bar_surface(
         (plugin == "quick_reply" && entry == phoecord_plugins::quick_reply::CANCEL)
             .then(|| reply.label())
     });
-    let bar = chat_bar::ChatBar::with_texts(
-        translate,
-        Some(std::sync::Arc::new(LazyMenu)),
-        states,
-        texts,
-    );
+    let bar = chat_bar::ChatBar::with_texts(Some(std::sync::Arc::new(LazyMenu)), states, texts);
     // What "Manage plugin UI elements" switched off.
     let marks = crate::ui::plugin_marks::Marks::load(&crate::ui::plugin_marks::path(
         &Paths::resolve().data,
@@ -2712,31 +2788,19 @@ pub fn chat_bar_surface(
         return log.log("chat bar: off, clicks not routed");
     }
     if !bar.start() {
-        log.log("chat bar: no thread for the plugin buttons; Translate's button only");
+        log.log("chat bar: no thread for the plugin buttons");
     }
     let lang = crate::ui::settings::language(&config);
     let strings = phoecord_i18n::Localizer::new(&lang);
-    let label = strings.t("phoenix-translate-button");
     let tips = [
         strings.t("phoenix-chatbar-silent-enable"),
         strings.t("phoenix-chatbar-silent-disable"),
     ];
-    log.log(if with_translate {
-        "chat bar: on (translate button, plugin buttons)"
-    } else {
-        "chat bar: on (plugin buttons)"
-    });
+    log.log("chat bar: on (plugin buttons)");
     // SAFETY: the builders are the client's own, and `add` puts the hook on `ComposerView`'s
     // render only.
     unsafe {
-        chat_bar::add(
-            hooks,
-            crate::hooks::ProcessMemory,
-            builders,
-            bar,
-            label,
-            tips,
-        );
+        chat_bar::add(hooks, crate::hooks::ProcessMemory, builders, bar, tips);
     }
 }
 
@@ -3292,25 +3356,88 @@ pub fn call_timer_surface(
             .map(|e| e.cfg().is_enabled(crate::ui::call_timer::ID))
             .unwrap_or(true)
     };
+    // Shared by the panel's view hook and the panel stack's wrapper hook.
+    let elapsed: std::sync::Arc<dyn call_timer::Elapsed> = std::sync::Arc::new(move || {
+        if enabled() {
+            call.elapsed()
+        } else {
+            call.leave();
+            None
+        }
+    });
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    user_stack_surface(scan, base, builders, &elapsed, format, &out, log);
+    let seen = elapsed.clone();
     // SAFETY: the functions are the client's own, and the hook goes on `PanelView`'s render only.
     let hook = unsafe {
         call_timer::CallTimerHook::new(
             crate::hooks::ProcessMemory,
             builders,
             frames,
-            move || {
-                if enabled() {
-                    call.elapsed()
-                } else {
-                    call.leave();
-                    None
-                }
-            },
+            move || seen.elapsed(),
             format,
             out,
         )
     };
     hooks.add(crate::found::View::AccountPanel, hook);
+}
+
+/// The call time inside the user area's panel stack (Sunbird's way): inline hooks on the user
+/// panel render and on the wrapper its last call reaches, both found structurally. Without
+/// either, or when a hook is refused, the overlay of [`call_timer_surface`] stays the only place
+/// the time is drawn, and `loader.log` says why.
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn user_stack_surface(
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    builders: crate::hooks::element::Builders,
+    elapsed: &std::sync::Arc<dyn crate::hooks::call_timer::Elapsed>,
+    format: crate::ui::call_timer::Format,
+    out: &crate::hooks::guard::LogFn,
+    log: &Logger,
+) {
+    use crate::hooks::user_stack;
+    if crate::hooks::skip::skipped("call_timer_stack") {
+        return;
+    }
+    let found = scan.user_panel().map(|f| (f.rva, f.target.wrap_rva));
+    let (render, wrap) = match found {
+        Ok(found) => found,
+        Err(e) => {
+            log.log(&format!(
+                "call timer: no panel stack hook ({e}), the overlay draws the time"
+            ));
+            return;
+        }
+    };
+    let Ok(mut set) = crate::hook::global().lock() else {
+        log.log("call timer: no panel stack hook (hook set poisoned), the overlay draws the time");
+        return;
+    };
+    let drawing = user_stack::Drawing::new(
+        crate::hooks::ProcessMemory,
+        builders,
+        elapsed.clone(),
+        format,
+        out.clone(),
+    );
+    // SAFETY: both addresses are the unique matches of their locators in this image, and the
+    // builders are the client's own.
+    let placed = unsafe {
+        user_stack::prepare(
+            &mut set,
+            base + render as usize,
+            base + wrap as usize,
+            drawing,
+        )
+    }
+    .and_then(|()| set.install_all());
+    match placed {
+        Ok(()) => log.log("call timer: panel stack hooked"),
+        Err(e) => log.log(&format!(
+            "call timer: no panel stack hook ({e}), the overlay draws the time"
+        )),
+    }
 }
 
 /// The Spotify player's card on the account panel (2.3.17): registered only when
@@ -3469,9 +3596,8 @@ pub fn row_ui_surface(
     builders: crate::hooks::element::Builders,
     config: &phoecord_transport::config::Config,
     lang: &str,
-    veil: bool,
 ) {
-    use crate::hooks::{frames::Frames, message_row, row_ui};
+    use crate::hooks::{frames::Frames, row_ui};
     // SAFETY: the style's layout was located in this image.
     let mut builders = unsafe { builders.with_layout() };
     // FakeNitro's emoji and stickers (2.4.10); once the rows are on, the plugin hides the embeds
@@ -3581,15 +3707,6 @@ pub fn row_ui_surface(
             },
             shared,
         );
-        // Last, so the veil covers what the row put into it.
-        if veil {
-            message_row::add_veil(
-                hooks,
-                crate::hooks::ProcessMemory,
-                builders,
-                message_row::blurred,
-            );
-        }
     }
 }
 
@@ -3658,7 +3775,6 @@ pub fn lists_on() -> crate::ui::lists::On {
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
     crate::ui::lists::On {
         pin_dms: config.is_enabled("pin_dms"),
-        better_folders: config.is_enabled("better_folders"),
     }
 }
 

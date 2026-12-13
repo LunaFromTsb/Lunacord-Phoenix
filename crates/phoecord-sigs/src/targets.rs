@@ -15,11 +15,14 @@ use crate::{
         CodePatch,
         calls::CallButtons,
         chat::PaneCommands,
+        ctrl_enter::CtrlEnter,
         http::{RequestLayout, ResponseLayout},
         mana_theme::ManaTheme,
+        media_viewer::AvatarViewer,
         mosaic::Mosaic,
         settings_page::SettingsPageFns,
         transport,
+        voice_join::VoiceJoin,
     },
 };
 
@@ -104,12 +107,20 @@ pub struct Targets {
     /// `ChannelSidebar::column`'s RVA (`locate::channel::channel_sidebar`); CollapseChannels
     /// (2.4.23) replaces the whole function. Kept apart from [`Targets::report`] like `tweaks`.
     pub collapse_channels: Found<usize>,
-    /// The in-app sound player's RVA (`locate::sounds::play`); NotificationVolume (2.4.27) scales
-    /// the volume it is given. Kept apart from [`Targets::report`] like `tweaks`.
+    /// The in-app sound player's RVA (`locate::sounds::play`); no plugin uses it now (NotificationVolume
+    /// was removed, 2026-12-13). Kept apart from [`Targets::report`] like `tweaks`.
     pub sound_play: Found<usize>,
     /// The picker's GIF send (`locate::gif_send`), which GifPaste takes. Kept apart from
     /// [`Targets::report`] like `tweaks`.
     pub gif_send: Found<usize>,
+    /// The join functions a sidebar voice channel click reaches (`locate::voice_join`), as RVAs;
+    /// VoiceChatDoubleClick (P.74) skips a single click. Kept apart from [`Targets::report`] like
+    /// `tweaks`.
+    pub voice_join: Found<VoiceJoin>,
+    /// The dispatcher, focus observer, message box render and `Div::id` CtrlEnterSend (P.87) hooks
+    /// (`locate::ctrl_enter`), as RVAs; the layouts are offsets. Kept apart from
+    /// [`Targets::report`] like `tweaks`.
+    pub ctrl_enter: Found<CtrlEnter>,
     /// GPUI's `TextSystem::resolve_font` RVA (`locate::resolve_font`); FontChanger (2.4.27)
     /// rewrites the family it is given. Kept apart from [`Targets::report`] like `tweaks`.
     pub resolve_font: Found<usize>,
@@ -130,9 +141,19 @@ pub struct Targets {
     /// [`Targets::report`] like `tweaks`.
     #[serde(default = "open_server_not_run")]
     pub open_server: Found<OpenServer>,
+    /// What draws a server's tooltip in the server list (`locate::server_tooltip`): the render's RVA
+    /// and where its `self` keeps the server's id. MemberCount's counts (P.81) are put under the
+    /// tooltip's line. Kept apart from [`Targets::report`] like `tweaks`.
+    #[serde(default = "server_tooltip_not_run")]
+    pub server_tooltip: Found<ServerTooltip>,
     /// The message's media mosaic (`locate::mosaic::mosaic`), `func` and `child` as RVAs;
     /// NoMosaic (2.4.15) detours `func`. Kept apart from [`Targets::report`] like `tweaks`.
     pub mosaic: Found<Mosaic>,
+    /// The builder of the media viewer's start for an avatar (`locate::media_viewer`), `build` as
+    /// an RVA, and where its flags sit; ViewIcons (P.1) turns copy and save on once it returns.
+    /// Kept apart from [`Targets::report`] like `tweaks`.
+    #[serde(default = "avatar_viewer_not_run")]
+    pub avatar_viewer: Found<AvatarViewer>,
     /// The image element's `into_any_element` (`locate::image::image_into_any`, #438) as an RVA,
     /// and the element's size: the loader's `element_image_into_any` in place of a per-build
     /// signature, taken only when the size is the one the loader builds.
@@ -169,8 +190,25 @@ fn animate_not_run() -> Found<Patch> {
     Err("not run on this cached result".into())
 }
 
+fn avatar_viewer_not_run() -> Found<AvatarViewer> {
+    Err("not located by this locator code".to_owned())
+}
+
 fn open_server_not_run() -> Found<OpenServer> {
     Err("not located by this locator code".to_owned())
+}
+
+fn server_tooltip_not_run() -> Found<ServerTooltip> {
+    Err("not located by this locator code".to_owned())
+}
+
+/// The server list's tooltip ([`crate::locate::server_tooltip::tooltip`]): `render` (an RVA) is
+/// `fn(out: &mut Option<AnyElement>, &self, window, cx) -> out`, and `self` keeps the server's id
+/// (a `u64`) at `guild`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ServerTooltip {
+    pub render: usize,
+    pub guild: isize,
 }
 
 /// Where the server list keeps the server that is open ([`crate::locate::rail::open_server`]):
@@ -540,12 +578,16 @@ impl Targets {
                     collapse_channels: Err(not_x86()),
                     sound_play: Err(not_x86()),
                     gif_send: Err(not_x86()),
+                    voice_join: Err(not_x86()),
+                    ctrl_enter: Err(not_x86()),
                     resolve_font: Err(not_x86()),
                     pane_commands: Err(not_x86()),
                     user_menu: Err(not_x86()),
                     rail: Err(not_x86()),
                     open_server: Err(not_x86()),
+                    server_tooltip: Err(not_x86()),
                     mosaic: Err(not_x86()),
+                    avatar_viewer: Err(not_x86()),
                     image_into_any: Err(not_x86()),
                     view_renders: Vec::new(),
                     table: Vec::new(),
@@ -615,6 +657,18 @@ impl Targets {
             collapse_channels: crate::locate::channel::channel_sidebar(ix).map(|cs| rva(cs.column)),
             sound_play: crate::locate::sounds::play(ix).map(rva),
             gif_send: crate::locate::gif_send::send(ix).map(rva),
+            voice_join: crate::locate::voice_join::voice_join(ix).map(|v| VoiceJoin {
+                joins: v.joins.into_iter().map(rva).collect(),
+                ..v
+            }),
+            ctrl_enter: crate::locate::ctrl_enter::ctrl_enter(ix).map(|c| CtrlEnter {
+                dispatch: rva(c.dispatch),
+                drop_event: rva(c.drop_event),
+                observer: rva(c.observer),
+                render: rva(c.render),
+                div_id: rva(c.div_id),
+                ..c
+            }),
             resolve_font: crate::locate::resolve_font(ix).map(|f| rva(f.start)),
             pane_commands: crate::locate::chat::pane_commands(ix).map(|p| PaneCommands {
                 reply: rva(p.reply),
@@ -636,10 +690,18 @@ impl Targets {
                 item: rva(o.item),
                 field: o.field,
             }),
+            server_tooltip: crate::locate::server_tooltip::tooltip(ix).map(|t| ServerTooltip {
+                render: rva(t.render),
+                guild: t.guild,
+            }),
             mosaic: crate::locate::mosaic::mosaic(ix).map(|m| Mosaic {
                 func: rva(m.func),
                 child: rva(m.child),
                 ..m
+            }),
+            avatar_viewer: crate::locate::media_viewer::avatar_viewer(ix).map(|v| AvatarViewer {
+                build: rva(v.build),
+                ..v
             }),
             image_into_any: crate::locate::image::image_into_any(ix)
                 .map(|(f, size)| (rva(f), size)),
@@ -657,7 +719,7 @@ impl Targets {
         }
     }
 
-    /// `call_buttons`, `channel_sidebar`'s column, `pane_commands` and `mosaic`, apart from [`Targets::report`] like
+    /// `call_buttons`, `channel_sidebar`'s column, `pane_commands`, `avatar_viewer` and `mosaic`, apart from [`Targets::report`] like
     /// [`Tweaks::report`]: a plugin's miss is not a failed build check.
     pub fn calls_report(&self) -> Vec<(&'static str, Result<String, String>)> {
         vec![
@@ -683,10 +745,39 @@ impl Targets {
                     .map_err(Clone::clone),
             ),
             (
+                "ctrl_enter",
+                self.ctrl_enter
+                    .as_ref()
+                    .map(|c| {
+                        format!(
+                            "dispatch {:#010x}, observer {:#010x} ({:?}), {} {:#010x} (editor +{:#x}), Div::id {:#010x}",
+                            c.dispatch,
+                            c.observer,
+                            c.observer_args,
+                            if c.bar { "button row" } else { "field render" },
+                            c.render,
+                            c.editor,
+                            c.div_id
+                        )
+                    })
+                    .map_err(Clone::clone),
+            ),
+            (
                 "gif_send",
                 self.gif_send
                     .as_ref()
                     .map(|&v| format!("{v:#010x}"))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "voice_join",
+                self.voice_join
+                    .as_ref()
+                    .map(|v| {
+                        let joins: Vec<String> =
+                            v.joins.iter().map(|j| format!("{j:#010x}")).collect();
+                        format!("{} (channel at arg {})", joins.join(", "), v.channel_arg)
+                    })
                     .map_err(Clone::clone),
             ),
             (
@@ -716,10 +807,29 @@ impl Targets {
                     .map_err(Clone::clone),
             ),
             (
+                "server_tooltip",
+                self.server_tooltip
+                    .as_ref()
+                    .map(|t| format!("render {:#010x}, server id at +{:#x}", t.render, t.guild))
+                    .map_err(Clone::clone),
+            ),
+            (
                 "pane_commands",
                 self.pane_commands
                     .as_ref()
                     .map(|p| format!("reply {:#010x}, edit {:#010x}", p.reply, p.edit))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "avatar_viewer",
+                self.avatar_viewer
+                    .as_ref()
+                    .map(|v| {
+                        format!(
+                            "{:#010x}, items +{:#x}, hide options +{:#x}, copy +{:#x}, save +{:#x}",
+                            v.build, v.items, v.hide_options, v.copy, v.save
+                        )
+                    })
                     .map_err(Clone::clone),
             ),
             (

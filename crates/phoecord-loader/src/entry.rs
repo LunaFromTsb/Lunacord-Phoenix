@@ -68,8 +68,7 @@ pub unsafe extern "system" fn DllMain(module: HMODULE, reason: u32, reserved: *m
                 if !gate_only {
                     crate::hooks::gateway_send_text::early_install();
                 }
-                // 2.3.19: the rail builds its rows from the first frames; the list detours pass
-                // through until the worker turns them on.
+                // 2.3.19: the DM list's detour passes through until the worker turns it on.
                 #[cfg(target_arch = "x86_64")]
                 if !gate_only {
                     crate::hooks::lists::early_install();
@@ -382,7 +381,6 @@ fn analyze(log: &Logger) -> Option<Report> {
         #[cfg(target_arch = "x86_64")]
         if (name == crate::found::CLIENT_STATE && crate::hooks::client_state::installed())
             || (name == crate::found::GATEWAY_SEND_TEXT && crate::hooks::gateway_send_text::early())
-            || (name == crate::found::RAIL_ITEMS_CLONE && crate::hooks::lists::early_rail())
             || (name == crate::found::DM_LIST_IDS && crate::hooks::lists::early_dm())
         {
             log.log(&format!(
@@ -439,12 +437,12 @@ fn analyze(log: &Logger) -> Option<Report> {
             patched |= install_theme(log);
             patched |= install_tweaks(log);
             patched |= install_no_accidental_calls(log);
-            patched |= install_collapse_channels(log);
-            patched |= install_sound_volume(log);
+            patched |= install_voice_join(log);
             patched |= install_gif_paste(log);
-            patched |= install_font_changer(log);
+            patched |= install_ctrl_enter_send(log);
             patched |= install_frame_scripts(log);
             patched |= install_no_mosaic(log);
+            patched |= install_avatar_viewer(log);
         }
     } else {
         log.log("Electron client: the in-process network hooks do not apply");
@@ -1639,68 +1637,6 @@ fn install_no_accidental_calls(log: &Logger) -> bool {
     }
 }
 
-/// FontChanger (2.4.27), if the user switched it on, from the structural `resolve_font` target.
-/// Returns whether it is in place.
-fn install_font_changer(log: &Logger) -> bool {
-    #[cfg(all(windows, target_arch = "x86_64"))]
-    {
-        use crate::hooks::font;
-        use phoecord_transport::config::{Config, Paths};
-        let id = font::ID;
-        let paths = Paths::resolve();
-        let Ok(cfg) = Config::load(&paths.config) else {
-            return false;
-        };
-        if !font::wanted(&cfg) {
-            return false;
-        }
-        let (main, mono) = font::families(&cfg);
-        if main.is_empty() && mono.is_empty() {
-            return false;
-        }
-        let Some(found) = structural().map(|s| &s.targets.resolve_font) else {
-            log.log(&format!("{id}: off (no structural locators on this build)"));
-            return false;
-        };
-        let &resolve = match found {
-            Ok(v) => v,
-            Err(e) => {
-                log.log(&format!("{id}: off ({e})"));
-                return false;
-            }
-        };
-        font::set(&main, &mono);
-        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
-        // process.
-        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
-        let installed = match crate::hook::global().lock() {
-            // SAFETY: the target is the unique match of its locator in this image.
-            Ok(mut set) => {
-                unsafe { font::prepare(&mut set, base + resolve) }.and_then(|()| set.install_all())
-            }
-            Err(_) => {
-                log.log(&format!("{id}: off (hook set poisoned)"));
-                return false;
-            }
-        };
-        match installed {
-            Ok(()) => {
-                log.log(&format!("{id}: main {main:?}, code {mono:?}"));
-                true
-            }
-            Err(e) => {
-                log.log(&format!("{id}: not installed ({e})"));
-                false
-            }
-        }
-    }
-    #[cfg(not(all(windows, target_arch = "x86_64")))]
-    {
-        let _ = log;
-        false
-    }
-}
-
 /// The frame scripts of the built-in plugins that are on: added to every web view the client
 /// creates. Returns whether the hook is in place or waits for the WebView2 runtime to load.
 fn install_frame_scripts(log: &Logger) -> bool {
@@ -1785,40 +1721,45 @@ fn install_gif_paste(log: &Logger) -> bool {
     }
 }
 
-/// NotificationVolume (2.4.27), if the user switched it on, from the structural `sounds::play`
-/// target. Returns whether it is in place.
-fn install_sound_volume(log: &Logger) -> bool {
+/// CtrlEnterSend (P.87), if the user switched it on, from the structural `ctrl_enter` targets:
+/// all four hooks or none. Returns whether it is in place.
+fn install_ctrl_enter_send(log: &Logger) -> bool {
     #[cfg(all(windows, target_arch = "x86_64"))]
     {
-        use crate::hooks::sound_volume;
+        use crate::hooks::ctrl_enter;
         use phoecord_transport::config::{Config, Paths};
-        let id = sound_volume::ID;
-        let paths = Paths::resolve();
-        let Ok(cfg) = Config::load(&paths.config) else {
+        let id = ctrl_enter::ID;
+        let Ok(cfg) = Config::load(&Paths::resolve().config) else {
             return false;
         };
-        if !sound_volume::wanted(&cfg) {
+        if !cfg.is_enabled(id) {
             return false;
         }
-        let Some(found) = structural().map(|s| &s.targets.sound_play) else {
-            log.log(&format!("{id}: off (no structural locators on this build)"));
-            return false;
-        };
-        let &play = match found {
-            Ok(v) => v,
-            Err(e) => {
+        let found = match structural().map(|s| &s.targets.ctrl_enter) {
+            Some(Ok(v)) => *v,
+            Some(Err(e)) => {
                 log.log(&format!("{id}: off ({e})"));
                 return false;
             }
+            None => {
+                log.log(&format!("{id}: off (no structural locators on this build)"));
+                return false;
+            }
         };
-        let percent = sound_volume::percent(&cfg);
-        sound_volume::set(percent);
+        if found.bar {
+            // The button row's render is wrapped by the chat bar's hooks already; a second
+            // detour on it is not made.
+            log.log(&format!(
+                "{id}: off (this build draws the message box in the button row's render)"
+            ));
+            return false;
+        }
         // SAFETY: a null module name returns the host exe's base, mapped for the life of the
         // process.
         let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
         let installed = match crate::hook::global().lock() {
-            // SAFETY: the target is the unique match of its locator in this image.
-            Ok(mut set) => unsafe { sound_volume::prepare(&mut set, base + play) }
+            // SAFETY: the targets are the unique matches of their locators in this image.
+            Ok(mut set) => unsafe { ctrl_enter::prepare(&mut set, base, &found) }
                 .and_then(|()| set.install_all()),
             Err(_) => {
                 log.log(&format!("{id}: off (hook set poisoned)"));
@@ -1827,7 +1768,9 @@ fn install_sound_volume(log: &Logger) -> bool {
         };
         match installed {
             Ok(()) => {
-                log.log(&format!("{id}: sounds at {percent}%"));
+                log.log(&format!(
+                    "{id}: Enter starts a new line and Ctrl+Enter sends in the message box"
+                ));
                 true
             }
             Err(e) => {
@@ -1843,39 +1786,59 @@ fn install_sound_volume(log: &Logger) -> bool {
     }
 }
 
-/// CollapseChannels (2.4.23), if the user switched it on, from the structural
-/// `channel_sidebar`'s column target. Returns whether it is in place.
-fn install_collapse_channels(log: &Logger) -> bool {
-    #[cfg(target_arch = "x86_64")]
+/// VoiceChatDoubleClick (P.74), if the user switched it on, from the structural `voice_join`
+/// target: the voice channel join a sidebar click reaches. Returns whether it is in place.
+fn install_voice_join(log: &Logger) -> bool {
+    #[cfg(all(windows, target_arch = "x86_64"))]
     {
-        use crate::hooks::collapse_channels;
+        use crate::hooks::voice_join;
         use phoecord_transport::config::{Config, Paths};
-        let id = collapse_channels::ID;
+        let id = voice_join::ID;
         let paths = Paths::resolve();
-        if !paths.config.is_file() {
+        let Ok(cfg) = Config::load(&paths.config) else {
+            return false;
+        };
+        if !voice_join::wanted(&cfg) {
             return false;
         }
-        if !Config::load(&paths.config).is_ok_and(|cfg| collapse_channels::wanted(&cfg)) {
-            return false;
-        }
-        let Some(found) = structural().map(|s| &s.targets.collapse_channels) else {
+        let Some(found) = structural().map(|s| &s.targets.voice_join) else {
             log.log(&format!("{id}: off (no structural locators on this build)"));
             return false;
         };
-        let &column = match found {
+        let found = match found {
             Ok(v) => v,
             Err(e) => {
                 log.log(&format!("{id}: off ({e})"));
                 return false;
             }
         };
+        if found.joins.is_empty() || found.joins.len() > 4 || found.channel_arg >= 6 {
+            log.log(&format!(
+                "{id}: off ({} joins with the channel at argument {} do not fit the detours)",
+                found.joins.len(),
+                found.channel_arg
+            ));
+            return false;
+        }
+        let window = voice_join::window(&cfg);
+        let hint = voice_join::show_hint(&cfg).then(|| {
+            let tr = phoecord_i18n::Localizer::new(&crate::ui::settings::language(&cfg));
+            (
+                tr.t("voice-double-click-hint-title"),
+                tr.t("voice-double-click-hint"),
+            )
+        });
         // SAFETY: a null module name returns the host exe's base, mapped for the life of the
         // process.
         let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let targets: Vec<usize> = found.joins.iter().map(|rva| base + rva).collect();
         let installed = match crate::hook::global().lock() {
-            // SAFETY: the target is the unique match of its locator in this image.
-            Ok(mut set) => unsafe { collapse_channels::prepare(&mut set, base + column) }
-                .and_then(|()| set.install_all()),
+            // SAFETY: the targets are the joins the locator found in this image, with the
+            // channel id at `channel_arg`.
+            Ok(mut set) => {
+                unsafe { voice_join::prepare(&mut set, &targets, found.channel_arg, window, hint) }
+                    .and_then(|()| set.install_all())
+            }
             Err(_) => {
                 log.log(&format!("{id}: off (hook set poisoned)"));
                 return false;
@@ -1883,7 +1846,11 @@ fn install_collapse_channels(log: &Logger) -> bool {
         };
         match installed {
             Ok(()) => {
-                log.log(&format!("{id}: patched"));
+                log.log(&format!(
+                    "{id}: hooked {} join(s), window {} ms",
+                    targets.len(),
+                    window.as_millis()
+                ));
                 true
             }
             Err(e) => {
@@ -1892,7 +1859,7 @@ fn install_collapse_channels(log: &Logger) -> bool {
             }
         }
     }
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
     {
         let _ = log;
         false
@@ -1950,6 +1917,72 @@ fn install_no_mosaic(log: &Logger) -> bool {
                 log.log(&format!(
                     "{id}: patched (items +{:#x}/+{:#x}, stride {:#x})",
                     m.items_ptr, m.items_len, m.stride
+                ));
+                true
+            }
+            Err(e) => {
+                log.log(&format!("{id}: not installed ({e})"));
+                false
+            }
+        }
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        let _ = log;
+        false
+    }
+}
+
+/// ViewIcons' copy and save in the media viewer's avatars (P.1), if the user switched the
+/// plugin on, from the structural `avatar_viewer` target. Returns whether it is in place.
+fn install_avatar_viewer(log: &Logger) -> bool {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        use crate::hooks::avatar_viewer;
+        use phoecord_transport::config::{Config, Paths};
+        let id = "view_icons viewer";
+        let paths = Paths::resolve();
+        if !paths.config.is_file() {
+            return false;
+        }
+        if !Config::load(&paths.config).is_ok_and(|cfg| avatar_viewer::wanted(&cfg)) {
+            return false;
+        }
+        let Some(found) = structural().map(|s| &s.targets.avatar_viewer) else {
+            log.log(&format!("{id}: off (no structural locators on this build)"));
+            return false;
+        };
+        let v = match found {
+            Ok(v) => *v,
+            Err(e) => {
+                log.log(&format!("{id}: off ({e})"));
+                return false;
+            }
+        };
+        let layout = avatar_viewer::Layout {
+            items: v.items,
+            hide_options: v.hide_options,
+            copy: v.copy,
+            save: v.save,
+        };
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let installed = match crate::hook::global().lock() {
+            // SAFETY: the builder is the unique match of the structural locator in this image,
+            // and the layout is what it read for the `ViewerStart` it builds.
+            Ok(mut set) => unsafe { avatar_viewer::prepare(&mut set, base + v.build, layout) }
+                .and_then(|()| set.install_all()),
+            Err(_) => {
+                log.log(&format!("{id}: off (hook set poisoned)"));
+                return false;
+            }
+        };
+        match installed {
+            Ok(()) => {
+                log.log(&format!(
+                    "{id}: patched (items +{:#x}, hide options +{:#x}, copy +{:#x}, save +{:#x})",
+                    v.items, v.hide_options, v.copy, v.save
                 ));
                 true
             }
@@ -2959,9 +2992,7 @@ fn watch_pins() {
         });
 }
 
-/// The DM list's and the rail's order (2.3.19), for PinDMs and BetterFolders when on at start.
-/// Each list is its own: a locator that misses turns off only that list. Returns whether one is
-/// installed.
+/// The DM list's order (2.3.19), for PinDMs when on at start. Returns whether it is installed.
 fn install_list_order(
     log: &Logger,
     sigs: &[signatures::Signature],
@@ -2971,15 +3002,14 @@ fn install_list_order(
     #[cfg(target_arch = "x86_64")]
     {
         use crate::hooks::lists::{
-            early_dm, early_rail, early_status, enable, prepare_dm_order, prepare_rail_order,
-            same_as_placed,
+            early_dm, early_status, enable, prepare_dm_order, same_as_placed,
         };
         use crate::ui::lists::On;
         if let Some(status) = early_status() {
             log.log(status);
         }
         let on = crate::worker::lists_on();
-        if !on.pin_dms && !on.better_folders {
+        if !on.pin_dms {
             return false;
         }
         if on.pin_dms {
@@ -3023,48 +3053,18 @@ fn install_list_order(
                 }
             }
         }
-        let mut rail = false;
-        if on.better_folders {
-            if early_rail() {
-                rail = same_as_placed(sigs, structural(), crate::found::RAIL_ITEMS_CLONE);
-                if !rail {
-                    log.log("better_folders: rail order off (placed early by another build's signature)");
-                }
-            } else {
-                match scan.rail_items_clone() {
-                    // SAFETY: the target is the unique match of its locator in this image.
-                    Ok(found) => {
-                        match unsafe { prepare_rail_order(&mut set, base + found.rva as usize) } {
-                            Ok(()) => (rail, placed_now) = (true, true),
-                            Err(e) => log.log(&format!("better_folders: rail order off ({e})")),
-                        }
-                    }
-                    Err(e) => log.log(&format!("better_folders: rail order off ({e})")),
-                }
-            }
-        }
         if placed_now && let Err(e) = set.install_all() {
             log.log(&format!("lists: order not installed ({e})"));
             return false;
         }
         // Exactly these: an early detour whose signature is not this build's is turned off.
-        enable(On {
-            pin_dms: dm,
-            better_folders: rail,
-        });
-        if !dm && !rail {
+        enable(On { pin_dms: dm });
+        if !dm {
             return false;
         }
         let mut names = Vec::new();
         if dm {
             names.push("DM list");
-        }
-        if rail {
-            names.push(if early_rail() {
-                "rail, from the first frame"
-            } else {
-                "rail, from its next change"
-            });
         }
         if dm {
             watch_pins();
@@ -3673,6 +3673,7 @@ fn install_view_wraps(
                 log.log("view wrap: member rows off (no member row view on this build)");
             }
             crate::worker::voice_row_surface(&mut hooks, &scan, base, log);
+            crate::worker::member_count_surface(&mut hooks, &scan, base, log);
             crate::worker::dm_pin_surface(&mut hooks, &scan, base, log);
             crate::worker::chat_bar_surface(&mut hooks, &scan, base, log);
             crate::worker::character_counter_surface(&mut hooks, &scan, base, log);

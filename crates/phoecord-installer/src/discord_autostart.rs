@@ -1,11 +1,11 @@
-//! Open Discord through Lunacord at sign-in (Windows).
+//! Open Discord through PhoeCord at sign-in (Windows).
 //!
 //! Discord's own installer adds `Discord`, `DiscordCanary`, `DiscordPTB` or `DiscordDevelopment`
 //! to `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (`Update.exe --processStart ...`), so at
-//! sign-in the plain client starts, without Lunacord. With this option on:
+//! sign-in the plain client starts, without PhoeCord. With this option on:
 //!
-//! * Lunacord writes its own Run value ([`VALUE_NAME`]) that runs the command of the "Discord
-//!   (Lunacord)" shortcut for the picked install;
+//! * PhoeCord writes its own Run value ([`VALUE_NAME`]) that runs the command of the "Discord
+//!   (PhoeCord)" shortcut for the picked install;
 //! * Discord's own Run values are removed, each one logged as a [`Step::DiscordRunKeyRemoved`], and
 //!   Discord's `OPEN_ON_STARTUP` in its `settings.json` is set to `false` (logged too), because
 //!   Discord writes its Run value again whenever that setting is on;
@@ -26,8 +26,8 @@ use crate::system::{Env, Os, System};
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
-/// Lunacord's Run value.
-pub const VALUE_NAME: &str = "Lunacord Discord";
+/// PhoeCord's Run value.
+pub const VALUE_NAME: &str = "PhoeCord Discord";
 /// The Run values Discord's own clients write.
 pub const DISCORD_VALUES: [&str; 4] = [
     "Discord",
@@ -54,14 +54,16 @@ pub enum Outcome {
     Unsupported(Os),
     /// The user turned the option off (see [`OPT_OUT_FILE`]); nothing was changed.
     OptedOut,
-    /// The option is on: Lunacord's value is written; these are the names of Discord's own Run
+    /// Portable mode: the PC's Run key and Discord's settings are never touched.
+    Portable,
+    /// The option is on: PhoeCord's value is written; these are the names of Discord's own Run
     /// values taken away now.
     Enabled { removed: Vec<String> },
 }
 
-/// The command Lunacord's Run value runs: `"<phoecord.exe>" launch --channel <c>`, plus
+/// The command PhoeCord's Run value runs: `"<phoecord.exe>" launch --channel <c>`, plus
 /// `--client "<folder>"` for an install that is not the first of its channel. Exactly what the
-/// "Discord (Lunacord)" shortcut runs.
+/// "Discord (PhoeCord)" shortcut runs.
 #[must_use]
 pub fn command(env: &Env, t: &Target) -> String {
     format!(
@@ -174,7 +176,7 @@ pub fn set_opted_out(env: &Env, off: bool) -> Result<()> {
     Ok(())
 }
 
-/// Is Lunacord's Run value in place (the install log says so)?
+/// Is PhoeCord's Run value in place (the install log says so)?
 #[must_use]
 pub fn is_on(env: &Env) -> bool {
     env.os == Os::Windows
@@ -184,7 +186,7 @@ pub fn is_on(env: &Env) -> bool {
         })
 }
 
-/// The command Lunacord's Run value runs now, from the install log; `None` when the option is off.
+/// The command PhoeCord's Run value runs now, from the install log; `None` when the option is off.
 #[must_use]
 pub fn current_command(env: &Env) -> Option<String> {
     InstallLog::in_dir(&env.data_dir)
@@ -204,9 +206,12 @@ pub fn default_target(listed: &[Client]) -> Option<Target> {
     listed.first().map(|c| Target::of(listed, c))
 }
 
-/// Turn the option on for `t`: write Lunacord's Run value and take Discord's own away. Safe to
+/// Turn the option on for `t`: write PhoeCord's Run value and take Discord's own away. Safe to
 /// repeat. Does nothing (and says so) when the user turned the option off.
 pub fn enable(env: &Env, sys: &dyn System, log: &InstallLog, t: &Target) -> Result<Outcome> {
+    if env.skip_host_write("opening Discord at sign-in (Run key, Discord's settings)") {
+        return Ok(Outcome::Portable);
+    }
     if env.os != Os::Windows {
         return Ok(Outcome::Unsupported(env.os));
     }
@@ -279,7 +284,7 @@ fn write_atomic(path: &Path, text: &str) -> Result<()> {
     std::fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))
 }
 
-/// Put Discord's `OPEN_ON_STARTUP` back to `true` where Lunacord set it to `false`.
+/// Put Discord's `OPEN_ON_STARTUP` back to `true` where PhoeCord set it to `false`.
 pub(crate) fn restore_setting(path: &Path) -> Result<()> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return Ok(());
@@ -294,6 +299,9 @@ pub(crate) fn restore_setting(path: &Path) -> Result<()> {
 /// again, take it away again. Returns the names removed. Never changes anything when the option is
 /// off. Errors are for the caller to log: starting Discord must not wait on this.
 pub fn enforce(env: &Env, sys: &dyn System) -> Result<Vec<String>> {
+    if env.skip_host_write("Discord's own autostart (Run key, Discord's settings)") {
+        return Ok(Vec::new());
+    }
     if !is_on(env) {
         return Ok(Vec::new());
     }
@@ -301,10 +309,13 @@ pub fn enforce(env: &Env, sys: &dyn System) -> Result<Vec<String>> {
     suppress(env, sys, &log)
 }
 
-/// Turn the option off: delete Lunacord's Run value, put back every Discord value and setting
+/// Turn the option off: delete PhoeCord's Run value, put back every Discord value and setting
 /// that was taken away, and drop those steps from the log. Remembers the choice
 /// ([`OPT_OUT_FILE`]), so a repair does not turn it on again.
 pub fn disable(env: &Env, sys: &dyn System, log: &InstallLog) -> Result<()> {
+    if env.skip_host_write("Discord's own autostart (Run key, Discord's settings)") {
+        return Ok(());
+    }
     if env.os != Os::Windows {
         return Ok(());
     }
@@ -380,9 +391,9 @@ mod tests {
             ("discordcanary", UPDATE),
             ("DiscordPTB", UPDATE),
             ("DiscordDevelopment", UPDATE),
-            ("Lunacord", r#""C:\p\phoecord.exe" run"#),
+            ("PhoeCord", r#""C:\p\phoecord.exe" run"#),
             (
-                "Lunacord Discord",
+                "PhoeCord Discord",
                 r#""C:\p\phoecord.exe" launch --channel stable"#,
             ),
             ("Discord", "C:\\tools\\other.exe"),
@@ -467,7 +478,7 @@ mod tests {
                 removed: vec!["Discord".into(), "DiscordCanary".into()]
             }
         );
-        assert_eq!(names(&sys), ["Lunacord Discord", "Steam"]);
+        assert_eq!(names(&sys), ["PhoeCord Discord", "Steam"]);
         assert!(is_on(&e));
         assert_eq!(restore_list(&log.read().unwrap()).len(), 2);
 
@@ -568,7 +579,7 @@ mod tests {
         .unwrap();
         assert!(matches!(r.discord_autostart, Some(Outcome::Enabled { .. })));
         assert!(seen.contains(&(Phase::DiscordAutostart, PhaseState::Done)));
-        assert_eq!(names(&sys), ["Lunacord", "Lunacord Discord", "Steam"]);
+        assert_eq!(names(&sys), ["PhoeCord", "PhoeCord Discord", "Steam"]);
         crate::uninstall::uninstall_all(&e, &sys).unwrap();
         let mut now = sys.run_values.borrow().clone();
         let mut want = before;

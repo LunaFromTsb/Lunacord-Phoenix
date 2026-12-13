@@ -24,6 +24,8 @@ pub mod composer;
 #[cfg(desktop_locators)]
 pub mod counts;
 #[cfg(desktop_locators)]
+pub mod ctrl_enter;
+#[cfg(desktop_locators)]
 pub mod dismiss_stack;
 #[cfg(desktop_locators)]
 pub mod favorite_media;
@@ -118,6 +120,7 @@ pub mod user_panel;
 pub mod video;
 #[cfg(desktop_locators)]
 pub mod views;
+pub mod voice_join;
 #[cfg(desktop_locators)]
 pub mod wheel;
 
@@ -535,6 +538,12 @@ pub const LOCATORS: &[Locator] = &[
     },
     #[cfg(desktop_locators)]
     Locator {
+        name: "ctrl enter send",
+        families: DESKTOP,
+        run: |ix| ctrl_enter::ctrl_enter(ix).map(|found| format!("{found:x?}")),
+    },
+    #[cfg(desktop_locators)]
+    Locator {
         name: "composer gift",
         families: DESKTOP,
         run: |ix| composer::composer_gift(ix).map(|patch| format!("{patch:x?}")),
@@ -686,6 +695,22 @@ pub const LOCATORS: &[Locator] = &[
         name: "user menu builder",
         families: DESKTOP,
         run: |ix| menu::user_menu_builder(ix).map(|at| format!("{at:#010x}")),
+    },
+    Locator {
+        name: "voice join",
+        families: DESKTOP,
+        run: |ix| {
+            let found = voice_join::voice_join(ix)?;
+            for &join in &found.joins {
+                entry_hookable(ix, join)?;
+            }
+            let joins: Vec<String> = found.joins.iter().map(|j| format!("{j:#x}")).collect();
+            Ok(format!(
+                "{} (channel at arg {})",
+                joins.join(", "),
+                found.channel_arg
+            ))
+        },
     },
     Locator {
         name: "menu submenu",
