@@ -8,7 +8,7 @@
 //! 0.08` (all times the resolution), then the hand on top; Vencord's defaults and limits stay:
 //! `delay` 20 ms (at least 20, GIF stores tens of ms), `resolution` 128.
 //!
-//! `/phoecord petpet [user:<id or mention>] [url:<link>] [delay] [resolution] [no-server-pfp]`:
+//! `/lunacord petpet [user:<id or mention>] [url:<link>] [delay] [resolution] [no-server-pfp]`:
 //!
 //! - `user`: the avatar from `GET /users/{id}/profile` (the server avatar unless
 //!   `no-server-pfp:true`), loaded as PNG from `cdn.discordapp.com`;
@@ -54,7 +54,7 @@ impl Petpet {
                     PLUGIN_ID,
                     "petpet",
                     env!("CARGO_PKG_VERSION"),
-                    "Make a headpat GIF of an avatar or picture with /phoecord petpet",
+                    "Make a headpat GIF of an avatar or picture with /lunacord petpet",
                 );
                 m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("petpet".into());
@@ -66,7 +66,7 @@ impl Petpet {
         }
     }
 
-    /// `/phoecord petpet`.
+    /// `/lunacord petpet`.
     pub fn command(&self) -> Box<dyn Subcommand> {
         kept_answer(
             PLUGIN_ID,
@@ -460,7 +460,7 @@ mod tests {
 
     fn run(p: &Petpet, h: &mut Pics, opts: &str) -> String {
         let mut body = j(&format!(
-            r#"{{"type":2,"channel_id":"9","guild_id":"7","data":{{"name":"phoecord","options":[{{"type":1,"name":"petpet","options":[{opts}]}}]}}}}"#
+            r#"{{"type":2,"channel_id":"9","guild_id":"7","data":{{"name":"lunacord","options":[{{"type":1,"name":"petpet","options":[{opts}]}}]}}}}"#
         ));
         p.on_event(
             h,

@@ -5,9 +5,9 @@
 //! (c) 2022 Vendicated and contributors; author katlyn). Vencord reads the client's
 //! `SpotifyStore` and sends a normal message with the link (and an optional text before it):
 //!
-//! - `/phoecord track` → `https://open.spotify.com/track/<track id>`
-//! - `/phoecord album` → `https://open.spotify.com/album/<album id>`
-//! - `/phoecord artist` → `https://open.spotify.com/artist/<first artist id>`
+//! - `/lunacord track` → `https://open.spotify.com/track/<track id>`
+//! - `/lunacord album` → `https://open.spotify.com/album/<album id>`
+//! - `/lunacord artist` → `https://open.spotify.com/artist/<first artist id>`
 //!
 //! The proxy has no `SpotifyStore`, so the plugin remembers your last Spotify activity from what
 //! passes through it: the presence the client sends (gateway `op 3`, the activity with
@@ -65,7 +65,7 @@ impl SpotifyShareCommands {
         }
     }
 
-    /// `/phoecord track`, `album` and `artist`.
+    /// `/lunacord track`, `album` and `artist`.
     pub fn commands(&self) -> Vec<Box<dyn Subcommand>> {
         let make = |name: &'static str, description: &'static str| {
             kept_answer(PLUGIN_ID, name, description, &self.kept)
@@ -232,7 +232,7 @@ mod tests {
             format!(r#"{{"type":3,"name":"message","value":"{m}"}}"#)
         });
         let mut body = j(&format!(
-            r#"{{"type":2,"channel_id":"9","data":{{"name":"phoecord","options":[{{"type":1,"name":"{sub}","options":[{opts}]}}]}}}}"#
+            r#"{{"type":2,"channel_id":"9","data":{{"name":"lunacord","options":[{{"type":1,"name":"{sub}","options":[{opts}]}}]}}}}"#
         ));
         p.on_event(
             h,

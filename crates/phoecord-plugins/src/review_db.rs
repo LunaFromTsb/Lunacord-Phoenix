@@ -6,7 +6,7 @@
 //! `flags` bit 2 hides the "be respectful" notice when `showWarning` is off), and lets you write,
 //! vote on, report and delete reviews after authorizing with ReviewDB.
 //!
-//! Here: `/phoecord reviews user:<id or mention> [page]` reads the same list through
+//! Here: `/lunacord reviews user:<id or mention> [page]` reads the same list through
 //! `Host::fetch_with` and shows it as a message only you see: who wrote it, when (unless
 //! `hideTimestamps`), and the text; reviews by people you blocked on Discord are left out with
 //! `hideBlockedUsers` (default on; your blocked list comes from `GET /users/@me/relationships`).
@@ -117,7 +117,7 @@ impl ReviewDb {
                     PLUGIN_ID,
                     "ReviewDB",
                     env!("CARGO_PKG_VERSION"),
-                    "Read the reviews people left on a user with /phoecord reviews",
+                    "Read the reviews people left on a user with /lunacord reviews",
                 );
                 m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("ReviewDB".into());
@@ -216,7 +216,7 @@ impl ReviewDb {
         self.model.set(user, reviews);
     }
 
-    /// `/phoecord reviews`.
+    /// `/lunacord reviews`.
     pub fn command(&self) -> Box<dyn Subcommand> {
         kept_answer(
             PLUGIN_ID,
@@ -476,7 +476,7 @@ mod tests {
 
     fn run(p: &ReviewDb, h: &mut Rec, opts: &str) -> String {
         let mut body = j(&format!(
-            r#"{{"type":2,"channel_id":"9","data":{{"name":"phoecord","options":[{{"type":1,"name":"reviews","options":[{opts}]}}]}}}}"#
+            r#"{{"type":2,"channel_id":"9","data":{{"name":"lunacord","options":[{{"type":1,"name":"reviews","options":[{opts}]}}]}}}}"#
         ));
         p.on_event(
             h,
@@ -502,7 +502,7 @@ mod tests {
         assert_eq!(
             out,
             "**Reviews of <@5>: 3**\n-# Be respectful.\n<@7> <t:1700000000:R>: nice person\n\
-             More: `/phoecord reviews user:5 page:2`"
+             More: `/lunacord reviews user:5 page:2`"
         );
         assert_eq!(
             h.fetch_calls[0].1,

@@ -28,7 +28,7 @@
 //! channel; on a channel that is not voice or stage it says so.
 //!
 //! Switching it on: `[plugins.voice_chat_utilities] enabled = true`. The same actions are also
-//! `/phoecord vcu <action> <channel> [target]`:
+//! `/lunacord vcu <action> <channel> [target]`:
 //! - `action`: `disconnect`, `mute`, `unmute`, `deafen`, `undeafen`, `move` (needs `target`, a
 //!   voice channel of the same guild), `stop` (cancel every running job), `status`.
 //! - `channel`, `target`: a channel id or a `<#id>` mention.
@@ -36,7 +36,7 @@
 //! Settings (`[plugins.voice_chat_utilities]`, the script's names and defaults): `waitAfter`
 //! (`5`, actions before waiting), `waitSeconds` (`2`, seconds to wait).
 //!
-//! How the command reaches the job: a `/phoecord` subcommand runs inside the command plugin, whose
+//! How the command reaches the job: a `/lunacord` subcommand runs inside the command plugin, whose
 //! timers and REST calls would belong to it. So this plugin reads the `POST /interactions` of its
 //! own `vcu` subcommand (it must sit before the command plugin in the chain), does the work as
 //! itself, and the subcommand only hands back the text.
@@ -563,7 +563,7 @@ impl VoiceChatUtilities {
         }
     }
 
-    /// The `/phoecord vcu` command, sharing this plugin's jobs. Register it with `Commands::with`.
+    /// The `/lunacord vcu` command, sharing this plugin's jobs. Register it with `Commands::with`.
     pub fn command(&self) -> Box<dyn Subcommand> {
         let state = self.state.clone();
         FnCmd::new(
@@ -605,10 +605,10 @@ fn text_of(v: &Val) -> Option<String> {
     }
 }
 
-/// `(subcommand, options)` of a `/phoecord <sub>` interaction.
+/// `(subcommand, options)` of a `/lunacord <sub>` interaction.
 fn parse_interaction(body: &Val) -> Option<(String, Args)> {
     let data = body.get("data")?;
-    if data.get("name").and_then(text_of).as_deref() != Some("phoecord") {
+    if data.get("name").and_then(text_of).as_deref() != Some("lunacord") {
         return None;
     }
     let sub = data
@@ -785,7 +785,7 @@ mod tests {
         }
     }
 
-    /// Run `/phoecord vcu` as the client does: the interaction goes through the chain, then the
+    /// Run `/lunacord vcu` as the client does: the interaction goes through the chain, then the
     /// subcommand hands back the text.
     fn go(chain: &Chain, h: &mut Rec, cmd: &dyn Subcommand, a: &Args) -> String {
         let opts: Vec<String> = a
@@ -794,7 +794,7 @@ mod tests {
             .map(|(k, v)| format!(r#"{{"type":3,"name":"{k}","value":"{v}"}}"#))
             .collect();
         let mut body = j(&format!(
-            r#"{{"type":2,"data":{{"name":"phoecord","options":[{{"type":1,"name":"vcu","options":[{}]}}]}}}}"#,
+            r#"{{"type":2,"data":{{"name":"lunacord","options":[{{"type":1,"name":"vcu","options":[{}]}}]}}}}"#,
             opts.join(",")
         ));
         chain.rest_request(h, "POST", "/interactions", Some(&mut body));
@@ -1017,7 +1017,7 @@ mod tests {
         ));
         chain.dispatch(&mut h, "GUILD_CREATE", &mut g, &mut Vec::new());
         let mut body = j(
-            r#"{"type":2,"channel_id":"5","data":{"name":"phoecord","options":[{"type":1,"name":"vcu","options":[
+            r#"{"type":2,"channel_id":"5","data":{"name":"lunacord","options":[{"type":1,"name":"vcu","options":[
             {"type":3,"name":"action","value":"mute"},{"type":3,"name":"channel","value":"100"}]}]}}"#,
         );
         chain.rest_request(&mut h, "POST", "/interactions", Some(&mut body));

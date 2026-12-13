@@ -4,7 +4,7 @@
 //! Copyright (c) 2023 Vendicated and contributors; author kemo). Vencord puts a "Read All" button
 //! above the server list; it collects every channel and joined thread of every server that has
 //! unread messages and dispatches `BULK_ACK` to the client. Here the button is the command
-//! `/phoecord readall`, and the ack goes to Discord as `POST /read-states/ack-bulk` (what the
+//! `/lunacord readall`, and the ack goes to Discord as `POST /read-states/ack-bulk` (what the
 //! client's own `BULK_ACK` sends), so every device is marked read.
 //!
 //! How it knows what is unread: the plugin follows `READY` (read states, channels), `GUILD_CREATE`,
@@ -211,7 +211,7 @@ fn mark_all(host: &mut dyn Host, reads: &Shared<Reads>) -> String {
                 format!("Marked {} channels as read.", batch.len())
             } else {
                 format!(
-                    "Marked {} channels as read, {left} more are unread: run `/phoecord readall` again.",
+                    "Marked {} channels as read, {left} more are unread: run `/lunacord readall` again.",
                     batch.len()
                 )
             }
@@ -247,7 +247,7 @@ impl ReadAllNotificationsButton {
         }
     }
 
-    /// `/phoecord readall`. Register it with `Commands::with`.
+    /// `/lunacord readall`. Register it with `Commands::with`.
     pub fn command(&self) -> Box<dyn Subcommand> {
         let reads = self.reads.clone();
         FnCmd::new(

@@ -17,7 +17,7 @@
 //! 30); the host allows 5 Discord calls per 5 s per plugin, and the first refusal ends the
 //! lookups of that message. A small in-memory cache (100 messages) answers repeated replies.
 //!
-//! Switching it on: `[plugins.valid_reply] enabled = true`, or `/phoecord toggle valid_reply`.
+//! Switching it on: `[plugins.valid_reply] enabled = true`, or `/lunacord toggle valid_reply`.
 //!
 //! Not ported: the hover trigger and the client's reply store (Phase 2).
 

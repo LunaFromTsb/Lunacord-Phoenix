@@ -6,7 +6,7 @@
 //! it. The difference of the two snowflake timestamps is the send delay. Vencord shows a coloured
 //! indicator with a tooltip when it reaches the threshold. This is the data part: every
 //! `MESSAGE_CREATE` is checked the same way and the slow ones go into a bounded log
-//! (the last 200), which `/phoecord latency` lists, newest first.
+//! (the last 200), which `/lunacord latency` lists, newest first.
 //!
 //! Same rules as Vencord: no nonce, a bot author (bots rarely send one), or a nonce that is not a
 //! snowflake means no verdict. A negative delta means the sender's clock is ahead; two minutes or
@@ -14,7 +14,7 @@
 //! Discord Android clients (Kotlin) look, and is corrected by that amount.
 //!
 //! Switching it on: `[plugins.message_latency] enabled = true`, or
-//! `/phoecord toggle message_latency`. Settings, with Vencord's names and defaults: `latency`
+//! `/lunacord toggle message_latency`. Settings, with Vencord's names and defaults: `latency`
 //! (threshold in seconds, 2), `detectDiscordKotlin` (true), `showMillis` (false), `ignoreSelf`
 //! (false).
 //!
@@ -285,7 +285,7 @@ impl MessageLatency {
         }
     }
 
-    /// The `/phoecord latency` command. Register it with `Commands::with`.
+    /// The `/lunacord latency` command. Register it with `Commands::with`.
     pub fn command(&self) -> Box<dyn Subcommand> {
         let state = self.state.clone();
         FnCmd::new(

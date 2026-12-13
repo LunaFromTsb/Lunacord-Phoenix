@@ -50,11 +50,11 @@ fn fire(p: &QuestMaster, h: &mut Rec, tag: &str) {
     );
 }
 
-/// Run `/phoecord quests <action> [quest]` the way the chain does: this plugin sees the
+/// Run `/lunacord quests <action> [quest]` the way the chain does: this plugin sees the
 /// interaction first, the command answers, then the `cmd` timer runs the work.
 fn command(p: &QuestMaster, h: &mut Rec, action: &str, quest: Option<&str>) -> String {
     let mut body =
-        j(r#"{"type":2,"data":{"name":"phoecord","options":[{"name":"quests","type":1}]}}"#);
+        j(r#"{"type":2,"data":{"name":"lunacord","options":[{"name":"quests","type":1}]}}"#);
     p.on_event(
         h,
         Event::RestRequest {

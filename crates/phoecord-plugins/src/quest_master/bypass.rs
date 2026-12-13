@@ -501,7 +501,7 @@ impl Engine {
         }
     }
 
-    /// `/phoecord quests consent <app>` / `consent-always <app>` / `deny`.
+    /// `/lunacord quests consent <app>` / `consent-always <app>` / `deny`.
     pub(super) fn consent_cmd(
         &mut self,
         host: &mut dyn Host,

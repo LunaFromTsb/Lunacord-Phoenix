@@ -4,7 +4,7 @@
 //! 2022 Vendicated and contributors; authors rad, HypedDomi). Vencord adds "Unsuppress Embeds" /
 //! "Suppress Embeds" to the message context menu and flips the `SUPPRESS_EMBEDS` flag (`1 << 2`)
 //! with `PATCH /channels/{id}/messages/{id}`. The context menu waits for Phase 2; until then the
-//! same toggle is `/phoecord unsuppress message:<id or link> [channel:<id>]`:
+//! same toggle is `/lunacord unsuppress message:<id or link> [channel:<id>]`:
 //!
 //! 1. the message is loaded with `GET /channels/{id}/messages?limit=1&around={id}` (what the
 //!    client uses to jump to a message) to read its `flags`;
@@ -48,7 +48,7 @@ impl UnsuppressEmbeds {
         }
     }
 
-    /// `/phoecord unsuppress`.
+    /// `/lunacord unsuppress`.
     pub fn command(&self) -> Box<dyn Subcommand> {
         kept_answer(
             PLUGIN_ID,
@@ -178,7 +178,7 @@ mod tests {
 
     fn run(p: &UnsuppressEmbeds, h: &mut Rec, opts: &str) -> String {
         let mut body = j(&format!(
-            r#"{{"type":2,"channel_id":"9","data":{{"name":"phoecord","options":[{{"type":1,"name":"unsuppress","options":[{opts}]}}]}}}}"#
+            r#"{{"type":2,"channel_id":"9","data":{{"name":"lunacord","options":[{{"type":1,"name":"unsuppress","options":[{opts}]}}]}}}}"#
         ));
         p.on_event(
             h,

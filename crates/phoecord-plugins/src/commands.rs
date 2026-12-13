@@ -1,7 +1,7 @@
-//! `/phoecord` slash commands: a small framework plus the first two commands.
+//! `/lunacord` slash commands: a small framework plus the first two commands.
 //!
 //! The Discord client finds slash commands by asking the REST API (`application-commands/search`
-//! and `application-command-index`). This plugin adds one command, `/phoecord`, to those answers.
+//! and `application-command-index`). This plugin adds one command, `/lunacord`, to those answers.
 //! Every Lunacord command is a **subcommand** of it. When the user runs one, the client posts
 //! `POST /interactions`; the plugin answers it itself (status 204, nothing reaches Discord) and
 //! shows the result as a message only the user sees, made with `Host::emit_dispatch`.
@@ -15,11 +15,11 @@
 use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Fake application that "owns" `/phoecord` and authors its answers.
+/// Fake application that "owns" `/lunacord` and authors its answers.
 pub const APP_ID: &str = "1000000000000000001";
-/// Id of the `/phoecord` command itself.
+/// Id of the `/lunacord` command itself.
 pub const COMMAND_ID: &str = "1000000000000000002";
-pub const COMMAND_NAME: &str = "phoecord";
+pub const COMMAND_NAME: &str = "lunacord";
 
 /// Option types of the application command API.
 const SUB_COMMAND: i64 = 1;
@@ -50,7 +50,7 @@ impl Args {
     }
 }
 
-/// One `/phoecord <name>` command.
+/// One `/lunacord <name>` command.
 pub trait Subcommand: Send + Sync {
     fn name(&self) -> &str;
     fn description(&self) -> &str;
@@ -68,7 +68,7 @@ pub trait Subcommand: Send + Sync {
 /// The body of a [`FnCmd`]: gets the host and the parsed arguments, returns the text to show.
 pub type CmdFn = Box<dyn Fn(&mut dyn Host, &Args) -> String + Send + Sync>;
 
-/// A `/phoecord <name>` command made from a closure, owned by one plugin: it answers "the plugin
+/// A `/lunacord <name>` command made from a closure, owned by one plugin: it answers "the plugin
 /// is off" by itself while that plugin is disabled, so the closure only runs when it is on.
 /// Plugins of stages 1.2.16 and 1.2.18 use it to show what their data part collected.
 pub struct FnCmd {
@@ -144,7 +144,7 @@ impl Subcommand for FnCmd {
     }
 }
 
-/// A plugin as `/phoecord plugins` shows it.
+/// A plugin as `/lunacord plugins` shows it.
 #[derive(Clone, Debug)]
 pub struct PluginInfo {
     pub id: String,
@@ -166,7 +166,7 @@ impl PluginInfo {
     }
 }
 
-/// `/phoecord plugins`: every plugin and whether it is on.
+/// `/lunacord plugins`: every plugin and whether it is on.
 pub struct PluginsCmd {
     plugins: Vec<PluginInfo>,
 }
@@ -194,7 +194,7 @@ impl Subcommand for PluginsCmd {
     }
 }
 
-/// `/phoecord toggle <id>`: switch a plugin on or off.
+/// `/lunacord toggle <id>`: switch a plugin on or off.
 pub struct ToggleCmd {
     plugins: Vec<PluginInfo>,
 }
@@ -209,7 +209,7 @@ impl Subcommand for ToggleCmd {
     fn options(&self) -> Vec<CommandOption> {
         vec![CommandOption {
             name: "id",
-            description: "Plugin id, see /phoecord plugins",
+            description: "Plugin id, see /lunacord plugins",
             required: true,
         }]
     }
@@ -254,7 +254,7 @@ impl Commands {
                     COMMAND_PLUGIN_ID,
                     "Commands",
                     env!("CARGO_PKG_VERSION"),
-                    "The /phoecord slash command: plugins, toggle",
+                    "The /lunacord slash command: plugins, toggle",
                 );
                 m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("CommandsAPI".into());
@@ -265,7 +265,7 @@ impl Commands {
         }
     }
 
-    /// `plugins` is what `/phoecord plugins` lists (take it from the other built-ins).
+    /// `plugins` is what `/lunacord plugins` lists (take it from the other built-ins).
     pub fn new(plugins: Vec<PluginInfo>) -> Commands {
         Commands::empty()
             .with(Box::new(PluginsCmd {
@@ -274,7 +274,7 @@ impl Commands {
             .with(Box::new(ToggleCmd { plugins }))
     }
 
-    /// Register one more `/phoecord <name>` command; an archived plugin's is left out.
+    /// Register one more `/lunacord <name>` command; an archived plugin's is left out.
     pub fn with(mut self, sub: Box<dyn Subcommand>) -> Commands {
         if phoecord_core::archived::reason(sub.plugin_id()).is_none() {
             self.subs.push(sub);
@@ -303,7 +303,7 @@ impl Commands {
         ])
     }
 
-    /// The `/phoecord` application command, as the search API returns commands.
+    /// The `/lunacord` application command, as the search API returns commands.
     pub fn command(&self) -> Val {
         obj(vec![
             ("id", s(COMMAND_ID)),
@@ -337,7 +337,7 @@ impl Commands {
         ])
     }
 
-    /// Add `/phoecord` to a command list response (once). The search text is in the query string,
+    /// Add `/lunacord` to a command list response (once). The search text is in the query string,
     /// which plugin routes do not carry, so the command is always offered; the client filters.
     fn merge(&self, body: &mut Val) -> Verdict {
         if body.get("application_commands").is_none_or(|c| {
@@ -569,7 +569,7 @@ pub fn is_interaction(method: &str, route: &str) -> bool {
     method == "POST" && route.trim_end_matches('/') == "/interactions"
 }
 
-/// One `/phoecord <sub>` call as the plugin that owns `sub` reads it from `POST /interactions`.
+/// One `/lunacord <sub>` call as the plugin that owns `sub` reads it from `POST /interactions`.
 ///
 /// A subcommand body runs inside this plugin, so its `Host::rest`, `fetch` and timers would count
 /// as `commands`. A plugin that needs them (or the channel the command was typed in) watches
@@ -602,7 +602,7 @@ impl Invocation {
 /// and the command plugin showing it.
 pub type Kept = crate::state::Shared<Option<String>>;
 
-/// A `/phoecord <name>` command whose work the owning plugin already did (see [`Invocation`]): it
+/// A `/lunacord <name>` command whose work the owning plugin already did (see [`Invocation`]): it
 /// shows the answer the plugin kept in `kept` (an empty one shows nothing), or `owned-no-reply`
 /// when the plugin did not run.
 pub fn kept_answer(
@@ -656,7 +656,7 @@ pub fn message_ref(s: &str) -> Option<(Option<u64>, u64)> {
     }
 }
 
-/// The `/phoecord` subcommand an interaction body calls, or `None` if it is not `/phoecord`.
+/// The `/lunacord` subcommand an interaction body calls, or `None` if it is not `/lunacord`.
 pub fn invocation(interaction: &Val) -> Option<Invocation> {
     let data = interaction.get("data")?;
     if data.get("name").and_then(text).as_deref() != Some(COMMAND_NAME) {
@@ -815,7 +815,7 @@ mod tests {
     fn interaction(sub: &str, options: &str) -> Val {
         j(&format!(
             r#"{{"type":2,"application_id":"{APP_ID}","channel_id":"9","guild_id":"7","nonce":"123",
-                "data":{{"id":"{COMMAND_ID}","name":"phoecord","type":1,
+                "data":{{"id":"{COMMAND_ID}","name":"lunacord","type":1,
                 "options":[{{"name":"{sub}","type":1,"options":{options}}}]}}}}"#
         ))
     }
@@ -887,7 +887,7 @@ mod tests {
         assert_eq!(p.on_event(&mut h, list_event(&mut body)), Verdict::Changed);
         let cmds = body.get("application_commands").unwrap().as_list();
         assert_eq!(cmds.len(), 2);
-        assert_eq!(cmds[0].str_at(&["name"]), Some("phoecord"));
+        assert_eq!(cmds[0].str_at(&["name"]), Some("lunacord"));
         let subs = cmds[0].get("options").unwrap().as_list();
         assert_eq!(subs.len(), 2);
         assert_eq!(subs[1].str_at(&["name"]), Some("toggle"));
@@ -1027,7 +1027,7 @@ mod tests {
             (
                 k("data"),
                 Val::Map(vec![
-                    (k("name"), Val::Bin(b"phoecord".to_vec())),
+                    (k("name"), Val::Bin(b"lunacord".to_vec())),
                     (
                         k("options"),
                         Val::List(vec![Val::Map(vec![
@@ -1121,7 +1121,7 @@ mod invocation_tests {
     #[test]
     fn invocation_reads_the_sub_its_options_and_where_it_was_typed() {
         let body = j(
-            r#"{"type":2,"channel_id":"9","guild_id":"7","data":{"name":"phoecord",
+            r#"{"type":2,"channel_id":"9","guild_id":"7","data":{"name":"lunacord",
             "options":[{"type":1,"name":"tag","options":[
                 {"type":3,"name":"name","value":" hi "},{"type":4,"name":"n","value":3},
                 {"type":5,"name":"ephemeral","value":true}]}]}}"#,
@@ -1134,7 +1134,7 @@ mod invocation_tests {
         assert_eq!(inv.get("missing"), None);
         assert_eq!((inv.channel_id, inv.guild_id), (Some(9), Some(7)));
 
-        let dm = j(r#"{"type":2,"channel_id":9,"data":{"name":"phoecord",
+        let dm = j(r#"{"type":2,"channel_id":9,"data":{"name":"lunacord",
             "options":[{"type":1,"name":"plugins"}]}}"#);
         let inv = invocation(&dm).unwrap();
         assert_eq!((inv.channel_id, inv.guild_id), (Some(9), None));
@@ -1149,7 +1149,7 @@ mod invocation_tests {
     #[test]
     fn an_empty_answer_only_ends_the_interaction() {
         let p = Commands::empty();
-        let body = j(r#"{"type":2,"channel_id":"9","nonce":"5","data":{"name":"phoecord"}}"#);
+        let body = j(r#"{"type":2,"channel_id":"9","nonce":"5","data":{"name":"lunacord"}}"#);
         let frames = p.local_frames(&body, "");
         assert_eq!(frames.len(), 1);
         assert_eq!(frames[0].str_at(&["t"]), Some("INTERACTION_SUCCESS"));

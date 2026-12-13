@@ -13,8 +13,8 @@
 //!   plugin silenced every message and the toggle did nothing.
 //! - The chat bar button (2.3.15, entry [`BUTTON`] in `MenuKind::ChatBar`): a click flips the
 //!   toggle Vencord's button flips; the loader draws it accent while the next message is silent.
-//! - `/phoecord silent [on|off]` (no argument flips it): the same toggle. It lives in memory and
-//!   starts off, like Vencord's default (`persist_state = false`); `/phoecord toggle
+//! - `/lunacord silent [on|off]` (no argument flips it): the same toggle. It lives in memory and
+//!   starts off, like Vencord's default (`persist_state = false`); `/lunacord toggle
 //!   silent_message_toggle` switches the plugin.
 //!
 //! Setting `auto_disable` (default `true`, as Vencord): after one message is sent silently through
@@ -46,7 +46,7 @@ pub fn shared_armed() -> Arc<AtomicBool> {
 
 pub struct SilentMessageToggle {
     manifest: Manifest,
-    /// Set by `/phoecord silent`.
+    /// Set by `/lunacord silent`.
     armed: Arc<AtomicBool>,
 }
 
@@ -75,7 +75,7 @@ impl SilentMessageToggle {
         }
     }
 
-    /// The `/phoecord silent` command, sharing this plugin's toggle. Register it with
+    /// The `/lunacord silent` command, sharing this plugin's toggle. Register it with
     /// `Commands::with`.
     pub fn command(&self) -> Box<dyn Subcommand> {
         Box::new(SilentCmd {
@@ -154,7 +154,7 @@ impl Plugin for SilentMessageToggle {
     }
 }
 
-/// `/phoecord silent [state]`.
+/// `/lunacord silent [state]`.
 struct SilentCmd {
     armed: Arc<AtomicBool>,
 }
@@ -176,7 +176,7 @@ impl Subcommand for SilentCmd {
     fn run(&self, host: &mut dyn Host, args: &Args) -> String {
         if host.plugin_enabled(PLUGIN_ID) == Some(false) {
             return format!(
-                "The `{PLUGIN_ID}` plugin is off. Switch it on with `/phoecord toggle {PLUGIN_ID}`."
+                "The `{PLUGIN_ID}` plugin is off. Switch it on with `/lunacord toggle {PLUGIN_ID}`."
             );
         }
         let now = self.armed.load(Ordering::Relaxed);

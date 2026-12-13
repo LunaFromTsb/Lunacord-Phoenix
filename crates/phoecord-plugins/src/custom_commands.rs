@@ -7,12 +7,12 @@
 //! registers every tag as its own slash command and manages them with `/tags create | list |
 //! delete` (create opens a modal).
 //!
-//! Lunacord's commands are fixed subcommands of `/phoecord`, so here:
+//! Lunacord's commands are fixed subcommands of `/lunacord`, so here:
 //!
-//! - `/phoecord tags action:create name:<tag> message:<text>` makes or overwrites a tag (the
+//! - `/lunacord tags action:create name:<tag> message:<text>` makes or overwrites a tag (the
 //!   argument name `ephemeral` is reserved, as in Vencord's modal);
-//! - `/phoecord tags action:list` and `action:delete name:<tag>`, with Vencord's answers;
-//! - `/phoecord tag name:<tag> [args:"a=1; b=2"] [ephemeral:true]` fills the arguments (typed
+//! - `/lunacord tags action:list` and `action:delete name:<tag>`, with Vencord's answers;
+//! - `/lunacord tag name:<tag> [args:"a=1; b=2"] [ephemeral:true]` fills the arguments (typed
 //!   value, else the default, else the `{{…}}` stays) and sends the result to the channel with
 //!   `POST /channels/{id}/messages`, or with `ephemeral` shows it only to you.
 //!
@@ -51,7 +51,7 @@ impl CustomCommands {
         }
     }
 
-    /// `/phoecord tags` and `/phoecord tag`.
+    /// `/lunacord tags` and `/lunacord tag`.
     pub fn commands(&self) -> Vec<Box<dyn Subcommand>> {
         vec![
             kept_answer(PLUGIN_ID, "tags", "Manage all custom commands", &self.kept)
@@ -316,7 +316,7 @@ mod tests {
             })
             .collect();
         let mut body = j(&format!(
-            r#"{{"type":2,"channel_id":"9","data":{{"name":"phoecord","options":[{{"type":1,"name":"{sub}","options":[{}]}}]}}}}"#,
+            r#"{{"type":2,"channel_id":"9","data":{{"name":"lunacord","options":[{{"type":1,"name":"{sub}","options":[{}]}}]}}}}"#,
             options.join(",")
         ));
         p.on_event(
@@ -361,7 +361,7 @@ mod tests {
         let mut h = Rec::default().answer("POST", "/channels/9/messages", 200, "{}");
         assert_eq!(
             run(&p, &mut h, "tags", &[("action", "list")]),
-            "Woops! There are no tags yet, use `/phoecord tags action:create` to create one!"
+            "Woops! There are no tags yet, use `/lunacord tags action:create` to create one!"
         );
         let msg = "Hello {{who=world}}!\\nBye";
         assert_eq!(

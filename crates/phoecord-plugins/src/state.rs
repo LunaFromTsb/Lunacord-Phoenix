@@ -7,7 +7,7 @@
 //! from `Plugin::wants`, and calls `observe(name, payload)` from `on_event`. Trackers keep IDs,
 //! names and counts only: no message content, no member lists.
 //!
-//! The trackers are plain structs; a plugin that shares one with its `/phoecord` command wraps it
+//! The trackers are plain structs; a plugin that shares one with its `/lunacord` command wraps it
 //! in `Arc<Mutex<_>>` (see [`Shared`]).
 
 use phoecord_core::Val;

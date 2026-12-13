@@ -5,9 +5,9 @@
 //! reactors of every reaction on screen with `GET /channels/{c}/messages/{m}/reactions/{emoji}`
 //! (`limit=100`) and draws their avatars next to the count. This is the data part, on demand:
 //!
-//! - `/phoecord reactions <channel_id> <message_id>` reads the message and lists its reactions
+//! - `/lunacord reactions <channel_id> <message_id>` reads the message and lists its reactions
 //!   with their counts (one API call);
-//! - `/phoecord reactions <channel_id> <message_id> <emoji>` lists up to 100 people who reacted
+//! - `/lunacord reactions <channel_id> <message_id> <emoji>` lists up to 100 people who reacted
 //!   with that emoji (one API call). `<emoji>` is the emoji itself (`👍`), a custom emoji as
 //!   pasted (`<:name:123>` or `<a:name:123>`) or as `name:123`.
 //!
@@ -16,7 +16,7 @@
 //! every message. The REST lookup is complete. The cost is the host's limit of one API call per
 //! second per plugin, which is why one command makes one call (it would otherwise need a sleep).
 //!
-//! Switching it on: `[plugins.who_reacted] enabled = true`, or `/phoecord toggle who_reacted`.
+//! Switching it on: `[plugins.who_reacted] enabled = true`, or `/lunacord toggle who_reacted`.
 //!
 //! **The avatars (P.7).** Where Lunacord draws the message rows, each reaction of a message gets
 //! the avatars of up to five people who reacted, with "+N" for the rest, under the message (the
@@ -415,7 +415,7 @@ impl WhoReacted {
         }
     }
 
-    /// The `/phoecord reactions` command. Register it with `Commands::with`.
+    /// The `/lunacord reactions` command. Register it with `Commands::with`.
     pub fn command(&self) -> Box<dyn Subcommand> {
         FnCmd::new(
             PLUGIN_ID,

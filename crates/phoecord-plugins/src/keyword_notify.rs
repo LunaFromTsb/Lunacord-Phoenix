@@ -3,7 +3,7 @@
 //! No Vencord original in its official list; Lunacord's own plugin, written for 2.4.23. Every
 //! `MESSAGE_CREATE` in a watched server is matched against your keywords; the first hit gives a
 //! desktop notification ("keyword" in Server · #channel, author: text) and goes into a list of the
-//! last 50 matches, kept across restarts in the plugin's store. `/phoecord keywords` shows that
+//! last 50 matches, kept across restarts in the plugin's store. `/lunacord keywords` shows that
 //! list with a link to each message. Your own messages, bots' messages, DMs and a message seen
 //! before are skipped. Traffic is never changed.
 //!
@@ -345,7 +345,7 @@ impl KeywordNotify {
         }
     }
 
-    /// `/phoecord keywords`. Register it with `Commands::with`.
+    /// `/lunacord keywords`. Register it with `Commands::with`.
     pub fn command(&self) -> Box<dyn Subcommand> {
         let state = self.state.clone();
         FnCmd::new(

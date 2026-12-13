@@ -179,7 +179,7 @@ mod archived_tests {
 mod testutil;
 
 /// The built-in plugins' own strings as `(plugin id, language, Fluent text)`: one file per plugin
-/// and language, `crates/phoecord-plugins/i18n/<lang>/<plugin id>.ftl`. A plugin without a file
+/// and language, `crates/lunacord-plugins/i18n/<lang>/<plugin id>.ftl`. A plugin without a file
 /// has no strings of its own. `scripts/check_i18n.py` checks `ru` against `en`.
 pub const I18N: &[(&str, &str, &str)] = &[
     (
@@ -1253,7 +1253,7 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
     let spoiler_mode_command = spoiler_mode.command();
     let gif_names = gif_names::GifNames::new();
     let gif_names_command = gif_names.command();
-    // Stage 1.2.16 / 1.2.18 data parts (off by default); the ones with a `/phoecord` command
+    // Stage 1.2.16 / 1.2.18 data parts (off by default); the ones with a `/lunacord` command
     // share their state with it.
     let message_link_embeds = message_link_embeds::MessageLinkEmbeds::new();
     let message_link_embeds_command = message_link_embeds.command();
@@ -1503,7 +1503,7 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(unsuppress_embeds),
         Box::new(custom_rpc),
         Box::new(music_rich_presence),
-        // Their `/phoecord` commands answer with what the plugin computed in the chain
+        // Their `/lunacord` commands answer with what the plugin computed in the chain
         // (`kept_answer`), so they must run there too.
         Box::new(petpet),
         Box::new(view_raw),
@@ -1517,8 +1517,8 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         .filter(|p| phoecord_core::archived::reason(&p.manifest().id).is_none())
         .map(with_settings)
         .collect();
-    // `/phoecord plugins` lists everything above and the commands plugin itself. Register more
-    // `/phoecord` subcommands here with `Commands::with`.
+    // `/lunacord plugins` lists everything above and the commands plugin itself. Register more
+    // `/lunacord` subcommands here with `Commands::with`.
     let commands = commands::Commands::empty();
     let mut infos: Vec<_> = plugins
         .iter()
@@ -1882,7 +1882,7 @@ mod tests {
         }
     }
 
-    /// A plugin whose `/phoecord` command is a `kept_answer` computes the answer in the chain;
+    /// A plugin whose `/lunacord` command is a `kept_answer` computes the answer in the chain;
     /// left out of `builtin()`, its command only ever says "did not run".
     #[test]
     fn plugins_behind_kept_answers_run_in_the_chain() {

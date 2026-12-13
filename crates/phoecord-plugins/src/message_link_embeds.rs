@@ -32,7 +32,7 @@
 //! default, or `whitelist`) and `idList` (comma-separated guild, channel or author ids);
 //! `messageBackgroundColor` and `automodEmbeds` for the previews under the message.
 //!
-//! `/phoecord linkembeds [clear]` shows how many linked messages are cached; `clear` empties the
+//! `/lunacord linkembeds [clear]` shows how many linked messages are cached; `clear` empties the
 //! cache (Vencord's "Clear the linked message cache" button).
 
 use crate::commands::{FnCmd, Subcommand};
@@ -224,7 +224,7 @@ impl MessageLinkEmbeds {
         }
     }
 
-    /// `/phoecord linkembeds [clear]`. Register it with `Commands::with`.
+    /// `/lunacord linkembeds [clear]`. Register it with `Commands::with`.
     pub fn command(&self) -> Box<dyn Subcommand> {
         let state = self.state.clone();
         FnCmd::new(

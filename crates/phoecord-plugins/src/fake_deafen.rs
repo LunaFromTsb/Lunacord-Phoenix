@@ -11,7 +11,7 @@
 //! change shows at once. Here the same rewrite is done on `Event::Send { op: 4 }`.
 //!
 //! Switching it on: `[plugins.fake_deafen] enabled = true` loads the plugin; the script's own
-//! switch (the account-area button and Ctrl+Shift+Q) is `/phoecord fakedeafen [on|off]` (no
+//! switch (the account-area button and Ctrl+Shift+Q) is `/lunacord fakedeafen [on|off]` (no
 //! argument flips it) and starts off, like the script's `enabled = false`.
 //!
 //! Settings (`[plugins.fake_deafen]`, the script's names and defaults): `fakeMute` (`true`),
@@ -88,7 +88,7 @@ impl FakeDeafen {
         }
     }
 
-    /// The `/phoecord fakedeafen` command, sharing this plugin's switch. Register it with
+    /// The `/lunacord fakedeafen` command, sharing this plugin's switch. Register it with
     /// `Commands::with`.
     pub fn command(&self) -> Box<dyn Subcommand> {
         let state = self.state.clone();

@@ -22,7 +22,7 @@
 //! remembered and not asked again; each of their mentions gets a placeholder user object (marked,
 //! never cached as a user) named by the word in parentheses after the mention, or else by the id. Only ids, names and avatar hashes are kept, bounded to 5000 users.
 //!
-//! Switching it on: `[plugins.valid_user] enabled = true`, or `/phoecord toggle valid_user`.
+//! Switching it on: `[plugins.valid_user] enabled = true`, or `/lunacord toggle valid_user`.
 //!
 //! Not ported: the hover trigger, the fake profile badges and the profile fetch-failure dispatch
 //! (they only exist for the client's user popout, Phase 2).

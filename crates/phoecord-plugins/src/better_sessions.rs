@@ -8,11 +8,11 @@
 //! (`known_sessions`), and an unknown session raises `Host::notify`.
 //!
 //! Switching it on: `[plugins.better_sessions] enabled = true`, or
-//! `/phoecord toggle better_sessions`.
+//! `/lunacord toggle better_sessions`.
 //!
 //! When it checks. The Plugin API has no timer, so there is no real background loop:
 //! - on `READY` (Vencord also checks once when the plugin starts), always;
-//! - on `/phoecord sessions`, which also lists every session with its exact last-used time and
+//! - on `/lunacord sessions`, which also lists every session with its exact last-used time and
 //!   marks the ones not seen before with `NEW` (those are not notified again);
 //! - when the Vencord settings `backgroundCheck = true` and `checkInterval` (minutes, default 20)
 //!   are set: on the next `MESSAGE_CREATE` after the interval has passed. That is an approximation:
@@ -29,7 +29,7 @@
 //! carries the `NEW` badge (Vencord clears its badge when the settings page closes, the same
 //! here: the ids wait in the kv store under `unseen_sessions`). Previous and Next pick a session,
 //! and Save name stores what the field holds as its name (`session_names` in the kv store; an
-//! empty field removes the name). `/phoecord sessions` shows the names too.
+//! empty field removes the name). `/lunacord sessions` shows the names too.
 //!
 //! Left out: the badge, icons and rename button inside the client's own devices page (needs the
 //! page's render located), and real platform icons (the window draws text, so a glyph stands in).
@@ -104,7 +104,7 @@ impl BetterSessions {
         }
     }
 
-    /// The `/phoecord sessions` command. Register it with `Commands::with`.
+    /// The `/lunacord sessions` command. Register it with `Commands::with`.
     pub fn command(&self) -> Box<dyn Subcommand> {
         let last = self.last_check.clone();
         FnCmd::new(

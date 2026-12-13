@@ -20,9 +20,9 @@
 //!   the one entry does both and a notification says which it did; the script's two labels and
 //!   icons are not ported;
 //! - setting `followUserId` (a user id), or
-//! - `/phoecord follow <user>` (an id or a mention; sets the target, and joins them at once when
-//!   `executeOnFollow` is on), `/phoecord follow` with no user (the header icon's click: join the
-//!   followed user's channel now), `/phoecord unfollow` (the right-click). The command's choice
+//! - `/lunacord follow <user>` (an id or a mention; sets the target, and joins them at once when
+//!   `executeOnFollow` is on), `/lunacord follow` with no user (the header icon's click: join the
+//!   followed user's channel now), `/lunacord unfollow` (the right-click). The command's choice
 //!   (and the menu's) lives in memory and wins over the setting until the proxy restarts.
 //!
 //! Settings (`[plugins.follow_user]`, the script's names and defaults): `executeOnFollow` (`true`),
@@ -280,7 +280,7 @@ impl FollowUser {
         }
     }
 
-    /// The `/phoecord follow` and `/phoecord unfollow` commands, sharing this plugin's state.
+    /// The `/lunacord follow` and `/lunacord unfollow` commands, sharing this plugin's state.
     /// Register both with `Commands::with`.
     pub fn commands(&self) -> Vec<Box<dyn Subcommand>> {
         let on = self.state.clone();

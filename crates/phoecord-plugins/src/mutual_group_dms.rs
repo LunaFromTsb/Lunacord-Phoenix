@@ -6,10 +6,10 @@
 //! profile tab. This is the data part: the plugin keeps its own copy of your group DMs from
 //! `READY`, `CHANNEL_CREATE`, `CHANNEL_UPDATE`, `CHANNEL_DELETE`, `CHANNEL_RECIPIENT_ADD` and
 //! `CHANNEL_RECIPIENT_REMOVE` (ids, names and recipient ids only), and
-//! `/phoecord mutualgdms <user>` answers the question.
+//! `/lunacord mutualgdms <user>` answers the question.
 //!
 //! Switching it on: `[plugins.mutual_group_dms] enabled = true`, or
-//! `/phoecord toggle mutual_group_dms`. It only knows group DMs it saw arrive, so switch it on
+//! `/lunacord toggle mutual_group_dms`. It only knows group DMs it saw arrive, so switch it on
 //! and reload the client (so `READY` passes through Lunacord) before asking.
 //!
 //! `<user>` is a user id or a mention (`<@123>`): the Plugin API has no way to search users by
@@ -375,7 +375,7 @@ impl MutualGroupDms {
         }
     }
 
-    /// The `/phoecord mutualgdms` command. Register it with `Commands::with`.
+    /// The `/lunacord mutualgdms` command. Register it with `Commands::with`.
     pub fn command(&self) -> Box<dyn Subcommand> {
         let state = self.state.clone();
         FnCmd::new(
@@ -384,7 +384,7 @@ impl MutualGroupDms {
             "List the group DMs you share with a user",
             move |_, args| {
                 let Some(user) = args.get("user").and_then(parse_user) else {
-                    return "Give a user id or mention, e.g. `/phoecord mutualgdms 123456789`.".into();
+                    return "Give a user id or mention, e.g. `/lunacord mutualgdms 123456789`.".into();
                 };
                 let mutual = state.mutual(user);
                 let st = state.lock();

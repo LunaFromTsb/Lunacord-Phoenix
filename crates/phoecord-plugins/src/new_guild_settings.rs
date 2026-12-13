@@ -18,7 +18,7 @@
 //! mute the server), `messages` (0 all, 1 only mentions, 2 nothing, 3 server default = default),
 //! `everyone` (true), `role` (true), `highlights` (true), `events` (true).
 //!
-//! `/phoecord newguildsettings <guild_id>` applies the same settings to a server you are already
+//! `/lunacord newguildsettings <guild_id>` applies the same settings to a server you are already
 //! in (Vencord's "Apply NewGuildSettings" menu item).
 //!
 //! Not ported: `showAllChannels` (the "show all channels" toggle of community servers goes through
@@ -64,7 +64,7 @@ impl NewGuildSettings {
         }
     }
 
-    /// `/phoecord newguildsettings <guild_id>`. Register it with `Commands::with`.
+    /// `/lunacord newguildsettings <guild_id>`. Register it with `Commands::with`.
     pub fn command(&self) -> Box<dyn Subcommand> {
         FnCmd::new(
             PLUGIN_ID,
@@ -72,7 +72,7 @@ impl NewGuildSettings {
             "Apply your new-server notification settings to a server now",
             |host, args| {
                 let Some(id) = args.get("guild").and_then(|g| g.trim().parse::<u64>().ok()) else {
-                    return "Give the server id: `/phoecord newguildsettings guild:<id>`.".into();
+                    return "Give the server id: `/lunacord newguildsettings guild:<id>`.".into();
                 };
                 match apply(host, id) {
                     Ok(()) => format!("Applied your new-server settings to {id}."),

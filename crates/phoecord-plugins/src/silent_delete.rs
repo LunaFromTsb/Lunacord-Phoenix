@@ -16,10 +16,10 @@
 //!
 //! Switching it on: `[plugins.silent_delete] enabled = true` (off by default). Commands, both with
 //! `channel` defaulting to the channel the command is run in:
-//! - `/phoecord silentdelete <message> [channel] [history]`: the message action. `history: true`
+//! - `/lunacord silentdelete <message> [channel] [history]`: the message action. `history: true`
 //!   is the context menu's "Silent Delete History" (the original is NOT deleted, only the
 //!   placeholder round trip is done); without it, the popover button's "Silent Delete".
-//! - `/phoecord silentpurge <count> [channel]`: the script's `/silentpurge`. It pages through
+//! - `/lunacord silentpurge <count> [channel]`: the script's `/silentpurge`. It pages through
 //!   `GET /channels/{id}/messages?limit=100[&before=..]` (100 ms between pages) until it has
 //!   `count` of your own messages, then silently deletes them one by one with `purgeInterval` ms
 //!   (`|| 500`) between them, and shows "Successfully silently deleted N message(s)." as a local
@@ -29,7 +29,7 @@
 //! (`"** **"`), `deleteDelay` (`200`), `suppressNotifications` (`true`), `deleteOriginal` (`true`),
 //! `silentDeleteOnEmptyEdit` (`false`), `purgeInterval` (`500`), `accentColor` (`"#ed4245"`).
 //!
-//! How commands reach the engine: a `/phoecord` subcommand runs inside the command plugin, whose
+//! How commands reach the engine: a `/lunacord` subcommand runs inside the command plugin, whose
 //! timers and REST calls belong to it. So this plugin reads the `POST /interactions` of its own
 //! subcommands (it sits before the command plugin in the chain), does the work as itself, and
 //! the subcommand only hands back the text.
@@ -52,7 +52,7 @@ use phoecord_core::{
 };
 
 /// Message context menu entries (Phoenix, task 2.4.2 d): the script's "Silent Delete" and
-/// "Silent Delete History" (`/phoecord silentdelete history:true`).
+/// "Silent Delete History" (`/lunacord silentdelete history:true`).
 const MENU_DELETE: &str = "silent_delete";
 const MENU_HISTORY: &str = "silent_delete_history";
 use std::collections::HashMap;
@@ -120,12 +120,12 @@ fn text_of(v: &Val) -> Option<String> {
     }
 }
 
-/// `(subcommand, options, channel the command was run in)` of a `/phoecord <sub>` interaction.
+/// `(subcommand, options, channel the command was run in)` of a `/lunacord <sub>` interaction.
 type Parsed = (String, Vec<(String, String)>, Option<String>);
 
 fn parse_interaction(body: &Val) -> Option<Parsed> {
     let data = body.get("data")?;
-    if data.get("name").and_then(text_of).as_deref() != Some("phoecord") {
+    if data.get("name").and_then(text_of).as_deref() != Some("lunacord") {
         return None;
     }
     let sub = data
@@ -663,7 +663,7 @@ impl SilentDelete {
         }
     }
 
-    /// `/phoecord silentdelete` and `/phoecord silentpurge`. Register both with `Commands::with`.
+    /// `/lunacord silentdelete` and `/lunacord silentpurge`. Register both with `Commands::with`.
     pub fn commands(&self) -> Vec<Box<dyn Subcommand>> {
         let reply = |state: &Shared<State>| {
             let state = state.clone();
@@ -804,7 +804,7 @@ mod tests {
             .map(|(k, v)| format!(r#"{{"type":3,"name":"{k}","value":"{v}"}}"#))
             .collect();
         let mut body = j(&format!(
-            r#"{{"type":2,"channel_id":"9","data":{{"name":"phoecord","options":[{{"type":1,"name":"{name}","options":[{}]}}]}}}}"#,
+            r#"{{"type":2,"channel_id":"9","data":{{"name":"lunacord","options":[{{"type":1,"name":"{name}","options":[{}]}}]}}}}"#,
             options.join(",")
         ));
         let v = p.on_event(
@@ -1063,7 +1063,7 @@ mod tests {
         assert!(p.wants(&EventKind::Dispatch { name: TIMER_EVENT }));
         assert!(p.wants_gateway());
         let mut h = host();
-        let mut body = j(r#"{"type":2,"data":{"name":"phoecord"}}"#);
+        let mut body = j(r#"{"type":2,"data":{"name":"lunacord"}}"#);
         p.on_event(
             &mut h,
             Event::RestRequest {

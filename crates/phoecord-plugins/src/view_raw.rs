@@ -6,7 +6,7 @@
 //! (`sortKeys`, default on) and the user's email, phone, store country and personal connection id
 //! removed (`stripSensitiveData`, default on). For a message it shows the raw content first.
 //!
-//! The menus and the modal wait for Phase 2. Until then: `/phoecord viewraw kind:<message |
+//! The menus and the modal wait for Phase 2. Until then: `/lunacord viewraw kind:<message |
 //! channel | guild | role | user> id:<id, mention or message link>`, answered with a code block
 //! only the user sees. The objects come from Discord through `Host::rest`:
 //!
@@ -79,7 +79,7 @@ impl ViewRaw {
         }
     }
 
-    /// `/phoecord viewraw`.
+    /// `/lunacord viewraw`.
     pub fn command(&self) -> Box<dyn Subcommand> {
         kept_answer(
             PLUGIN_ID,
@@ -398,7 +398,7 @@ mod tests {
 
     fn run(p: &ViewRaw, h: &mut Rec, kind: &str, id: &str) -> String {
         let mut body = j(&format!(
-            r#"{{"type":2,"channel_id":"9","guild_id":"7","data":{{"name":"phoecord","options":[{{"type":1,"name":"viewraw","options":[
+            r#"{{"type":2,"channel_id":"9","guild_id":"7","data":{{"name":"lunacord","options":[{{"type":1,"name":"viewraw","options":[
                 {{"type":3,"name":"kind","value":"{kind}"}},{{"type":3,"name":"id","value":"{id}"}}]}}]}}}}"#
         ));
         p.on_event(

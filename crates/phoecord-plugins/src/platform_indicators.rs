@@ -17,7 +17,7 @@
 //! most 10 000 users are kept; the oldest are forgotten first.
 //!
 //! Switching it on: `[plugins.platform_indicators] enabled = true`, or
-//! `/phoecord toggle platform_indicators`. Then `/phoecord platforms [user]` lists who is online
+//! `/lunacord toggle platform_indicators`. Then `/lunacord platforms [user]` lists who is online
 //! on which platform (`user` is a mention, an id or part of a name; without it, the first 25).
 //!
 //! Not ported: drawing the icons in the member list, user popout, profile and message headers,
@@ -380,7 +380,7 @@ impl PlatformIndicators {
         }
     }
 
-    /// The `/phoecord platforms` command. Register it with `Commands::with`.
+    /// The `/lunacord platforms` command. Register it with `Commands::with`.
     pub fn command(&self) -> Box<dyn Subcommand> {
         let state = self.state.clone();
         FnCmd::new(

@@ -14,7 +14,7 @@
 //! default; 1 date posted).
 //!
 //! Switching it on: `[plugins.override_forum_defaults] enabled = true`, or
-//! `/phoecord toggle override_forum_defaults`.
+//! `/lunacord toggle override_forum_defaults`.
 
 use crate::state::{dispatch_data_mut, is_one_of};
 use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};

@@ -9,10 +9,10 @@
 //! Here, through `Host::fetch_with` to Google's endpoint that Vencord uses
 //! (`translate-pa.googleapis.com`, with Vencord's public key):
 //!
-//! - `autoTranslate` (or `/phoecord autotranslate`, which flips it and keeps the choice in the
+//! - `autoTranslate` (or `/lunacord autotranslate`, which flips it and keeps the choice in the
 //!   plugin's kv store) rewrites the `content` of `POST /channels/{id}/messages` with the sent
 //!   pair; when translating fails the message goes out as written and a notification says why;
-//! - `/phoecord translate text:<text>` or `message:<id or link>` shows the translation (received
+//! - `/lunacord translate text:<text>` or `message:<id or link>` shows the translation (received
 //!   pair, or `to` / `from`) with "Translated from …", as a message only you see.
 //!
 //! Not ported: DeepL and Kagi (`service`). DeepL needs an `Authorization` header and Kagi a
@@ -24,7 +24,7 @@
 //! # For a UI (task 2.4.9)
 //!
 //! [`Translations`] says what goes under a message: [`Translations::get`] by message id gives a
-//! [`MessageTranslation`] for one translated from the menu or by `/phoecord translate message:`,
+//! [`MessageTranslation`] for one translated from the menu or by `/lunacord translate message:`,
 //! while it is being translated or after it failed, and for one of your own that
 //! `autoTranslate` sent (its text is the translation already). [`Translations::dismiss`] is
 //! Vencord's "Dismiss". An edit that changes the text drops the entry. The built-in plugin fills
@@ -68,7 +68,7 @@ const GOOGLE_KEY: &str = "AIzaSyDLEeFI5OtFBwYBIoK_jj5m32rZK5CkCXA";
 const KV_AUTO: &str = "autoTranslate";
 const MENU_TRANSLATE: &str = "translate";
 /// The channel menu's "Auto-translate my messages", which flips `autoTranslate` (as
-/// `/phoecord autotranslate` does).
+/// `/lunacord autotranslate` does).
 pub const MENU_AUTO_TRANSLATE: &str = "auto_translate";
 /// The channel menu entry that opens the window (2.4.10).
 pub const MENU_WINDOW: &str = "translate_window";
@@ -292,7 +292,7 @@ impl Translate {
         }
     }
 
-    /// `/phoecord translate` and `/phoecord autotranslate`.
+    /// `/lunacord translate` and `/lunacord autotranslate`.
     pub fn commands(&self) -> Vec<Box<dyn Subcommand>> {
         vec![
             kept_answer(
@@ -960,7 +960,7 @@ mod tests {
             })
             .collect();
         let mut body = j(&format!(
-            r#"{{"type":2,"channel_id":"9","data":{{"name":"phoecord","options":[{{"type":1,"name":"{sub}","options":[{}]}}]}}}}"#,
+            r#"{{"type":2,"channel_id":"9","data":{{"name":"lunacord","options":[{{"type":1,"name":"{sub}","options":[{}]}}]}}}}"#,
             options.join(",")
         ));
         p.on_event(

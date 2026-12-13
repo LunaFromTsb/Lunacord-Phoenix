@@ -5,7 +5,7 @@
 //! (c) 2023 Vendicated and contributors; author Dolfies). Vencord reads the user's affinities
 //! (`GET /users/@me/affinities/users`), keeps those the user has no relationship with, and shows
 //! them in a new "Implicit" section of the Friends tab, sorted by communication rank. This is the
-//! data part: `/phoecord implicit` does the same call through `Host::rest` and lists the result.
+//! data part: `/lunacord implicit` does the same call through `Host::rest` and lists the result.
 //!
 //! "No relationship" is decided from what the gateway showed: the plugin remembers the user ids
 //! of `READY.relationships` and follows `RELATIONSHIP_ADD` / `RELATIONSHIP_REMOVE` (friends,
@@ -14,7 +14,7 @@
 //! up with gateway op 8; there is no such call in the Plugin API.
 //!
 //! Switching it on: `[plugins.implicit_relationships] enabled = true`, or
-//! `/phoecord toggle implicit_relationships`. Setting `sortByAffinity` (default `true`, as
+//! `/lunacord toggle implicit_relationships`. Setting `sortByAffinity` (default `true`, as
 //! Vencord) lists the strongest affinity first.
 //!
 //! On screen (P.4): the Friends page has no hook on Phoenix 0.1.0.2498 (not located), so the
@@ -87,7 +87,7 @@ impl ImplicitRelationships {
         }
     }
 
-    /// The `/phoecord implicit` command. Register it with `Commands::with`.
+    /// The `/lunacord implicit` command. Register it with `Commands::with`.
     pub fn command(&self) -> Box<dyn Subcommand> {
         let state = self.state.clone();
         FnCmd::new(

@@ -6,7 +6,7 @@
 //! `GUILD_CREATE` and `VOICE_STATE_UPDATE` and shown by a command. Traffic is never changed.
 //!
 //! Switching it on: `[plugins.user_voice_show] enabled = true`, or
-//! `/phoecord toggle user_voice_show`. Then `/phoecord voice [user]` lists every voice channel
+//! `/lunacord toggle user_voice_show`. Then `/lunacord voice [user]` lists every voice channel
 //! with people in it, or where one user is (`user` is a mention, an id or part of a name).
 //!
 //! The member list (2.4.27): a speaker icon next to the name of everyone in voice
@@ -294,7 +294,7 @@ impl UserVoiceShow {
         }
     }
 
-    /// The `/phoecord voice` command. Register it with `Commands::with`.
+    /// The `/lunacord voice` command. Register it with `Commands::with`.
     pub fn command(&self) -> Box<dyn Subcommand> {
         let state = self.state.clone();
         FnCmd::new(

@@ -20,10 +20,10 @@
 //! The script puts a red "this link is a known rickroll" line under every message that has such a
 //! link. Here the same check runs on every `MESSAGE_CREATE`, `MESSAGE_UPDATE` and page of channel
 //! history (`GET /channels/{id}/messages`), and every message that has one is remembered (newest
-//! 200, until it is deleted); `/phoecord rickrolls` lists them. Traffic is never changed and
+//! 200, until it is deleted); `/lunacord rickrolls` lists them. Traffic is never changed and
 //! nothing leaves the machine: the check is purely local.
 //!
-//! Switching it on: `[plugins.anti_rickroll] enabled = true`, or `/phoecord toggle anti_rickroll`.
+//! Switching it on: `[plugins.anti_rickroll] enabled = true`, or `/lunacord toggle anti_rickroll`.
 //!
 //! Matching rules, as in the script: links come from `[text](url)`, `<url>` and bare `http(s)://`
 //! text in `content`; for each link in order the first match wins. A link is a custom match
@@ -1127,7 +1127,7 @@ impl AntiRickroll {
         ))
     }
 
-    /// The `/phoecord rickrolls` command. Register it with `Commands::with`.
+    /// The `/lunacord rickrolls` command. Register it with `Commands::with`.
     pub fn command(&self) -> Box<dyn Subcommand> {
         let state = self.state.clone();
         FnCmd::new(

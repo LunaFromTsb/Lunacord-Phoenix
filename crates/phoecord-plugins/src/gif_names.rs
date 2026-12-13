@@ -1,6 +1,6 @@
 //! GifNames: name your GIFs, then `:name:` in a message sends them (ported plugin, 2.4.27).
 //!
-//! The library is a name to link table kept in the plugin's store. `/phoecord gifname` manages it
+//! The library is a name to link table kept in the plugin's store. `/lunacord gifname` manages it
 //! (`action` save, remove, list or show, with `name` and `url`). With `replace` on (the default),
 //! every `:name:` in a message you send or edit becomes the GIF's link, with a space kept on each
 //! side, so Discord embeds the GIF; a custom emoji (`<:name:id>`) and a name that is not in the
@@ -134,7 +134,7 @@ impl GifNames {
         GifNames { manifest: m }
     }
 
-    /// `/phoecord gifname`. Register it with `Commands::with`.
+    /// `/lunacord gifname`. Register it with `Commands::with`.
     pub fn command(&self) -> Box<dyn Subcommand> {
         FnCmd::new(
             PLUGIN_ID,

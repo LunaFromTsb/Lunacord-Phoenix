@@ -14,7 +14,7 @@
 //! - per server: paused invites and DMs (`incidents_data.invites_disabled_until`,
 //!   `dms_disabled_until`, the `INVITES_DISABLED` feature) and community/discovery features.
 //!
-//! `/phoecord hiddenthings [timeouts|servers]` prints what was seen (no context menu entry:
+//! `/lunacord hiddenthings [timeouts|servers]` prints what was seen (no context menu entry:
 //! Vencord's plugin has none). Expired
 //! timeouts and incidents are left out. It keeps ids, names and timestamps only, bounded ([`MAX_TIMEOUTS`]
 //! members).
@@ -497,7 +497,7 @@ impl ShowHiddenThings {
         }
     }
 
-    /// The `/phoecord hiddenthings` command. Register it with `Commands::with`.
+    /// The `/lunacord hiddenthings` command. Register it with `Commands::with`.
     pub fn command(&self) -> Box<dyn Subcommand> {
         let st = self.state.clone();
         FnCmd::new(

@@ -8,7 +8,7 @@
 //! typing is ignored. Traffic is never changed.
 //!
 //! Switching it on: `[plugins.typing_indicator] enabled = true`, or
-//! `/phoecord toggle typing_indicator`. `/phoecord typing` lists who is typing where, and the
+//! `/lunacord toggle typing_indicator`. `/lunacord typing` lists who is typing where, and the
 //! loader draws the indicator on the channel's row (P.80, `phoecord_loader::hooks::typing_row`,
 //! from [`shared_rows`]; the rows are wrapped at start, so turning it on needs a restart).
 //!
@@ -364,7 +364,7 @@ impl TypingIndicator {
         }
     }
 
-    /// The `/phoecord typing` command. Register it with `Commands::with`.
+    /// The `/lunacord typing` command. Register it with `Commands::with`.
     pub fn command(&self) -> Box<dyn Subcommand> {
         let state = self.state.clone();
         FnCmd::new(
