@@ -19,7 +19,7 @@
 //!   launch` applies it before it starts Phoenix, and the app applies it at once when Discord is
 //!   not running.
 //!
-//! The Discord build itself is never changed: Lunacord installs exactly the package Discord's
+//! The Discord build itself is never changed: PhoeCord installs exactly the package Discord's
 //! servers sent, after its hash matched. Nothing downloaded is ever run here. The network is
 //! behind [`Http`], so tests use a fake and never touch it.
 
@@ -41,7 +41,7 @@ pub const RETRIES: u32 = 3;
 pub const MAX_UNPACKED: u64 = 4 << 30;
 /// The most files a package may hold (0.1.0.2498 has 24).
 pub const MAX_FILES: usize = 10_000;
-/// The folder under Lunacord's data folder that holds staged builds.
+/// The folder under PhoeCord's data folder that holds staged builds.
 pub const DIR: &str = "discord";
 /// Where a package names its executable (2.0.x packages; 0.1.0.2498's has none).
 const PACKAGING: &str = "discord-packaging.json";
@@ -70,7 +70,25 @@ pub trait Http: Sync {
     }
 }
 
-/// The real network, through the same client as Lunacord's own updates: `https://` only, no
+/// A failed request of [`HttpRange`] (connection, TLS, HTTP status, a body cut short). It is only
+/// a marker for callers that sort errors (`phoecord phoenix install` exit code 10); the text is
+/// the one the request failed with.
+#[derive(Debug)]
+pub struct NetworkError(pub String);
+
+impl std::fmt::Display for NetworkError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NetworkError {}
+
+fn net(text: String) -> anyhow::Error {
+    anyhow::Error::new(NetworkError(text))
+}
+
+/// The real network, through the same client as PhoeCord's own updates: `https://` only, no
 /// redirects (Discord's download host answers ranges itself).
 pub struct HttpRange;
 
@@ -80,7 +98,7 @@ impl HttpRange {
             .https_only(true)
             .max_redirects(redirects)
             .timeout_global(Some(Duration::from_secs(120)))
-            .user_agent(concat!("Lunacord/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("PhoeCord/", env!("CARGO_PKG_VERSION")))
             .build()
             .into()
     }
@@ -91,12 +109,12 @@ impl Http for HttpRange {
         let mut resp = HttpRange::agent(3)
             .get(url)
             .call()
-            .map_err(|e| anyhow!("{url}: {e}"))?;
+            .map_err(|e| net(format!("{url}: {e}")))?;
         resp.body_mut()
             .with_config()
             .limit(limit)
             .read_to_vec()
-            .map_err(|e| anyhow!("{url}: {e}"))
+            .map_err(|e| net(format!("{url}: {e}")))
     }
 
     fn range(&self, url: &str, start: u64, end: u64) -> Result<Vec<u8>> {
@@ -107,7 +125,7 @@ impl Http for HttpRange {
             .get(url)
             .header("Range", format!("bytes={start}-{end}"))
             .call()
-            .map_err(|e| anyhow!("{e}"))?;
+            .map_err(|e| net(e.to_string()))?;
         // A server that ignores the range would send the whole file.
         if resp.status().as_u16() != 206 {
             bail!("the server answered {} to a range request", resp.status());
@@ -116,7 +134,7 @@ impl Http for HttpRange {
             .with_config()
             .limit(end - start + 1)
             .read_to_vec()
-            .map_err(|e| anyhow!("{e}"))
+            .map_err(|e| net(e.to_string()))
     }
 
     fn size(&self, url: &str) -> Result<u64> {
@@ -126,7 +144,7 @@ impl Http for HttpRange {
         let resp = HttpRange::agent(0)
             .head(url)
             .call()
-            .map_err(|e| anyhow!("{url}: {e}"))?;
+            .map_err(|e| net(format!("{url}: {e}")))?;
         resp.headers()
             .get("content-length")
             .and_then(|v| v.to_str().ok())
@@ -174,7 +192,7 @@ pub enum Platform {
 }
 
 impl Platform {
-    /// The OS Lunacord runs on.
+    /// The OS PhoeCord runs on.
     #[must_use]
     pub const fn current() -> Platform {
         if cfg!(windows) {
@@ -1547,7 +1565,7 @@ mod tests {
             pe_version::fake_pe(Some((0, 1, 0, 2208))),
         )
         .unwrap();
-        fs::write(app.join("version.dll"), b"lunacord-phoenix loader").unwrap();
+        fs::write(app.join("version.dll"), b"phoecord loader").unwrap();
         assert_eq!(
             apply(&data, &app).unwrap(),
             Applied::Installed("0.1.0.2498".into())
@@ -1556,7 +1574,7 @@ mod tests {
         assert_eq!(fs::read(app.join("modules/m.dll")).unwrap(), b"new module");
         assert_eq!(
             fs::read(app.join("version.dll")).unwrap(),
-            b"lunacord-phoenix loader"
+            b"phoecord loader"
         );
         assert!(!app.join("Discord.exe.phoecord-old").exists());
         assert_eq!(staged(&data), None);

@@ -22,9 +22,9 @@ pub struct Mode {
     /// `--dry-run`: every folder lives under `sandbox`, and the trust store, registry, launchd
     /// and systemd are simulated. Nothing outside `sandbox` changes.
     pub sandbox: Option<PathBuf>,
-    /// `--demo`: show two made-up Discord installs (with `--dry-run`, for screenshots).
+    /// `--demo`: show a made-up Discord Phoenix install (with `--dry-run`, for screenshots).
     pub demo: bool,
-    /// `--demo-empty`: like `--demo`, but no Discord is found (the empty state, for screenshots).
+    /// `--demo-empty`: like `--demo`, but no Phoenix build is found (the empty state, for screenshots).
     pub demo_empty: bool,
     /// `--open <path>`: offer this plugin package for install on start (a file or folder
     /// association can use it too).
@@ -113,6 +113,9 @@ impl Mode {
             .map(|c| c.clients)
             .unwrap_or_default();
         phoecord_installer::discover::discover_with(&extra)
+            .into_iter()
+            .filter(|client| client.channel == Channel::Phoenix)
+            .collect()
     }
 }
 
@@ -137,8 +140,6 @@ fn demo_clients() -> Vec<Client> {
         version: Some(version.into()),
     };
     vec![
-        c(Channel::Stable, "1.0.9172", "/demo/Discord"),
-        c(Channel::Canary, "1.0.1355", "/demo/Discord Canary"),
         c(Channel::Phoenix, "0.1.0.2208", "/demo/DiscordPhoenix/app"),
     ]
 }
@@ -942,30 +943,29 @@ mod tests {
         let env = m.env().unwrap();
         let sys = m.system();
         assert!(!read_status(&m).installed);
-        phoecord_installer::install::install_with(&env, sys.as_ref(), Some(Channel::Canary))
+        phoecord_installer::install::install_with(&env, sys.as_ref(), Some(Channel::Phoenix))
             .unwrap();
         let s = read_status(&m);
         assert!(s.installed);
         assert_eq!(s.trusted, Some(true));
         if env.os == phoecord_installer::system::Os::MacOs {
-            // macOS has no per-install shortcut and install records no target: Lunacord starts
-            // every client through the proxy, so once installed they are all on.
+            // macOS has no per-install shortcut; the Phoenix client is available once installed.
             assert!(s.clients.iter().all(|c| s.is_client_on(c)));
         } else {
-            // Windows and Linux: only the install made for Canary has its shortcut.
+            // Windows and Linux: only Phoenix is shown and receives the shortcut.
             assert!(
                 s.clients
                     .iter()
-                    .all(|c| !s.is_client_on(c) || c.client.channel == Channel::Canary)
+                    .all(|c| !s.is_client_on(c) || c.client.channel == Channel::Phoenix)
             );
             assert!(
                 s.clients
                     .iter()
-                    .any(|c| c.client.channel == Channel::Canary && s.is_client_on(c))
+                    .any(|c| c.client.channel == Channel::Phoenix && s.is_client_on(c))
                     || !s
                         .clients
                         .iter()
-                        .any(|c| c.client.channel == Channel::Canary)
+                        .any(|c| c.client.channel == Channel::Phoenix)
             );
         }
         assert!(!s.needs_repair());

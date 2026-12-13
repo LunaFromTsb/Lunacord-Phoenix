@@ -333,8 +333,8 @@ impl App {
         );
     }
 
-    /// "Choose folder…": a Discord installed outside the default folders. The folder is kept in
-    /// `clients` in `config.toml` only when it holds a client, so `launch` finds it too.
+    /// "Choose folder…": Discord Phoenix installed outside the default folders. The folder is kept
+    /// in `clients` in `config.toml` only when it holds Phoenix, so `launch` finds it too.
     pub fn choose_client_folder(&mut self, ctx: &egui::Context) {
         let Some(dir) = rfd::FileDialog::new()
             .set_title(self.tr.t("gui-choose-folder-title"))
@@ -342,7 +342,10 @@ impl App {
         else {
             return;
         };
-        let found = phoecord_installer::discover::clients_at(&dir);
+        let found: Vec<_> = phoecord_installer::discover::clients_at(&dir)
+            .into_iter()
+            .filter(|client| client.channel == Channel::Phoenix)
+            .collect();
         let shown = dir.display().to_string();
         if found.is_empty() {
             let t = self.tr.f("gui-folder-no-discord", &[("path", &shown)]);

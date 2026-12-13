@@ -63,6 +63,11 @@ pub unsafe extern "system" fn DllMain(module: HMODULE, reason: u32, reserved: *m
                 // client's own sign-in path runs, the same reasoning as `client_state` above.
                 #[cfg(target_arch = "x86_64")]
                 crate::hooks::access_gate::early_install();
+                // PhoeCord Portable (M8): Phoenix's token goes to the portable folder, not to the
+                // PC's Credential Manager; only with `PHOECORD_PORTABLE_ROOT` set, first of all
+                // so no read of the real store can come before it.
+                #[cfg(target_arch = "x86_64")]
+                crate::hooks::portable::early_install();
                 // 2.2.4: every outgoing frame, `IDENTIFY` too, in an in-process launch.
                 #[cfg(target_arch = "x86_64")]
                 if !gate_only {
@@ -203,6 +208,8 @@ fn run() {
         ));
     }
     #[cfg(target_arch = "x86_64")]
+    crate::hooks::portable::report(&log);
+    #[cfg(target_arch = "x86_64")]
     configure_restart(&log);
     #[cfg(target_arch = "x86_64")]
     configure_taskbar(&log);
@@ -247,6 +254,13 @@ fn report_to_proxy(log: &Logger, r: Report) {
         Ok(n) => n,
         Err(e) => return log.log(&format!("ipc: cannot name the pipe: {e}")),
     };
+    // MessageLogger reads a message deleted before PhoeCord saw it from Phoenix's own cache:
+    // in this process (in-process launch) and, over the pipe, in the proxy.
+    let store_dir =
+        phoecord_transport::phoenix_store::data_dir_here().map(|d| d.display().to_string());
+    if let Some(dir) = &store_dir {
+        phoecord_transport::phoenix_store::set_data_dir(std::path::PathBuf::from(dir));
+    }
     let msgs = [
         Msg::Hello {
             loader_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -258,6 +272,10 @@ fn report_to_proxy(log: &Logger, r: Report) {
         Msg::Status {
             ui: r.ui,
             reason: r.reason,
+        },
+        // Last: an older proxy drops the connection at a type it does not know.
+        Msg::PhoenixStore {
+            dir: store_dir.clone().unwrap_or_default(),
         },
     ];
     let mut last = None;
@@ -442,6 +460,7 @@ fn analyze(log: &Logger) -> Option<Report> {
             patched |= install_ctrl_enter_send(log);
             patched |= install_frame_scripts(log);
             patched |= install_no_mosaic(log);
+            patched |= install_plain_folder_icon(log, v.file_version.as_deref());
             patched |= install_avatar_viewer(log);
         }
     } else {
@@ -1862,6 +1881,105 @@ fn install_voice_join(log: &Logger) -> bool {
     #[cfg(not(all(windows, target_arch = "x86_64")))]
     {
         let _ = log;
+        false
+    }
+}
+
+/// Builds PlainFolderIcon's detour crashes: 2.0.x (live 2026-12-13, Stable 2.0.101321).
+#[cfg_attr(not(all(windows, target_arch = "x86_64")), allow(dead_code))]
+fn crashes_on(file_version: Option<&str>) -> bool {
+    file_version.is_some_and(|v| v.starts_with("2."))
+}
+
+/// PlainFolderIcon (P.67), if the user switched it on, from the structural `folder_grid` target.
+/// Returns whether it is in place.
+fn install_plain_folder_icon(log: &Logger, file_version: Option<&str>) -> bool {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        use crate::hooks::plain_folder_icon;
+        use phoecord_transport::config::{Config, Paths};
+        let id = plain_folder_icon::ID;
+        // Live 2026-12-13 on Stable 2.0.101321: with the detour on, Discord exits about a
+        // second after start (0xC0000409, fail-fast). The grid was only checked on 0.1.0.2498.
+        // Kept off on 2.0.x until the detour is fixed there.
+        if crashes_on(file_version) {
+            if Paths::resolve().config.is_file()
+                && Config::load(&Paths::resolve().config)
+                    .is_ok_and(|cfg| plain_folder_icon::wanted(&cfg))
+            {
+                log.log(&format!(
+                    "{id}: off (it crashes Discord {} at start; fix pending)",
+                    file_version.unwrap_or("2.0.x")
+                ));
+            }
+            return false;
+        }
+        let paths = Paths::resolve();
+        if !paths.config.is_file() {
+            return false;
+        }
+        if !Config::load(&paths.config).is_ok_and(|cfg| plain_folder_icon::wanted(&cfg)) {
+            return false;
+        }
+        let Some(found) = structural().map(|s| &s.targets.folder_grid) else {
+            log.log(&format!("{id}: off (no structural locators on this build)"));
+            return false;
+        };
+        let g = match found {
+            Ok(v) => *v,
+            Err(e) => {
+                log.log(&format!("{id}: off ({e})"));
+                return false;
+            }
+        };
+        let layout = plain_folder_icon::Layout {
+            mask_size: g.mask_size,
+            layer_size: g.layout.size,
+            fields: g.layout.fields,
+            image: g.layout.image,
+            takes_name: g.takes_name,
+        };
+        if let Some(why) = layout.unfit() {
+            log.log(&format!("{id}: off ({why})"));
+            return false;
+        }
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let fns = plain_folder_icon::Fns {
+            layer: base + g.layer,
+            source: base + g.source,
+        };
+        let installed = match crate::hook::global().lock() {
+            // SAFETY: the grid, `BlobMask::layer` and `ImageSource::from` are the unique matches
+            // of the structural locator in this image, checked for Win64's arguments, and the
+            // layout is what it read for them (and fits the detour's buffers, above).
+            Ok(mut set) => {
+                unsafe { plain_folder_icon::prepare(&mut set, base + g.grid, fns, layout) }
+                    .and_then(|()| set.install_all())
+            }
+            Err(_) => {
+                log.log(&format!("{id}: off (hook set poisoned)"));
+                return false;
+            }
+        };
+        match installed {
+            Ok(()) => {
+                log.log(&format!(
+                    "{id}: patched (mask {:#x}, layer {:#x}, fields +{:#x}, name {})",
+                    g.mask_size, g.layout.size, g.layout.fields, g.takes_name
+                ));
+                true
+            }
+            Err(e) => {
+                log.log(&format!("{id}: not installed ({e})"));
+                false
+            }
+        }
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        let _ = (log, file_version);
         false
     }
 }
@@ -3639,6 +3757,27 @@ fn install_view_wraps(
         // SAFETY: a null module name returns the host exe's base, mapped for the life of the
         // process.
         let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        // Which render the message row hooks wrap: `RowView`'s on the 0.1.0.x builds read live,
+        // Sunbird's `MessageRow::render` where the structural locators decoded it (2.0.x).
+        let row = crate::hooks::message_row::configure(
+            v.file_version.as_deref(),
+            crate::structural::layouts().map(|l| l.message_row.clone()),
+        );
+        match &row {
+            crate::hooks::message_row::RowTarget::RowView => {}
+            crate::hooks::message_row::RowTarget::Sunbird(layout) => {
+                view_wrap::set_args(View::MessageRow, layout.window, layout.app);
+                log.log(&format!(
+                    "message rows: Sunbird's MessageRow render at {:#x} (message id +{:#x}, window arg {}, app arg {})",
+                    layout.render, layout.id, layout.window, layout.app
+                ));
+            }
+            crate::hooks::message_row::RowTarget::Off(why) => {
+                log.log(&format!(
+                    "message rows: off (no row's message id on this build: {why}); MessageLogger writes into the text"
+                ));
+            }
+        }
         let mut hooks = view_surfaces();
         if let Some(layout) = views {
             // A field a build does not have decoded (2.0.x: the profile's user id, the gone member
@@ -3687,6 +3826,12 @@ fn install_view_wraps(
         if avatar_known {
             avatar_surface(&mut hooks, &scan, base, log);
             crate::worker::radial_status_surface(&mut hooks, &scan, base, log);
+        } else if phoecord_transport::config::Config::load(
+            &phoecord_transport::config::Paths::resolve().config,
+        )
+        .is_ok_and(|cfg| cfg.is_enabled(phoecord_plugins::radial_status::PLUGIN_ID))
+        {
+            log.log("radial status: off (the avatar's size byte was not decoded on this build)");
         }
         role_button_surface(&mut hooks, &scan, base, log);
         crate::worker::title_bar_surface(&mut hooks, &scan, base, log);
@@ -3721,10 +3866,16 @@ fn install_view_wraps(
             log.log("view wrap: off (hook set poisoned)");
             return false;
         };
-        let locate = |view| {
-            scan.view_render(view)
+        let locate = |view| match (&row, view) {
+            (crate::hooks::message_row::RowTarget::Sunbird(layout), View::MessageRow)
+                if layout.render < image_len() as usize =>
+            {
+                Ok(base + layout.render)
+            }
+            _ => scan
+                .view_render(view)
                 .map(|found| base + found.rva as usize)
-                .map_err(|e| e.to_string())
+                .map_err(|e| e.to_string()),
         };
         let hook_log: crate::hooks::guard::LogFn =
             std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
@@ -3773,6 +3924,17 @@ fn install_view_wraps(
                     crate::ui::modal::set_available(true);
                 }
                 if on.contains(&View::MessageRow.signature()) {
+                    // On the proxy transport the marks come from the proxy's MessageLogger,
+                    // where the rows know which message they draw (Sunbird's row on 2.0.x).
+                    if crate::worker::in_process().is_none()
+                        && crate::hooks::message_row::rows_known()
+                        && phoecord_transport::config::Config::load(
+                            &phoecord_transport::config::Paths::resolve().config,
+                        )
+                        .is_ok_and(|cfg| cfg.is_enabled("message_logger"))
+                    {
+                        crate::hooks::logger_marks::start();
+                    }
                     phoecord_plugins::message_logger::shared_marks().show_in_rows();
                     phoecord_plugins::translate::shared_translations().show_in_rows();
                     phoecord_plugins::message_link_embeds::shared_previews().show_in_rows();
@@ -3974,5 +4136,15 @@ mod layout_gate_tests {
         assert!(settings_adapted(&at("0.1.0.2498")).is_ok());
         assert!(settings_adapted(&at("0.1.0.7")).is_err());
         assert!(settings_adapted(&with(None)).is_err());
+    }
+}
+
+#[cfg(test)]
+mod plain_folder_icon_gate {
+    #[test]
+    fn the_folder_icon_stays_off_on_2_0_x_only() {
+        assert!(super::crashes_on(Some("2.0.101321")));
+        assert!(!super::crashes_on(Some("0.1.0.2498")));
+        assert!(!super::crashes_on(None));
     }
 }
