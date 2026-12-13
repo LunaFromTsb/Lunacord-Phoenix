@@ -38,7 +38,7 @@ const RING: (f32, f32) = (IGNITE, 0.95);
 const UNDERLINE: (f32, f32) = (0.55, 0.85);
 /// First letter of the name, the gap between letters and each letter's length.
 const NAME_AT: f32 = 0.30;
-const NAME_STEP: f32 = 0.035;
+const NAME_STEP: f32 = 0.0175;
 const NAME_LEN: f32 = 0.38;
 const NAME: &str = "Lunacord Phoenix";
 /// When the iris starts opening, unless skipped earlier.
