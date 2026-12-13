@@ -42,7 +42,7 @@ pub enum Step {
     /// of what was written. Uninstall removes the file only while it still has that hash.
     LoaderCopy { path: PathBuf, sha256: String },
     /// Windows: Lunacord's own Run value that opens Discord through Lunacord at sign-in
-    /// (`HKCU\...\Run\<name>`, the command of the "Discord (Lunacord)" shortcut).
+    /// (`HKCU\...\Run\<name>`, the command of the "Discord (Lunacord Phoenix)" shortcut).
     DiscordRunKey { name: String, value: String },
     /// Windows: one of Discord's own Run values, taken away so that plain Discord does not start at
     /// sign-in. Undoing the step (uninstall, or turning the option off) writes it back exactly.

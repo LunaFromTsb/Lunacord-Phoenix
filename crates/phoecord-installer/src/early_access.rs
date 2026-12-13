@@ -174,7 +174,7 @@ pub fn install_shortcut_arguments(app: &Path) -> String {
 /// has the plain name.
 #[must_use]
 pub fn install_shortcut_name() -> String {
-    "Discord Phoenix (Lunacord, other install)".to_string()
+    "Discord Phoenix (Lunacord Phoenix, other install)".to_string()
 }
 
 /// Makes sure the "Discord Phoenix (Lunacord Phoenix)" shortcuts exist (Start menu, and `desktop`'s) for
@@ -703,7 +703,7 @@ mod linux_tests {
         assert_eq!(made.len(), 2, "{made:?}");
         let other = std::fs::read_to_string(
             e.applications_dir
-                .join("Discord Phoenix (Lunacord, other install).desktop"),
+                .join("Discord Phoenix (Lunacord Phoenix, other install).desktop"),
         )
         .unwrap();
         assert!(
