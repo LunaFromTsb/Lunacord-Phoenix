@@ -8,7 +8,7 @@ export interface Category { id: string; title: string; items: QA[] }
 type Bi<T> = Record<Lang, T>;
 
 const REPO = "https://github.com/LunaFromTsb/Lunacord-Phoenix";
-const DC = "https://discord.gg/dV3pVd2aDY";
+const DC = "https://discord.gg/JCskCrHWRu";
 
 export const FAQ: Bi<Category[]> = {
   en: [
