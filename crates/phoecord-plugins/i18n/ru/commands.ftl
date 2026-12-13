@@ -1,4 +1,4 @@
-# Команда /phoecord. Ответ любой подкоманды `/lunacord <имя>` собирается, пока работает этот
+# Команда /lunacord. Ответ любой подкоманды `/lunacord <имя>` собирается, пока работает этот
 # плагин, поэтому тексты подкоманд других плагинов тоже лежат здесь, с id плагина в начале ключа.
 plugins-header = Плагины Lunacord Phoenix
 plugin-off = Плагин `{ $id }` выключен. Включите его командой `/lunacord toggle { $id }`.
@@ -47,6 +47,7 @@ rmcord-no-reply = Команда rmcord не сработала. Плагин в
 silent_delete-no-reply = Команда SilentDelete не сработала. Плагин включён? Включите: `/lunacord toggle silent_delete`.
 voice_chat_utilities-no-reply = Нечего показать: запустите как `/lunacord vcu`.
 # QuestMaster: `/lunacord quests`.
+quest_master-opening = Открываю окно QuestMaster.
 quest_master-starting = QuestMaster запускается; прогресс пишется в журнал Lunacord Phoenix.
 quest_master-already = QuestMaster уже работает. Состояние: `/lunacord quests status`; перезапуск: `/lunacord quests retry`.
 quest_master-stopping = QuestMaster останавливается.
@@ -55,7 +56,7 @@ quest_master-retry = QuestMaster сейчас перезапустится; за
 quest_master-claiming = Забираю награду за `{ $id }`; результат будет в журнале.
 quest_master-claim-none = У `{ $id }` нет награды, которую можно забрать.
 quest_master-claim-missing = Укажите задание: `/lunacord quests claim <id задания>`.
-quest_master-unknown-action = Неизвестное действие `{ $action }`. Доступны: list, start, stop, status, claim, retry.
+quest_master-unknown-action = Неизвестное действие `{ $action }`. Доступны: open, list, start, stop, status, claim, retry.
 quest_master-list-empty = Задания ещё не загружены; загружаю. Повторите команду через пару секунд.
 quest_master-list-header = Заданий: { $count }
 quest_master-list-line = `{ $id }` { $name }: { $type }, { $label }: { $reward }

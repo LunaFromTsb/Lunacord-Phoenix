@@ -944,8 +944,10 @@ pub fn avatar_surface(
 }
 
 /// RadialStatus's ring around avatars (P.85): registered only when `radial_status` is on at
-/// start and the element and style functions are found; it hooks `Avatar`'s render closure, as
-/// ViewIcons does. Without the avatar's status byte the ring is drawn and the client's dot stays.
+/// start and the element and style functions are found; it hooks every closure that renders
+/// `Avatar` (`radial_status::VIEWS`: the `RefCell` one ViewIcons hooks and the two plain-cell
+/// ones the lists draw through on Windows Stable 2.0.101321). Without the avatar's status byte
+/// the ring is drawn and the client's dot stays.
 pub fn radial_status_surface(
     hooks: &mut crate::hooks::view_wrap::ViewHooks,
     scan: &crate::hooks::found::Scan<'_>,
@@ -985,12 +987,20 @@ pub fn radial_status_surface(
         .with_layout()
     };
     let status_at = avatar::layout().status_at;
+    let closures = radial_status::VIEWS
+        .iter()
+        .map(|(view, _)| view.signature())
+        .collect::<Vec<_>>()
+        .join(", ");
     log.log(&match status_at {
-        Some(at) => format!("radial status: on (status byte +{at:#x})"),
-        None => "radial status: on (no status byte: the client's dot stays)".to_owned(),
+        Some(at) => format!("radial status: on (status byte +{at:#x}; on {closures})"),
+        None => {
+            format!("radial status: on (no status byte: the client's dot stays; on {closures})")
+        }
     });
     let out: crate::hooks::guard::LogFn =
         std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    radial_status_dots(base, log, out.clone());
     // SAFETY: the builders are the client's own, `add` puts the hook on `Avatar`'s render
     // closures only, and its writes go to the status byte of the avatar being rendered.
     unsafe {
@@ -1002,6 +1012,49 @@ pub fn radial_status_surface(
             status_at,
             out,
         );
+    }
+}
+
+/// RadialStatus's hiding of the status dots drawn beside an avatar (P.85): a detour over the
+/// dot's metrics (sigs' `status_dot_metrics`), added to the global hook set, which the view wrap
+/// installs with its own.
+fn radial_status_dots(base: usize, log: &Logger, out: crate::hooks::guard::LogFn) {
+    let metrics = match crate::structural::current().and_then(|s| s.rva("status_dot_metrics")) {
+        Some(Ok(rva)) => rva as usize,
+        Some(Err(e)) => return log.log(&format!("radial status: dots beside avatars stay ({e})")),
+        None => {
+            return log.log(
+                "radial status: dots beside avatars stay (no structural locators on this build)",
+            );
+        }
+    };
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        let added = match crate::hook::global().lock() {
+            // SAFETY: the metrics are the unique match of their structural locator in this image,
+            // a Win64 function writing five `f32`s to its first argument.
+            Ok(mut set) => {
+                unsafe { crate::hooks::radial_status::dot::prepare(&mut set, base + metrics, out) }
+                    .and_then(|()| set.install_all())
+            }
+            Err(_) => {
+                return log.log("radial status: dots beside avatars stay (hook set poisoned)");
+            }
+        };
+        match added {
+            Ok(()) => log.log(&format!(
+                "radial status: dots beside avatars hidden (metrics at rva {metrics:#x})"
+            )),
+            Err(e) => log.log(&format!("radial status: dots beside avatars stay ({e})")),
+        }
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        let _ = (base, out);
+        log.log(&format!(
+            "radial status: dots beside avatars stay (the metrics at rva {metrics:#x} are hooked on \
+             Windows only)"
+        ));
     }
 }
 
@@ -1900,7 +1953,8 @@ pub fn modal_surface(
         Some(transport) => transport.modal_said(said),
         None => relay_said(said),
     });
-    // The Sessions, Experiments and Implicit Friends settings pages open their plugin's window and answer it.
+    // The Sessions, Experiments, Implicit Friends and QuestMaster settings pages open their plugin's
+    // window and answer it.
     crate::ui::plugin_pages::connect(
         std::sync::Arc::new(|plugin, entry| {
             use crate::hooks::context_menu::MenuSink as _;
@@ -3846,8 +3900,8 @@ pub fn player_action_to_proxy(action: &str) -> Result<(), String> {
 pub static BACKGROUND_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The built-in plugins that put a button in the title bar (`MenuKind::TitleBar`, #541): the
-/// surface is registered only while one is on at start.
-const TITLE_BAR_PLUGINS: &[&str] = &["rmcord"];
+/// surface is registered only while one is on at start. QuestMaster's opens its window.
+const TITLE_BAR_PLUGINS: &[&str] = &["rmcord", "quest_master"];
 
 /// ShowTimeoutDuration on the proxy transport: the observer sees no REST responses, so the
 /// authors of the history's messages are known to the proxy's plugin only.
@@ -3880,8 +3934,8 @@ pub fn ask_proxy_for_timeouts() {
 }
 
 /// The settings of the 2.4.9 row: `[plugins.message_logger]`'s `deleteStyle`, `inlineEdits` and
-/// `collapseDeleted` (Vencord's names and defaults), and the "Translate" button while Translate
-/// is on.
+/// `collapseDeleted` (Vencord's names and defaults, but `deleteStyle` defaults to `overlay`),
+/// the "Translate" button while Translate is on, and where the row's message text starts.
 pub fn row_settings(config: &phoecord_transport::config::Config) -> crate::ui::row_ui::RowSettings {
     use crate::ui::row_ui::{DeleteStyle, RowSettings};
     let logger = config.plugins.get("message_logger");
@@ -3895,10 +3949,11 @@ pub fn row_settings(config: &phoecord_transport::config::Config) -> crate::ui::r
         delete_style: logger
             .and_then(|t| t.get("deleteStyle"))
             .and_then(|v| v.as_str())
-            .map_or(DeleteStyle::Text, DeleteStyle::parse),
+            .map_or(DeleteStyle::Overlay, DeleteStyle::parse),
         inline_edits: flag("inlineEdits", true),
         collapse_deleted: flag("collapseDeleted", false),
         translate_button: config.is_enabled("translate"),
+        text_column: crate::hooks::message_row::text_column(),
     }
 }
 

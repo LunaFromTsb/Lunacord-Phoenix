@@ -1,9 +1,9 @@
-//! Lunacord's pages on Phoenix's native settings (tasks 2.3.3 and 2.3.24): an inline detour on
-//! the user settings section render. While one of Lunacord's pages is selected in the sidebar
+//! PhoeCord's pages on Phoenix's native settings (tasks 2.3.3 and 2.3.24): an inline detour on
+//! the user settings section render. While one of PhoeCord's pages is selected in the sidebar
 //! ([`crate::hooks::settings_sidebar`]), the client shows its developer page
 //! (`page = 16`, `byte [self+0x61f]` on 0.1.0.2208 and `[self+0x5bc]` on 0.1.0.2498,
 //! `ken-static-2.3.3-2026-11-28.md`, 2.4.21), and the hook puts
-//! Lunacord's page in the output in its place: since 0.9.3 the page's own element, written over
+//! PhoeCord's page in the output in its place: since 0.9.3 the page's own element, written over
 //! the client's (so it can be as high as the pane); when the page is not one element, a new
 //! unstyled `div` holding an empty one and then what [`draw_phoecord_page`] gives, through the
 //! shared [`Builders::append`]. The client's element is left to the frame's arena, undrawn.
@@ -16,7 +16,7 @@
 //! [`crate::hooks::settings_host::Host::section`] lays out ([`crate::ui::section`]), drawn by
 //! [`crate::hooks::section_draw`] with what [`Page`] holds.
 //!
-//! **Redraw (0.9.3).** The settings view is not rendered again by a click on one of Lunacord's
+//! **Redraw (0.9.3).** The settings view is not rendered again by a click on one of PhoeCord's
 //! blocks: on 0.1.0.2498 a tester saw a plugin's settings open only every other click, each click
 //! showing what the one before it did. The render records its view's entity ([`redraw`]), and a
 //! click on the page notifies it, as the account panel's switches do (2.3.17).
@@ -41,7 +41,7 @@ use super::guard::{Breaker, LogFn};
 use super::input;
 use super::section_draw::{Draw, InputDraw, Motion};
 use super::settings_host::Host;
-use super::settings_sidebar::{LunacordPage, SELECTION, Selection};
+use super::settings_sidebar::{PhoeCordPage, SELECTION, Selection};
 use super::switch::Switches;
 use crate::hook::{HookError, HookSet};
 use crate::ui::section::{Node, SectionPage, has_dropdown, split_modal};
@@ -54,10 +54,10 @@ use std::time::{Duration, Instant};
 /// the page was not on screen in between.
 pub const GONE: Duration = Duration::from_secs(2);
 
-/// The entity of the settings view whose render drew Lunacord's page last; 0 before.
+/// The entity of the settings view whose render drew PhoeCord's page last; 0 before.
 static ENTITY: AtomicU64 = AtomicU64::new(0);
 
-/// Asks the client to render the settings view again, from a click on one of Lunacord's pages
+/// Asks the client to render the settings view again, from a click on one of PhoeCord's pages
 /// (`app` is the client's `&mut App`). Nothing happens before the page was drawn once, or without
 /// the client's notify function ([`Frames::at`]).
 pub fn redraw(app: usize) {
@@ -93,12 +93,12 @@ pub unsafe extern "C-unwind" fn on_dismiss(_closure: usize, _window: usize, app:
 struct Watch {
     /// Escape was down at the last render.
     escape: bool,
-    /// The last render that showed a page of Lunacord's, and whether a modal was open then (it
+    /// The last render that showed a page of PhoeCord's, and whether a modal was open then (it
     /// asked for the next frame).
     drawn: Option<(Instant, bool)>,
 }
 
-/// What a render that shows Lunacord's page does with the modal before drawing: `true` when the
+/// What a render that shows PhoeCord's page does with the modal before drawing: `true` when the
 /// modal is to be closed. `escape` is whether the key is down now, `asks_frames` whether open
 /// modals ask for every frame: only then does a gap since a render with the modal open mean the
 /// page was gone. A modal opened on an idle page (not rendered for a while) is not closed.
@@ -163,7 +163,7 @@ static LOGGED: AtomicBool = AtomicBool::new(false);
 
 /// What the hook draws with and for.
 pub struct Page {
-    /// The states of Lunacord's text fields; used on the client's UI thread only.
+    /// The states of PhoeCord's text fields; used on the client's UI thread only.
     pub fields: Mutex<input::Fields>,
     pub builders: Builders,
     pub switches: Switches,
@@ -344,7 +344,7 @@ fn after_render(state: &State, sret: usize, this: usize, window: usize, cx: usiz
     match shown {
         Ok(true) => {
             if !LOGGED.swap(true, Ordering::Relaxed) {
-                (state.log)("settings page: Lunacord's page drawn");
+                (state.log)("settings page: PhoeCord's page drawn");
             }
             if state.page.host.modal_open()
                 && let (Some(dismiss), Some(at)) = (&state.page.dismiss, at)
@@ -377,34 +377,36 @@ fn after_render(state: &State, sret: usize, this: usize, window: usize, cx: usiz
     }
 }
 
-/// What Lunacord's page `which` holds: one element, the whole page, or, when a modal is open, no
+/// What PhoeCord's page `which` holds: one element, the whole page, or, when a modal is open, no
 /// page and the modal to show in its place.
 ///
 /// # Safety
 /// As [`Draw::page`]: on the client's UI thread inside a draw; each element is used once.
 pub unsafe fn draw_phoecord_page(
-    which: LunacordPage,
+    which: PhoeCordPage,
     page: &Page,
     mem: &dyn Memory,
     at: Option<input::Draw>,
 ) -> (Vec<Child>, Option<Child>) {
     let nodes = page.host.section(match which {
-        LunacordPage::Main => SectionPage::Lunacord,
-        LunacordPage::Plugins => SectionPage::Plugins,
-        LunacordPage::Themes => SectionPage::Themes,
-        LunacordPage::Backup => SectionPage::Backup,
-        LunacordPage::Experiments => SectionPage::Experiments,
-        LunacordPage::Sessions => SectionPage::Sessions,
-        LunacordPage::Implicit => SectionPage::Implicit,
+        PhoeCordPage::Main => SectionPage::PhoeCord,
+        PhoeCordPage::Plugins => SectionPage::Plugins,
+        PhoeCordPage::Themes => SectionPage::Themes,
+        PhoeCordPage::Backup => SectionPage::Backup,
+        PhoeCordPage::Experiments => SectionPage::Experiments,
+        PhoeCordPage::Sessions => SectionPage::Sessions,
+        PhoeCordPage::Implicit => SectionPage::Implicit,
+        PhoeCordPage::Quests => SectionPage::Quests,
     });
     let section = match which {
-        LunacordPage::Main => SectionPage::Lunacord,
-        LunacordPage::Plugins => SectionPage::Plugins,
-        LunacordPage::Themes => SectionPage::Themes,
-        LunacordPage::Backup => SectionPage::Backup,
-        LunacordPage::Experiments => SectionPage::Experiments,
-        LunacordPage::Sessions => SectionPage::Sessions,
-        LunacordPage::Implicit => SectionPage::Implicit,
+        PhoeCordPage::Main => SectionPage::PhoeCord,
+        PhoeCordPage::Plugins => SectionPage::Plugins,
+        PhoeCordPage::Themes => SectionPage::Themes,
+        PhoeCordPage::Backup => SectionPage::Backup,
+        PhoeCordPage::Experiments => SectionPage::Experiments,
+        PhoeCordPage::Sessions => SectionPage::Sessions,
+        PhoeCordPage::Implicit => SectionPage::Implicit,
+        PhoeCordPage::Quests => SectionPage::Quests,
     };
     let list_open = nodes.iter().any(|n| has_dropdown(n, true));
     let frame = page
@@ -460,7 +462,7 @@ pub unsafe fn draw_phoecord_page(
     (children, modal)
 }
 
-/// Puts Lunacord's page at `out`, the output of the render of `view`, which shows the client page
+/// Puts PhoeCord's page at `out`, the output of the render of `view`, which shows the client page
 /// `client_page`, if `selection` says one is open there. `Ok(false)` when none is: `out` is then
 /// the client's, untouched, as it is on an error.
 ///
@@ -475,7 +477,7 @@ unsafe fn show(
     client_page: u8,
     at: Option<input::Draw>,
 ) -> Result<bool, ElementError> {
-    // Asked on every render: leaving the carrier page is what closes Lunacord's.
+    // Asked on every render: leaving the carrier page is what closes PhoeCord's.
     let Some(which) = selection.shown(view, client_page) else {
         return Ok(false);
     };
@@ -646,7 +648,7 @@ mod tests {
 
     #[test]
     fn a_selected_page_is_drawn_in_place_of_the_clients() {
-        for which in LunacordPage::ALL {
+        for which in PhoeCordPage::ALL {
             let selection = Selection::new();
             selection.select(Some(which));
             let (out, calls) = render(&selection, CARRIER);
@@ -667,7 +669,7 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            // The last two pushes are the root's: the empty div, then Lunacord's page.
+            // The last two pushes are the root's: the empty div, then PhoeCord's page.
             let root = &pushed[pushed.len() - 2..];
             assert_eq!(root[0], A_DIV, "an empty div, not the client's element");
             assert!(
@@ -704,7 +706,7 @@ mod tests {
     fn the_page_is_stale_until_what_it_waits_for_is_drawn() {
         let dir = tempfile::tempdir().unwrap();
         let host = host_in(dir.path());
-        host.section(SectionPage::Lunacord);
+        host.section(SectionPage::PhoeCord);
         // The proxy is not there, so its thread ends without an answer.
         let until = Instant::now() + Duration::from_secs(20);
         while host.stale() {
@@ -726,14 +728,14 @@ mod tests {
         )
         .unwrap();
         let host = host_in(dir.path());
-        let before = host.section(SectionPage::Lunacord);
+        let before = host.section(SectionPage::PhoeCord);
         assert!(says(&before, "Quick actions"));
         let russian = Press::Language(Some("ru".into()));
         assert!(presses(&before).contains(&&russian));
         click(&host, &russian);
         let text = std::fs::read_to_string(dir.path().join("config.toml")).unwrap();
         assert!(text.contains("language = \"ru\""), "{text}");
-        let after = host.section(SectionPage::Lunacord);
+        let after = host.section(SectionPage::PhoeCord);
         assert!(says(&after, "Быстрые действия"), "drawn again, in Russian");
     }
 
@@ -741,7 +743,7 @@ mod tests {
     fn a_switch_of_the_pages_reaches_them_through_the_shared_switch_handler() {
         let dir = tempfile::tempdir().unwrap();
         let host = host_in(dir.path());
-        host.section(SectionPage::Lunacord);
+        host.section(SectionPage::PhoeCord);
         let key = host.presses().key(&Press::FullReady);
         host.click(SWITCH_KEYS + key, false);
         let text = std::fs::read_to_string(dir.path().join("config.toml")).unwrap();
@@ -784,7 +786,7 @@ mod tests {
             "the developer page is the client's"
         );
 
-        selection.select(Some(LunacordPage::Plugins));
+        selection.select(Some(PhoeCordPage::Plugins));
         let (out, calls) = render(&selection, 1);
         assert_eq!((out, calls.len()), (ORIGINAL, 0));
         assert_eq!(selection.current(), None);
@@ -800,7 +802,7 @@ mod tests {
             ..page()
         };
         let selection = Selection::new();
-        selection.select(Some(LunacordPage::Main));
+        selection.select(Some(PhoeCordPage::Main));
         click(&page.host, &Press::AskRestart);
         assert!(page.host.modal_open());
         let draw = |page: &Page| {
@@ -889,7 +891,7 @@ mod tests {
     #[test]
     fn what_is_not_an_element_is_not_replaced() {
         let selection = Selection::new();
-        selection.select(Some(LunacordPage::Main));
+        selection.select(Some(PhoeCordPage::Main));
         let mut out: [usize; 4] = [0x11, 0, 0x33, 0];
         elements::take();
         // SAFETY: as in `render`.

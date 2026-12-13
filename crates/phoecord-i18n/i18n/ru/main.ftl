@@ -32,14 +32,14 @@ cli-intro =
     Большинству нужно приложение-установщик (Lunacord Phoenix.app на Mac, установщик Lunacord Phoenix на Windows), а не эта программа.
 
     Команды для командной строки:
-      phoecord setup     настроить Lunacord Phoenix (сертификат, автозапуск)
-      phoecord launch    запустить Discord через Lunacord Phoenix
-      phoecord run       запустить только прокси в этом окне
-      phoecord --help    все команды
+      lunacord-phoenix setup     настроить Lunacord Phoenix (сертификат, автозапуск)
+      lunacord-phoenix launch    запустить Discord через Lunacord Phoenix
+      lunacord-phoenix run       запустить только прокси в этом окне
+      lunacord-phoenix --help    все команды
 
-cli-setup-done = Готово. Полностью закройте Discord и запустите его командой `phoecord launch`.
-cli-uninstall-done = Lunacord Phoenix удалён. Перезапустите Discord без `phoecord launch`.
-cli-uninstall-incomplete = не все шаги удалось отменить; они остались в install.log, запустите `phoecord uninstall` ещё раз
+cli-setup-done = Готово. Полностью закройте Discord и запустите его командой `lunacord-phoenix launch`.
+cli-uninstall-done = Lunacord Phoenix удалён. Перезапустите Discord без `lunacord-phoenix launch`.
+cli-uninstall-incomplete = не все шаги удалось отменить; они остались в install.log, запустите `lunacord-phoenix uninstall` ещё раз
 cli-setup-steps = Новых шагов установки записано в install.log: { $count }
 cli-uninstall-removed = удалено   { $what }
 cli-uninstall-kept = оставлено { $what }
@@ -67,7 +67,7 @@ cmd-untrust = Убрать локальный сертификат CA из эт�
 cmd-plugins = Показать плагины и их состояние
 cmd-enable = Включить плагин
 cmd-disable = Выключить плагин
-cmd-toggle = Переключить плагин (например, `phoecord toggle fake_nitro`)
+cmd-toggle = Переключить плагин (например, `lunacord-phoenix toggle fake_nitro`)
 cmd-log = Показать последние удалённые и изменённые сообщения, сохранённые плагином message_logger
 cmd-import-vencord = Включить плагины Lunacord Phoenix, которые совпадают с включёнными плагинами Vencord / Vesktop / Equicord
 cmd-selftest = Проверить, что всё работает с настоящим Discord (вход в аккаунт не нужен)
@@ -94,9 +94,9 @@ cli-client-exited = Discord завершился ({ $status })
 cli-err-listen = не удалось слушать на { $listen }
 cli-err-start-discord = не удалось запустить Discord
 cli-err-also-inject-missing = { $path } (из --also-inject или [phoenix] also_inject в config.toml) не существует; Discord Phoenix не запущен
-cli-err-no-discord-linux = Discord не найден в PATH; укажите команду: phoecord launch -- /путь/к/discord
-cli-err-no-discord-windows = Discord не найден в %LOCALAPPDATA%; укажите команду: phoecord launch -- C:\путь\к\Discord.exe
-cli-err-no-discord-macos = Discord не найден в /Applications; укажите команду: phoecord launch -- /путь/к/Discord
+cli-err-no-discord-linux = Discord не найден в PATH; укажите команду: lunacord-phoenix launch -- /путь/к/discord
+cli-err-no-discord-windows = Discord не найден в %LOCALAPPDATA%; укажите команду: lunacord-phoenix launch -- C:\путь\к\Discord.exe
+cli-err-no-discord-macos = Discord не найден в /Applications; укажите команду: lunacord-phoenix launch -- /путь/к/Discord
 cli-error-prefix = ошибка
 cli-warning-prefix = предупреждение
 
@@ -104,7 +104,7 @@ cli-warning-prefix = предупреждение
 cli-plugin-on = вкл
 cli-plugin-off = выкл
 cli-plugins-vencord = (в Vencord: { $name })
-cli-no-such-plugin = плагина «{ $name }» нет (список: `phoecord plugins`)
+cli-no-such-plugin = плагина «{ $name }» нет (список: `lunacord-phoenix plugins`)
 cli-plugin-state-on = { $name }: включён
 cli-plugin-state-off = { $name }: выключен
 cli-gateway-note = (плагин шлюза: заработает после переподключения Discord; его вызывает Ctrl+R в Discord)
@@ -170,7 +170,7 @@ plugin-desc-permissions_viewer = Что разрешено пользовате�
 plugin-desc-unsuppress_embeds = Снова показывает встраивания сообщения или скрывает их
 plugin-desc-music_rich_presence = Rich Presence из того, что вы скробблите в Last.fm или ListenBrainz
 plugin-desc-custom_rpc = Добавляет полностью настраиваемую Rich Presence в ваш профиль
-plugin-desc-commands = Слэш-команда /phoecord: plugins, toggle
+plugin-desc-commands = Слэш-команда /lunacord: plugins, toggle
 plugin-desc-i_love_spam = Не скрывает сообщения «вероятных спамеров»
 plugin-desc-no_blocked_messages = Полностью скрывает сообщения заблокированных и игнорируемых пользователей
 plugin-desc-no_reply_mention = По умолчанию отключает уведомление автору при ответе
@@ -296,7 +296,7 @@ cli-uninstall-stopped = остановлен прокси Lunacord Phoenix (пр
 cli-uninstall-stop-failed = не удалось остановить работающий прокси Lunacord Phoenix: { $why }
 cli-arg-channel = Какой Discord запустить: stable, ptb, canary или phoenix (нужно, если установлено несколько; Phoenix запускается только по имени)
 cli-err-channel-not-installed = Discord { $channel } не установлен
-cli-err-phoenix-not-installed = Discord Phoenix не установлен. Установите его командой phoecord phoenix install (или на вкладке «Установка» приложения Lunacord Phoenix). Lunacord Phoenix ищет его в %LOCALAPPDATA%\DiscordPhoenix\app; если ваш лежит в другом месте: phoecord launch -- C:\путь\к\Discord.exe
+cli-err-phoenix-not-installed = Discord Phoenix не установлен. Установите его командой lunacord-phoenix phoenix install (или на вкладке «Установка» приложения Lunacord Phoenix). Lunacord Phoenix ищет его в %LOCALAPPDATA%\DiscordPhoenix\app; если ваш лежит в другом месте: lunacord-phoenix launch -- C:\путь\к\Discord.exe
 cli-err-phoenix-build-missing = сборки Discord Phoenix { $version } на этом ПК нет, поэтому ничего не запущено. Сборки здесь: { $builds }. Укажите одну из них в --build или --build latest для новейшей сборки релиза.
 cli-err-phoenix-client-missing = в { $dir } нет Discord Phoenix, поэтому ничего не запущено. Укажите папку установки Phoenix или сборки в DiscordPhoenix\phoecord-builds.
 cli-err-phoenix-build-conflict = --client указывает на сборку Discord Phoenix { $client }, а --build просит { $build }; укажите что-то одно.
@@ -306,10 +306,10 @@ cli-proxy-reused = Прокси Lunacord Phoenix (версия { $version }) у�
 cli-err-port-taken = Адрес { $listen } занят другой программой, не Lunacord Phoenix. Закройте её или измените `listen` в config.toml.
 cli-arg-setup-channel = Добавить ярлык в меню «Пуск», который запускает этот Discord через Lunacord Phoenix: stable, ptb, canary или phoenix (по умолчанию: единственный установленный, Phoenix не считается)
 cli-shortcut-created = ярлык «{ $name }» добавлен: { $path }
-cli-shortcut-unsupported = В этой системе ярлык не создаётся; запускайте Discord командой `phoecord launch --channel { $channel }`.
+cli-shortcut-unsupported = В этой системе ярлык не создаётся; запускайте Discord командой `lunacord-phoenix launch --channel { $channel }`.
 cli-shortcut-skipped = Ярлык не добавлен: { $why }
-cli-warn-ca-untrusted = Внимание: локальный сертификат CA ({ $path }) не добавлен в хранилище доверенных, поэтому Discord не подключится через Lunacord Phoenix и может бесконечно перезапускаться. Выполните `phoecord trust` (или `phoecord setup`), чтобы это исправить.
-cli-err-phoenix-ca-untrusted = Discord не запущен: в этот раз он идёт через прокси Lunacord Phoenix, но локальный сертификат CA ({ $path }) не добавлен в хранилище доверенных, и подключиться он не сможет. Выполните `phoecord trust` (или `phoecord setup`) и запустите снова.
+cli-warn-ca-untrusted = Внимание: локальный сертификат CA ({ $path }) не добавлен в хранилище доверенных, поэтому Discord не подключится через Lunacord Phoenix и может бесконечно перезапускаться. Выполните `lunacord-phoenix trust` (или `lunacord-phoenix setup`), чтобы это исправить.
+cli-err-phoenix-ca-untrusted = Discord не запущен: в этот раз он идёт через прокси Lunacord Phoenix, но локальный сертификат CA ({ $path }) не добавлен в хранилище доверенных, и подключиться он не сможет. Выполните `lunacord-phoenix trust` (или `lunacord-phoenix setup`) и запустите снова.
 
 # Окно установщика (1.4.3)
 gui-tab-install = Установка
@@ -544,26 +544,26 @@ gui-credits-simple-icons = Значки аккаунтов: Simple Icons (CC0)
 cli-step-loader-wanted = выбор загрузчика для Discord { $channel }
 cli-step-loader-copy = DLL загрузчика { $path }
 cli-kept-not-ours = изменён другой программой, оставлен на месте
-cli-arg-setup-loader = Также установить нативный загрузчик (version.dll) в выбранный Discord; только Windows. Каждый `phoecord launch` и автозапуск возвращают его на место после обновления Discord
+cli-arg-setup-loader = Также установить нативный загрузчик (version.dll) в выбранный Discord; только Windows. Каждый `lunacord-phoenix launch` и автозапуск возвращают его на место после обновления Discord
 cli-loader-installed = загрузчик установлен для Discord { $channel }: { $path }
 cli-loader-up-to-date = загрузчик для Discord { $channel } уже на месте: { $path }
 cli-loader-foreign = загрузчик для Discord { $channel } не установлен: { $path } принадлежит другой программе, Lunacord Phoenix его не трогает. Удалите или переименуйте его сами, если хотите поставить туда загрузчик Lunacord Phoenix.
 cli-loader-source-missing = загрузчик для Discord { $channel } не установлен: нет файла { $path } (он поставляется рядом с программой phoecord)
 cli-loader-no-build = загрузчик для Discord { $channel } не установлен: в { $path } нет сборки app-x.y.z
-cli-loader-injected = копировать загрузчик для Discord { $channel } не нужно: `phoecord launch` внедряет { $path }
-cli-loader-nothing-to-inject = загрузчика для Discord Phoenix нет: не найдены { $beside } и { $installed } (его внедряет `phoecord launch`)
+cli-loader-injected = копировать загрузчик для Discord { $channel } не нужно: `lunacord-phoenix launch` внедряет { $path }
+cli-loader-nothing-to-inject = загрузчика для Discord Phoenix нет: не найдены { $beside } и { $installed } (его внедряет `lunacord-phoenix launch`)
 cli-loader-failed = не удалось поставить загрузчик для Discord { $channel }: { $why }
 cli-loader-unsupported = Загрузчик работает только в Windows; ничего не установлено.
 cli-loader-skipped = Загрузчик не установлен: { $why }
 cli-loader-check-failed = не удалось проверить загрузчик: { $why }
 
-# phoecord dev console (1.3.9)
+# lunacord-phoenix dev console (1.3.9)
 cmd-dev = Инструменты для авторов плагинов
 cmd-dev-console = Подключиться к работающему прокси: живые логи плагинов, события, вердикты и время, с командами включить, перезагрузить и повторить
 cli-arg-dev-console-filter = Показывать только события, в названии или маршруте которых есть этот текст (например MESSAGE_CREATE или /channels)
 cli-arg-dev-console-plugin = Показывать только записи журнала и события этого плагина
-cli-dev-err-no-token = Нет токена отладки в { $path }. Сначала запустите прокси (`phoecord run`), потом снова откройте консоль.
-cli-dev-err-connect = Не удалось связаться с прокси по адресу { $listen }: { $why }. Запущен ли `phoecord run`?
+cli-dev-err-no-token = Нет токена отладки в { $path }. Сначала запустите прокси (`lunacord-phoenix run`), потом снова откройте консоль.
+cli-dev-err-connect = Не удалось связаться с прокси по адресу { $listen }: { $why }. Запущен ли `lunacord-phoenix run`?
 cli-dev-err-token = Прокси отклонил токен отладки. Скорее всего, он был перезапущен: откройте консоль снова.
 cli-dev-err-status = Прокси ответил { $status }.
 cli-dev-attached = Подключено к Lunacord Phoenix { $version } по адресу { $listen }, плагинов: { $count }. Введите `help`, чтобы увидеть команды, `quit`, чтобы выйти.
@@ -594,7 +594,7 @@ cli-dev-help =
     plugin [id]                 показывать только этот плагин (без id: все)
     help, quit
 
-# phoecord dev watch (задача 1.3.10)
+# lunacord-phoenix dev watch (задача 1.3.10)
 cmd-dev-watch = Пересобирать плагин при изменении исходников и горячо перезагружать его в запущенном прокси
 cli-arg-dev-watch-source = Папка с исходниками плагина (с Cargo.toml и plugin.toml)
 cli-arg-dev-watch-plugins_dir = Ставить в эту папку вместо папки plugins в папке данных
@@ -610,7 +610,7 @@ dev-build-failed = сборка не удалась: { $why }
 dev-installed = Установлено (сборка { $build } мс, копирование { $copy } мс); запущенный Lunacord Phoenix перезагрузит плагин сам
 dev-install-failed = не удалось установить сборку: { $why }
 
-# phoecord dev inspect-pe (задача 2.1.2)
+# lunacord-phoenix dev inspect-pe (задача 2.1.2)
 cmd-dev-inspect-pe = Осмотреть PE-исполняемый файл (только чтение): импортируемые DLL, ограничения поиска DLL, TLS-колбэки и раскладка секций
 cli-arg-dev-inspect-pe-file = PE-файл для осмотра (например Discord.exe)
 cli-arg-dev-inspect-pe-functions = Вывести имена импортируемых функций каждой DLL, а не только их число
@@ -636,7 +636,7 @@ dev-pe-tls = Каталог TLS: { $present }, колбэков: { $count } (RVA
 dev-pe-sections = Секции ({ $count })
 dev-pe-sections-head =   имя        вирт адр  вирт разм  смещ в файле  разм в файле  флаги
 
-# phoecord dev record-fixtures (задача 2.1.10)
+# lunacord-phoenix dev record-fixtures (задача 2.1.10)
 cmd-dev-record-fixtures = Записать декодированные события gateway как тестовые фикстуры: прокси без плагинов, по файлу на событие
 cli-arg-dev-record-fixtures-out = Папка вне любого репозитория; пока файлы не очищены, в них личные данные
 cli-arg-dev-record-fixtures-channel = Запустить этот клиент Discord через записывающий прокси (stable, ptb, canary, phoenix)
@@ -644,25 +644,25 @@ cli-arg-dev-record-fixtures-command = Или запустить через не�
 dev-record-listening = Запись на { $listen } в { $path }. Используйте одноразовый аккаунт. Когда закончите, нажмите Ctrl+C.
 dev-record-done = Запись остановлена. В файлах в { $path } личные данные: очистите их, затем удалите папку.
 dev-record-err-in-repo = папка записи должна быть вне git-репозитория { $path }: в записанных файлах личные данные
-dev-record-err-port = { $listen } уже занят; сначала остановите запущенный Lunacord Phoenix (`phoecord stop`)
+dev-record-err-port = { $listen } уже занят; сначала остановите запущенный Lunacord Phoenix (`lunacord-phoenix stop`)
 
-# Инжект через запуск (прототип 2.1.7): `phoecord dev inject <exe>`.
+# Инжект через запуск (прототип 2.1.7): `lunacord-phoenix dev inject <exe>`.
 dev-inject-err-no-dll = DLL загрузчика не найдена: { $path }
 dev-inject-err-no-exe = { $path } не существует
 dev-inject-err-spawn = не удаётся запустить { $exe } в приостановленном виде
 dev-inject-err-queue = не удаётся поставить в очередь LoadLibraryW для { $dll }
 dev-inject-err-resume = не удаётся возобновить приостановленный поток
-dev-inject-err-windows-only = phoecord dev inject работает только в Windows
+dev-inject-err-windows-only = lunacord-phoenix dev inject работает только в Windows
 dev-inject-ok = внедрено в pid { $pid } за { $ms } мс
 
-# Каталог плагинов (1.3.11): `phoecord install | update | remove | catalog` и список «Каталог» в окне.
+# Каталог плагинов (1.3.11): `lunacord-phoenix install | update | remove | catalog` и список «Каталог» в окне.
 cmd-install = Поставить плагин из каталога по id или по https://-ссылке на .zip
 cmd-update = Обновить плагины из каталога, у которых есть новая версия (все или один)
 cmd-remove = Удалить установленный пакет плагина (`uninstall` отменяет `setup`)
 cmd-catalog = Показать каталог плагинов сообщества и что из него установлено
-cli-arg-install-target = id из каталога (см. `phoecord catalog`), https://-ссылка на .zip или путь к пакету
+cli-arg-install-target = id из каталога (см. `lunacord-phoenix catalog`), https://-ссылка на .zip или путь к пакету
 cli-arg-update-id = Только этот плагин (по умолчанию: все плагины из каталога с обновлением)
-cli-arg-remove-id = id плагина (см. `phoecord plugins`)
+cli-arg-remove-id = id плагина (см. `lunacord-phoenix plugins`)
 cli-arg-yes = Не спрашивать: вы прочли, что просит плагин, и согласны
 cli-cat-reading = Читаю каталог…
 cli-cat-failed = Не удалось прочитать каталог: { $why }
@@ -671,7 +671,7 @@ cli-cat-state-installed = установлен
 cli-cat-state-update = обновление { $from } -> { $to }
 cli-cat-state-new = не установлен
 cli-cat-line = { $id }  { $version }  { $name }, автор { $author }  [{ $state }]
-cli-cat-not-found = В каталоге нет плагина «{ $id }» (см. `phoecord catalog`).
+cli-cat-not-found = В каталоге нет плагина «{ $id }» (см. `lunacord-phoenix catalog`).
 cli-cat-err-hash = Скачанный файл не совпал с хэшем из каталога, поэтому отклонён. Ничего не установлено.
 cli-cat-err-mismatch = Пакет не соответствует записи в каталоге: { $why }. Ничего не установлено.
 cli-cat-err-index = Каталог повреждён: { $why }.
@@ -689,7 +689,7 @@ cli-update-done = { $name } обновлён до { $version }; его данн�
 cli-update-none = Всё, что установлено из каталога, уже новое.
 cli-update-available = { $id }: { $from } -> { $to }
 cli-remove-done = { $id } удалён.
-cli-remove-missing = Установленного пакета плагина «{ $id }» нет (см. `phoecord plugins`).
+cli-remove-missing = Установленного пакета плагина «{ $id }» нет (см. `lunacord-phoenix plugins`).
 gui-plugins-browse = Каталог
 gui-plugins-vencord = Импорт из Vencord
 gui-vencord-title = Импорт плагинов из Vencord
@@ -719,7 +719,7 @@ gui-pkg-err-catalog-mismatch = Пакет не соответствует зап
 gui-pkg-err-index = Каталог повреждён: { $why }.
 gui-pkg-err-not-in-catalog = Этого плагина больше нет в каталоге.
 
-# phoecord check (задача 2.2.6)
+# lunacord-phoenix check (задача 2.2.6)
 cmd-check = Проверить, какие сигнатуры сборки клиента находятся в его exe (только чтение)
 cli-arg-check-exe = Исполняемый файл клиента для проверки (например Discord.exe)
 cli-arg-check-signatures = Папка с таблицами сигнатур, *.toml (по умолчанию signatures)
@@ -754,7 +754,7 @@ cli-sigs-failed = структурный локатор не нашёл цель
 cli-sigs-layouts = Раскладки структур, которые читают хуки:
 cli-sigs-table = Имена таблицы сигнатур, найденные структурно: { $found } из { $total }
 
-# phoecord signatures (задача 2.2.10)
+# lunacord-phoenix signatures (задача 2.2.10)
 cmd-signatures = Обновить файлы сигнатур, которые читает загрузчик (быстрое исправление, Windows)
 cmd-signatures-install = Проверить файлы сигнатур (*.toml) и положить их туда, откуда их читает загрузчик
 cli-arg-signatures-install-source = Файл сигнатур или папка с файлами *.toml
@@ -782,7 +782,7 @@ cli-signatures-builtin-replaced = встроено: сборка { $build }, с�
 cli-signatures-hotfix = горячее исправление { $file }: { $builds }
 cli-signatures-broken = { $file }: загрузчик его пропустит: { $why }
 
-# phoecord upgrade / stop (задача 2.4.5)
+# lunacord-phoenix upgrade / stop (задача 2.4.5)
 cmd-stop = Остановить запущенный прокси Lunacord Phoenix этой установки
 cmd-upgrade = Проверить новый релиз Lunacord Phoenix сейчас и скачать его (установится при следующем запуске)
 cli-stop-none = Прокси Lunacord Phoenix не запущен
@@ -794,7 +794,7 @@ cli-resume-launch-none = Запускать нечего: ни один запу
 cli-upgrade-failed = Обновление не установилось: { $why }
 cli-upgrade-use-window = Lunacord Phoenix { $version } скачан. Откройте окно Lunacord Phoenix, чтобы установить его (оно спросит пароль)
 cli-upgrade-up-to-date = Lunacord Phoenix { $version } — самая новая версия
-cli-upgrade-ready = Lunacord Phoenix { $version } скачан и сверен с SHA256SUMS. Он установится при следующем запуске Discord через Lunacord Phoenix, если другой Discord не открыт, или при запуске окна Lunacord Phoenix или `phoecord run`
+cli-upgrade-ready = Lunacord Phoenix { $version } скачан и сверен с SHA256SUMS. Он установится при следующем запуске Discord через Lunacord Phoenix, если другой Discord не открыт, или при запуске окна Lunacord Phoenix или `lunacord-phoenix run`
 cli-upgrade-auto-off = Автообновления выключены (`[update] auto = false` в config.toml), поэтому он подождёт, пока вы их не включите или не установите его сами
 cli-upgrade-manual = Вышел Lunacord Phoenix { $version }. Эта копия не обновляется сама; скачайте его на { $page }
 cli-upgrade-refused = обновление отклонено: { $why }
@@ -823,7 +823,7 @@ gui-splash-failed = Обновление не установилось. Всё �
 
 ## The supported Discord build (2.4.22)
 gui-dbuild-here-title = Сборки на этом ПК
-gui-dbuild-here-hint = У сборок одного релиза общая папка данных, поэтому новая сборка не просит входить заново. «Открыть Discord» и phoecord launch берут релиз выше, если не выбрана одна сборка по умолчанию; «Запустить» открывает любую (сначала закройте запущенную).
+gui-dbuild-here-hint = У сборок одного релиза общая папка данных, поэтому новая сборка не просит входить заново. «Открыть Discord» и lunacord-phoenix launch берут релиз выше, если не выбрана одна сборка по умолчанию; «Запустить» открывает любую (сначала закройте запущенную).
 gui-dbuild-here-installed = Установлена: { $version }
 gui-dbuild-here-beside = Рядом с установленной: { $version }
 gui-dbuild-here-start = Запустить
@@ -867,7 +867,7 @@ gui-dbuild-err-disk = Недостаточно места на диске. Дл�
 gui-dbuild-err-server = Сервер Discord ответил не так, как ожидалось. Попробуйте позже.
 gui-dbuild-err-refused = Список поддерживаемых сборок указывает на пакет, который Lunacord Phoenix не принимает. Обновите Lunacord Phoenix.
 gui-dbuild-err-other = Не удалось подготовить загрузку: { $why }
-# Phoenix transport choice (task 2.2.8): `phoecord launch --channel phoenix [--transport ...]`
+# Phoenix transport choice (task 2.2.8): `lunacord-phoenix launch --channel phoenix [--transport ...]`
 cli-arg-transport = Как Discord Phoenix передаёт трафик: auto (по умолчанию: внутри процесса, если проверка нашла все хуки, иначе через прокси), proxy или in-process; важнее, чем [phoenix] transport в config.toml
 cli-arg-build = Какую сборку Discord Phoenix запустить: latest (сначала скачать самую новую сборку релиза), installed или версию, которая хранится рядом с установленной (важнее, чем [phoenix] build в config.toml)
 cmd-phoenix = Discord Phoenix на этом ПК
@@ -875,7 +875,7 @@ cmd-phoenix-install = Установить Discord Phoenix на ПК, где е�
 cli-arg-phoenix-install-release = stable (по умолчанию) или canary
 cli-arg-phoenix-install-accept_terms = Принять условия Lunacord Phoenix без вопроса
 cli-phoenix-install-there = Discord Phoenix уже установлен в { $path }
-cli-phoenix-installed = Discord Phoenix { $version } установлен в { $path }. Откройте его ярлыком «Discord Phoenix (Lunacord Phoenix)» или командой: phoecord launch --channel phoenix
+cli-phoenix-installed = Discord Phoenix { $version } установлен в { $path }. Откройте его ярлыком «Discord Phoenix (Lunacord Phoenix)» или командой: lunacord-phoenix launch --channel phoenix
 cli-arg-release = Какой релиз Discord Phoenix брать: stable (по умолчанию) или canary; важнее, чем [phoenix] release в config.toml
 cmd-phoenix-update = Скачать самую новую сборку релиза Discord Phoenix для следующего запуска
 cmd-resume-launch = Запустить Discord так, как просил запуск, уступивший место обновлению Lunacord Phoenix (его вызывает установщик)
@@ -949,13 +949,14 @@ phoenix-settings-themes = Темы
 phoenix-settings-themes-none = Тем нет. Положите темы .toml в папку themes у Lunacord Phoenix.
 phoenix-settings-theme-failed = Тема не применена
 phoenix-sidebar-heading = Lunacord Phoenix
-phoenix-sidebar-phoecord = Lunacord Phoenix
+phoenix-sidebar-lunacord-phoenix = Lunacord Phoenix
 phoenix-sidebar-plugins = Плагины
 phoenix-sidebar-themes = Темы
 phoenix-sidebar-backup = Резервное копирование
 phoenix-sidebar-experiments = Эксперименты
 phoenix-sidebar-sessions = Сеансы
 phoenix-sidebar-implicit = Неявные друзья
+phoenix-sidebar-quests = QuestMaster
 
 # Phoenix: что плагины добавляют в профиль (задача 2.3.14)
 phoenix-profile-connections = Интеграции
@@ -1105,10 +1106,10 @@ phoenix-row-hidden = Удалённое сообщение
 phoenix-row-show = Показать
 phoenix-row-hide = Скрыть
 phoenix-row-sent = отправлено { $time }
-# Phoenix: строки MessageLogger под сообщением, как у Sunbird
+# Phoenix: MessageLogger в строке сообщения, как у Vencord
 phoenix-row-deleted-at = Удалено · { $time }
-phoenix-row-edited-at = изменено { $time }
-phoenix-row-removed-at = Убрано { $files } · { $time }
+phoenix-row-edited-mark = (изменено)
+phoenix-row-removed-files = Убрано { $files }
 phoenix-row-empty = (пусто)
 # Phoenix: плагины строки сообщения (задача 2.4.13)
 phoenix-row-reply-time = ответ на сообщение от { $time }
@@ -1253,7 +1254,7 @@ phoenix-plugins-tag-network = Сеть
 phoenix-plugins-tag-ui = На экране
 phoenix-plugins-tag-theme = Тема
 phoenix-plugins-link-page = phoecord.dev ↗
-phoenix-site-base = https://phoecord.dev/ru
+phoenix-site-base = https://lunacord.dev/ru
 phoenix-plugins-link-source = Исходник ↗
 phoenix-section-removed = Пакет { $name } удалён.
 phoenix-section-theme-imported = Тема импортирована под именем { $id }.
@@ -1431,7 +1432,7 @@ gui-theme-preview-msg2 = убавь непрозрачность поверхн�
 gui-theme-preview-msg3 = Одинаковый радиус везде:
 
 # Сохранение как темы Lunacord Phoenix (задача 3.1.3): theme.toml для Phoenix рядом с CSS.
-gui-theme-phoecord = Сохранить в Lunacord Phoenix
+gui-theme-lunacord-phoenix = Сохранить в Lunacord Phoenix
 gui-theme-phoecord-hint = Записывает тему для Phoenix — выбери её на странице тем Lunacord Phoenix — и спрашивает, куда сохранить CSS для Electron-клиентов.
 gui-theme-phoecord-save = Сохранить в Lunacord Phoenix
 gui-theme-phoecord-saved = Сохранено как «{ $name }». Выбери её на странице тем Lunacord Phoenix; CSS сохранён туда, куда ты указал.
@@ -1457,10 +1458,10 @@ cmd-autostart-discord = Открывать Discord через Lunacord Phoenix �
 cli-arg-autostart-discord-state = on: добавить запись Lunacord Phoenix и убрать запись самого Discord (`off` и `uninstall` возвращают её); off: вернуть записи Discord
 cli-arg-autostart-discord-channel = Какой Discord открывать при входе: stable, ptb, canary или phoenix (по умолчанию: единственный установленный)
 cli-arg-setup-no-discord-autostart = Не открывать Discord через Lunacord Phoenix при входе (Windows; по умолчанию открывается)
-cli-discord-autostart-enabled = Discord будет открываться через Lunacord Phoenix при входе. Выключить: `phoecord autostart discord off`.
-cli-discord-autostart-enabled-removed = Discord будет открываться через Lunacord Phoenix при входе. Собственные записи автозапуска Discord убраны: { $removed }. `phoecord autostart discord off` (и `uninstall`) вернут их.
+cli-discord-autostart-enabled = Discord будет открываться через Lunacord Phoenix при входе. Выключить: `lunacord-phoenix autostart discord off`.
+cli-discord-autostart-enabled-removed = Discord будет открываться через Lunacord Phoenix при входе. Собственные записи автозапуска Discord убраны: { $removed }. `lunacord-phoenix autostart discord off` (и `uninstall`) вернут их.
 cli-discord-autostart-off = Собственные записи автозапуска Discord вернулись; Lunacord Phoenix больше не открывает Discord при входе.
-cli-discord-autostart-opted-out = «Открывать Discord с Lunacord Phoenix при входе» выключено; включить: `phoecord autostart discord on`.
+cli-discord-autostart-opted-out = «Открывать Discord с Lunacord Phoenix при входе» выключено; включить: `lunacord-phoenix autostart discord on`.
 cli-discord-autostart-unsupported = Открывать Discord с Lunacord Phoenix при входе пока можно только в Windows.
 cli-step-discord-run-key = значение Run в реестре { $name } (Discord через Lunacord Phoenix)
 cli-step-discord-run-key-removed = собственное значение Run у Discord { $name } (возвращено)

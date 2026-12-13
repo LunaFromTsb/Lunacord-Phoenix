@@ -87,7 +87,7 @@ pub const KEYS: &[&str] = &[
 /// One of the section's pages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SectionPage {
-    Lunacord,
+    PhoeCord,
     Plugins,
     Themes,
     Backup,
@@ -97,6 +97,8 @@ pub enum SectionPage {
     Sessions,
     /// ImplicitRelationships' window as a page.
     Implicit,
+    /// QuestMaster's window as a page.
+    Quests,
 }
 
 /// How a button looks.

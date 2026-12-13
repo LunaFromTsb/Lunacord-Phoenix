@@ -54,7 +54,7 @@ pub fn own_running(
     alive: impl Fn(u32) -> bool,
 ) -> Option<Record> {
     let rec = read_record(data)?;
-    (alive(rec.pid) && matches!(probe(&rec.addr()), Occupant::PhoeCord(_))).then_some(rec)
+    (alive(rec.pid) && matches!(probe(&rec.addr()), Occupant::Lunacord(_))).then_some(rec)
 }
 
 /// A loopback port nothing listens on right now (the OS picks it).
@@ -146,7 +146,7 @@ mod tests {
         d
     }
     fn phoecord(_: &str) -> Occupant {
-        Occupant::PhoeCord("1.0.3".into())
+        Occupant::Lunacord("1.0.3".into())
     }
     fn nobody(_: &str) -> Occupant {
         Occupant::Nobody

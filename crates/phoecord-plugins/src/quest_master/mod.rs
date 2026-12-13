@@ -2,7 +2,7 @@
 //!
 //! Ported from the owner's userplugin `QuestMaster`
 //! (https://github.com/Nanda070/vencord-plugins/tree/main/plugins/QuestMaster, GPL-3.0-or-later,
-//! Copyright (c) 2026 Nandak070), modified for Lunacord 2026-11-25.
+//! Copyright (c) 2026 Nandak070), modified for PhoeCord 2026-11-25.
 //!
 //! **Risk, stated plainly.** This plugin fakes quest progress: it tells Discord you watched a
 //! video, played a game, streamed or used an activity when you did not. That is inauthentic
@@ -11,7 +11,9 @@
 //! this and neither does the port. Use it at your own risk.
 //!
 //! Switching it on: `[plugins.quest_master] enabled = true` (off by default; it is one of the
-//! owner's userplugins, not a default plugin). Controls (the dashboard is UI, Phase 2):
+//! owner's userplugins, not a default plugin). Its window (`ui.rs`: the picker, the dashboard
+//! and the consent prompt) opens from a title bar button, its settings page and
+//! `/lunacord quests open`; the commands below do the same without it:
 //! - `/lunacord quests list`: the quest picker (incomplete quests, type and reward),
 //! - `/lunacord quests start` (picker's START with every quest checked) or
 //!   `/lunacord quests start <quest id>` (only that quest),
@@ -20,8 +22,9 @@
 //! - `/lunacord quests consent <app id>` / `consent-always <app id>` / `deny`: the bypass's
 //!   "Authorize application?" dialog (Authorize, "don't ask again this session", Cancel; 60 s).
 //!
-//! Progress and the script's log lines go to the Lunacord log; with `fileLogging` every line,
-//! debug included, is also appended to `data/plugins/quest_master/questmaster.log` (the script's
+//! Progress and the script's log lines go to the PhoeCord log; with `fileLogging` every line,
+//! debug included, is also appended to `plugins/quest_master/questmaster.log` in PhoeCord's data
+//! folder (`%APPDATA%\phoecord` on Windows; the script's
 //! `Documents/QuestMaster/questmaster.log`). A completed quest raises a desktop notification, as
 //! the script's `Notification` does; its toasts are notifications too.
 //!
@@ -33,7 +36,7 @@
 //!   was queued, 2.5–4.5 s between cycles or 1–30 min with `randomDelay`;
 //! - the request queue (`Traffic`): every quest POST goes through one FIFO, 1.2–1.8 s apart;
 //!   429/5xx/408 are retried up to 3 times after `retry_after` (or 2^n s) plus 200–800 ms jitter,
-//!   in place for a global limit, re-queued later otherwise. A local Lunacord limiter refusal
+//!   in place for a global limit, re-queued later otherwise. A local PhoeCord limiter refusal
 //!   (`retry in X.Xs`) is handled as a 429 with `retry_after` X. Calls the script makes outside
 //!   the queue (`GET /quests/@me`, `GET /applications/public`, `POST .../claim-reward`) wait
 //!   `retry_after` and try again on a 429, as Discord's own API client does for the script;
@@ -71,12 +74,13 @@
 //!   captcha detection, the claim command for the rest;
 //! - settings with the script's names and defaults: `fileLogging` (true), `concurrentGames` (1),
 //!   `concurrentVideos` (3), `autoEnroll` (true), `autoClaim` (false), `playSound` (false),
-//!   `randomDelay` (false), `hideActivity` (false), `autoStart` (true: open the picker, here a
-//!   logged quest list, once the client is connected; nothing runs until `start`).
+//!   `randomDelay` (false), `hideActivity` (false), `autoStart` (true: open the picker window,
+//!   and log the quest list, once the client is connected; nothing runs until START).
 //!
-//! Not ported: the completion sound (`playSound`), the dashboard, picker filters and the cosmetic
-//! 1 s video ticker (UI, Phase 2); the bypass's local relay (127.0.0.1:43210) and DiscordNative
-//! fallbacks (Lunacord sends the native.ts request itself).
+//! Not ported: the completion sound (`playSound`: the Host API plays no sound), the Shift+.
+//! hide key (`MenuKind::Shortcut` keys are only arrows), GO TO QUESTS (no navigation API), the
+//! picker's reward filter and the cosmetic 1 s video ticker; the bypass's local relay
+//! (127.0.0.1:43210) and DiscordNative fallbacks (PhoeCord sends the native.ts request itself).
 //!
 //! Unverified against a live account (shapes taken from the script and the client's known
 //! formats, checked only with synthetic payloads): the desktop heartbeat body
@@ -89,7 +93,9 @@
 
 use crate::commands::{Args, FnCmd, Subcommand};
 use crate::state::Shared;
-use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, TIMER_EVENT, Val, Verdict};
+use phoecord_core::{
+    Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Plugin, TIMER_EVENT, Val, Verdict,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 mod bypass;
@@ -97,6 +103,7 @@ mod data;
 mod spoof;
 #[cfg(test)]
 mod tests;
+mod ui;
 
 use data::*;
 use spoof::FakeGame;
@@ -109,7 +116,8 @@ const MAX_TIME_MS: u64 = 25 * 60 * 1000;
 const MAX_TASK_FAILURES: u32 = 5;
 const MAX_RETRIES: u32 = 3;
 const LOG_FILE: &str = "questmaster.log";
-const LOG_PATH: &str = "data/plugins/quest_master/questmaster.log";
+/// Where [`LOG_FILE`] is, in PhoeCord's data folder (`Paths::plugin_dir`).
+const LOG_PATH: &str = "plugins/quest_master/questmaster.log";
 /// Timer that runs what a `/lunacord quests` command asked for, in this plugin's own scope.
 const CMD_TAG: &str = "cmd";
 const RETRYABLE: [u16; 6] = [429, 500, 502, 503, 504, 408];
@@ -230,6 +238,8 @@ enum Phase {
 enum Sel {
     All,
     One(String),
+    /// The picker window's START: the quests checked in it.
+    Many(BTreeSet<String>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -409,6 +419,8 @@ enum Cmd {
     Retry,
     Claim(String),
     Refresh,
+    /// `/lunacord quests open`: the window, as the title bar button shows it.
+    Open,
     /// The consent prompt's Authorize (`remember`: "don't ask again this session") or Cancel.
     Consent {
         app: Option<String>,
@@ -460,6 +472,8 @@ struct Engine {
     granted: HashSet<String>,
     /// The consent prompt waiting for an answer: `(quest, app)`.
     consent_wait: Option<(String, String)>,
+    /// The picker / dashboard and consent windows.
+    ui: ui::Ui,
 }
 
 impl Default for Engine {
@@ -495,6 +509,7 @@ impl Default for Engine {
             voice: None,
             granted: HashSet::new(),
             consent_wait: None,
+            ui: ui::Ui::default(),
         }
     }
 }
@@ -535,6 +550,7 @@ impl Engine {
         let msg = host.t(key, args);
         if lvl != Lvl::Debug {
             host.log(&msg);
+            self.ui.note(&msg);
         }
         self.file_log(host, lvl, &msg);
     }
@@ -567,6 +583,11 @@ impl Engine {
     fn on_timer(&mut self, host: &mut dyn Host, tag: &str) {
         if tag == CMD_TAG {
             self.run_cmds(host);
+            return;
+        }
+        if tag == ui::TIMER_TAG {
+            // The window is drawn after this event (`ui_sync`).
+            self.ui.timer = false;
             return;
         }
         self.tags.remove(tag);
@@ -647,6 +668,7 @@ impl Engine {
                     self.claim_wake_now(host, &id);
                 }
                 Cmd::Refresh => self.refresh(host),
+                Cmd::Open => self.ui_ask(host),
                 Cmd::Consent { app, yes, remember } => self.consent_cmd(host, app, yes, remember),
             }
         }
@@ -816,6 +838,12 @@ impl Engine {
         self.selected = match sel {
             Sel::All => self.picker.iter().cloned().collect(),
             Sel::One(id) => self.picker.iter().filter(|p| **p == id).cloned().collect(),
+            Sel::Many(ids) => self
+                .picker
+                .iter()
+                .filter(|p| ids.contains(*p))
+                .cloned()
+                .collect(),
         };
         if self.selected.is_empty() {
             self.say(host, Lvl::Info, "qm-no-selection", &[]);
@@ -2297,9 +2325,13 @@ impl QuestMaster {
                               achievements). Fakes quest progress: Discord may void rewards or \
                               act against the account",
                 );
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("QuestMaster".into());
                 m.fetch = vec!["*.discordsays.com".into()];
+                m.menu = vec![
+                    MenuEntry::new(ui::TITLE_BUTTON, "qm-ui-open").in_menu(MenuKind::TitleBar),
+                    MenuEntry::new(ui::PAGE, "qm-ui-open").in_menu(MenuKind::SettingsPage),
+                ];
                 m
             },
             state: Shared::default(),
@@ -2312,12 +2344,12 @@ impl QuestMaster {
         FnCmd::new(
             PLUGIN_ID,
             "quests",
-            "QuestMaster: list, start, stop, status, claim, retry, consent, deny",
+            "QuestMaster: open, list, start, stop, status, claim, retry, consent, deny",
             move |host, args: &Args| answer(&mut state.lock(), host, args),
         )
         .option(
             "action",
-            "list, start, stop, status, claim, retry, consent, consent-always or deny",
+            "open, list, start, stop, status, claim, retry, consent, consent-always or deny",
             true,
         )
         .option(
@@ -2334,6 +2366,10 @@ fn answer(st: &mut Engine, host: &mut dyn Host, args: &Args) -> String {
     let action = args.get("action").unwrap_or("").trim().to_ascii_lowercase();
     let quest = args.get("quest").map(str::trim).filter(|q| !q.is_empty());
     match action.as_str() {
+        "open" => {
+            st.pending.push(Cmd::Open);
+            host.t("quest_master-opening", &[])
+        }
         "list" => {
             st.pending.push(Cmd::Refresh);
             let items = st.picker_items();
@@ -2426,25 +2462,7 @@ fn status_text(st: &Engine, host: &mut dyn Host) -> String {
         "quest_master-status-header",
         &[("phase", &phase), ("loop", &loop_n)],
     )];
-    // The dashboard's order: running by progress, then queued, failed, done.
-    let mut cards: Vec<(&String, &Card)> = st.cards.iter().collect();
-    let rank = |c: &Card| match c.status {
-        Status::Completed | Status::Claimed => 3,
-        Status::Failed => 2,
-        Status::Queue | Status::Pending => 1,
-        Status::Running => 0,
-    };
-    cards.sort_by(|a, b| {
-        let pct = |c: &Card| if c.max > 0.0 { c.cur / c.max } else { 0.0 };
-        rank(a.1)
-            .cmp(&rank(b.1))
-            .then(
-                pct(b.1)
-                    .partial_cmp(&pct(a.1))
-                    .unwrap_or(std::cmp::Ordering::Equal),
-            )
-            .then(a.1.order.cmp(&b.1.order))
-    });
+    let cards = ui::sorted_cards(&st.cards);
     if cards.is_empty() {
         out.push(host.t("quest_master-status-empty", &[]));
     }
@@ -2499,6 +2517,10 @@ impl Plugin for QuestMaster {
             EventKind::Send { op } => {
                 *op == spoof::PRESENCE_UPDATE || *op == spoof::VOICE_STATE_UPDATE
             }
+            EventKind::Ui { name } => matches!(
+                *name,
+                "title_bar_action" | "settings_page_action" | "modal_action" | "modal_closed"
+            ),
             _ => false,
         }
     }
@@ -2512,6 +2534,10 @@ impl Plugin for QuestMaster {
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
         let mut st = self.state.lock();
         match event {
+            Event::Ui(ui) => {
+                st.ui_event(host, ui);
+                return Verdict::Pass;
+            }
             Event::Dispatch { name, payload, .. } if name == TIMER_EVENT => {
                 let tag = payload
                     .get("d")
@@ -2538,7 +2564,7 @@ impl Plugin for QuestMaster {
                 if name == "READY" && !st.autostarted && !st.active() {
                     st.autostarted = true;
                     if flag(host, "autoStart", true) {
-                        st.open(host, None);
+                        st.ui_show(host);
                     }
                 }
             }
@@ -2581,6 +2607,8 @@ impl Plugin for QuestMaster {
             }
             _ => {}
         }
+        // The open window follows what the event changed.
+        st.ui_sync(host, false);
         Verdict::Pass
     }
 }

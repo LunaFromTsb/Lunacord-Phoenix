@@ -486,6 +486,43 @@ pub struct Composed<'a> {
     pub below: &'a [Child],
     /// Pinned over the element at this place (a hover button).
     pub pinned: Option<(&'a [Child], Placement)>,
+    /// A tint over the element and the children below it (MessageLogger's red overlay on a
+    /// deleted message): an absolutely placed `div` that covers the root, painted after them, so
+    /// the client's own background on its element (its hover grey) cannot hide it, as a
+    /// background behind the element was hidden (live on 2.0.101321, 2026-12-13). It has no
+    /// handler, so GPUI gives it no hitbox and the pointer goes through to the row.
+    pub tint: Option<style::Hsla>,
+    /// Pixels the children below are moved right, into the message text's column: they go into
+    /// one column `div` with this left padding. `0.0`: straight into the root.
+    pub indent: f32,
+}
+
+/// The column the children below go into with [`Composed::indent`]: as wide as the root, its
+/// left padding the indent, and the same on the right as Discord's message text keeps.
+pub fn indented(indent: f32) -> Style {
+    Style {
+        flex: Some(style::Direction::Column),
+        width: Some(style::Length::Fraction(1.0)),
+        padding: Some(style::Edges {
+            top: 0.0,
+            right: INDENT_RIGHT,
+            bottom: 0.0,
+            left: indent,
+        }),
+        ..Style::default()
+    }
+}
+
+/// The right padding of [`indented`].
+const INDENT_RIGHT: f32 = 16.0;
+
+/// The layer of [`Composed::tint`]: placed at every edge of the root, so it covers all of it.
+pub fn tint_style(color: style::Hsla) -> Style {
+    Style {
+        inset: Some([Some(0.0); 4]),
+        background: Some(color),
+        ..Style::default()
+    }
 }
 
 /// What [`Builders::mark`] does to a view's element.
@@ -1044,8 +1081,10 @@ impl Builders {
             .pinned
             .filter(|(children, _)| styling.is_some() && !children.is_empty());
         let hide = composed.hide && styling.is_some();
+        let tint = composed.tint.filter(|_| styling.is_some());
         if around.is_none()
             && pinned.is_none()
+            && tint.is_none()
             && !hide
             && composed.above.is_empty()
             && composed.below.is_empty()
@@ -1125,8 +1164,37 @@ impl Builders {
             if !hide {
                 (self.push_child)(list, address(&mut original));
             }
-            for element in &mut made {
-                (self.push_child)(list, address(element));
+            match styling {
+                Some(styling) if composed.indent > 0.0 && !made.is_empty() => {
+                    let mut column = DivSlot([0; 0x90]);
+                    (self.div)(address(&mut column), location);
+                    style::write(
+                        (styling.style)(address(&mut column)) as *mut u8,
+                        &indented(composed.indent),
+                    );
+                    for element in &mut made {
+                        (self.push_child)(address(&mut column) + CHILDREN, address(element));
+                    }
+                    let mut element = AnySlot([0; 4]);
+                    (self.into_any)(address(&mut element), address(&mut column));
+                    (self.push_child)(list, address(&mut element));
+                }
+                _ => {
+                    for element in &mut made {
+                        (self.push_child)(list, address(element));
+                    }
+                }
+            }
+            if let (Some(color), Some(styling)) = (tint, styling) {
+                let mut layer = DivSlot([0; 0x90]);
+                (self.div)(address(&mut layer), location);
+                style::write(
+                    (styling.style)(address(&mut layer)) as *mut u8,
+                    &tint_style(color),
+                );
+                let mut element = AnySlot([0; 4]);
+                (self.into_any)(address(&mut element), address(&mut layer));
+                (self.push_child)(list, address(&mut element));
             }
             if let (Some((children, at)), Some(styling)) = (pinned, styling) {
                 let mut holder = DivSlot([0; 0x90]);
@@ -1314,6 +1382,88 @@ impl Builders {
             if !empty {
                 (self.push_child)(list, address(&mut original));
             }
+            (self.into_any)(out, address(&mut root));
+        }
+        Ok(true)
+    }
+
+    /// Puts `children` in the middle of the element at `out`, over it (P.85, RadialStatus's ring
+    /// on an avatar): a new `div` as large as the element (not as its parent, unlike
+    /// [`Builders::cover`]) holds it and a `div` pinned to all four of its edges that centres the
+    /// children both ways. The children take no room; an element larger than its picture (a
+    /// profile's avatar with its cut-out border) keeps them centred on it. `Ok(false)`, with the
+    /// element left as it was, when there is nothing to add, no styling, or a fresh `Div` does not
+    /// look as expected.
+    ///
+    /// # Safety
+    /// As [`Builders::mark`].
+    pub unsafe fn centre_over(
+        &self,
+        mem: &dyn Memory,
+        out: usize,
+        children: &[Child],
+    ) -> Result<bool, ElementError> {
+        let Some(styling) = self.styling.filter(|_| self.layout) else {
+            return Ok(false);
+        };
+        if children.is_empty() {
+            return Ok(false);
+        }
+        let mut original = AnySlot([0; 4]);
+        for (i, word) in original.0.iter_mut().enumerate() {
+            *word = mem.word(out + 8 * i).ok_or(ElementError::Unreadable)?;
+        }
+        let [arena, data, vtable, zero] = original.0;
+        if arena == 0 || data == 0 || vtable == 0 || zero != 0 {
+            return Err(ElementError::NotAnElement);
+        }
+        if self.text.is_none() && children.iter().any(|c| matches!(c, Child::Text(_))) {
+            return Err(ElementError::NoText);
+        }
+        let location = (&raw const LOCATION) as usize;
+        let mut root = DivSlot([0; 0x90]);
+        let mut holder = DivSlot([0; 0x90]);
+        // The root is a row as large as the element: it neither grows nor shrinks in its parent,
+        // and the element sits in its middle should the parent stretch it.
+        let root_style = Style {
+            flex: Some(style::Direction::Row),
+            align: Some(style::Align::Center),
+            justify: Some(style::Justify::Center),
+            shrink: Some(0.0),
+            ..Style::default()
+        };
+        let holder_style = Style {
+            flex: Some(style::Direction::Row),
+            align: Some(style::Align::Center),
+            justify: Some(style::Justify::Center),
+            inset: Some([Some(0.0); 4]),
+            ..Style::default()
+        };
+        // SAFETY: forwarded from the caller's contract; both `Div`s have just been made, and
+        // their styles are theirs. Nothing is moved until both took their styles: a `Div` given
+        // up here stays in the frame's arena unused.
+        let styled = unsafe {
+            (self.div)(address(&mut root), location);
+            (self.div)(address(&mut holder), location);
+            let root_at = (styling.style)(address(&mut root)) as *mut u8;
+            let holder_at = (styling.style)(address(&mut holder)) as *mut u8;
+            style::write(root_at, &root_style) && style::write(holder_at, &holder_style)
+        };
+        if !styled {
+            return Ok(false);
+        }
+        // SAFETY: as in `mark`: each value is moved once, and `original` is moved into the root
+        // before `out` is written over; the pinned holder comes last, so it is drawn over it.
+        unsafe {
+            for child in children {
+                let mut element = self.make(*child)?;
+                (self.push_child)(address(&mut holder) + CHILDREN, address(&mut element));
+            }
+            let mut element = AnySlot([0; 4]);
+            (self.into_any)(address(&mut element), address(&mut holder));
+            let list = address(&mut root) + CHILDREN;
+            (self.push_child)(list, address(&mut original));
+            (self.push_child)(list, address(&mut element));
             (self.into_any)(out, address(&mut root));
         }
         Ok(true)
@@ -2105,6 +2255,124 @@ mod tests {
         assert_eq!(holder.bottom, (PIXELS, 2.0));
         assert_eq!(holder.right, (PIXELS, 16.0));
         assert_eq!(holder.top.0, NO_LENGTH, "the top stays unset");
+    }
+
+    /// MessageLogger's overlay (live on 2.0.101321, 2026-12-13: a background behind the row was
+    /// hidden by the row's own): a `div` placed at every edge of the root, after the element and
+    /// the lines below, so it is painted over them, with the tint as its background.
+    #[test]
+    fn a_tint_is_a_layer_over_the_element_and_the_lines_below() {
+        let mut out = ORIGINAL;
+        let at = (&raw mut out) as usize;
+        let mem = Words {
+            at,
+            words: ORIGINAL,
+        };
+        stand_in::take();
+        stand_in::take_looks();
+        stand_in::take_raw();
+        let below = [Child::EmptyDiv];
+        let composed = Composed {
+            below: &below,
+            tint: Some(style::Hsla::rgb(0xF2_3F43, 0.15)),
+            ..Composed::default()
+        };
+        // SAFETY: the builders are the stand-ins and `out` is four writable words.
+        let done = unsafe { stand_in::BUILDERS.compose(&mem, at, &composed) };
+        assert_eq!(done, Ok(true));
+        let looks = stand_in::take_looks();
+        let raw = stand_in::take_raw();
+        let layer = looks
+            .iter()
+            .position(|l| l.layout.position == ABSOLUTE)
+            .expect("one div is placed over the root");
+        let edges = &looks[layer].layout;
+        for edge in [edges.top, edges.right, edges.bottom, edges.left] {
+            assert_eq!(edge, (PIXELS, 0.0), "at every edge: {edges:?}");
+        }
+        let alpha = style::stand_in::background_alpha(&raw[layer].0).expect("a background");
+        assert!((alpha - 0.15).abs() < 1e-6, "{alpha}");
+        // Pushed into the root after the element and the line below it.
+        let calls = stand_in::take();
+        // The root is what ends up in `out`.
+        let root = calls
+            .iter()
+            .find_map(|c| match c {
+                stand_in::Call::IntoAny { out: o, div } if *o == at => Some(*div),
+                _ => None,
+            })
+            .expect("a root");
+        let pushed: Vec<[u64; 4]> = calls
+            .iter()
+            .filter_map(|c| match c {
+                stand_in::Call::Push { children, child } if *children == root + CHILDREN => {
+                    Some(*child)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pushed.len(), 3, "{pushed:?}");
+        assert_eq!(pushed[0], ORIGINAL);
+        // A tint alone is something to do; without styling it is left out.
+        let tint_only = Composed {
+            tint: Some(style::Hsla::rgb(0xF2_3F43, 0.15)),
+            ..Composed::default()
+        };
+        // SAFETY: as above.
+        assert_eq!(
+            unsafe { stand_in::BUILDERS.compose(&mem, at, &tint_only) },
+            Ok(true)
+        );
+        let unstyled = Builders {
+            styling: None,
+            ..stand_in::BUILDERS
+        };
+        // SAFETY: as above.
+        assert_eq!(unsafe { unstyled.compose(&mem, at, &tint_only) }, Ok(false));
+    }
+
+    /// What goes under a message starts in its text column (live on 2.0.101321, 2026-12-13: it
+    /// sat at the row's left edge): the lines go into one column padded on the left.
+    #[test]
+    fn an_indent_puts_the_lines_below_in_a_padded_column() {
+        let mut out = ORIGINAL;
+        let at = (&raw mut out) as usize;
+        let mem = Words {
+            at,
+            words: ORIGINAL,
+        };
+        stand_in::take();
+        stand_in::take_raw();
+        let below = [Child::EmptyDiv, Child::EmptyDiv];
+        let composed = Composed {
+            below: &below,
+            indent: 72.0,
+            ..Composed::default()
+        };
+        // SAFETY: the builders are the stand-ins and `out` is four writable words.
+        let done = unsafe { stand_in::BUILDERS.compose(&mem, at, &composed) };
+        assert_eq!(done, Ok(true));
+        let raw = stand_in::take_raw();
+        assert!(
+            raw.iter()
+                .any(|(style, _)| style::stand_in::padding_left(style) == Some(72.0)),
+            "a column padded by the indent"
+        );
+        let calls = stand_in::take();
+        // The root is what ends up in `out`.
+        let root = calls
+            .iter()
+            .find_map(|c| match c {
+                stand_in::Call::IntoAny { out: o, div } if *o == at => Some(*div),
+                _ => None,
+            })
+            .expect("a root");
+        let into_root = calls
+            .iter()
+            .filter(|c| matches!(c, stand_in::Call::Push { children, .. } if *children == root + CHILDREN))
+            .count();
+        assert_eq!(into_root, 2, "the element, then the one column");
+        assert_eq!(indented(72.0).padding.map(|p| p.left), Some(72.0));
     }
 
     /// Seen live on 0.1.0.2208 (2026-12-03): a composed row sized to its content shrank, so the

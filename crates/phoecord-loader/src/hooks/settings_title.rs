@@ -14,7 +14,7 @@
 use super::element::SharedString;
 use super::guard::{Breaker, LogFn};
 use super::settings_host::Host;
-use super::settings_sidebar::{CARRIER, LunacordPage, SELECTION, Selection};
+use super::settings_sidebar::{CARRIER, PhoeCordPage, SELECTION, Selection};
 use crate::hook::{HookError, HookSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -38,7 +38,7 @@ pub fn title_for(
     in_header: bool,
     page: u8,
     selection: &Selection,
-    name: impl Fn(LunacordPage) -> Option<&'static str>,
+    name: impl Fn(PhoeCordPage) -> Option<&'static str>,
 ) -> Option<&'static str> {
     if !in_header || page != CARRIER {
         return None;
@@ -220,7 +220,7 @@ unsafe extern "C-unwind" fn title_entry(
 mod tests {
     use super::*;
 
-    fn name(p: LunacordPage) -> Option<&'static str> {
+    fn name(p: PhoeCordPage) -> Option<&'static str> {
         Some(["Main", "Plugins", "Themes", "Backup"][p as usize])
     }
 
@@ -229,7 +229,7 @@ mod tests {
         let selection = Selection::new();
         // No page open: the client's title stays.
         assert_eq!(title_for(true, CARRIER, &selection, name), None);
-        selection.select(Some(LunacordPage::Themes));
+        selection.select(Some(PhoeCordPage::Themes));
         assert_eq!(title_for(true, CARRIER, &selection, name), Some("Themes"));
         // The sidebar's Developer row and every other caller keep the client's title.
         assert_eq!(title_for(false, CARRIER, &selection, name), None);
