@@ -4,14 +4,19 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
-- Website deployment now polls GitHub Pages for up to two hours using its API, bypassing the deploy action's ten-minute client limit. GitHub deployment failures are retried at most three times within that deadline; invalid content fails immediately.
+## [1.0.7] - 2026-12-13
 
-- The homepage displays GitHub-recorded Windows installer downloads from the Downloads repository's JSON, refreshed about every 15 minutes. This includes repeat downloads and does not verify completed transfers or installations.
+### Added
 
-- All workflows now use Windows runners only; Linux and macOS validation jobs have been removed.
+- BetterRoleDot adds role-colour dots to profiles, while RoleColorEverywhere colours author names in messages with their server roles.
+- ReadAllNotificationsButton can mark unread channels, threads and DMs as read in one action.
+
+### Changed
+
+- Synced the newer upstream fixes for MessageLogger, BetterSettings, ComposerSelect, themes, PinDMs, SpotifyControls and per-account CallTimer sessions.
+- Windows is the only release platform. The site checks GitHub's installer count when opened and uses the Downloads JSON snapshot as a fallback; that snapshot is scheduled every five minutes.
+- The Website workflow polls GitHub Pages for up to two hours, retries deployment failures at most three times and fails immediately on invalid content.
 - Release key generation explicitly uses Ed25519, matching the updater verifier.
-
-- Synced PhoeCord upstream through `9a9c5a20`: MessageLogger body colours and deleted-message retention, BetterSettings, ComposerSelect, theme refresh and PinDMs fixes. Lunacord Phoenix branding, signing key, Discord invite and Windows-only release assets are retained.
 
 ## [1.0.6] - 2026-12-13
 
