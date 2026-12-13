@@ -208,7 +208,7 @@ jobs:
             cat <<'NOTE'
           ## Which file do I download?
 
-          - **Windows:** `Lunacord_<version>_x64-setup.exe`.
+          - **Windows:** `lunacord-phoenix-installer_<version>_x64-setup.exe`.
           - **Mac with Apple Silicon (M1 and newer):** `Lunacord_<version>_aarch64.dmg`. Intel Macs: build from source, no release build (since 0.10.1).
           - **Debian, Ubuntu, Mint:** `Lunacord_<version>_amd64.deb` (`sudo apt install ./Lunacord_<version>_amd64.deb`).
           - **Fedora, openSUSE:** `Lunacord_<version>_x86_64.rpm` (`sudo dnf install ./Lunacord_<version>_x86_64.rpm`).
