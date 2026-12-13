@@ -2297,7 +2297,7 @@ impl QuestMaster {
                               achievements). Fakes quest progress: Discord may void rewards or \
                               act against the account",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("QuestMaster".into());
                 m.fetch = vec!["*.discordsays.com".into()];
                 m

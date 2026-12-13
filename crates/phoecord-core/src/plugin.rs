@@ -280,9 +280,9 @@ impl MenuEntry {
 }
 
 /// A condition on a message-menu entry ([`MenuEntry::when`]): the loader draws the entry only on
-/// a message the condition holds for. It is decided from what PhoeCord saw of the message (the
+/// a message the condition holds for. It is decided from what Lunacord Phoenix saw of the message (the
 /// gateway and the history the client loads), at once and without waiting for a plugin: on the
-/// proxy transport the proxy pushes the facts to the loader ahead of time. A message PhoeCord
+/// proxy transport the proxy pushes the facts to the loader ahead of time. A message Lunacord Phoenix
 /// never saw fails every condition but [`MenuWhen::Always`], so the entry is left out rather than
 /// shown where it may not fit.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

@@ -236,7 +236,7 @@ impl ReadAllNotificationsButton {
                     env!("CARGO_PKG_VERSION"),
                     "Read all server notifications at once",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("ReadAllNotificationsButton".into());
                 m.menu = vec![
                     MenuEntry::new(BUTTON, "server-list-read-all").in_menu(MenuKind::ServerList),

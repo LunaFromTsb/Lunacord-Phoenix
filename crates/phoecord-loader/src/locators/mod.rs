@@ -49,7 +49,7 @@ pub use index::CallIndex;
 
 use crate::pe::Pe;
 
-/// A located value and how it was found (for logs and `phoecord check`).
+/// A located value and how it was found (for logs and `lunacord-phoenix check`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found<T> {
     pub value: T,

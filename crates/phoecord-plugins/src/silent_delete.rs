@@ -650,7 +650,7 @@ impl SilentDelete {
                     env!("CARGO_PKG_VERSION"),
                     "\"Silently\" delete a message: replace it with a placeholder first",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("SilentDelete".into());
                 m.menu = vec![
                     MenuEntry::new(MENU_DELETE, "menu-silent-delete")

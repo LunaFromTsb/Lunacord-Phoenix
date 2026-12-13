@@ -25,7 +25,7 @@ impl NoAnimations {
             env!("CARGO_PKG_VERSION"),
             "Show new and deleted messages at once, with no fade (Phoenix)",
         );
-        m.authors = vec!["Cheterin Group".into()];
+        m.authors = vec!["LunaRBX".into()];
         NoAnimations { manifest: m }
     }
 }

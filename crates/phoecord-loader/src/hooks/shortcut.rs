@@ -11,7 +11,7 @@
 //!
 //! **Ctrl+R** is Lunacord's own key too (`on_restart`): Phoenix 2.0.101321 has an action for it
 //! (`nav::Restart`, "Ctrl/Cmd+R, where the Electron app reloads", found in the exe's strings) but
-//! it did nothing live on Stable, so in a client a `phoecord launch` started the key is taken here
+//! it did nothing live on Stable, so in a client a `lunacord-phoenix launch` started the key is taken here
 //! and restarts Phoenix through Lunacord, as "Restart now" in Lunacord's settings does. Held down,
 //! it restarts once.
 //!
@@ -154,7 +154,7 @@ impl Shortcuts {
     }
 }
 
-/// What Ctrl+R does, set once when the client was started by `phoecord launch`.
+/// What Ctrl+R does, set once when the client was started by `lunacord-phoenix launch`.
 static RESTART: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 
 /// Has the key hook take Ctrl+R and call `restart` (on a thread of its own, once per press).

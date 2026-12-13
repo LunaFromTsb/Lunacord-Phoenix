@@ -2,10 +2,10 @@
 //!
 //! The rulings of 2026-11-26, in code:
 //!
-//! - The choice is made by `phoecord launch --channel phoenix` before the client starts, because
+//! - The choice is made by `lunacord-phoenix launch --channel phoenix` before the client starts, because
 //!   `--proxy-server` can only be passed at process start. [`choose`] runs the loader's hook
 //!   locators on `Discord.exe` on disk ([`phoecord_loader::check::transport_plan`], the same code
-//!   as `phoecord check` and the loader) and caches the verdict in `phoenix-check.json` in the data
+//!   as `lunacord-phoenix check` and the loader) and caches the verdict in `phoenix-check.json` in the data
 //!   folder, keyed by the client's `.text` hash and the signature folder's hash
 //!   ([`phoecord_loader::choice::CheckCache`]). A Phoenix update or a signature hot-fix misses the
 //!   cache and re-runs the check; nothing else needs reconciling after an update, since the loader
@@ -495,7 +495,7 @@ mod tests {
         let dir = t.path().join("Discord/phoenix-2.0.101321");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("Discord.exe"), b"exe").unwrap();
-        std::fs::write(dir.join("version.dll"), b"phoecord loader").unwrap();
+        std::fs::write(dir.join("version.dll"), b"lunacord-phoenix loader").unwrap();
         std::fs::write(dir.join("phoecord-loader.txt"), b"mode=in-process\n").unwrap();
         let start = Injected {
             exe: dir.join("Discord.exe"),

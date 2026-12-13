@@ -137,7 +137,7 @@ mod imp {
     }
 
     /// [`spawn_suspended`], with this process's environment plus `env` set over it: how
-    /// `phoecord launch` hands Phoenix its proxy variables and the loader its transport
+    /// `lunacord-phoenix launch` hands Phoenix its proxy variables and the loader its transport
     /// (`crate::choice`).
     pub fn spawn_suspended_with_env(
         exe: &Path,

@@ -5,7 +5,7 @@
 #
 # 1. Downloads every file of the draft release and checks each against its SHA256SUMS: every file is
 #    listed, every listed file is there, every hash matches.
-# 2. Signs SHA256SUMS with the owner's key and the trusted comment "phoecord <version>", which
+# 2. Signs SHA256SUMS with the owner's key and the trusted comment "lunacord-phoenix <version>", which
 #    installed copies require (crates/phoecord-installer/src/update.rs, `trusted_comment`).
 # 3. Verifies the signature with the public key committed in this tree, uploads SHA256SUMS.minisig
 #    and publishes the release. Installed copies only see published releases, and refuse one

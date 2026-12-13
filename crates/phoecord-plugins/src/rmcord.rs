@@ -2003,7 +2003,7 @@ impl Rmcord {
                     env!("CARGO_PKG_VERSION"),
                     "Bulk delete your own Discord messages (search, filters, schedule)",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("rmcord".into());
                 m.menu = vec![
                     MenuEntry::new(MENU_DELETE, "menu-rmcord-delete")

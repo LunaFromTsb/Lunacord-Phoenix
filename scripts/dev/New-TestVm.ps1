@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-    Create a throwaway Hyper-V virtual machine for Lunacord's manual checks (tasks 1.4.6 and 1.5.7),
-    so `phoecord setup`, reboots, `phoecord uninstall` and the loader never touch your own Discord.
+    Create a throwaway Hyper-V virtual machine for Lunacord Phoenix's manual checks (tasks 1.4.6 and 1.5.7),
+    so `lunacord-phoenix setup`, reboots, `lunacord-phoenix uninstall` and the loader never touch your own Discord.
 
 .DESCRIPTION
     Run from an elevated PowerShell (Run as administrator) after Hyper-V is enabled:
@@ -12,9 +12,9 @@
     the built-in "Default Switch" for network (NAT, no setup needed). Its files go under -Root.
 
     After Windows is installed inside the VM and Discord Canary is set up there, take a checkpoint:
-        Checkpoint-VM -Name Lunacord-Test -SnapshotName clean
+        Checkpoint-VM -Name Lunacord Phoenix-Test -SnapshotName clean
     and return to it before every new run of the checks:
-        Restore-VMSnapshot -VMName Lunacord-Test -Name clean -Confirm:$false
+        Restore-VMSnapshot -VMName Lunacord Phoenix-Test -Name clean -Confirm:$false
 
 .EXAMPLE
     .\scripts\dev\New-TestVm.ps1 -Iso D:\ISO\Win11_24H2_English_x64.iso
@@ -23,7 +23,7 @@
 param(
     # Path to a Windows 11 (or 10) installation ISO.
     [Parameter(Mandatory)] [string] $Iso,
-    [string] $Name = 'Lunacord-Test',
+    [string] $Name = 'Lunacord Phoenix-Test',
     # Where the VM's configuration and virtual disk go.
     [string] $Root = 'D:\HyperV',
     [int] $MemoryGB = 8,

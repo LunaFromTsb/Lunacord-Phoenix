@@ -1,7 +1,7 @@
 name: Discord build watch
 
 # Task 2.4.30: once a day, ask Discord's own Phoenix manifest API for the newest Stable and
-# Canary build and run `phoecord sigs` on any build not checked before. When locators miss, opens
+# Canary build and run `lunacord-phoenix sigs` on any build not checked before. When locators miss, opens
 # or updates one issue per build, "Discord build <version>: N/M locators (<release>)"; when every
 # locator is found and a Stable build has a signature table, opens a PR pointing
 # `signatures/discord.json` at it. Builds already checked are
@@ -68,7 +68,7 @@ jobs:
           for b in json.load(open("watch/new.json")):
               version, channels = b["version"], ", ".join(b["channels"])
               out = pathlib.Path(f"watch/sigs-{version}.txt")
-              sigs = run("target/release/phoecord", "sigs", b["exe"], env={**os.environ, "NO_COLOR": "1"})
+              sigs = run("target/release/lunacord-phoenix", "sigs", b["exe"], env={**os.environ, "NO_COLOR": "1"})
               out.write_text(sigs.stdout + sigs.stderr)
               report = json.loads(run("python", "-I", "scripts/discord_watch.py", "report", str(out), version, channels).stdout)
               # One issue per build that misses locators: update the open one with this title

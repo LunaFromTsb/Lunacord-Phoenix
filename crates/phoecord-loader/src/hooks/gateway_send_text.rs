@@ -96,7 +96,7 @@ mod imp {
         static INSIDE: Cell<bool> = const { Cell::new(false) };
     }
 
-    /// Installs the detour from `DllMain` when `phoecord launch` chose in-process; never panics
+    /// Installs the detour from `DllMain` when `lunacord-phoenix launch` chose in-process; never panics
     /// out. The result is kept for [`status`].
     pub fn early_install() {
         let in_process = crate::choice::Launched::from_env()

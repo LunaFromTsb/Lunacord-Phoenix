@@ -1,6 +1,6 @@
-//! PhoeCord's own updates (task 2.4.5): `phoecord upgrade`, `phoecord stop`, and the automatic
-//! update: at the start of `phoecord run`, before `phoecord launch` starts the client, and every
-//! [`update::RECHECK_EVERY`] (an hour) in a running `phoecord run` while no Discord uses it (owner,
+//! Lunacord Phoenix's own updates (task 2.4.5): `lunacord-phoenix upgrade`, `lunacord-phoenix stop`, and the automatic
+//! update: at the start of `lunacord-phoenix run`, before `lunacord-phoenix launch` starts the client, and every
+//! [`update::RECHECK_EVERY`] (an hour) in a running `lunacord-phoenix run` while no Discord uses it (owner,
 //! 2026-12-11). The logic is `phoecord_installer::update`; this file only prints.
 
 use crate::tf;
@@ -12,7 +12,7 @@ use phoecord_installer::update_splash;
 use phoecord_proxy::config::{Config, Paths};
 use std::path::PathBuf;
 
-/// Set on the launch `phoecord resume-launch` starts after an install: it never installs again
+/// Set on the launch `lunacord-phoenix resume-launch` starts after an install: it never installs again
 /// (a setup that failed must not hold the user's click up a second time).
 pub const ENV_RESUMED: &str = "PHOECORD_RESUMED";
 
@@ -20,7 +20,7 @@ pub const ENV_RESUMED: &str = "PHOECORD_RESUMED";
 fn window_exe() -> PathBuf {
     let exe = std::env::current_exe().unwrap_or_default();
     exe.with_file_name(format!(
-        "phoecord-installer{}",
+        "lunacord-phoenix-installer{}",
         std::env::consts::EXE_SUFFIX
     ))
 }
@@ -56,9 +56,9 @@ fn say_applied(u: &Updater<'_>, l10n: &Localizer) {
     }
 }
 
-/// Start of `phoecord run` (autostart): say what was updated, install a downloaded update, and
+/// Start of `lunacord-phoenix run` (autostart): say what was updated, install a downloaded update, and
 /// check for a new one in the background ([`watch_updates`]). `true`: an update is being
-/// installed, exit now (the setup or launchd starts the new `phoecord run`).
+/// installed, exit now (the setup or launchd starts the new `lunacord-phoenix run`).
 pub fn at_run_start(paths: &Paths, l10n: &Localizer) -> bool {
     let fetch = HttpFetch;
     let u = updater(paths, &fetch);
@@ -108,7 +108,7 @@ pub fn at_run_start(paths: &Paths, l10n: &Localizer) -> bool {
     false
 }
 
-/// The running `phoecord run`'s background check: now, then every [`update::RECHECK_EVERY`]
+/// The running `lunacord-phoenix run`'s background check: now, then every [`update::RECHECK_EVERY`]
 /// ([`Updater::check`] reaches GitHub at most once per [`update::CHECK_EVERY`]). A ready download is installed
 /// when nobody uses this proxy ([`apply_while_idle`]).
 fn watch_updates(paths: Paths) {
@@ -117,11 +117,11 @@ fn watch_updates(paths: Paths) {
         let u = updater(&paths, &fetch);
         match u.check(update::now(), false) {
             Ok(Checked::Ready(p)) => {
-                tracing::info!("PhoeCord {} is downloaded", p.version);
+                tracing::info!("Lunacord Phoenix {} is downloaded", p.version);
                 apply_while_idle(&paths, &u);
             }
             Ok(Checked::Manual { version, page }) => {
-                tracing::info!("PhoeCord {version} is out: {page}")
+                tracing::info!("Lunacord Phoenix {version} is out: {page}")
             }
             Ok(_) => {}
             Err(e) => tracing::warn!("update check: {e:#}"),
@@ -132,7 +132,7 @@ fn watch_updates(paths: Paths) {
 
 /// Installs the ready download from the running proxy when no Discord uses it
 /// ([`update::proxy_may_apply`]). On success this process exits: the setup stops it anyway, and
-/// the setup (`/LAUNCHPROXY`) or launchd starts the new `phoecord run`.
+/// the setup (`/LAUNCHPROXY`) or launchd starts the new `lunacord-phoenix run`.
 fn apply_while_idle(paths: &Paths, u: &Updater<'_>) {
     let auto = auto_enabled(paths);
     let loaders = phoecord_proxy::ipc::loader_connections();
@@ -145,7 +145,7 @@ fn apply_while_idle(paths: &Paths, u: &Updater<'_>) {
     };
     if !update::proxy_may_apply(auto, loaders, update::discord_running()) {
         tracing::info!(
-            "PhoeCord {} waits: Discord is running; it installs once Discord is closed",
+            "Lunacord Phoenix {} waits: Discord is running; it installs once Discord is closed",
             p.version
         );
         return;
@@ -159,7 +159,7 @@ fn apply_while_idle(paths: &Paths, u: &Updater<'_>) {
     ) else {
         return;
     };
-    tracing::info!("installing PhoeCord {}: no Discord is running", p.version);
+    tracing::info!("installing Lunacord Phoenix {}: no Discord is running", p.version);
     let restart = || stop_all().map(|_| ());
     let _ = u.begin_apply();
     match update::execute(&actions, &restart) {
@@ -172,7 +172,7 @@ fn apply_while_idle(paths: &Paths, u: &Updater<'_>) {
     }
 }
 
-/// Start of `phoecord launch` (the "Discord Phoenix (PhoeCord)" shortcut): a downloaded, verified
+/// Start of `lunacord-phoenix launch` (the "Discord Phoenix (Lunacord Phoenix)" shortcut): a downloaded, verified
 /// update is installed first when no Discord runs ([`update::apply_at_launch`]); the setup then
 /// starts this launch again through the new build (`/LAUNCHCLIENT`, [`resume_launch`]). `env` is
 /// what picked the client and must come back with it. `true`: the setup took over, exit now.
@@ -279,18 +279,18 @@ pub fn at_launch_start(paths: &Paths, l10n: &Localizer, env: Vec<(String, String
     }
 }
 
-/// The client of `phoecord launch` is starting: closes the update splash, if one is up
+/// The client of `lunacord-phoenix launch` is starting: closes the update splash, if one is up
 /// ([`update_splash::finish`] does nothing otherwise).
 pub fn splash_done(paths: &Paths) {
     update_splash::finish(&paths.data, update::now(), &update_splash::Outcome::Started);
 }
 
-/// After the client of `phoecord launch` is running: when the last look for a PhoeCord release is
+/// After the client of `lunacord-phoenix launch` is running: when the last look for a Lunacord Phoenix release is
 /// an hour or more old ([`update::launch_check_due`]; the shortcut may be the only thing that
-/// starts PhoeCord for hours), look now with a short budget ([`update::LaunchFetch`]), on a thread
+/// starts Lunacord Phoenix for hours), look now with a short budget ([`update::LaunchFetch`]), on a thread
 /// of its own. Never before the client starts (2026-12-12: the check held Discord's window by up
 /// to 5 s). A release found is downloaded and verified here and installed by the next launch
-/// ([`at_launch_start`]) or `phoecord run`; a lookup that fails or times out is only logged.
+/// ([`at_launch_start`]) or `lunacord-phoenix run`; a lookup that fails or times out is only logged.
 pub fn spawn_launch_check(paths: &Paths) -> std::thread::JoinHandle<()> {
     let paths = Paths {
         config: paths.config.clone(),
@@ -306,9 +306,9 @@ pub fn spawn_launch_check(paths: &Paths) -> std::thread::JoinHandle<()> {
         let quick = update::LaunchFetch::new();
         let q = updater(&paths, &quick);
         match q.check(update::now(), false) {
-            Ok(Checked::Ready(p)) => tracing::info!("PhoeCord {} is downloaded", p.version),
+            Ok(Checked::Ready(p)) => tracing::info!("Lunacord Phoenix {} is downloaded", p.version),
             Ok(Checked::Manual { version, page }) => {
-                tracing::info!("PhoeCord {version} is out: {page}")
+                tracing::info!("Lunacord Phoenix {version} is out: {page}")
             }
             Ok(_) => {}
             Err(e) => tracing::warn!("update check at launch: {e:#}"),
@@ -320,7 +320,7 @@ pub fn spawn_launch_check(paths: &Paths) -> std::thread::JoinHandle<()> {
     })
 }
 
-/// `phoecord resume-launch` (the setup's `/LAUNCHCLIENT`): start the launch that handed over to
+/// `lunacord-phoenix resume-launch` (the setup's `/LAUNCHCLIENT`): start the launch that handed over to
 /// the update, with its arguments and environment, through this (new) build. It never installs
 /// an update itself ([`ENV_RESUMED`]).
 pub fn resume_launch(paths: &Paths, l10n: &Localizer) -> Result<()> {
@@ -338,7 +338,7 @@ pub fn resume_launch(paths: &Paths, l10n: &Localizer) -> Result<()> {
     Ok(())
 }
 
-/// `phoecord upgrade`: check now (ignoring the daily limit) and download a newer release.
+/// `lunacord-phoenix upgrade`: check now (ignoring the daily limit) and download a newer release.
 pub fn run(paths: &Paths, l10n: &Localizer) -> Result<()> {
     let fetch = HttpFetch;
     let u = updater(paths, &fetch);
@@ -397,7 +397,7 @@ fn stop_all() -> Result<Vec<u32>> {
     phoecord_installer::uninstall::stop_proxies(&env, &RealSystem)
 }
 
-/// `phoecord stop`: stop the running proxies of this install (the Windows setup runs it before it
+/// `lunacord-phoenix stop`: stop the running proxies of this install (the Windows setup runs it before it
 /// replaces files).
 pub fn stop(l10n: &Localizer) -> Result<()> {
     let pids = stop_all()?;

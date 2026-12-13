@@ -1,12 +1,12 @@
 //! Handing a link to Windows (the browser, or an app's scheme): what the profile's buttons and the
-//! plugins' menu entries open, in the client (an in-process launch) and in `phoecord.exe` (the
+//! plugins' menu entries open, in the client (an in-process launch) and in `lunacord-phoenix.exe` (the
 //! proxy transport, through the `player` feature).
 
 use crate::ui::clipboard::{copy_text, paste_text};
 
 /// Sets what plugins' menu entries do outside the client: open links and apps, copy texts, save
 /// files and play videos. Called by whichever process runs the plugins: the DLL on an in-process
-/// launch, `phoecord launch` on the proxy transport.
+/// launch, `lunacord-phoenix launch` on the proxy transport.
 pub fn register_outside() {
     // ViewIcons' menu entries open their picture in the browser, as the profile's buttons do.
     phoecord_plugins::view_icons::set_opener(open_url);

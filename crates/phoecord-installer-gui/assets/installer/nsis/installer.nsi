@@ -1,7 +1,7 @@
-; Lunacord's NSIS installer template (task 2.4.5, rulings Q3, Q6 and Q7).
+; Lunacord Phoenix's NSIS installer template (task 2.4.5, rulings Q3, Q6 and Q7).
 ;
-; A copy of cargo-packager 0.11.8's `src/package/nsis/installer.nsi`; every Lunacord change is
-; marked "Lunacord:". Compare it with the new upstream file whenever the pinned cargo-packager
+; A copy of cargo-packager 0.11.8's `src/package/nsis/installer.nsi`; every Lunacord Phoenix change is
+; marked "Lunacord Phoenix:". Compare it with the new upstream file whenever the pinned cargo-packager
 ; version (PACKAGER_VERSION in .github/workflows/package.yml) changes.
 ;
 ; The upstream file is under the MIT license:
@@ -72,8 +72,8 @@ ${StrLoc}
 !define MANUPRODUCTKEY "Software\${MANUFACTURER}\${PRODUCTNAME}"
 !define UNINSTALLERSIGNCOMMAND "{{uninstaller_sign_cmd}}"
 !define ESTIMATEDSIZE "{{estimated_size}}"
-; Lunacord: the loader is built as phoecord_loader.dll next to the window binary.
-!searchreplace PHOECORDLOADERSRC "${MAINBINARYSRCPATH}" "phoecord-installer.exe" "phoecord_loader.dll"
+; Lunacord Phoenix: the loader is built as phoecord_loader.dll next to the window binary.
+!searchreplace PHOECORDLOADERSRC "${MAINBINARYSRCPATH}" "lunacord-phoenix-installer.exe" "phoecord_loader.dll"
 
 Name "${PRODUCTNAME}"
 BrandingText "${COPYRIGHT}"
@@ -303,8 +303,8 @@ Function PageLeaveReinstall
     ${Else}
       ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""
       ReadRegStr $R1 SHCTX "${UNINSTKEY}" "UninstallString"
-      ; Lunacord: /UPDATE tells our uninstaller this is the first half of an upgrade, so it
-      ; keeps what `phoecord setup` did (CA, autostart, loader copies).
+      ; Lunacord Phoenix: /UPDATE tells our uninstaller this is the first half of an upgrade, so it
+      ; keeps what `lunacord-phoenix setup` did (CA, autostart, loader copies).
       ExecWait '$R1 /P /UPDATE _?=$4' $0
     ${EndIf}
 
@@ -505,31 +505,31 @@ SectionEnd
   app_check_done:
 !macroend
 
-; Lunacord: stop Lunacord's proxies before files are replaced: a running phoecord.exe is locked
-; (ruling Q7). `phoecord stop` stops the proxies of this install; a phoecord.exe older than 0.6
+; Lunacord Phoenix: stop Lunacord Phoenix's proxies before files are replaced: a running lunacord-phoenix.exe is locked
+; (ruling Q7). `lunacord-phoenix stop` stops the proxies of this install; a lunacord-phoenix.exe older than 0.6
 ; has no `stop`, so whatever still runs under that name is ended after it.
 !macro LunacordStopProxies
-  ${If} ${FileExists} "$INSTDIR\phoecord.exe"
-    nsExec::Exec '"$INSTDIR\phoecord.exe" stop'
+  ${If} ${FileExists} "$INSTDIR\lunacord-phoenix.exe"
+    nsExec::Exec '"$INSTDIR\lunacord-phoenix.exe" stop'
     Pop $R0
   ${EndIf}
-  nsis_tauri_utils::FindProcess "phoecord.exe"
+  nsis_tauri_utils::FindProcess "lunacord-phoenix.exe"
   Pop $R0
   ${If} $R0 = 0
-    nsis_tauri_utils::KillProcess "phoecord.exe"
+    nsis_tauri_utils::KillProcess "lunacord-phoenix.exe"
     Pop $R0
     Sleep 500
   ${EndIf}
 !macroend
 
-; Lunacord: `/LAUNCHCLIENT` runs `phoecord resume-launch`, which reads the arguments the launch
+; Lunacord Phoenix: `/LAUNCHCLIENT` runs `lunacord-phoenix resume-launch`, which reads the arguments the launch
 ; kept in `<data>\updates\relaunch.json` (task 2.4.5, owner 2026-12-11).
 !macro LunacordResumeLaunch
   ClearErrors
   ${GetOptions} $CMDLINE "/LAUNCHCLIENT" $R0
   ${IfNot} ${Errors}
-  ${AndIf} ${FileExists} "$INSTDIR\phoecord.exe"
-    Exec '"$INSTDIR\phoecord.exe" resume-launch'
+  ${AndIf} ${FileExists} "$INSTDIR\lunacord-phoenix.exe"
+    Exec '"$INSTDIR\lunacord-phoenix.exe" resume-launch'
   ${EndIf}
 !macroend
 
@@ -542,8 +542,8 @@ Section Install
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
 
-  ; Lunacord: the loader goes into its own folder, never next to phoecord.exe, where the DLL
-  ; search order would load it into Lunacord's own programs (ruling Q3).
+  ; Lunacord Phoenix: the loader goes into its own folder, never next to lunacord-phoenix.exe, where the DLL
+  ; search order would load it into Lunacord Phoenix's own programs (ruling Q3).
   CreateDirectory "$INSTDIR\loader"
   ; A running Discord Phoenix has the loader mapped, so the file cannot be overwritten ("cannot
   ; open the file for writing"). Windows lets a mapped DLL be renamed: the old one moves aside
@@ -650,23 +650,23 @@ Function .onInstSuccess
       Exec '"$INSTDIR\${MAINBINARYNAME}.exe"'
   run_done:
 
-  ; Lunacord: `/LAUNCHPROXY` (the automatic update, when the proxy starts at login) starts
-  ; `phoecord run` again, as the login entry would.
+  ; Lunacord Phoenix: `/LAUNCHPROXY` (the automatic update, when the proxy starts at login) starts
+  ; `lunacord-phoenix run` again, as the login entry would.
   ClearErrors
   ${GetOptions} $CMDLINE "/LAUNCHPROXY" $R0
   IfErrors proxy_done 0
-    Exec '"$INSTDIR\phoecord.exe" run'
+    Exec '"$INSTDIR\lunacord-phoenix.exe" run'
     ; The client's launch below finds this proxy instead of starting its own.
     Sleep 1500
   proxy_done:
 
-  ; Lunacord: `/LAUNCHCLIENT` (an update `phoecord launch` handed over to) starts Discord the way
-  ; that click asked, through the new phoecord.exe.
+  ; Lunacord Phoenix: `/LAUNCHCLIENT` (an update `lunacord-phoenix launch` handed over to) starts Discord the way
+  ; that click asked, through the new lunacord-phoenix.exe.
   !insertmacro LunacordResumeLaunch
 FunctionEnd
 
-; Lunacord: an update that fails still ends the user's click with Discord open, through the
-; phoecord.exe that is there.
+; Lunacord Phoenix: an update that fails still ends the user's click with Discord open, through the
+; lunacord-phoenix.exe that is there.
 Function .onInstFailed
   !insertmacro LunacordResumeLaunch
 FunctionEnd
@@ -684,14 +684,14 @@ FunctionEnd
 Section Uninstall
   !insertmacro CheckIfAppIsRunning
 
-  ; Lunacord: undo what `phoecord setup` and the window did (CA trust, autostart, shortcuts, the
+  ; Lunacord Phoenix: undo what `lunacord-phoenix setup` and the window did (CA trust, autostart, shortcuts, the
   ; loader copies in Discord's folders) before the program files go (ruling Q6). Skipped when
   ; this uninstall is the first half of an upgrade (`/UPDATE`, from the reinstall page).
   ClearErrors
   ${GetOptions} $CMDLINE "/UPDATE" $R0
   ${If} ${Errors}
-  ${AndIf} ${FileExists} "$INSTDIR\phoecord.exe"
-    nsExec::ExecToLog '"$INSTDIR\phoecord.exe" uninstall'
+  ${AndIf} ${FileExists} "$INSTDIR\lunacord-phoenix.exe"
+    nsExec::ExecToLog '"$INSTDIR\lunacord-phoenix.exe" uninstall'
     Pop $R0
   ${EndIf}
 
@@ -724,7 +724,7 @@ Section Uninstall
     !endif
   {{/each}}
 
-  ; Lunacord: the loader folder.
+  ; Lunacord Phoenix: the loader folder.
   Delete "$INSTDIR\loader\version.dll"
   RMDir "$INSTDIR\loader"
 

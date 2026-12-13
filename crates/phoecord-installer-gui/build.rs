@@ -1,4 +1,4 @@
-//! Embeds the app icon and version info in `phoecord-installer.exe`. Windows shows the icon in the
+//! Embeds the app icon and version info in `lunacord-phoenix-installer.exe`. Windows shows the icon in the
 //! taskbar, Explorer and Settings > Apps (the uninstall entry's `DisplayIcon` points at this exe);
 //! the window's own `with_icon` covers only the title bar. Other targets need nothing.
 
@@ -10,11 +10,11 @@ fn main() {
     }
     let mut res = winresource::WindowsResource::new();
     res.set_icon("assets/icon/icon.ico")
-        .set("ProductName", "Lunacord")
-        .set("FileDescription", "Lunacord")
+        .set("ProductName", "Lunacord Phoenix")
+        .set("FileDescription", "Lunacord Phoenix")
         .set(
             "LegalCopyright",
-            "Copyright (C) 2026 Cheterin Group. GPL-3.0-or-later.",
+            "Copyright (C) 2026 LunaRBX. GPL-3.0-or-later.",
         );
     res.compile().expect("embedding the Windows icon resource");
 }

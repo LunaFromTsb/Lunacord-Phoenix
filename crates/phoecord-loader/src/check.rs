@@ -1,5 +1,5 @@
 //! Offline signature check (task 2.2.6): run the signature table of a client exe against the exe
-//! on disk, the way the loader would inside the process. `phoecord check` prints the result and
+//! on disk, the way the loader would inside the process. `lunacord-phoenix check` prints the result and
 //! touches nothing of the exe or Phoenix's own files; the one write is [`structural`]'s own
 //! `%LOCALAPPDATA%\Lunacord\locators.json` cache, the same one the loader keeps live (2.4.22).
 //!
@@ -10,7 +10,7 @@
 //! adds [`Report::locators_passed`] for a Phoenix exe.
 //!
 //! [`transport_plan`] is the same check as the in-process transport sees it: the hook locators of
-//! [`crate::found`] run on the exe on disk and give a [`Plan`]. `phoecord launch --channel
+//! [`crate::found`] run on the exe on disk and give a [`Plan`]. `lunacord-phoenix launch --channel
 //! phoenix` picks the launch's transport from it (2.2.8).
 //!
 //! Both also run the structural locators ([`crate::structural`], 2.4.22) on the exe: a target they
@@ -219,7 +219,7 @@ pub fn structural(exe: &[u8], version: &ClientVersion) -> Option<Targets> {
 ///
 /// An exe that did not change since the last answer (same path, size and modification time,
 /// same locator code) is not read again: reading the 280 MB file and hashing its `.text` to find
-/// the cache entry took seconds of every `phoecord launch` (2026-12-12).
+/// the cache entry took seconds of every `lunacord-phoenix launch` (2026-12-12).
 pub fn structurally_ready(exe: &Path) -> bool {
     let local = phoecord_core::portable::local_app_data();
     let memo = ready_memo_path(local.as_deref());

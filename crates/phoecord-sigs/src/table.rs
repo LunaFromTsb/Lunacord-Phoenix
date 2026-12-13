@@ -2,7 +2,7 @@
 //! Discord build without a table of its own (2.0.x Stable and Canary) still gets those hooks.
 //!
 //! Each name here was checked against the AOB table of 0.1.0.2498: the structural value equals the
-//! table's (`phoecord check` on that build prints both). A name whose locator misses stays a miss
+//! table's (`lunacord-phoenix check` on that build prints both). A name whose locator misses stays a miss
 //! for that name only; the loader then falls back to the build's table, when it has one.
 
 use crate::{Found, index::Index, locate};
@@ -352,7 +352,7 @@ impl Layouts {
         }
     }
 
-    /// One line per layout, for `phoecord sigs` and the loader's log.
+    /// One line per layout, for `lunacord-phoenix sigs` and the loader's log.
     #[must_use]
     pub fn report(&self) -> Vec<(&'static str, Result<String, String>)> {
         let hex = |v: &Found<usize>| v.as_ref().map(|v| format!("{v:#x}")).map_err(Clone::clone);

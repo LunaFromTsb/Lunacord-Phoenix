@@ -555,7 +555,7 @@ impl Experiments {
                     env!("CARGO_PKG_VERSION"),
                     "Discord experiments and developer features",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("Experiments".into());
                 m.menu = vec![
                     MenuEntry::new(BUTTON, "settings-page-experiments")

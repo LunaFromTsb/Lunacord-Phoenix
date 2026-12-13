@@ -27,7 +27,7 @@ impl SpotifyTweaks {
             env!("CARGO_PKG_VERSION"),
             "Keeps Spotify playing while you talk in voice and keeps its activity while you are idle (Phoenix)",
         );
-        m.authors = vec!["Cheterin Group".into()];
+        m.authors = vec!["LunaRBX".into()];
         SpotifyTweaks { manifest: m }
     }
 }

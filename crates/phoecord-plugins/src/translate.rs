@@ -272,7 +272,7 @@ impl Translate {
                     env!("CARGO_PKG_VERSION"),
                     "Translate messages, and optionally everything you send",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("Translate".into());
                 m.fetch = vec![HOST.into()];
                 m.menu = vec![

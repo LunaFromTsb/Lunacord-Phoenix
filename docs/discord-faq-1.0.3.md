@@ -7,17 +7,17 @@ Do not repost the whole #faq. Edit or replace only the messages below, post the 
 **Replaces:** "Which Discord Phoenix builds work now?" (0.10.0)
 
 **Which Discord Phoenix builds work now?**
-> Phoenix **Stable 2.0.101321** (the default, also Discord's early-access Phoenix) and **Canary 2.0.101441** (most hooks), on Windows. Linux: Stable 2.0.101321. PhoeCord app → **Install** → **Discord build** picks Stable or Canary; from a terminal, `phoecord launch --channel phoenix --release stable|canary --build latest`.
+> Phoenix **Stable 2.0.101321** (the default, also Discord's early-access Phoenix) and **Canary 2.0.101441** (most hooks), on Windows. Linux: Stable 2.0.101321. Lunacord Phoenix app → **Install** → **Discord build** picks Stable or Canary; from a terminal, `lunacord-phoenix launch --channel phoenix --release stable|canary --build latest`.
 
 **Replaces:** "A newer Canary opens without plugins. Why?" (0.10.0)
 
 **A newer Canary opens without plugins. Why?**
-> A Canary newer than 2.0.101441 is not supported yet: PhoeCord starts it gate-only (past the access screen, no plugins) until the next update. Use Stable or Canary 2.0.101441.
+> A Canary newer than 2.0.101441 is not supported yet: Lunacord Phoenix starts it gate-only (past the access screen, no plugins) until the next update. Use Stable or Canary 2.0.101441.
 
 **Replaces:** "Known limits in 0.10.0?" (0.10.0)
 
 **Known limits in 1.0.3?**
-> A server's right-click menu has PhoeCord's entries in one "PhoeCord" submenu. Clicking a member in the member list opens nothing: that is a Phoenix issue, also without plugins. Click the author of a message or open the DM instead. On Linux there is no in-process transport, no owner crown, no automatic streamer mode and no CharacterCounter.
+> A server's right-click menu has Lunacord Phoenix's entries in one "Lunacord Phoenix" submenu. Clicking a member in the member list opens nothing: that is a Phoenix issue, also without plugins. Click the author of a message or open the DM instead. On Linux there is no in-process transport, no owner crown, no automatic streamer mode and no CharacterCounter.
 
 **Replaces:** "Why is a plugin missing?" (0.9.8)
 
@@ -38,14 +38,14 @@ Do not repost the whole #faq. Edit or replace only the messages below, post the 
 **Is there a character counter?**
 > Yes, CharacterCounter (off by default): a muted "152/2000" in the chat bar (4000 with Nitro). Windows, Discord Phoenix Stable 2.0.101321. Not on Linux.
 
-**Does PhoeCord update itself?**
-> Yes, at most once an hour, and it checks the download's signature first. It installs when you start Discord through the **Discord Phoenix (PhoeCord)** shortcut (a small "Updating PhoeCord" window shows on Windows). Inside Discord a note says "PhoeCord <version> is ready": restart Discord with Ctrl+R to install it.
+**Does Lunacord Phoenix update itself?**
+> Yes, at most once an hour, and it checks the download's signature first. It installs when you start Discord through the **Discord Phoenix (Lunacord Phoenix)** shortcut (a small "Updating Lunacord Phoenix" window shows on Windows). Inside Discord a note says "Lunacord Phoenix <version> is ready": restart Discord with Ctrl+R to install it.
 
 **Is there a portable version?**
-> Not yet. PhoeCord Portable (Windows only, Discord Phoenix with PhoeCord in one folder, no installer) is being made: https://github.com/Nanda070/phoecord-portable. Not released.
+> Not yet. Lunacord Phoenix Portable (Windows only, Discord Phoenix with Lunacord Phoenix in one folder, no installer) is being made: https://github.com/LunaFromTsb/Lunacord-Phoenix-portable. Not released.
 
-**Does PhoeCord run in Discord Phoenix on Linux?** (post if the channel has no such item; since 1.0.0)
-> Yes, on Phoenix Stable 2.0.101321 (x86_64): install the `.deb` or `.rpm`, open **PhoeCord**, press **Install PhoeCord**, start Discord with **Discord Phoenix (PhoeCord)**. Settings pages, plugin menu entries, profile sections and plugin windows work; the certificate must be trusted (NSS `certutil`). Phoenix needs `libxkbcommon-x11`.
+**Does Lunacord Phoenix run in Discord Phoenix on Linux?** (post if the channel has no such item; since 1.0.0)
+> Yes, on Phoenix Stable 2.0.101321 (x86_64): install the `.deb` or `.rpm`, open **Lunacord Phoenix**, press **Install Lunacord Phoenix**, start Discord with **Discord Phoenix (Lunacord Phoenix)**. Settings pages, plugin menu entries, profile sections and plugin windows work; the certificate must be trusted (NSS `certutil`). Phoenix needs `libxkbcommon-x11`.
 
 ## 3. Delete these existing messages (out of date)
 
@@ -54,4 +54,4 @@ Do not repost the whole #faq. Edit or replace only the messages below, post the 
 
 ## 4. Leave as they are
 
-"What is gate-only?", "Where are Experiments and Sessions?", "How do I hide a plugin's button over the chat box?", "Clicking someone in the member list does nothing. Is it PhoeCord?" (it says 0.1.0.2498; if you want it exact, replace that version with "Discord Phoenix"), "I never had Discord Phoenix. Can PhoeCord install it?", "How do I get Canary?", "What happened to Development (0.1.0.2498)?".
+"What is gate-only?", "Where are Experiments and Sessions?", "How do I hide a plugin's button over the chat box?", "Clicking someone in the member list does nothing. Is it Lunacord Phoenix?" (it says 0.1.0.2498; if you want it exact, replace that version with "Discord Phoenix"), "I never had Discord Phoenix. Can Lunacord Phoenix install it?", "How do I get Canary?", "What happened to Development (0.1.0.2498)?".

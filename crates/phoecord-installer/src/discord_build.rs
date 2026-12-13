@@ -1547,7 +1547,7 @@ mod tests {
             pe_version::fake_pe(Some((0, 1, 0, 2208))),
         )
         .unwrap();
-        fs::write(app.join("version.dll"), b"phoecord loader").unwrap();
+        fs::write(app.join("version.dll"), b"lunacord-phoenix loader").unwrap();
         assert_eq!(
             apply(&data, &app).unwrap(),
             Applied::Installed("0.1.0.2498".into())
@@ -1556,7 +1556,7 @@ mod tests {
         assert_eq!(fs::read(app.join("modules/m.dll")).unwrap(), b"new module");
         assert_eq!(
             fs::read(app.join("version.dll")).unwrap(),
-            b"phoecord loader"
+            b"lunacord-phoenix loader"
         );
         assert!(!app.join("Discord.exe.phoecord-old").exists());
         assert_eq!(staged(&data), None);

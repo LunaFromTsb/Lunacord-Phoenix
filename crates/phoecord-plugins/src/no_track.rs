@@ -16,7 +16,7 @@ impl NoTrack {
                     env!("CARGO_PKG_VERSION"),
                     "Block Discord's analytics and crash reports",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("NoTrack".into());
                 m
             },

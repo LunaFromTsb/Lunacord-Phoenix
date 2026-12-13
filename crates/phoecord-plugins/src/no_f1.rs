@@ -24,7 +24,7 @@ impl NoF1 {
             env!("CARGO_PKG_VERSION"),
             "Stop F1 from opening Discord's help page (Phoenix)",
         );
-        m.authors = vec!["Cheterin Group".into()];
+        m.authors = vec!["LunaRBX".into()];
         NoF1 { manifest: m }
     }
 }

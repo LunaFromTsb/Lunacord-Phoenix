@@ -267,7 +267,7 @@ impl FollowUser {
                     env!("CARGO_PKG_VERSION"),
                     "Follow a user from voice channel to voice channel",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("FollowUser".into());
                 m.menu = vec![
                     MenuEntry::new(MENU_FOLLOW, "menu-follow-user")

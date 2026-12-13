@@ -1,5 +1,5 @@
 //! Measures hot-reload latency on the real example `examples/plugins/clear_urls`: from the moment
-//! `plugin.wasm` is replaced (what `phoecord dev watch` does after a build) to the moment the
+//! `plugin.wasm` is replaced (what `lunacord-phoenix dev watch` does after a build) to the moment the
 //! running chain has the new version. Run it in release mode for the number that matters:
 //!
 //! ```text

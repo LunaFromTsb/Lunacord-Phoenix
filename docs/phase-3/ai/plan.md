@@ -1,6 +1,6 @@
 # Phase 3: implementation plan
 
-**Goal:** PDSTheme's full functionality inside Lunacord's setup, credited in the program and on the site.
+**Goal:** PDSTheme's full functionality inside Lunacord Phoenix's setup, credited in the program and on the site.
 **Spec:** [`spec.md`](spec.md) · **Ledger:** [`ledger.md`](ledger.md) · **For people:** [`../README.md`](../README.md)
 
 Tasks are grouped by stage. Each has files, steps and "done when". Statuses and owners are in the "Tasks" table of [`README.md`](../README.md), the only place status is tracked. Every task PR also does the living-docs steps from `docs/AGENTS.md`; they are not repeated below.
@@ -12,7 +12,7 @@ Tasks are grouped by stage. Each has files, steps and "done when". Statuses and 
 | UI: the themes tab, editors, preview | **ken** | `crates/phoecord-installer-gui/src/tabs/` |
 | RE: Phoenix drawing what has no token | **ken** | `crates/phoecord-loader/src/hooks/`, `crates/phoecord-loader/src/locators/`, `signatures/` |
 | Theme core | **ken** | `crates/phoecord-installer-gui/src/pds/` (theme core module) |
-| Saving as a Lunacord theme, token mapping | **ken** | `crates/phoecord-loader/src/theme/` |
+| Saving as a Lunacord Phoenix theme, token mapping | **ken** | `crates/phoecord-loader/src/theme/` |
 | Credits and licences | **Nanda** | `NOTICE`, `LICENSES/`, `crates/phoecord-installer-gui/src/tabs/settings.rs`, `site/src/lib/credits.ts` |
 
 ## Stage 3.1. PDSTheme in the setup
@@ -42,11 +42,11 @@ Tasks are grouped by stage. Each has files, steps and "done when". Statuses and 
 
 **Done when:** every PDSTheme editor control has a counterpart in the tab, the preview follows every change, and open / save / export work.
 
-### 3.1.3. Saving as a Lunacord theme (ken)
+### 3.1.3. Saving as a Lunacord Phoenix theme (ken)
 
 **Files:** the theme core of 3.1.1, `crates/phoecord-loader/src/theme/`
 
-- Save the project as a Lunacord theme: the CSS for Electron clients (the `phoecord theme` path) and a `theme.toml` of 2.3.1 tokens for Phoenix.
+- Save the project as a Lunacord Phoenix theme: the CSS for Electron clients (the `lunacord-phoenix theme` path) and a `theme.toml` of 2.3.1 tokens for Phoenix.
 - A mapping from PDSTheme's values to tokens; values with no token listed as Electron only, shown in the tab.
 - Whatever 3.1.4 lands is drawn on Phoenix and drops off the Electron-only list.
 
@@ -75,7 +75,7 @@ Tasks are grouped by stage. Each has files, steps and "done when". Statuses and 
 
 ## Stage 3.2. The plugins after v1.0 (`1.x`)
 
-After v1.0. Every plugin marked `1.x` in `docs/PLUGINS.md`, on Phoenix in-process. Each one is ported from Vencord's source (the plugin's settings and behaviour; names and keys as in Vencord, so `phoecord import-vencord` carries them over), on the surfaces and hooks Phase 2 built (2.3.x, 2.4.9, 2.4.12). A plugin that needs a new surface gets its RE by the task's owner, in their own Ghidra. Live runs on Phoenix are part of each task (Phase 2's after-release rule, 2.5.1, does not carry over).
+After v1.0. Every plugin marked `1.x` in `docs/PLUGINS.md`, on Phoenix in-process. Each one is ported from Vencord's source (the plugin's settings and behaviour; names and keys as in Vencord, so `lunacord-phoenix import-vencord` carries them over), on the surfaces and hooks Phase 2 built (2.3.x, 2.4.9, 2.4.12). A plugin that needs a new surface gets its RE by the task's owner, in their own Ghidra. Live runs on Phoenix are part of each task (Phase 2's after-release rule, 2.5.1, does not carry over).
 
 ### 3.2.1. Chat input and messages (owner: not assigned)
 
@@ -182,29 +182,29 @@ New task (ruling, 2026-12-06), after v1.0. The whole site (`site/`, Astro + Type
 
 ## Stage 3.4. Discord Phoenix on Linux
 
-New stage (ruling, 2026-12-11), after v1.0. What is known is in the README's stage text (a community tester's Arch install of Stable 2.0.101321). Order: 3.4.1 and 3.4.2 first (no code on screen until `phoecord sigs` finds the core targets in the ELF), then 3.4.3, 3.4.4, 3.4.5.
+New stage (ruling, 2026-12-11), after v1.0. What is known is in the README's stage text (a community tester's Arch install of Stable 2.0.101321). Order: 3.4.1 and 3.4.2 first (no code on screen until `lunacord-phoenix sigs` finds the core targets in the ELF), then 3.4.3, 3.4.4, 3.4.5.
 
 ### 3.4.1. Recon (owner: not assigned)
 
-**Done when:** `docs/research/phoenix-linux.md` says where each channel installs, how Discord's launcher starts it, how to download a build from Discord's manifest for Linux, whether the client takes `HTTPS_PROXY` and the system CA store (so the proxy works), and X11/Wayland behaviour; a build is downloadable by `phoecord phoenix install` on Linux.
+**Done when:** `docs/research/phoenix-linux.md` says where each channel installs, how Discord's launcher starts it, how to download a build from Discord's manifest for Linux, whether the client takes `HTTPS_PROXY` and the system CA store (so the proxy works), and X11/Wayland behaviour; a build is downloadable by `lunacord-phoenix phoenix install` on Linux.
 
 ### 3.4.2. ELF in `phoecord-sigs` (owner: not assigned)
 
-**Done when:** `phoecord sigs` on `bin/discord-phoenix` of Stable 2.0.101321 reports the same core targets it finds on Windows (http transport, gateway, settings layouts, builders), with tests on stand-ins; the Windows results unchanged.
+**Done when:** `lunacord-phoenix sigs` on `bin/discord-phoenix` of Stable 2.0.101321 reports the same core targets it finds on Windows (http transport, gateway, settings layouts, builders), with tests on stand-ins; the Windows results unchanged.
 
 ### 3.4.3. The Linux loader (owner: not assigned)
 
-**Done when:** `phoecord launch --channel phoenix` on Linux starts the client with the loader preloaded, `loader.log` shows it started and found its targets, the proxy sees the gateway; no crash on a build it cannot hook (it stays out).
+**Done when:** `lunacord-phoenix launch --channel phoenix` on Linux starts the client with the loader preloaded, `loader.log` shows it started and found its targets, the proxy sees the gateway; no crash on a build it cannot hook (it stays out).
 
 ### 3.4.4. Core hooks and plugins on Linux (owner: not assigned)
 
-**Done when:** Lunacord's settings section, menus and the plugins that work on Windows Phoenix work on Linux Phoenix, checked live by a Linux tester.
+**Done when:** Lunacord Phoenix's settings section, menus and the plugins that work on Windows Phoenix work on Linux Phoenix, checked live by a Linux tester.
 
 ### 3.4.5. Installer and app on Linux (owner: not assigned)
 
-**Done when:** the packages ship the loader, the app shows the Linux Phoenix and starts it, a `.desktop` entry "Discord Phoenix (Lunacord)" exists, uninstall removes it.
+**Done when:** the packages ship the loader, the app shows the Linux Phoenix and starts it, a `.desktop` entry "Discord Phoenix (Lunacord Phoenix)" exists, uninstall removes it.
 
 ### 3.4.6. The in-process transport on Linux (owner: Claude, Nanda's session; 1.x)
 
-Follow-up of 3.4.4 (a proxy-only Linux release is fine, 2026-12-12). **Done when:** on Linux the network detours have System V entries, `phoecord launch --channel phoenix` with `auto` can choose the in-process transport and the early hooks place, the proxy stays as the fallback, a Linux tester confirms it live; Windows unchanged.
+Follow-up of 3.4.4 (a proxy-only Linux release is fine, 2026-12-12). **Done when:** on Linux the network detours have System V entries, `lunacord-phoenix launch --channel phoenix` with `auto` can choose the in-process transport and the early hooks place, the proxy stays as the fallback, a Linux tester confirms it live; Windows unchanged.
 

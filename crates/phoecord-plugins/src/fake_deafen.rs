@@ -79,7 +79,7 @@ impl FakeDeafen {
                     env!("CARGO_PKG_VERSION"),
                     "Fake deafen yourself",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("FakeDeafen".into());
                 m.menu = vec![MenuEntry::new(BUTTON, "menu-on").in_menu(MenuKind::ChatBar)];
                 m

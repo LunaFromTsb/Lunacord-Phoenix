@@ -847,8 +847,8 @@ impl Targets {
         ]
     }
 
-    /// One line per target, `(name, Ok(RVAs) or Err(why))`, in a fixed order: what `phoecord sigs`
-    /// and `phoecord check` print.
+    /// One line per target, `(name, Ok(RVAs) or Err(why))`, in a fixed order: what `lunacord-phoenix sigs`
+    /// and `lunacord-phoenix check` print.
     pub fn report(&self) -> Vec<(&'static str, Result<String, String>)> {
         let hex = |v: usize| format!("{v:#010x}");
         let http = self.http.as_ref().map_err(Clone::clone);

@@ -20,7 +20,7 @@ impl MyPlugin {
                     env!("CARGO_PKG_VERSION"),
                     "What it does, in one English sentence",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = None; // Some("VencordName".into()) for a port
                 m
             },

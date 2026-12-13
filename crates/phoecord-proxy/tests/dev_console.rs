@@ -205,7 +205,7 @@ async fn the_token_is_written_to_the_data_folder_and_required() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_proxy_on_the_same_data_folder_keeps_the_token_file() {
-    // `phoecord selftest` builds its own Proxy on the user's data folder while `phoecord run`
+    // `lunacord-phoenix selftest` builds its own Proxy on the user's data folder while `lunacord-phoenix run`
     // may be serving: the running proxy's token must stay in `dev-token`.
     let r = rig("second").await;
     let other = Proxy::new(

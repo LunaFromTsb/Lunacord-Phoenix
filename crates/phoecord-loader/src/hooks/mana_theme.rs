@@ -1239,7 +1239,7 @@ mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
 
-    /// The layout `phoecord sigs` reads on 0.1.0.2208 and 0.1.0.2498 alike.
+    /// The layout `lunacord-phoenix sigs` reads on 0.1.0.2208 and 0.1.0.2498 alike.
     const LAYOUT: ManaThemeLayout = ManaThemeLayout {
         theme_ref: 0,
         colors_ref: 0x10,

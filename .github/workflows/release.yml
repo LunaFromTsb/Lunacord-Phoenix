@@ -104,19 +104,18 @@ jobs:
           NAME: ${{ matrix.name }}
           WINDOWS: ${{ matrix.windows }}
         run: |
-          base="phoecord-$TAG-$NAME"
+          base="lunacord-phoenix-$TAG-$NAME"
           mkdir -p "dist/$base"
           if [ "$WINDOWS" = true ]; then
-            # The Windows zip is also the app\ folder of PhoeCord Portable (github.com/Nanda070/
-            # phoecord-portable): its launcher matches `^phoecord-.*-windows-x86_64\.zip$`, so the
-            # name and the layout (no top folder, loader\version.dll) are a contract. Own script.
+            # The Windows zip is the Lunacord Phoenix Portable app folder: no top folder,
+            # with loader\version.dll beside the proxy executable.
             mkdir -p out
             bash scripts/package/windows-zip.sh "$TAG" out
             ls -l out
             exit 0
           fi
-          cp target/release/phoecord "dist/$base/"
-          # The Linux loader `phoecord launch` preloads into Phoenix, beside the binary.
+          cp target/release/lunacord-phoenix "dist/$base/"
+          # The Linux loader `lunacord-phoenix launch` preloads into Phoenix, beside the binary.
           if [ -f target/release/libphoecord_loader.so ]; then
             cp target/release/libphoecord_loader.so "dist/$base/"
           fi
@@ -130,7 +129,7 @@ jobs:
           ls -l ../out
       - uses: actions/upload-artifact@v7
         with:
-          name: phoecord-binaries-${{ matrix.name }}
+          name: lunacord-phoenix-binaries-${{ matrix.name }}
           path: out/*
           if-no-files-found: error
           retention-days: 14
@@ -161,7 +160,7 @@ jobs:
           mv ../SHA256SUMS SHA256SUMS
           cat SHA256SUMS
           sha256sum -c SHA256SUMS
-          # PhoeCord Portable's launcher needs this asset, covered by the owner's signature of SHA256SUMS.
+          # Lunacord Phoenix Portable's launcher needs this asset, covered by the owner's signature of SHA256SUMS.
           grep -Eq '^[0-9a-f]{64} [ *]phoecord-.*-windows-x86_64\.zip$' SHA256SUMS \
             || { echo "::error::no phoecord-*-windows-x86_64.zip in SHA256SUMS"; exit 1; }
       - uses: actions/upload-artifact@v7
@@ -211,7 +210,7 @@ jobs:
           - **Debian, Ubuntu, Mint:** `Lunacord_<version>_amd64.deb` (`sudo apt install ./Lunacord_<version>_amd64.deb`).
           - **Fedora, openSUSE:** `Lunacord_<version>_x86_64.rpm` (`sudo dnf install ./Lunacord_<version>_x86_64.rpm`).
           - `phoecord-*` archives: the command-line tool, for advanced users and other Linux distributions. Most people want the installer above.
-          - `phoecord-<version>-windows-x86_64.zip`: for PhoeCord Portable's launcher, not for people.
+          - `phoecord-<version>-windows-x86_64.zip`: for Lunacord Phoenix Portable's launcher, not for people.
 
           ## Updating
 

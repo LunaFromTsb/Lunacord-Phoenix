@@ -2,7 +2,7 @@
 // release (.github/workflows/pages.yml), so the buttons always point at current files.
 // Any failure (offline, rate limit, a missing asset) falls back to the releases/latest page.
 
-export const REPO = "https://github.com/Nanda070/phoecord";
+export const REPO = "https://github.com/LunaFromTsb/Lunacord-Phoenix";
 export const LATEST = `${REPO}/releases/latest`;
 
 export type Target = "windows" | "macosArm" | "deb" | "rpm";
@@ -36,7 +36,7 @@ async function load(): Promise<Release> {
   try {
     const headers: Record<string, string> = { Accept: "application/vnd.github+json" };
     if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
-    const res = await fetch("https://api.github.com/repos/Nanda070/phoecord/releases/latest", {
+    const res = await fetch("https://api.github.com/repos/LunaFromTsb/Lunacord-Phoenix/releases/latest", {
       headers,
       signal: AbortSignal.timeout(10_000),
     });
@@ -55,10 +55,10 @@ async function load(): Promise<Release> {
   }
 }
 
-// Lunacord Portable (github.com/Nanda070/phoecord-portable): its latest release, if it has one.
+// Lunacord Phoenix Portable (github.com/LunaFromTsb/Lunacord-Phoenix-portable): its latest release, if it has one.
 // Before the first release `zip` is null and the download page shows "coming soon" with a link
 // to the repository; the daily rebuild turns the button on once a release is out.
-export const PORTABLE_REPO = "https://github.com/Nanda070/phoecord-portable";
+export const PORTABLE_REPO = "https://github.com/LunaFromTsb/Lunacord-Phoenix-portable";
 
 export interface PortableRelease {
   tag: string | null;
@@ -76,13 +76,13 @@ async function loadPortable(): Promise<PortableRelease> {
   try {
     const headers: Record<string, string> = { Accept: "application/vnd.github+json" };
     if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
-    const res = await fetch("https://api.github.com/repos/Nanda070/phoecord-portable/releases/latest", {
+    const res = await fetch("https://api.github.com/repos/LunaFromTsb/Lunacord-Phoenix-portable/releases/latest", {
       headers,
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) return { tag: null, zip: null };
     const data = (await res.json()) as { tag_name: string; assets: { name: string; browser_download_url: string }[] };
-    const hit = data.assets.find((a) => /^Lunacord-Portable-.*-win-x64\.zip$/.test(a.name));
+    const hit = data.assets.find((a) => /^Lunacord Phoenix-Portable-.*-win-x64\.zip$/.test(a.name));
     return { tag: data.tag_name, zip: hit ? hit.browser_download_url : null };
   } catch {
     return { tag: null, zip: null };

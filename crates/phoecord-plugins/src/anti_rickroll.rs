@@ -1092,7 +1092,7 @@ impl AntiRickroll {
                     env!("CARGO_PKG_VERSION"),
                     "Find rickroll links in messages (local check)",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("AntiRickroll".into());
                 m.menu =
                     vec![MenuEntry::new(MENU_CHECK, "menu-rickroll-check").with_icon("Shield")];

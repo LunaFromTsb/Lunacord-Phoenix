@@ -6,7 +6,7 @@
 //! `ctx + 0x10`. So "locating the registry" means locating that builder/query function, which a
 //! 2.2.3 detour can hook to see every dispatch; there is no separate static address to resolve.
 //!
-//! `phoecord check` run against the real Phoenix `0.1.0.2208` exe found the bare prologue AOB
+//! `lunacord-phoenix check` run against the real Phoenix `0.1.0.2208` exe found the bare prologue AOB
 //! ambiguous (2 candidates) — the recon notes' claim that it "already matches exactly once" held
 //! only for the slice of `.text` the dump covered, not the whole section (ledger, 2026-11-26,
 //! task 2.2.6 part 2). The registry builder's own decompilation (`dumps/transport_dump.txt`)
@@ -158,7 +158,7 @@ mod tests {
     #[test]
     fn two_bare_prologue_matches_are_disambiguated_by_the_seed_blob_reference() {
         // The second candidate (0x1120) is the real builder: it alone loads the seed blob,
-        // reproducing what `phoecord check` saw on the real exe (prologue ambiguous, 2 candidates).
+        // reproducing what `lunacord-phoenix check` saw on the real exe (prologue ambiguous, 2 candidates).
         let img = image_with_two_candidates(Some(0x150));
         let found = find(&img).unwrap();
         assert_eq!(found.value.rva, 0x1120);

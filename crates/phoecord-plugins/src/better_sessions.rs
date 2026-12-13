@@ -91,7 +91,7 @@ impl BetterSessions {
                     env!("CARGO_PKG_VERSION"),
                     "Exact timestamps for sessions and alerts about new ones",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("BetterSessions".into());
                 m.menu = vec![
                     MenuEntry::new(BUTTON, "settings-page-sessions")

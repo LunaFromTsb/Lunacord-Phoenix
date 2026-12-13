@@ -59,10 +59,10 @@ It runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, and check
 - **Plugins.** Port or write them by [`docs/PORTING_PLUGINS.md`](docs/PORTING_PLUGINS.md); adapted Vencord code is fine with its attribution header. Every plugin has a unique `snake_case` id, tests next to its code, and a row in [`docs/PLUGINS.md`](docs/PLUGINS.md).
 - **User-facing text.** Every string a user sees goes through the localization layer (`phoecord-i18n`, Fluent: `crates/phoecord-i18n/i18n/{en,ru}` for the app, `crates/phoecord-plugins/i18n/{en,ru}` for plugins; `scripts/check_i18n.py` fails when a key has no Russian translation). English is the source language, Russian the first translation.
 - **Plugin catalog.** A community WASM plugin is listed in [`catalog/plugins.json`](catalog/plugins.json) by pull request, with the SHA-256 of its release file; how, and what the review looks at: [`catalog/README.md`](catalog/README.md).
-- **License.** Lunacord is GPL-3.0-or-later ([`LICENSE`](LICENSE), [`NOTICE`](NOTICE)); by contributing you license your work under it. The plugin SDK and templates are MIT. Never remove the notices in [`LICENSES/`](LICENSES/).
+- **License.** Lunacord Phoenix is GPL-3.0-or-later ([`LICENSE`](LICENSE), [`NOTICE`](NOTICE)); by contributing you license your work under it. The plugin SDK and templates are MIT. Never remove the notices in [`LICENSES/`](LICENSES/).
 
 ## What not to send
 
 - Discord tokens, `ca.key`, `ca.pem`, traffic dumps with personal data, Discord client binaries or disassembled pieces of them.
 
-Problems go into [Issues](https://github.com/Nanda070/phoecord/issues). Leaks of personal data or secrets, and vulnerabilities, go privately, never into an issue: [DM `xaronplayz9624` on Discord], see [`SECURITY.md`](SECURITY.md).
+Problems go into [Issues](https://github.com/LunaFromTsb/Lunacord-Phoenix/issues). Leaks of personal data or secrets, and vulnerabilities, go privately, never into an issue: [DM `xaronplayz9624` on Discord], see [`SECURITY.md`](SECURITY.md).

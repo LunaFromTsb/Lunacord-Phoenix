@@ -356,7 +356,7 @@ impl TypingIndicator {
                     env!("CARGO_PKG_VERSION"),
                     "Who is typing, per channel (collects typing events)",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("TypingIndicator".into());
                 m
             },

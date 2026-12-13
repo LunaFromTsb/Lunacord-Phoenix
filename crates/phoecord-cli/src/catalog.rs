@@ -1,4 +1,4 @@
-//! `phoecord install | update | remove | catalog`: community plugins from the catalog index
+//! `lunacord-phoenix install | update | remove | catalog`: community plugins from the catalog index
 //! (`catalog/plugins.json`), through the same staging and rights check as the installer window.
 //! A download whose SHA-256 is not the listed one is refused before anything is unpacked.
 
@@ -164,7 +164,7 @@ fn finish(l: &Localizer, s: &Store, c: Candidate, author: &str, yes: bool) -> Re
     Ok(())
 }
 
-/// `phoecord install <id|url|path>`.
+/// `lunacord-phoenix install <id|url|path>`.
 pub fn install(paths: &Paths, l: &Localizer, target: &str, yes: bool) -> Result<()> {
     let s = store(paths);
     if store::is_https(target) {
@@ -192,7 +192,7 @@ pub fn install(paths: &Paths, l: &Localizer, target: &str, yes: bool) -> Result<
     }
 }
 
-/// `phoecord update [id]`: install the newer catalog version of what is installed from it.
+/// `lunacord-phoenix update [id]`: install the newer catalog version of what is installed from it.
 pub fn update(paths: &Paths, l: &Localizer, only: Option<&str>, yes: bool) -> Result<()> {
     let s = store(paths);
     let index = load_index(l)?;
@@ -225,7 +225,7 @@ pub fn update(paths: &Paths, l: &Localizer, only: Option<&str>, yes: bool) -> Re
     Ok(())
 }
 
-/// `phoecord remove <id>`.
+/// `lunacord-phoenix remove <id>`.
 pub fn remove(paths: &Paths, l: &Localizer, id: &str) -> Result<()> {
     let s = store(paths);
     if !s.list().iter().any(|p| p.id == id) {
@@ -240,7 +240,7 @@ pub fn remove(paths: &Paths, l: &Localizer, id: &str) -> Result<()> {
     }
 }
 
-/// `phoecord catalog`: every entry, and whether it is installed or has an update.
+/// `lunacord-phoenix catalog`: every entry, and whether it is installed or has an update.
 pub fn list(paths: &Paths, l: &Localizer) -> Result<()> {
     let s = store(paths);
     let index = load_index(l)?;

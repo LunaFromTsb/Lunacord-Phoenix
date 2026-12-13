@@ -1,4 +1,4 @@
-// Structured data (schema.org JSON-LD) for every page: who Lunacord's authors are.
+// Structured data (schema.org JSON-LD) for every page: who Lunacord Phoenix's authors are.
 // The people come from TEAM in credits.ts, the one list the credits page and README follow.
 
 import { TEAM } from "./credits.ts";
@@ -22,7 +22,7 @@ export function structuredData(version?: string | null) {
   const org = {
     "@type": "Organization",
     "@id": `${SITE}/#org`,
-    name: "Lunacord",
+    name: "Lunacord Phoenix",
     url: SITE,
     logo: `${SITE}/favicon.svg`,
     sameAs: [REPO, DISCORD_INVITE],
@@ -32,7 +32,7 @@ export function structuredData(version?: string | null) {
   const team = {
     "@type": "Organization",
     "@id": `${SITE}/#team`,
-    name: "Lunacord team",
+    name: "Lunacord Phoenix team",
     url: `${SITE}/credits`,
     parentOrganization: { "@id": `${SITE}/#org` },
     member: people,
@@ -40,7 +40,7 @@ export function structuredData(version?: string | null) {
   const app = {
     "@type": "SoftwareApplication",
     "@id": `${SITE}/#app`,
-    name: "Lunacord",
+    name: "Lunacord Phoenix",
     url: SITE,
     applicationCategory: "CommunicationApplication",
     operatingSystem: "Windows, macOS, Linux",

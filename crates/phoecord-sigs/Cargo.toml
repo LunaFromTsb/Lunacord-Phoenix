@@ -12,7 +12,7 @@ authors.workspace = true
 publish = false
 
 [features]
-# Executables read from disk (`object`), for `phoecord sigs` and offline checks. The loader leaves
+# Executables read from disk (`object`), for `lunacord-phoenix sigs` and offline checks. The loader leaves
 # it off and builds its image view from its own mapped sections.
 file = ["dep:object"]
 

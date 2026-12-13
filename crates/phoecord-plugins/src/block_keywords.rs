@@ -304,7 +304,7 @@ impl BlockKeywords {
                     env!("CARGO_PKG_VERSION"),
                     "Hide messages that contain words or patterns you choose",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m
             },
             state,

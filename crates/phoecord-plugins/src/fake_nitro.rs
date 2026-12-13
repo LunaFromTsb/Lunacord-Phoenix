@@ -60,7 +60,7 @@ impl FakeNitro {
                     env!("CARGO_PKG_VERSION"),
                     "Send any emoji without Nitro (as linked images)",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("FakeNitro".into());
                 m
             },

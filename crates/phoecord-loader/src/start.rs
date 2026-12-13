@@ -1,7 +1,7 @@
 //! Starting the in-process transport in a launch that chose it (task 2.2.7, with the launch mode
 //! of 2.2.8).
 //!
-//! `phoecord launch` decides the transport before Phoenix starts and passes it in the environment
+//! `lunacord-phoenix launch` decides the transport before Phoenix starts and passes it in the environment
 //! ([`crate::choice::Launched`]). In an `in-process` launch no proxy runs, so the loader builds its
 //! own [`Engine`]: the built-in plugins and the WASM packages of `<data>/plugins/`, enabled from
 //! `config.toml` (ruling 2026-11-26: the loader reads its settings from `config.toml` itself, no
@@ -356,8 +356,8 @@ mod windows {
     }
 
     /// The seam of 2.2.8 item 4: the next launch of this build uses the proxy until the signature
-    /// folder changes. `phoecord launch` passes the cache in every in-process launch, forced or
-    /// not; a launch without one (`phoecord dev inject`) marks nothing.
+    /// folder changes. `lunacord-phoenix launch` passes the cache in every in-process launch, forced or
+    /// not; a launch without one (`lunacord-phoenix dev inject`) marks nothing.
     fn mark_failed(launched: &Launched, text_hash: &str, log: &LogFn) {
         // No plugin chain will come: an `IDENTIFY` held by the early `send_text` hook goes on.
         crate::hooks::gateway_send_text::give_up();

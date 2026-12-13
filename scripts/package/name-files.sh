@@ -1,16 +1,12 @@
 #!/usr/bin/env bash
-# Give the installers their release names. cargo-packager names the NSIS .exe and the .deb after the
-# main binary (phoecord-installer_<version>_x64-setup.exe, phoecord-installer_<version>_amd64.deb)
-# and cargo-generate-rpm writes phoecord-<version>-1.x86_64.rpm; users get Lunacord_<version>_...
-# like the .dmg, which already uses the product name. The updater looks for exactly these names
-# (`phoecord_installer::update::asset_name`). Run after packaging; idempotent.
-# Usage: bash scripts/package/name-files.sh [dir]   (default: target/packages)
+# Rename cargo-packager outputs to the public Lunacord Phoenix release names.
+# Windows NSIS keeps the versioned binary-derived name; other installers retain version and arch.
 set -euo pipefail
 cd "${1:-target/packages}"
 shopt -s nullglob
-for f in phoecord-installer_*.exe phoecord-installer_*.dmg phoecord-installer_*.deb; do
-  mv -f -- "$f" "Lunacord_${f#phoecord-installer_}"
-  echo "Lunacord_${f#phoecord-installer_}"
+for f in lunacord-phoenix-installer_*.dmg lunacord-phoenix-installer_*.deb; do
+  mv -f -- "$f" "Lunacord_${f#lunacord-phoenix-installer_}"
+  echo "Lunacord_${f#lunacord-phoenix-installer_}"
 done
 for f in phoecord-*-*.x86_64.rpm; do
   v=${f#phoecord-}

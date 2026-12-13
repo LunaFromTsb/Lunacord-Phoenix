@@ -13,7 +13,7 @@ window-close = Закрыть
 window-is-owner = У владельца сервера есть все права.
 perm-no-server = Откройте меню пользователя на сервере, чтобы увидеть его права там.
 perm-not-known = Пока неизвестно: откройте сервер или профиль участника, затем попробуйте снова.
-perm-no-window = Окну прав нужен Lunacord внутри Phoenix.
+perm-no-window = Окну прав нужен Lunacord Phoenix внутри Phoenix.
 
 window-member-roles = Права: { $name }
 

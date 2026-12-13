@@ -2,7 +2,7 @@
 //! starts, downloading the newest one, and falling back when Lunacord cannot run it.
 //!
 //! The candidates of a release are the installed build, when it is that release, and the builds
-//! kept beside it (`discord_build::beside_root`). The newest one that passes `phoecord check`
+//! kept beside it (`discord_build::beside_root`). The newest one that passes `lunacord-phoenix check`
 //! with a signature table is started ([`pick`]); a newer one that does not is held back. When
 //! none passes, the newest starts, gate-only if Lunacord downloaded it.
 //!
@@ -172,7 +172,7 @@ pub fn pick(builds: &[Build], mut passes: impl FnMut(&Build) -> bool) -> Option<
     }
 }
 
-/// `phoecord check` of `exe` with a signature table: every hook and locator found.
+/// `lunacord-phoenix check` of `exe` with a signature table: every hook and locator found.
 #[must_use]
 pub fn passes_check(exe: &Path, signatures: &Path) -> bool {
     fs::read(exe)

@@ -17,7 +17,7 @@ use std::fmt;
 
 /// Where the Lunacord app reads the current manifest. A single place so the owner can move it.
 pub const MANIFEST_URL: &str =
-    "https://raw.githubusercontent.com/Nanda070/phoecord/main/signatures/discord.json";
+    "https://raw.githubusercontent.com/LunaFromTsb/Lunacord-Phoenix/main/signatures/discord.json";
 
 /// The manifest compiled into this build: what is used when [`MANIFEST_URL`] cannot be read.
 pub const BUILTIN: &str = include_str!("../../../signatures/discord.json");

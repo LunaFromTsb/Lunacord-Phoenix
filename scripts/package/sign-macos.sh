@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Ad-hoc sign Lunacord.app made by `cargo packager` and put the signed copy into the .dmg.
-# cargo-packager leaves the bundle without a valid signature, which macOS reports as "Lunacord is
+# Ad-hoc sign Lunacord Phoenix.app made by `cargo packager` and put the signed copy into the .dmg.
+# cargo-packager leaves the bundle without a valid signature, which macOS reports as "Lunacord Phoenix is
 # damaged and can't be opened". An ad-hoc signature (no certificate) makes it the ordinary
 # "unidentified developer" case, with Open Anyway in Privacy & Security.
 # The .dmg is converted to read-write, its app replaced, and converted back, so the window layout and
@@ -8,7 +8,7 @@
 # Usage: bash scripts/package/sign-macos.sh [dir]   (default: target/packages)
 set -euo pipefail
 cd "${1:-target/packages}"
-app=Lunacord.app
+app=Lunacord Phoenix.app
 [ -d "$app" ] || { echo "no $app in $PWD" >&2; exit 1; }
 
 codesign --force --deep --sign - "$app"

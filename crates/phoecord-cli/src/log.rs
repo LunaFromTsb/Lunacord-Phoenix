@@ -1,4 +1,4 @@
-//! `phoecord log [-n N]`: print the newest entries of the message logger's JSON-lines file.
+//! `lunacord-phoenix log [-n N]`: print the newest entries of the message logger's JSON-lines file.
 
 use crate::tf;
 use anyhow::Result;

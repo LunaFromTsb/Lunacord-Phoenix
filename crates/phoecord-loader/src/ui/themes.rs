@@ -19,7 +19,7 @@
 //!   or without that file (`entry.rs`, [`crate::theme::Theme::at_start`]), so the first pick on
 //!   a fresh install applies without a restart too. The live run on Phoenix is in 2.5.1.
 //! * [`import`]: a Vencord CSS theme ([`crate::theme::import`]) saved as a new file in the
-//!   themes directory, so it then shows up in [`page`]. Mirrors `phoecord theme import`
+//!   themes directory, so it then shows up in [`page`]. Mirrors `lunacord-phoenix theme import`
 //!   (`phoecord-cli`), as a tab action instead of a command.
 //! * [`save_new`]: the same new-file-named-after step `import` uses, public so the setup's
 //!   PDSTheme editor (`phoecord-installer-gui`) writes its own `theme.toml` text straight into

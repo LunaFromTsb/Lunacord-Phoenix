@@ -92,7 +92,7 @@ impl ValidReply {
                     env!("CARGO_PKG_VERSION"),
                     "Fix \"Message could not be loaded\" in replies",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("ValidReply".into());
                 m
             },

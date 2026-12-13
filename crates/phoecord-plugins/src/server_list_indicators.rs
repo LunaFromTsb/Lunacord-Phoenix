@@ -177,7 +177,7 @@ impl ServerListIndicators {
             env!("CARGO_PKG_VERSION"),
             "Online friend and server counts under Home in the server list",
         );
-        m.authors = vec!["Cheterin Group".into()];
+        m.authors = vec!["LunaRBX".into()];
         m.vencord = Some("ServerListIndicators".into());
         m.menu = vec![MenuEntry::new(BUTTON, "server-list-counts").in_menu(MenuKind::ServerList)];
         ServerListIndicators {

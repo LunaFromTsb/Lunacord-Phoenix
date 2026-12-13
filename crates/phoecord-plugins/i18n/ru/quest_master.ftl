@@ -1,4 +1,4 @@
-# QuestMaster: строки журнала скрипта (журнал Lunacord и questmaster.log) и уведомления.
+# QuestMaster: строки журнала скрипта (журнал Lunacord Phoenix и questmaster.log) и уведомления.
 qm-file-path = [System] Журнал пишется в файл: { $path }
 qm-session-start = === Сеанс QuestMaster { $version } начат ===
 qm-timer-failed = [System] Не удалось поставить таймер: { $error }

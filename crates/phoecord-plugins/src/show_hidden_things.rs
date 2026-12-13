@@ -489,7 +489,7 @@ impl ShowHiddenThings {
                     env!("CARGO_PKG_VERSION"),
                     "Show hidden and moderator-only things",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("ShowHiddenThings".into());
                 m
             },

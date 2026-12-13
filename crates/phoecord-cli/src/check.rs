@@ -1,4 +1,4 @@
-//! `phoecord check <exe> [--signatures <dir>] [--no-addresses]` (task 2.2.6): which signatures of
+//! `lunacord-phoenix check <exe> [--signatures <dir>] [--no-addresses]` (task 2.2.6): which signatures of
 //! a client build resolve in an exe on disk, and which typed locators of the hook targets find theirs (2.2.6
 //! part 2). Read-only; fails (exit code 1) unless every signature resolves and, for a Phoenix exe
 //! (`DiscordPhoenix` in its path), every locator finds its target. `--no-addresses` prints names

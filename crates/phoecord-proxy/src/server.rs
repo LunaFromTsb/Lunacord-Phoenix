@@ -24,7 +24,7 @@ pub async fn bind(addr: &str) -> Result<TcpListener> {
 /// everything the listener serves, it answers loopback peers only.
 pub const IDENTITY_PATH: &str = "/__phoecord";
 
-/// What [`IDENTITY_PATH`] answers: `phoecord <version>`.
+/// What [`IDENTITY_PATH`] answers: `lunacord-phoenix <version>`.
 pub fn identity_body() -> String {
     format!("phoecord {}\n", env!("CARGO_PKG_VERSION"))
 }

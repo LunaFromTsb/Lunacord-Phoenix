@@ -56,7 +56,7 @@ impl Petpet {
                     env!("CARGO_PKG_VERSION"),
                     "Make a headpat GIF of an avatar or picture with /phoecord petpet",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("petpet".into());
                 m.fetch = vec![FRAME_HOST.into(), CDN.into(), MEDIA.into()];
                 m

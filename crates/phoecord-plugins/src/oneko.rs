@@ -26,7 +26,7 @@ impl Oneko {
             env!("CARGO_PKG_VERSION"),
             "cat follow mouse (real)",
         );
-        m.authors = vec!["Cheterin Group".into()];
+        m.authors = vec!["LunaRBX".into()];
         m.vencord = Some("oneko".into());
         Oneko { manifest: m }
     }

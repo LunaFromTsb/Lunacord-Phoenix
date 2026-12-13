@@ -1,7 +1,7 @@
 # Desktop Phoenix signatures, public (owner's ruling 2026-11-27, task 2.2.10). Compiled into the
 # loader and `phoecord`; a file in %LOCALAPPDATA%\Lunacord\signatures with the same build key
-# replaces this table (hot-fix, `phoecord signatures install`). Format: signatures/README.md.
-# Context menus (2.3.5, 2.3.11), checked with `phoecord check` on 0.1.0.2208.
+# replaces this table (hot-fix, `lunacord-phoenix signatures install`). Format: signatures/README.md.
+# Context menus (2.3.5, 2.3.11), checked with `lunacord-phoenix check` on 0.1.0.2208.
 [build."0.1.0.2208"]
 message_menu_push         = { aob = "E8 ?? ?? ?? ?? 90 88 9D 17 11 00 00 88 9D 16 11 00 00 E8 ?? ?? ?? ?? 90 84 C0 0F 84", rip = 1 }
 message_menu_after_anchor = { aob = "90 88 9D 17 11 00 00 88 9D 16 11 00 00 E8 ?? ?? ?? ?? 90 84 C0 0F 84 ?? ?? ?? ?? 48 8D 05 ?? ?? ?? ?? 48 89 85 C0 0C 00 00" }
@@ -13,7 +13,7 @@ channel_menu_after_anchor = { aob = "90 80 BD E7 15 00 00 01 0F 85 DE 00 00 00 4
 server_menu_push          = { aob = "E8 ?? ?? ?? ?? 90 48 8D 75 B0 48 C7 06 04 00 00 00 4C 8D A5 A0", rip = 1 }
 server_menu_after_anchor  = { aob = "90 48 8D 75 B0 48 C7 06 04 00 00 00 4C 8D A5 A0" }
 
-# Network hooks (2.2.2-2.2.4, in-process transport of 2.2.7), checked with `phoecord check` on 0.1.0.2208.
+# Network hooks (2.2.2-2.2.4, in-process transport of 2.2.7), checked with `lunacord-phoenix check` on 0.1.0.2208.
 http_send                 = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 58 0C 00 00 48 8D AC 24 80 00 00 00 48 C7 85 D0 0B 00 00 FE FF FF FF 48 89 CE 4C 8B BA B0 00 00 00" }
 rust_alloc                = { aob = "56 57 48 83 EC 28 48 89 D7 48 89 CE E8 ?? ?? ?? ?? 84 C0 74 26 48 8D 0D ?? ?? ?? ?? 48 89 FA 49 89 F0 E8 ?? ?? ?? ?? 48 85 C0 75 11 48 8D 0D ?? ?? ?? ?? 48 89 F2 E8 ?? ?? ?? ?? 31 C0 48 83 C4 28 5F 5E C3 CC" }
 rust_dealloc              = { aob = "56 48 83 EC 20 48 89 D6 48 89 CA 48 8D 0D ?? ?? ?? ??" }
@@ -25,13 +25,13 @@ gateway_frame             = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 E
 client_state              = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 08 01 00 00 48 8D AC 24 80 00 00 00 48 C7 85 80 00 00 00 FE FF FF FF 48 89 D7 48 89 CE 4C 8B 72 40 31 C0 49 83 FE FF" }
 gateway_inflate           = { aob = "55 56 57 53 48 81 EC C8 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 40 FE FF FF FF 48 89 D7 48 89 CE 0F 10 02 0F 29 45 F0" }
 
-# AlwaysTrust's link and download checks (2.3.20), checked with `phoecord check` on 0.1.0.2208.
+# AlwaysTrust's link and download checks (2.3.20), checked with `lunacord-phoenix check` on 0.1.0.2208.
 link_website_trusted      = { aob = "55 56 53 48 81 EC 90 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 08 FE FF FF FF 48 89 CE 48 8D 4D F0 E8 ?? ?? ?? ?? B9 58 06 00 00" }
 link_protocol_trusted     = { aob = "55 56 57 53 48 83 EC 78 48 8D 6C 24 70 48 C7 45 00 FE FF FF FF 4C 89 C6 48 89 D7 48 89 CA 48 8D 4D B8 E8 ?? ?? ?? ?? 90 48 8D 4D E8 48 89 FA 49 89 F0" }
 link_suspicious_download  = { aob = "55 41 57 41 56 41 54 56 57 53 48 81 EC 80 01 00 00 48 8D AC 24 80 00 00 00 48 C7 85 F8 00 00 00 FE FF FF FF 4D 89 C1 49 89 D0 48 89 CE 48 C7 45 E0 00 00 00 00" }
 
 # Render functions of the views the UI surfaces hook (2.3.15, 2.3.17-2.3.19, 2.3.23), checked
-# with `phoecord check` on 0.1.0.2208.
+# with `lunacord-phoenix check` on 0.1.0.2208.
 composer_render           = { aob = "56 48 83 EC 30 48 89 D0 48 89 CE 80 7A 20 00 74 17 4C 89 44 24 20 48 89" }
 account_panel_render      = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC B8 0E 00 00 48 8D AC 24 80 00 00 00 48 C7 85 30 0E 00 00 FE FF FF FF 4D 89 CF 4D 89 C6" }
 media_viewer_render       = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 88 09 00 00 48 8D AC 24 80 00 00 00 44 0F 29 BD F0" }
@@ -59,28 +59,28 @@ dm_list_ids               = { aob = "48 83 EC 28 48 81 C1 40 0B 00 00 E8 ?? ?? ?
 # `chat::typing::TypingIndicator`'s render (2.3.15): the head reads the view's two flags at
 # +0x408/+0x409. Unique on 0.1.0.2208 (RVA 0x5914e8b), hit live by the 2.3.15 probe.
 typing_render             = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC ?? ?? ?? ?? 48 8D AC 24 80 00 00 00 0F 29 BD ?? ?? ?? ?? 0F 29 B5 ?? ?? ?? ?? 48 C7 85 ?? ?? ?? ?? FE FF FF FF 4C 89 85 ?? ?? ?? ?? 48 89 D3 8A 82 09 04 00 00 0A 82 08 04 00 00" }
-# The profile view's render function (2.3.14), checked with `phoecord check` on 0.1.0.2208.
+# The profile view's render function (2.3.14), checked with `lunacord-phoenix check` on 0.1.0.2208.
 profile_render            = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC ?? ?? ?? ?? 48 8D AC 24 80 00 00 00 48 C7 85 ?? ?? ?? ?? FE FF FF FF 4D 89 CF 4D 89 C4 49 89 D6 48 89 CB C6 82 ?? ?? ?? ?? 00 80 BA ?? ?? ?? ?? 00 0F 85 ?? ?? ?? ?? 4C 89 F1 4C 89 FA E8 ?? ?? ?? ?? 3C 02" }
 # GPUI's div(), the push of a child onto a Div and Div's into_any_element (2.3.14), checked with
-# `phoecord check` on 0.1.0.2208. The last one has a twin, so it is read from one call of it.
+# `lunacord-phoenix check` on 0.1.0.2208. The last one has a twin, so it is read from one call of it.
 element_div               = { aob = "55 56 57 48 81 EC ?? ?? ?? ?? 48 8D AC 24 80 00 00 00 48 C7 85 ?? ?? ?? ?? FE FF FF FF 48 89 CE 31 C9" }
 element_push_child        = { aob = "55 41 56 56 57 53 48 81 EC ?? ?? ?? ?? 48 8D AC 24 80 00 00 00 48 C7 45 ?? FE FF FF FF 48 89 D7 48 89 CE 0F 10 02 0F 10 4A ?? 0F 29 45 ?? 0F 29 4D ?? 48 8B 5D ??" }
 element_into_any          = { aob = "E8 ?? ?? ?? ?? 90 4C 8B 15 ?? ?? ?? ?? C6 45 ?? 00 4C 8D 4D ?? 48 89 D9 4C 89 FA 4D 89 F0 4C 89 E0 41 FF D2", rip = 1 }
-# The client's root view, `DiscordApp::render` (2.3.21, the overlay), checked with `phoecord check`
+# The client's root view, `DiscordApp::render` (2.3.21, the overlay), checked with `lunacord-phoenix check`
 # on 0.1.0.2208.
 app_render                = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC ?? ?? ?? ?? 48 8D AC 24 ?? ?? ?? ?? 48 C7 85 ?? ?? ?? ?? FE FF FF FF 4D 89 CE 4C 89 C7 49 89 D5" }
-# The message row (2.3.4, `chat::row_view::RowView`), checked with `phoecord check` on 0.1.0.2208.
+# The message row (2.3.4, `chat::row_view::RowView`), checked with `lunacord-phoenix check` on 0.1.0.2208.
 # Fifteen renders share its first 43 bytes; only the branch at the end of the pattern is its own.
 message_row_render        = { aob = "55 41 57 41 56 56 57 53 48 81 EC ?? ?? ?? ?? 48 8D AC 24 ?? ?? ?? ?? 48 C7 45 ?? FE FF FF FF 4C 89 CF 4D 89 C6 48 89 D3 48 89 CE 48 8B 05 ?? ?? ?? ?? 48 8B 00 48 83 C0 FE 48 83 F8 03 76 ?? 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 84 C0 74 ?? 48 8B 0D ?? ?? ?? ?? 89 C2 E8 ?? ?? ?? ?? 84 C0 74 ?? 48 8B 15 ?? ?? ?? ?? 48 8D 42 ?? 4C 8D 45 ?? 49 C7 00 01 00 00 00 49 C7 40 08 08 00 00 00 49 83 60 10 00 49 89 40 18 4C 8D 7D ?? 4C 89 F9 E8 ?? ?? ?? ?? 49 83 3F 02 74 ?? 48 8D 55 ?? 48 8D 4D ?? E8 ?? ?? ?? ?? 90 EB ?? 48 C7 45 ?? 02 00 00 00 48 83 65 ?? 00 48 8B 45 ?? 48 89 45 ?? 48 8B 45 ?? 48 8B 4D ?? 0F 10 45 ?? 0F 29 45 ?? 48 89 45 ?? 48 89 4D ?? 80 BB ?? ?? ?? ?? 00 74 ?? 4C 89 74 24 ?? 48 89 F1 B2 03 49 89 F8 49 89 D9 E8" }
 # The layer host, `nav::overlays::LayerHost::render` (2.3.12): draws the window's layer stack, the
-# modals with their scrim included. Checked with `phoecord check` on 0.1.0.2208. The frame size and
+# modals with their scrim included. Checked with `lunacord-phoenix check` on 0.1.0.2208. The frame size and
 # every `[rbp+disp32]` are masked; the sentinel and the argument moves after the xmm saves are
 # what tell it from the renders that share its prologue.
 layer_host_render         = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC ?? ?? ?? ?? 48 8D AC 24 80 00 00 00 44 0F 29 A5 ?? ?? ?? ?? 44 0F 29 9D ?? ?? ?? ?? 44 0F 29 95 ?? ?? ?? ?? 44 0F 29 8D ?? ?? ?? ?? 44 0F 29 85 ?? ?? ?? ?? 0F 29 BD ?? ?? ?? ?? 0F 29 B5 ?? ?? ?? ?? 48 C7 85 ?? ?? ?? ?? FE FF FF FF 4D 89 CC 4D 89 C5 48 89 D6" }
 # `mana_gpui::components::avatar::Avatar` (2.4.16, ViewIcons' click on a profile picture): the
 # closure GPUI's cached component path calls to render one avatar, `(out, &RefCell<Option<Avatar>>,
 # window, cx) -> out`, which takes the avatar out, renders it and writes an `AnyElement` to `out`.
-# Found with phoecord-sigs' view survey and checked with `phoecord check` on 0.1.0.2208. The frame
+# Found with phoecord-sigs' view survey and checked with `lunacord-phoenix check` on 0.1.0.2208. The frame
 # size and the stack offsets are masked; the avatar's size (`mov r8d, 0x170`, its copy) is what
 # tells it from the other components' closures of the same shape, so it stays literal: a build
 # whose avatar is laid out otherwise (0.1.0.2498: 0x178) must miss, as the hook reads its fields.
@@ -97,7 +97,7 @@ banner_render_3           = { aob = "55 56 57 53 48 81 EC E8 00 00 00 48 8D AC 2
 # the one function loading "Collapse Roles" (0x14b7ff2da), ken's own static RE on 0.1.0.2208; its
 # frame size and stack offsets are masked, the roles list's offset (`[r8+0x470]`) is not.
 profile_roles_render      = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC ?? ?? 00 00 48 8D AC 24 80 00 00 00 48 C7 85 ?? ?? 00 00 FE FF FF FF 4D 89 CE 4C 89 C3 49 89 D7 48 89 CE 49 8B B8 70 04 00 00" }
-# GPUI's text element, into_any_element of a SharedString, checked with `phoecord check` on
+# GPUI's text element, into_any_element of a SharedString, checked with `lunacord-phoenix check` on
 # 0.1.0.2208.
 element_text              = { aob = "55 56 57 53 48 81 EC ?? ?? ?? ?? 48 8D AC 24 80 00 00 00 48 C7 45 ?? FE FF FF FF 48 89 D7 48 89 CE 31 C9 E8 ?? ?? ?? ?? 80 38 00 0F 84 ?? ?? ?? ?? 48 8B 47 10 48 89 45 ?? 0F 10 07 0F 29 45 ??" }
 # The client's image element (2.4.12; ken's own RE, static then live, 0.1.0.2208): its constructor
@@ -110,20 +110,20 @@ element_image_source      = { aob = "E8 ?? ?? ?? ?? 4C 8D 05 ?? ?? ?? ?? 48 8D B
 element_image_into_any    = { aob = "56 48 81 EC 00 06 00 00 48 89 CE 48 8D 4C 24 38 41 B8 20 03 00 00 E8 ?? ?? ?? ??" }
 # A Div's base style, its interactivity (the call in its `.group()` setter, which also fixes the
 # group's offset) and StyleRefinement::default (one call of it, with the style's size before it),
-# for MessageLogger's rows (2.3.4), checked with `phoecord check` on 0.1.0.2208. The two struct
+# for MessageLogger's rows (2.3.4), checked with `lunacord-phoenix check` on 0.1.0.2208. The two struct
 # offsets and the size are left unmasked on purpose: Lunacord writes there, so a build that moves
 # them has to miss.
 element_style             = { aob = "48 83 EC ?? 48 8B 01 48 85 C0 74 ?? 80 78 10 00 74 ?? 48 8B 41 08 48 8B 80 10 04 00 00 48 83 C4 ?? C3" }
 element_group             = { aob = "55 56 48 83 EC ?? 48 8D 6C 24 ?? 48 C7 45 ?? FE FF FF FF 48 89 CE 49 8B 40 10 48 89 45 ?? 41 0F 10 00 0F 29 45 ?? C6 45 ?? 01 48 89 55 ?? 48 89 D1 E8 ?? ?? ?? ?? 90 48 8D 88 B8 03 00 00", rip = 50 }
 element_style_default     = { aob = "B9 80 02 00 00 BA 08 00 00 00 E8 ?? ?? ?? ?? 48 85 C0 0F 84 ?? ?? ?? ?? 48 89 85 ?? ?? ?? ?? 48 8D 4D ?? E8 ?? ?? ?? ??", rip = 36 }
-# Lunacord's own blocks (2.3.24), checked with `phoecord check` on 0.1.0.2208. `element_layout` is the
+# Lunacord's own blocks (2.3.24), checked with `lunacord-phoenix check` on 0.1.0.2208. `element_layout` is the
 # whole of StyleRefinement::default: it names the offset and the unset value of every field Lunacord
 # writes, so a build that moves one has to miss. `element_click` is `click_listeners` being taken out
 # of a Div's interactivity at paint, `element_id` the read of its id at layout; offsets unmasked.
 element_layout            = { aob = "48 83 EC 28 48 89 C8 0F 57 C0 0F 11 44 24 18 C7 81 08 01 00 00 02 00 00 00 C7 81 C8 01 00 00 FE FF FF FF C7 81 D0 01 00 00 FE FF FF FF C7 81 D8 01 00 00 FE FF FF FF C7 81 E0 01 00 00 FE FF FF FF C7 81 E8 01 00 00 FE FF FF FF C7 81 F0 01 00 00 FE FF FF FF C7 81 F8 01 00 00 FE FF FF FF C7 81 00 02 00 00 FE FF FF FF C7 81 08 02 00 00 FE FF FF FF C7 81 10 02 00 00 FE FF FF FF C7 81 E8 00 00 00 00 00 00 00 C7 81 18 02 00 00 FE FF FF FF C7 81 20 02 00 00 FE FF FF FF C7 81 28 02 00 00 FE FF FF FF C7 81 30 02 00 00 FE FF FF FF C7 81 98 01 00 00 FF FF FF FF C7 81 A0 01 00 00 FF FF FF FF C7 81 A8 01 00 00 FF FF FF FF C7 81 B0 01 00 00 FF FF FF FF C7 81 10 01 00 00 02 00 00 00 C7 81 18 01 00 00 02 00 00 00 C7 81 20 01 00 00 02 00 00 00 C7 81 28 01 00 00 02 00 00 00 C7 81 B8 01 00 00 FF FF FF FF C7 81 C0 01 00 00 FF FF FF FF 48 B9 FF FF 02 02 02 02 FF FF 48 89 88 70 02 00 00 C7 80 78 02 00 00 FF FF FF FF C6 80 7C 02 00 00 FF C7 80 38 02 00 00 FE FF FF FF C7 80 F0 00 00 00 00 00 00 00 C7 80 F8 00 00 00 00 00 00 00 C7 80 54 01 00 00 02 00 00 00 C7 80 50 02 00 00 00 00 00 00 C7 80 64 02 00 00 02 00 00 00 C7 80 30 01 00 00 02 00 00 00 C7 80 38 01 00 00 02 00 00 00 C7 80 40 01 00 00 02 00 00 00 C7 80 48 01 00 00 02 00 00 00 48 C7 80 D0 00 00 00 FF FF FF FF 48 C7 00 00 00 00 00 48 C7 40 10 FF FF FF FF C7 40 30 00 00 00 00 C7 40 38 02 00 00 00 C7 40 40 02 00 00 00 C7 40 58 FF FF FF FF C6 40 60 FF 0F 10 44 24 01 0F 10 4C 24 11 0F 11 40 61 0F 11 48 71 48 8B 4C 24 20 48 89 88 80 00 00 00 C7 80 88 00 00 00 00 00 00 00 C7 80 9C 00 00 00 00 00 00 00 C7 80 B0 00 00 00 02 00 00 00 66 C7 80 CC 00 00 00 FF FF C6 80 CE 00 00 00 FF C6 80 7D 02 00 00 FF C7 80 00 01 00 00 00 00 00 00 C6 80 6A 02 00 00 FF C6 80 6E 02 00 00 FF 66 C7 80 40 02 00 00 FF FF 48 83 C4 28 C3" }
 element_click             = { aob = "48 8B 83 F8 02 00 00 48 89 45 ?? 0F 10 83 E8 02 00 00 0F 29 45 ?? 48 C7 83 E8 02 00 00 00 00 00 00 48 C7 83 F0 02 00 00 08 00 00 00 48 C7 83 F8 02 00 00 00 00 00 00" }
 element_id                = { aob = "48 8B 93 88 00 00 00 80 BA 90 03 00 00 FF 74 ?? 48 81 C2 90 03 00 00 48 8D 4D ?? E8 ?? ?? ?? ??" }
-# A text field of Lunacord's own (2.3.24), checked with `phoecord check` on 0.1.0.2208. The
+# A text field of Lunacord's own (2.3.24), checked with `lunacord-phoenix check` on 0.1.0.2208. The
 # constructor and the two reads are copies made per type, so each is taken from a call of it:
 # `element_input_new` from where one of the client's pages makes an empty field (a `FieldState`),
 # `element_input_read` and `_value` from one place that reads a field and takes its text.
@@ -139,12 +139,12 @@ element_input_into_any    = { aob = "56 48 81 EC C0 03 00 00 48 89 CE 48 8D 4C 2
 # so a build that moves them has to miss. Unique on 0.1.0.2208 (checked by a scan of `.text`).
 frame_schedule            = { aob = "55 41 56 56 57 53 48 83 EC ?? 48 8D 6C 24 ?? 48 C7 45 ?? FE FF FF FF 48 89 D7 48 89 CE E8 ?? ?? ?? ?? 4C 8B B6 70 30 00 00 49 83 7E 10 00 0F 85 ?? ?? ?? ?? 89 C3 49 C7 46 10 FF FF FF FF E8 ?? ?? ?? ?? B9 10 00 00 00 BA 08 00 00 00 E8" }
 app_notify                = { aob = "55 41 57 41 56 56 57 53 48 81 EC ?? ?? ?? ?? 48 8D AC 24 ?? ?? ?? ?? 48 C7 45 ?? FE FF FF FF 45 89 C1 41 89 D0 48 89 CF 89 55 ?? 44 89 4D ?? 48 8D B1 ?? ?? ?? ?? 48 8D 4D ?? 48 89 F2 E8" }
-# VolumeBooster's two clamps (2.3.16), checked with `phoecord check` on 0.1.0.2208. The ceiling is
+# VolumeBooster's two clamps (2.3.16), checked with `lunacord-phoenix check` on 0.1.0.2208. The ceiling is
 # loaded 22 bytes into each match.
 volume_user_ceiling       = { aob = "48 89 0B 45 84 FF 0F 85 ?? ?? ?? ?? 0F 57 C9 0F 57 C0 F3 0F 5F C6 F3 0F 10 35" }
 volume_stream_ceiling     = { aob = "49 89 0E 45 84 FF 0F 85 ?? ?? ?? ?? 0F 57 C9 0F 57 C0 F3 0F 5F C6 F3 0F 10 35" }
 
-# Picture URL functions of the media library (2.3.8, 2.3.9), checked with `phoecord check` on
+# Picture URL functions of the media library (2.3.8, 2.3.9), checked with `lunacord-phoenix check` on
 # 0.1.0.2208.
 picture_url_avatar        = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC A8 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 20 FE FF FF FF 48 89 D7 48 89 CE 4C 89 45 D8 4D 85 C9" }
 picture_url_user_banner   = { aob = "55 41 57 41 56 56 57 53 48 81 EC C8 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 40 FE FF FF FF 4C 89 CF 48 89 D3 48 89 CE" }
@@ -156,7 +156,7 @@ picture_size_first        = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 E
 picture_size_second       = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 78 01 00 00 48 8D AC 24 80 00 00 00 66 44 0F 29 95" }
 picture_attachment_url    = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 08 01 00 00 48 8D AC 24 80 00 00 00 44 0F 29 45 70 66 0F 29 7D 60 66 0F 29 75 50 48 C7 45 48 FE FF FF FF 4D 89 CF 4C 89 C7 48 89 D3 48 89 CE 48 89 55 C8 4C 89 45 D0 48 89 D1 4C 89 C2 E8 ?? ?? ?? ??" }
 
-# VolumeBooster's engine clamp and sliders (2.3.16), checked with `phoecord check` on 0.1.0.2208.
+# VolumeBooster's engine clamp and sliders (2.3.16), checked with `lunacord-phoenix check` on 0.1.0.2208.
 # Twins of these places use other values: the code around each tells them apart, and the loader
 # checks the value it reads. The menu slider's function has identical twins, so it is found at its
 # one call.
@@ -166,33 +166,33 @@ volume_stream_slider_drag = { aob = "4C 89 F1 48 89 FA E8 ?? ?? ?? ?? 49 89 C6 4
 volume_stream_slider_fill = { aob = "0F 57 C9 0F 2E C8 41 BD A6 02 00 00 44 0F 42 E8 F3 0F 5E 05" }
 volume_stream_slider_keys = { aob = "0F 28 F0 45 84 FF 74 ?? F3 0F 58 35 ?? ?? ?? ?? F3 0F 5D 35" }
 
-# NoUnblockToJump's check (2.3.20), checked with `phoecord check` on 0.1.0.2208.
+# NoUnblockToJump's check (2.3.20), checked with `lunacord-phoenix check` on 0.1.0.2208.
 jump_rejection            = { aob = "55 41 57 41 56 41 54 56 57 53 48 81 EC ?? ?? ?? ?? 48 8D AC 24 ?? ?? ?? ?? 48 C7 45 ?? FE FF FF FF 4C 89 C7 48 89 D3 48 89 CE 48 89 D1 4C 89 C2 E8 ?? ?? ?? ?? 84 C0 0F 84 ?? ?? ?? ?? 48 8B 87 ?? ?? ?? ?? 48 8B 48 40 F0 48 FF 01" }
 
 # MessageLogger's edit-last patch (2.4.11): the predicate the "last editable message of a
 # channel" scan calls on each message, newest first (ken's static RE, 2026-12-03), checked with
-# `phoecord check` on 0.1.0.2208.
+# `lunacord-phoenix check` on 0.1.0.2208.
 last_editable_pick        = { aob = "56 48 83 EC 20 80 7A 08 00 74 04 31 C0 EB 22 48 8B 01 48 8B 32 48 83 C6 10 48 8B 00 48 8B 10 48 89 F1 E8 ?? ?? ?? ?? 89 C1 31 C0 84 C9 48 0F 45 C6 48 83 C4 20 5E C3" }
 
 # MessageLogger's `+:emoji:` patch (2.4.11): the reaction call, and the step of the composer
 # command's future that leads to it (a click on a reaction takes another path); found live with a
-# stack probe (ken, 2026-12-03), checked with `phoecord check` on 0.1.0.2208.
+# stack probe (ken, 2026-12-03), checked with `lunacord-phoenix check` on 0.1.0.2208.
 reaction_add              = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC ?? ?? ?? ?? 48 8D AC 24 80 00 00 00 48 C7 85 20 04 00 00 FE FF FF FF 48 8D 45 B0" }
 reaction_command_step     = { aob = "55 56 57 53 48 81 EC ?? ?? ?? ?? 48 8D AC 24 80 00 00 00 48 C7 85 B0 00 00 00 FE FF FF FF 48 89 CB 0F B6 42 38" }
 
 # ShowAllMessageButtons's modifier-state writer (2.3.20): on a key event, reads ctrl/alt/shift/win
 # with `GetKeyState` and keeps them in the platform window's last-reported cache (`+0xe6f..+0xe72`);
 # found live (int3 attach plus a hardware read-watchpoint on the shift byte) and checked with
-# `phoecord check` on 0.1.0.2208 (`re-2-3-20-shift-probe-2026-12-01.md`). It has a near-identical
+# `lunacord-phoenix check` on 0.1.0.2208 (`re-2-3-20-shift-probe-2026-12-01.md`). It has a near-identical
 # twin 0x2d0 further on (the sibling key event), told apart only by the output tag this one writes
 # last (`C7 06 08 00 00 00`), so the match runs through that write. Masked: the frame size, every
 # `rel32` (calls and jumps) and every `rip`-relative `disp32` (the `GetKeyState` IAT loads and
 # calls). The cache offsets stay literal on purpose: the patch writes `+0xe71`, so a build that
-# moves them must miss. The masked form has not been re-run through `phoecord check` (the literal
+# moves them must miss. The masked form has not been re-run through `lunacord-phoenix check` (the literal
 # one was unique); it only widens the literal match at its `??`, and the twin's tag stays literal.
 modifier_update           = { aob = "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC ?? ?? ?? ?? 4C 89 CF 4C 89 C3 49 89 D6 48 89 CE 4C 8B 2D ?? ?? ?? ?? B9 11 00 00 00 41 FF D5 41 89 C7 B9 12 00 00 00 41 FF D5 89 C5 B9 10 00 00 00 41 FF D5 41 89 C4 B9 5B 00 00 00 41 FF D5 66 85 C0 78 15 B9 5C 00 00 00 FF 15 ?? ?? ?? ?? 44 0F B7 E8 41 C1 ED 0F EB 03 41 B5 01 45 0F B7 FF 41 C1 EF 0F 45 0F B7 E4 41 C1 EC 0F 0F B7 ED C1 ED 0F 41 0F B7 C6 83 F8 5A 7E 23 8D 48 A5 83 F9 02 72 27 8D 88 5C FF FF FF 83 F9 02 72 1C 3D E7 00 00 00 0F 84 ?? ?? ?? ?? E9 ?? ?? ?? ?? 8D 48 F0 83 F9 03 0F 83 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 89 C3 44 0F B6 87 6F 0E 00 00 41 80 F8 02 75 5D 44 88 BF 6F 0E 00 00 40 88 AF 70 0E 00 00 44 88 A7 71 0E 00 00 44 88 AF 72 0E 00 00 C6 87 73 0E 00 00 00 48 89 9F 74 0E 00 00 B9 14 00 00 00 FF 15 ?? ?? ?? ?? 24 01 C7 06 09 00 00 00 44 88 7E 04 40 88 6E 05 44 88 66 06 44 88 6E 07 C6 46 08 00 88 46 09 48 89 5E 0A E9 ?? ?? ?? ?? 40 38 AF 70 0E 00 00 0F 94 C2 44 38 A7 71 0E 00 00 0F 94 C1 44 38 AF 72 0E 00 00 0F 94 C0 45 38 F8 75 80 F3 0F 7E 87 74 0E 00 00 66 48 0F 6E CB 66 0F 74 C8 66 44 0F D7 C1 41 80 F8 FF 0F 85 ?? ?? ?? ?? 84 D2 0F 84 ?? ?? ?? ?? 84 C9 0F 84 ?? ?? ?? ?? 84 C0 0F 84 ?? ?? ?? ?? 80 BF 73 0E 00 00 00 0F 84 ?? ?? ?? ?? E9 ?? ?? ?? ?? 83 F8 14 75 5C B9 14 00 00 00 FF 15 ?? ?? ?? ?? 0F B6 8F 7C 0E 00 00 80 F9 02 0F 94 C2 30 C1 08 D1 F6 C1 01 0F 84 ?? ?? ?? ?? 83 E0 01 88 87 7C 0E 00 00 89 C7 E8 ?? ?? ?? ?? C7 06 09 00 00 00 44 88 7E 04 40 88 6E 05 44 88 66 06 44 88 6E 07 C6 46 08 00 40 88 7E 09 48 89 46 0A E9 ?? ?? ?? ?? 41 0F B6 C5 C1 E0 18 41 C1 E4 10 41 09 C4 0F B7 C5 C1 E0 08 44 09 E0 45 0F B7 CF 49 09 C1 48 8D 4C 24 20 44 89 F2 49 89 D8 E8 ?? ?? ?? ?? 48 83 7C 24 20 FF 74 7B 48 8B 44 24 50 48 89 84 24 90 00 00 00 0F 10 44 24 20 0F 10 4C 24 30 0F 10 54 24 40 0F 29 94 24 80 00 00 00 0F 29 4C 24 70 0F 29 44 24 60 48 89 44 24 54 0F 11 54 24 44 0F 11 4C 24 34 0F 11 44 24 24 C7 06 08 00 00 00" }
 
-# Lunacord's settings sidebar section (2.3.24), checked with `phoecord check` on 0.1.0.2208. The
+# Lunacord's settings sidebar section (2.3.24), checked with `lunacord-phoenix check` on 0.1.0.2208. The
 # first is the function the sidebar's render hands its finished list to; its slot in the UI
 # backend's table tells it from the wrappers around it. The row builder's vtable is read from its
 # `lea`. The item push has ten identical twins, so it is read from the call that pushes a divider.
@@ -215,7 +215,7 @@ settings_sidebar_clone_weak = { aob = "F2 0F 10 02 48 8B 42 08 48 83 F8 FF 74 07
 # functions of 0.1.0.2208 with 0.1.0.2498 (instruction by instruction, with strings and callees to
 # tell twins apart), then re-written from 2498's own bytes: frame sizes, every `[rbp/rsp+disp32]`,
 # `rip`-relative displacements and `rel32` are masked, and each is unique in `.text` (checked with
-# `phoecord check`). Layouts the hooks read moved in places (the menu record is 0x210 bytes, not
+# `lunacord-phoenix check`). Layouts the hooks read moved in places (the menu record is 0x210 bytes, not
 # 0x1f8; the settings switch row 0x258, not 0x248; the sidebar context has one more field): the
 # signatures find the functions, the hooks' own constants are checked live in 2.5.1.
 [build."0.1.0.2498"]
@@ -378,14 +378,14 @@ member_row_build          = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 B8 ?? ?
 # generic range constructor (`movss xmm3, [rbx]` value, `movss xmm1` min 1.0, `movss xmm2` max 2.0, `call`). Written
 # from the 48 bytes probe v6 logged before the call (buslan, 2026-12-09; phoecord-recon
 # `re-2-3-18-viewer-2498-2026-12-08.md` §7), with the `[rbp+disp32]` and the two `rip` displacements masked. Unique
-# among the image's 34 calls of that constructor; NOT yet checked against the whole `.text` with `phoecord check`
+# among the image's 34 calls of that constructor; NOT yet checked against the whole `.text` with `lunacord-phoenix check`
 # (no 2498 binary at hand): the loader refuses the patch unless the two loads read exactly 1.0 and 2.0.
 avatar_crop_zoom_slider_call = { aob = "4D 68 0F 10 01 0F 10 49 10 0F 11 4D F8 0F 11 45 E8 48 8B 85 ?? ?? ?? ?? 48 89 45 E0 F3 0F 10 1B F3 0F 10 0D ?? ?? ?? ?? F3 0F 10 15 ?? ?? ?? ?? E8" }
 
 # Not in this table: `rail_items_clone`, `dm_list_ids`, `link_website_trusted` (no safe candidate) and the
 # avatar twin `avatar_render` (byte-identical copies); that hook
 # stays off on 2498 (phoecord-recon/re-2-4-21-leftovers-2026-12-06.md). The gateway and HTTP hooks come
-# from the structural locators (`phoecord check`), not from this table.
+# from the structural locators (`lunacord-phoenix check`), not from this table.
 
 # PinDMs' DM order on 2498 (found from the `dm-item` strings of `ui/sidebar/dms.rs`): the same
 # function as 2208's `dm_list_ids`, `(state, cx) -> &[u64]`, now reading the selectors model through

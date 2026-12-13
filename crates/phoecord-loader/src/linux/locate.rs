@@ -1,7 +1,7 @@
 //! The structural locators on a Linux Phoenix's ELF file, cached per build (task 3.4.3, on top of
 //! 3.4.2's ELF support in `phoecord-sigs`).
 //!
-//! Both `phoecord launch` (before the client starts, so the constructor's early hooks find the
+//! Both `lunacord-phoenix launch` (before the client starts, so the constructor's early hooks find the
 //! result, as `warm_structural` does on Windows) and the loader's worker (when the launch did not)
 //! run the same code here: the ELF file read whole, `phoecord_sigs::file::ElfFile` (segments at
 //! their link addresses with the relative relocations applied), the System V index and

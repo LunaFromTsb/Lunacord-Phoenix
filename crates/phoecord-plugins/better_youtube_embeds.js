@@ -1,5 +1,5 @@
 /*
- * BetterYouTubeEmbeds frame script for Lunacord.
+ * BetterYouTubeEmbeds frame script for Lunacord Phoenix.
  * Adapted from Vencord's betterYoutubeEmbeds plugin (playerFilter.js and recoverEmbed.js),
  * Copyright (c) 2026 Vendicated and contributors, authors coolelectronics, ImLvna and Ven,
  * SPDX-License-Identifier: GPL-3.0-or-later.
@@ -8,7 +8,7 @@
  * as the body of a function called with `settings` (blockAds, fixBlockedEmbeds).
  */
 if (settings.blockAds) {
-    const installed = Symbol.for("Lunacord.BetterYouTubeEmbeds.blockAds");
+    const installed = Symbol.for("Lunacord Phoenix.BetterYouTubeEmbeds.blockAds");
     if (!window[installed]) {
         window[installed] = true;
 

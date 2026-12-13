@@ -130,7 +130,7 @@ impl GifNames {
             env!("CARGO_PKG_VERSION"),
             "Name your GIFs so :name: in a message sends them",
         );
-        m.authors = vec!["Cheterin Group".into()];
+        m.authors = vec!["LunaRBX".into()];
         GifNames { manifest: m }
     }
 

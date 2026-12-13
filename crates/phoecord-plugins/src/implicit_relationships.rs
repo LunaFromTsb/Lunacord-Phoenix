@@ -76,7 +76,7 @@ impl ImplicitRelationships {
                     env!("CARGO_PKG_VERSION"),
                     "Lists people you talk to a lot but are not friends with",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("ImplicitRelationships".into());
                 m.menu = vec![
                     MenuEntry::new(BUTTON, "implicit-friends").in_menu(MenuKind::SettingsPage),

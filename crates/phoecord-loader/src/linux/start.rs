@@ -6,7 +6,7 @@
 //! shared object. Only the client's own executable gets the loader; in any other process the
 //! constructor returns at once and the library just sits there. The variable is left set, so a
 //! Phoenix that restarts itself comes back with the loader, as on Windows through
-//! `phoecord launch` (`crate::choice::ENV_LAUNCHER`).
+//! `lunacord-phoenix launch` (`crate::choice::ENV_LAUNCHER`).
 //!
 //! Plain string logic over what the constructor hands in: built and tested on every OS.
 
@@ -24,7 +24,7 @@ pub enum Start {
     /// The client: the early hooks, then the worker.
     Run {
         gate_only: bool,
-        /// What `phoecord launch` chose; `None` when the variable was set by hand.
+        /// What `lunacord-phoenix launch` chose; `None` when the variable was set by hand.
         launched: Option<Launched>,
     },
 }

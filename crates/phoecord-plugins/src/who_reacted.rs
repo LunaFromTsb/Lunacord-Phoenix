@@ -408,7 +408,7 @@ impl WhoReacted {
                     env!("CARGO_PKG_VERSION"),
                     "Lists who reacted to a message",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("WhoReacted".into());
                 m
             },

@@ -9,8 +9,8 @@ version = "1.0.3"
 edition = "2024"
 rust-version = "1.88"
 license = "GPL-3.0-or-later"
-repository = "https://github.com/nanda070/phoecord"
-authors = ["Cheterin Group"]
+repository = "https://github.com/lunafromtsb/lunacord-phoenix"
+authors = ["LunaRBX"]
 
 [workspace.dependencies]
 # Internal crates

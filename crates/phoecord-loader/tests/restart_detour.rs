@@ -28,7 +28,7 @@ fn output(c: &mut Command) -> String {
 #[test]
 fn the_restart_spawn_starts_the_launcher_and_others_pass() {
     let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
-    // A harmless stand-in for `phoecord.exe`: `where launch --channel …` looks for files and
+    // A harmless stand-in for `lunacord-phoenix.exe`: `where launch --channel …` looks for files and
     // exits, reading no input and changing nothing.
     let launcher = system.join("where.exe");
     let whoami = || Command::new(system.join("whoami.exe"));

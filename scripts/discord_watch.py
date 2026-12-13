@@ -4,7 +4,7 @@
 Asks Discord's own Phoenix manifest API for the newest Stable and Canary build, skips builds
 already checked (a file per build in the `--checked` folder, which the workflow caches), and
 for a new one downloads Discord's package, checks its SHA-256, unpacks the client exe and
-writes what the workflow needs to run `phoecord sigs` on it.
+writes what the workflow needs to run `lunacord-phoenix sigs` on it.
 
     python scripts/discord_watch.py new --checked DIR --work DIR   # JSON list of new builds
     python scripts/discord_watch.py report SIGS_OUTPUT VERSION CHANNEL   # issue title and body
@@ -27,10 +27,10 @@ API = (
     "https://discord.com/api/updates/distributions/phoenix/manifests/latest"
     "?channel={channel}&platform=win&arch=x64"
 )
-# The releases Lunacord supports (2.4.31); Development and PTB are not followed.
+# The releases Lunacord Phoenix supports (2.4.31); Development and PTB are not followed.
 CHANNELS = ["stable", "canary"]
 HOSTS = ("dl.discordapp.net", "dl2.discordapp.net")
-AGENT = "Lunacord-discord-watch"
+AGENT = "Lunacord Phoenix-discord-watch"
 
 
 def get(url, limit=None):
@@ -122,7 +122,7 @@ def cmd_report(args):
     ]
     title = f"Discord build {args.version}: {found}/{total} locators ({args.channels})"
     body = [
-        f"`phoecord sigs` on Discord Phoenix **{args.version}** ({args.channels}), "
+        f"`lunacord-phoenix sigs` on Discord Phoenix **{args.version}** ({args.channels}), "
         f"found by the daily build watch (`.github/workflows/discord-watch.yml`).",
         "",
         f"**{found} of {total}** structural locators found.",
@@ -132,7 +132,7 @@ def cmd_report(args):
     body += [
         "",
         "What to do: RUNBOOK, \"A new Discord build\". Until a signature table exists for this "
-        "build, Lunacord starts it gate-only.",
+        "build, Lunacord Phoenix starts it gate-only.",
     ]
     print(json.dumps({"title": title, "body": "\n".join(body), "all": found == total and total > 0}))
 

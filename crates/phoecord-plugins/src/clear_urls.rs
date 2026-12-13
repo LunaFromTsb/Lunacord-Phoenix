@@ -24,7 +24,7 @@ impl ClearUrls {
                     env!("CARGO_PKG_VERSION"),
                     "Strip tracking parameters from links you send",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("ClearURLs".into());
                 m
             },

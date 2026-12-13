@@ -86,7 +86,7 @@ impl NoReplyMention {
                     env!("CARGO_PKG_VERSION"),
                     "Disables reply pings by default",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("NoReplyMention".into());
                 m
             },

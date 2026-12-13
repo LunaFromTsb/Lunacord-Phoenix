@@ -11,7 +11,7 @@
 //!   {version} is ready: it installs the next time you start Discord".
 //!
 //! A "ready" toast says to restart Discord: the restart (Ctrl+R, or "Restart Discord" in the
-//! settings) goes through `phoecord launch --after-exit`, which installs the download before the
+//! settings) goes through `lunacord-phoenix launch --after-exit`, which installs the download before the
 //! client starts. The overlay's cards have no buttons yet, so there is no "Restart now" action.
 //!
 //! The loader writes only those two marks, into the JSON as it finds it, so every other field the
@@ -28,7 +28,7 @@ use std::time::Duration;
 /// The updater's file, in the data folder.
 pub const STATE: &str = "updates/state.json";
 /// `phoecord_installer::update::MAX_ATTEMPTS`: a download that failed to install this often waits
-/// for `phoecord upgrade`, so it is not "ready" any more.
+/// for `lunacord-phoenix upgrade`, so it is not "ready" any more.
 pub const MAX_ATTEMPTS: u64 = 2;
 /// How often the file is read again while Discord is open, whatever its time says.
 pub const RECHECK: Duration = Duration::from_secs(5 * 60);
@@ -48,7 +48,7 @@ pub enum UpdateToast {
 
 /// The release page of `version`: what's new in it.
 pub fn release_link(version: &str) -> String {
-    format!("https://github.com/Nanda070/phoecord/releases/tag/v{version}")
+    format!("https://github.com/LunaFromTsb/Lunacord-Phoenix/releases/tag/v{version}")
 }
 
 /// `x.y.z` as numbers; anything else (a pre-release, garbage) is `None`.
@@ -351,7 +351,7 @@ mod tests {
             );
             assert!(title.contains("0.10.3"), "{lang}: {title}");
             assert!(
-                body.contains("https://github.com/Nanda070/phoecord/releases/tag/v0.10.3"),
+                body.contains("https://github.com/LunaFromTsb/Lunacord-Phoenix/releases/tag/v0.10.3"),
                 "{lang}: {body}"
             );
             let (title, body) = words(

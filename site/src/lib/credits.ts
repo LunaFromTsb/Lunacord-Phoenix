@@ -12,7 +12,7 @@ export interface Link {
 export interface Member {
   name: string;
   role: Text;
-  /** What this person works on in Lunacord. */
+  /** What this person works on in Lunacord Phoenix. */
   area: Text;
   handle?: string;
   links: Link[];
@@ -106,8 +106,8 @@ export const TEAM: Member[] = [
     name: "Mark",
     role: { en: "Creative vision", ru: "Идейный вдохновитель" },
     area: {
-      en: "Ideas and direction across Cheterin Group.",
-      ru: "Идеи и направление для всей Cheterin Group.",
+      en: "Ideas and direction across LunaRBX.",
+      ru: "Идеи и направление для всей LunaRBX.",
     },
     handle: "schizophrenogenic",
     links: [],
@@ -159,8 +159,8 @@ export const THANKS: { name: string; href: string; text: Text }[] = [
     name: "PDSTheme",
     href: "https://github.com/PrikolProvider/PDSTheme",
     text: {
-      en: "PrikolProvider's theme editor: its CSS generator, presets and palette randomizer are ported into Lunacord's setup (MIT).",
-      ru: "Редактор тем от PrikolProvider: его генератор CSS, пресеты и случайные палитры перенесены в установщик Lunacord (MIT).",
+      en: "PrikolProvider's theme editor: its CSS generator, presets and palette randomizer are ported into Lunacord Phoenix's setup (MIT).",
+      ru: "Редактор тем от PrikolProvider: его генератор CSS, пресеты и случайные палитры перенесены в установщик Lunacord Phoenix (MIT).",
     },
   },
   {
@@ -175,8 +175,8 @@ export const THANKS: { name: string; href: string; text: Text }[] = [
     name: "minisign",
     href: "https://jedisct1.github.io/minisign/",
     text: {
-      en: "Signs every release, so an installed Lunacord only takes updates from us.",
-      ru: "Подписывает каждый релиз, поэтому установленный Lunacord принимает обновления только от нас.",
+      en: "Signs every release, so an installed Lunacord Phoenix only takes updates from us.",
+      ru: "Подписывает каждый релиз, поэтому установленный Lunacord Phoenix принимает обновления только от нас.",
     },
   },
 ];

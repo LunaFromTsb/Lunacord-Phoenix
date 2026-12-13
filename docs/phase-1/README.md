@@ -1,6 +1,6 @@
 # Phase 1. Before the Phoenix Canary public beta: plan for people
 
-The work plan until Phoenix Canary ships, written 23.11.2026 at Nanda's request. Goal: Lunacord fully works on today's Discord through the network layer, plugins install without a rebuild, the app speaks English and Russian, and the installer, the loader and our knowledge of GPUI are ready for the day Phoenix Canary comes out.
+The work plan until Phoenix Canary ships, written 23.11.2026 at Nanda's request. Goal: Lunacord Phoenix fully works on today's Discord through the network layer, plugins install without a rebuild, the app speaks English and Russian, and the installer, the loader and our knowledge of GPUI are ready for the day Phoenix Canary comes out.
 
 > This is the plan for people. The spec, the step-by-step tasks and the ledger are in [`ai/`](ai/). If this file and [`ai/spec.md`](ai/spec.md) disagree, the spec wins.
 
@@ -10,16 +10,16 @@ The work plan until Phoenix Canary ships, written 23.11.2026 at Nanda's request.
 
 ## What we get
 
-- **A user** installs Lunacord with one button, starts Discord and gets every Vencord plugin that works on the network (69 of them, fully or in their data part, including the owner's userplugins; see [`docs/PLUGINS.md`](../PLUGINS.md)), on today's client, without Vencord, in English or Russian. Uninstalling is one button too and leaves nothing behind.
-- **A plugin author** writes a plugin in Rust or TypeScript, builds a `.wasm`, drops it into the `plugins/` folder, and it runs without rebuilding Lunacord, in a sandbox, with the rights its manifest asks for.
+- **A user** installs Lunacord Phoenix with one button, starts Discord and gets every Vencord plugin that works on the network (69 of them, fully or in their data part, including the owner's userplugins; see [`docs/PLUGINS.md`](../PLUGINS.md)), on today's client, without Vencord, in English or Russian. Uninstalling is one button too and leaves nothing behind.
+- **A plugin author** writes a plugin in Rust or TypeScript, builds a `.wasm`, drops it into the `plugins/` folder, and it runs without rebuilding Lunacord Phoenix, in a sandbox, with the rights its manifest asks for.
 - **The team**, when Phoenix Canary ships, has: a working loader (`version.dll`) proven on today's client; a signature format; a GPUI reference build for reverse engineering; a report on which GPUI functions to look for.
 
 ## Decisions
 
 - Remove every mention of the original upstream project from the repository; the copyright lines and the MIT text in `LICENSE` stay because the license requires them (Nanda 23.11.2026: "remove all mentions of [the upstream project]", translated).
 - The repository is public, `nanda070/phoecord` (Nanda 23.11.2026: "Public", translated).
-- The copyright holder is Cheterin Group (Nanda 23.11.2026: "Copyright in LICENSE", translated).
-- The in-client UI (Lunacord settings tab, UI plugins, themes) is built only for Phoenix; on today's Electron client Lunacord stays network-only and is controlled from the CLI and the installer (Nanda 23.11.2026: "UI only for Phoenix", translated).
+- The copyright holder is LunaRBX (Nanda 23.11.2026: "Copyright in LICENSE", translated).
+- The in-client UI (Lunacord Phoenix settings tab, UI plugins, themes) is built only for Phoenix; on today's Electron client Lunacord Phoenix stays network-only and is controlled from the CLI and the installer (Nanda 23.11.2026: "UI only for Phoenix", translated).
 - Hybrid architecture: the network is the base, the UI layer is targeted; dynamic plugins through an external runtime (Nanda 23.11.2026, project brief).
 - Plugin runtime: WASM (wasmtime + WIT), not Lua or QuickJS (Nanda 23.11.2026: "I don't know, decide yourself what's better", translated; decided by Claude, see `docs/DECISIONS.md`).
 - Installer GUI on egui, not GPUI (same delegation).
@@ -71,10 +71,10 @@ Details, files and "done when" in [`ai/plan.md`](ai/plan.md). **This table is th
 | **1.2.3** 🟡 | `game_activity_toggle` (removed 2026-12-13) | Nanda | ✅ 23.11, PR #21 |
 | **1.2.4** 🟡 | `relationship_notifier` | Nanda | ✅ 23.11, PR #21 |
 | **1.2.5** 🔴 | `fake_nitro` (emoji) | Nanda | ✅ 23.11, PR #21 |
-| **1.2.6** 🔴 | `message_logger` and `phoecord log` | Nanda | ✅ 23.11, PR #22 |
+| **1.2.6** 🔴 | `message_logger` and `lunacord-phoenix log` | Nanda | ✅ 23.11, PR #22 |
 | **1.2.7** 🔴 | `clear_urls` (new) | matvee | ✅ 23.11, PR #42 |
 | **1.2.8** 🟡 | `/phoecord` slash commands (new) | Nanda | ✅ 23.11, PR #22 |
-| **1.2.9** 🟢 | `phoecord import-vencord` | buslan07 | ✅ 24.11, PR #54 (plugin names only, settings not copied) |
+| **1.2.9** 🟢 | `lunacord-phoenix import-vencord` | buslan07 | ✅ 24.11, PR #54 (plugin names only, settings not copied) |
 | **1.2.10** 🟡 | Message filters: iLoveSpam, NoBlockedMessages, NoReplyMention (ImageLink and NoPendingCount are UI-only, moved to Phase 2) | Nanda | ✅ 23.11, PR #45 |
 | **1.2.11** 🟡 | Outgoing text: TextReplace, SendTimestamps, AnonymiseFileNames, SilentMessageToggle (`/phoecord silent`); BetterGifAltText is UI-only, moved to Phase 2 | Nanda | ✅ 23.11, PR #49 |
 | **1.2.12** 🟡 | Commands: CustomCommands, FriendInvites, petpet, SpotifyShareCommands, ServerInfo (removed 2026-12-12), ViewRaw, UnsuppressEmbeds | matvee | ✅ 25.11, PR #89 (all seven as `/phoecord` subcommands, off by default; ServerInfo, ViewRaw and UnsuppressEmbeds are data parts, their menus are Phase 2; synthetic payloads only, the invite body and the Spotify activity fields are unverified live) |
@@ -93,19 +93,19 @@ Details, files and "done when" in [`ai/plan.md`](ai/plan.md). **This table is th
 | **1.3.6** 🟡 | SDK: bindings, macro, `examples/hello-plugin` | buslan07 | ✅ 25.11, PR #96 (SDK with `Plugin` trait, `#[phoecord::plugin]` in `phoecord-plugin-sdk-macros`, `examples/hello-plugin` built in CI; not run against a live client) |
 | **1.3.7** 🟡 | TypeScript plugin template | matvee | ✅ merged, PR #101 (`examples/hello-plugin-ts` loads and logs like the Rust example in an ignored runtime test, run by a new CI job; a JS component is ~12 MB and compiles on every load) |
 | **1.3.8** 🔴 | `clear_urls` as a WASM plugin | Nanda | ✅ 23.11, PR #48 (`examples/plugins/clear_urls`, 79 KB, loads without a restart) |
-| **1.3.9** 🟡 | Plugin dev console: live plugin logs, events and verdicts, toggle, reload, replay (`phoecord dev console`) | Nanda | ✅ 25.11, PR #99 merged straight into main with review fixes, `47679c6` (endpoint under `/__phoecord/dev` on the proxy listener, loopback + per-start token `dev-token`; `phoecord dev console` with filter, toggle, reload, settings, KV, replay as a dry run. Tested against a real listener; not tried with a live Discord client, the token file's owner-only ACL on Windows is the profile folder's default and not checked, replay needs the event to have been seen while attached) |
-| **1.3.10** 🟡 | Fast hot reload: file notifications instead of the 2 s scan, `phoecord dev watch` builds and reloads a plugin | Nanda | ✅ 25.11, PR #98 merged straight into main with review fixes, `47679c6` (`notify` + 50 ms debounce, a 30 s scan stays as fallback; `plugin.wasm` replaced → new version live in 117–154 ms on Windows in release, clear_urls, 15 runs; `dev watch` smoke-tested on Windows only; not run against a live client, macOS/Linux notification backends untested) |
+| **1.3.9** 🟡 | Plugin dev console: live plugin logs, events and verdicts, toggle, reload, replay (`lunacord-phoenix dev console`) | Nanda | ✅ 25.11, PR #99 merged straight into main with review fixes, `47679c6` (endpoint under `/__phoecord/dev` on the proxy listener, loopback + per-start token `dev-token`; `lunacord-phoenix dev console` with filter, toggle, reload, settings, KV, replay as a dry run. Tested against a real listener; not tried with a live Discord client, the token file's owner-only ACL on Windows is the profile folder's default and not checked, replay needs the event to have been seen while attached) |
+| **1.3.10** 🟡 | Fast hot reload: file notifications instead of the 2 s scan, `lunacord-phoenix dev watch` builds and reloads a plugin | Nanda | ✅ 25.11, PR #98 merged straight into main with review fixes, `47679c6` (`notify` + 50 ms debounce, a 30 s scan stays as fallback; `plugin.wasm` replaced → new version live in 117–154 ms on Windows in release, clear_urls, 15 runs; `dev watch` smoke-tested on Windows only; not run against a live client, macOS/Linux notification backends untested) |
 | **1.3.11** 🟡 | Plugin catalog: an index of community plugins with hashes, install and update from the CLI and the installer window | Nanda | ✅ 25.11, PR #97 merged straight into main with review fixes, `47679c6` (index ships empty; install, update, tampered download and rights tested against a local HTTP fixture; not run against GitHub, nor clicked through in the window, nor with a real WASM community plugin) |
 | **1.4.1** 🔴 | Client discovery on 3 OSes | Nanda | ✅ 23.11, PR #23 (library; real machines not checked) |
-| **1.4.2** 🔴 | CA and proxy autostart | Nanda | ✅ 23.11, PR #23; `phoecord setup` uses it since PR #33 |
+| **1.4.2** 🔴 | CA and proxy autostart | Nanda | ✅ 23.11, PR #23; `lunacord-phoenix setup` uses it since PR #33 |
 | **1.4.3** 🟡 | Installer GUI: dark red theme, tabs, motion, as easy as BetterDiscord/Vencord; terms screen; Plugins tab (install from file or link, rights shown first, on/off, remove) | Kennurken | ✅ 24.11, PR #66 (window + NSIS/MSI/DMG installers; checked by the owner on Windows 11 with Canary; macOS: the owner installed v0.5.0 on 25.11, its four issues are fixed in PR #77 and the 0.5.1 re-check is pending; Linux after the release) |
-| **1.4.4** 🔴 | Full rollback | Nanda | ✅ 23.11, PR #23; `phoecord uninstall` since PR #33 |
+| **1.4.4** 🔴 | Full rollback | Nanda | ✅ 23.11, PR #23; `lunacord-phoenix uninstall` since PR #33 |
 | **1.4.5** 🟡 | Releases: builds, `SHA256SUMS`, no signing | Kennurken | ✅ 25.11, PR #68 (`release.yml`; dry run passed on the fork; the first real run is the owner's `v0.5.0` tag) |
 | **1.4.6** 🔴 | Manual check on real Windows, macOS and Linux machines: `setup` → reboot → proxy runs and Discord connects; `uninstall` leaves no file, trust entry or autostart entry | Nanda | ✅ 24.11 on Windows (setup, shortcut, client through the proxy, proxy reuse, uninstall; owner's Stable untouched). After the release: real reboot, macOS, Linux, and a re-run once 1.4.9 lands |
-| **1.4.7** 🔴 | Terms of use (`TERMS.md`, English and Russian) that must be accepted before install, in the GUI and in `phoecord setup` | Nanda | ✅ 23.11, PR #38; text approved by the owner (the GUI screen is part of 1.4.3) |
+| **1.4.7** 🔴 | Terms of use (`TERMS.md`, English and Russian) that must be accepted before install, in the GUI and in `lunacord-phoenix setup` | Nanda | ✅ 23.11, PR #38; text approved by the owner (the GUI screen is part of 1.4.3) |
 | **1.4.8** 🔴 | Fixes from the Windows check (1.4.6): `uninstall` removes a CA made by any command and stops a running proxy; `launch --channel stable/ptb/canary` (no silent default to Stable); `launch` reuses a running proxy; a Start-menu shortcut that starts the client through the proxy, so autostart is useful | Nanda | ✅ 24.11, PR #52 (all five fixed with tests; the Windows re-check is part of 1.4.6) |
 | **1.4.9** 🔴 | `setup` trusts the CA it will actually use: compare the certificate's fingerprint with the trust store instead of trusting the `install.log` line, so a CA recreated between runs is trusted again (found in the 1.4.6 re-check: Canary restarted in a loop) | Nanda | ✅ 24.11, PR #62 (fingerprint in install.log, real trust-store check on 3 OSes, `run`/`launch` warn; manual Windows re-check after the release) |
-| **1.4.10** 🔴 | macOS check of the 0.5.1 fixes on a real Mac: no "damaged", Discord starts and updates through Lunacord, clean uninstall | Kennurken | ➡ moved to Phase 2 as 2.4.8 |
+| **1.4.10** 🔴 | macOS check of the 0.5.1 fixes on a real Mac: no "damaged", Discord starts and updates through Lunacord Phoenix, clean uninstall | Kennurken | ➡ moved to Phase 2 as 2.4.8 |
 | **1.4.11** 🟡 | Antivirus submissions per release (Microsoft Defender), starting with v0.5.0 | Kennurken | ⛔ cancelled (owner's ruling, 2026-11-26) |
 | **1.5.1** 🔴 | `version.dll`: export forwarding | Nanda | ✅ 23.11, PR #10 |
 | **1.5.2** 🔴 | `DllMain` and the worker thread | Nanda | ✅ 23.11, PR #10 |

@@ -19,7 +19,7 @@
 //! hooked. The helpers are not compared: on `0.1.0.2208` each copy calls a different one. More
 //! than [`MAX_COPIES`] matches is `Ambiguous`.
 //!
-//! Checked against Phoenix `0.1.0.2208` only: `phoecord check` finds the 3 copies, and the main one
+//! Checked against Phoenix `0.1.0.2208` only: `lunacord-phoenix check` finds the 3 copies, and the main one
 //! was remapped live (3.1.4). The layout test reads the helpers' first bytes as read in that probe.
 
 use super::{Found, Image, LocatorError};

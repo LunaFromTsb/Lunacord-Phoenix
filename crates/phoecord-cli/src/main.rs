@@ -37,7 +37,7 @@ use std::time::{Duration, Instant};
 /// Help texts are set at run time by `help::localize`: clap wants `&'static str` here.
 #[derive(Parser)]
 #[command(
-    name = "phoecord",
+    name = "lunacord-phoenix",
     version,
     disable_help_flag = true,
     disable_version_flag = true,
@@ -113,7 +113,7 @@ enum OnOff {
 
 #[derive(Subcommand)]
 enum AutostartCmd {
-    /// Open Discord through PhoeCord at sign-in instead of Discord's own start-up entry (Windows).
+    /// Open Discord through Lunacord Phoenix at sign-in instead of Discord's own start-up entry (Windows).
     Discord {
         #[arg(value_enum)]
         state: OnOff,
@@ -124,7 +124,7 @@ enum AutostartCmd {
 
 #[derive(Subcommand)]
 enum PhoenixCmd {
-    /// Installs Discord Phoenix on a PC that does not have it, with shortcuts through PhoeCord.
+    /// Installs Discord Phoenix on a PC that does not have it, with shortcuts through Lunacord Phoenix.
     Install {
         #[arg(long, value_enum, hide_possible_values = true)]
         release: Option<ReleaseArg>,
@@ -147,7 +147,7 @@ struct Launch {
     build: Option<String>,
     /// `--release`; `None`: `[phoenix] release`.
     release: Option<PhoenixRelease>,
-    /// `--client`: the client in this folder (PhoeCord's own Phoenix install next to the
+    /// `--client`: the client in this folder (Lunacord Phoenix's own Phoenix install next to the
     /// early-access one, or a build kept beside it); `None`: the first of the channel. A folder
     /// that holds no such client is an error, never another client.
     client: Option<std::path::PathBuf>,
@@ -159,7 +159,7 @@ struct Launch {
 }
 
 /// The folder a launch's client was picked by (`--client`), passed to the client so Phoenix's own
-/// restart (`phoecord launch --channel phoenix --after-exit`) picks the same one again.
+/// restart (`lunacord-phoenix launch --channel phoenix --after-exit`) picks the same one again.
 const ENV_CLIENT: &str = "PHOECORD_CLIENT";
 
 #[derive(Subcommand)]
@@ -180,14 +180,14 @@ enum Cmd {
             hide_possible_values = true
         )]
         transport: Option<TransportArg>,
-        /// Another DLL to load into Discord Phoenix after PhoeCord's loader (repeat for more), for
+        /// Another DLL to load into Discord Phoenix after Lunacord Phoenix's loader (repeat for more), for
         /// a mod you run alongside, such as Sunbird's phoenix.dll. Replaces `[phoenix] also_inject`.
         #[arg(long, value_name = "DLL", conflicts_with = "command")]
         also_inject: Vec<std::path::PathBuf>,
         /// Start Discord Phoenix with the access gate's bypass only: no other hook, no plugins.
         #[arg(long, conflicts_with_all = ["command", "full"])]
         gate_only: bool,
-        /// Start Discord Phoenix with every hook even on a build PhoeCord has no table for.
+        /// Start Discord Phoenix with every hook even on a build Lunacord Phoenix has no table for.
         #[arg(long, conflicts_with = "command")]
         full: bool,
         /// Which Discord Phoenix build to start: `latest`, `installed`, or a version kept beside it.
@@ -204,7 +204,7 @@ enum Cmd {
         /// First wait for this process to end: how the loader restarts the client it is in.
         #[arg(long, value_name = "PID", hide = true)]
         after_exit: Option<u32>,
-        /// The client in this folder, when a channel has several (PhoeCord's own Phoenix
+        /// The client in this folder, when a channel has several (Lunacord Phoenix's own Phoenix
         /// install next to the one ordinary Discord installs).
         #[arg(long, value_name = "DIR", hide = true, conflicts_with = "command")]
         client: Option<std::path::PathBuf>,
@@ -221,11 +221,11 @@ enum Cmd {
         channel: Option<ChannelArg>,
         #[arg(long)]
         loader: bool,
-        /// Do not open Discord through PhoeCord at sign-in (Windows).
+        /// Do not open Discord through Lunacord Phoenix at sign-in (Windows).
         #[arg(long)]
         no_discord_autostart: bool,
     },
-    /// Start-up entries PhoeCord manages.
+    /// Start-up entries Lunacord Phoenix manages.
     Autostart {
         #[command(subcommand)]
         cmd: AutostartCmd,
@@ -241,7 +241,7 @@ enum Cmd {
         #[arg(long, value_enum)]
         release: Option<ReleaseArg>,
     },
-    /// Starts the launch that handed over to a PhoeCord update again (the setup runs it).
+    /// Starts the launch that handed over to a Lunacord Phoenix update again (the setup runs it).
     #[command(hide = true)]
     ResumeLaunch,
     Uninstall,
@@ -576,7 +576,7 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
     }
 }
 
-/// The `phoecord paths` line for Desktop Phoenix: its install folder and build, or that it was
+/// The `lunacord-phoenix paths` line for Desktop Phoenix: its install folder and build, or that it was
 /// not found.
 fn phoenix_line(l10n: &Localizer, clients: &[phoecord_installer::discover::Client]) -> String {
     let value = match clients
@@ -659,7 +659,7 @@ fn reconcile_loader(l10n: &Localizer) {
     }
 }
 
-/// With "open Discord with PhoeCord at sign-in" on, take Discord's own Run value away again when
+/// With "open Discord with Lunacord Phoenix at sign-in" on, take Discord's own Run value away again when
 /// Discord wrote it back (it does when its own "Open Discord" setting is on). Never fails the caller.
 fn reconcile_discord_autostart() {
     let Ok(env) = phoecord_installer::system::Env::system() else {
@@ -737,7 +737,7 @@ async fn run(
     if let Some(portable) = phoecord_core::portable::current() {
         println!("{}", portable.log_line());
     }
-    // Autostart's `run` is the moment to install a downloaded PhoeCord update (2.4.5): nothing is
+    // Autostart's `run` is the moment to install a downloaded Lunacord Phoenix update (2.4.5): nothing is
     // running through it yet. `launch` installs one too when no Discord runs (2026-12-11), and
     // the setup starts this launch again through the new build.
     if launch.is_none() && upgrade::at_run_start(&paths, l10n) {
@@ -758,7 +758,7 @@ async fn run(
         if upgrade::at_launch_start(&paths, l10n, env) {
             return Ok(());
         }
-        timing::step("PhoeCord update: apply a ready download");
+        timing::step("Lunacord Phoenix update: apply a ready download");
     }
     // `run` is what autostart starts and `launch` starts the client: both keep the loader in place,
     // before Discord can load the DLL.
@@ -767,8 +767,8 @@ async fn run(
     reconcile_discord_autostart();
     timing::step("Discord autostart entries");
     let cfg = Config::load_or_init(&paths.config)?;
-    // Early-access Phoenix (ordinary Discord's own): PhoeCord's own Phoenix install into `clients`
-    // once, and the "Discord Phoenix (PhoeCord)" shortcut for it.
+    // Early-access Phoenix (ordinary Discord's own): Lunacord Phoenix's own Phoenix install into `clients`
+    // once, and the "Discord Phoenix (Lunacord Phoenix)" shortcut for it.
     let cfg = early_access::startup(&paths, &cfg, l10n).unwrap_or(cfg);
     timing::step("config and early-access shortcuts");
     let listen = cfg.listen.clone();
@@ -793,7 +793,7 @@ async fn run(
                 let _ = upgrade::spawn_launch_check(&check_paths).join();
                 return r;
             }
-            // Phoenix on the proxy trusts only the OS store: with PhoeCord's CA not in it, every
+            // Phoenix on the proxy trusts only the OS store: with Lunacord Phoenix's CA not in it, every
             // connection fails and the client never gets past its start. Say so instead.
             if let ClientStart::Injected(_) = &start {
                 let ca_pem = paths.data.join("ca.pem");
@@ -809,7 +809,7 @@ async fn run(
                 }
                 ca_known_trusted = true;
             }
-            timing::step("PhoeCord CA trust check");
+            timing::step("Lunacord Phoenix CA trust check");
             Some(start)
         }
         None => None,
@@ -818,7 +818,7 @@ async fn run(
         let occupant = phoecord_installer::launch::probe_proxy(&listen);
         timing::step("proxy probe");
         match occupant {
-            Occupant::PhoeCord(version) => {
+            Occupant::Lunacord(version) => {
                 if let Some(start) = client_start.take() {
                     if dry_run {
                         tracing::info!(
@@ -829,7 +829,7 @@ async fn run(
                     let r = reuse_proxy(start, &listen, &version, l10n);
                     timing::step("client started (proxy reused)");
                     upgrade::splash_done(&check_paths);
-                    // The client is up: only now look for a newer PhoeCord, then exit.
+                    // The client is up: only now look for a newer Lunacord Phoenix, then exit.
                     let _ = upgrade::spawn_launch_check(&check_paths).join();
                     return r;
                 }
@@ -1023,7 +1023,7 @@ async fn interrupted() {
     }
 }
 
-/// A PhoeCord proxy already serves `listen` (autostart, another `launch`): only start the client.
+/// A Lunacord Phoenix proxy already serves `listen` (autostart, another `launch`): only start the client.
 fn reuse_proxy(start: ClientStart, listen: &str, version: &str, l10n: &Localizer) -> Result<()> {
     println!(
         "{}",
@@ -1110,7 +1110,7 @@ fn client_start_for(
         && (l.channel == Some(Channel::Phoenix)
             || (l.channel.is_none() && (l.client.is_some() || l.build.is_some())));
     // Ordinary Discord switched to Phoenix in its settings: its own shortcut starts Phoenix, and
-    // so does PhoeCord, never Electron behind the user's back.
+    // so does Lunacord Phoenix, never Electron behind the user's back.
     let switched = (!is_phoenix && l.command.is_empty())
         .then(|| phoecord_installer::launch::choose(&clients, l.channel).ok())
         .flatten()
@@ -1126,7 +1126,7 @@ fn client_start_for(
     }
     let want = Some(Channel::Phoenix);
     // An explicit folder or build is started exactly, or not at all (2.4.32: `--build` of a
-    // Canary kept beside PhoeCord's install started the early-access Stable instead).
+    // Canary kept beside Lunacord Phoenix's install started the early-access Stable instead).
     let requested = if is_phoenix {
         phoecord_installer::launch::phoenix_requested(
             &clients,
@@ -1178,10 +1178,10 @@ fn client_start_for(
 }
 
 /// The early-access Phoenix that ordinary Discord installs (`Discord\phoenix-x.y.z`), started in
-/// place: Discord, not PhoeCord, decides which build is there, so nothing is applied, downloaded
+/// place: Discord, not Lunacord Phoenix, decides which build is there, so nothing is applied, downloaded
 /// or kept beside it, and its data stays Discord's own (`Discord\phoenix`). The loader is always
 /// injected at start (a `version.dll` beside the exe is never loaded by Phoenix); the build gets
-/// the access gate only when it does not pass `phoecord check` (`[phoenix] gate_only = auto`).
+/// the access gate only when it does not pass `lunacord-phoenix check` (`[phoenix] gate_only = auto`).
 fn early_access_start(
     l: &Launch,
     cfg: &Config,
@@ -1191,7 +1191,7 @@ fn early_access_start(
     l10n: &Localizer,
 ) -> Result<ClientStart> {
     // Phoenix's own boot guard would hand a start over to Electron after a few killed runs
-    // (`early_access::reset_boot_attempts`): a start through PhoeCord resets it first.
+    // (`early_access::reset_boot_attempts`): a start through Lunacord Phoenix resets it first.
     if let Some(discord_dir) = client.root.parent() {
         let data = phoecord_installer::discover::early_access_data(discord_dir);
         if let Some(was) = phoecord_installer::early_access::reset_boot_attempts(&data) {
@@ -1534,7 +1534,7 @@ fn gate_only_start(
     ))))
 }
 
-/// Installs the supported Discord build the PhoeCord app downloaded (2.4.22) before Phoenix
+/// Installs the supported Discord build the Lunacord Phoenix app downloaded (2.4.22) before Phoenix
 /// starts; `true` when it went in. A failure is printed and the installed build starts as it is.
 fn apply_staged_build(data: &Path, app: &Path, l10n: &Localizer) -> bool {
     use phoecord_installer::discord_build::{Applied, apply};
@@ -1696,7 +1696,7 @@ fn setup(
         }
     };
     // The early-access Phoenix (ordinary Discord's own) is started by the "Discord Phoenix
-    // (PhoeCord)" shortcut like any Phoenix; a loader DLL beside it would never be loaded.
+    // (Lunacord Phoenix)" shortcut like any Phoenix; a loader DLL beside it would never be loaded.
     let early = chosen
         .as_ref()
         .is_some_and(phoecord_installer::discover::is_early_access);
@@ -1784,7 +1784,7 @@ fn setup(
     Ok(())
 }
 
-/// What "open Discord with PhoeCord at sign-in" did, in words (`None`: nothing to say).
+/// What "open Discord with Lunacord Phoenix at sign-in" did, in words (`None`: nothing to say).
 fn discord_autostart_line(
     l10n: &Localizer,
     o: Option<&phoecord_installer::discord_autostart::Outcome>,
@@ -1805,7 +1805,7 @@ fn discord_autostart_line(
     })
 }
 
-/// `phoecord autostart discord on|off`.
+/// `lunacord-phoenix autostart discord on|off`.
 fn autostart_discord(
     paths: &Paths,
     l10n: &Localizer,
@@ -1815,7 +1815,7 @@ fn autostart_discord(
     use phoecord_installer::discord_autostart as da;
     let env = phoecord_installer::system::Env::system()?;
     let sys = phoecord_installer::system::RealSystem;
-    if env.skip_host_write("`phoecord autostart` (Run key, Discord's settings)") {
+    if env.skip_host_write("`lunacord-phoenix autostart` (Run key, Discord's settings)") {
         println!("{}", l10n.t("cli-autostart-portable"));
         return Ok(());
     }
@@ -1897,7 +1897,7 @@ fn describe_kept(l10n: &Localizer, why: Kept) -> String {
 
 fn uninstall(l10n: &Localizer) -> Result<()> {
     let env = phoecord_installer::system::Env::system()?;
-    if env.skip_host_write("`phoecord uninstall` (nothing was installed on this PC)") {
+    if env.skip_host_write("`lunacord-phoenix uninstall` (nothing was installed on this PC)") {
         println!("{}", l10n.t("cli-uninstall-portable"));
         return Ok(());
     }
@@ -2257,7 +2257,7 @@ mod tests {
         };
         assert_eq!(
             parsed(&[
-                "phoecord",
+                "lunacord-phoenix",
                 "launch",
                 "--channel",
                 "phoenix",
@@ -2268,12 +2268,12 @@ mod tests {
             Some(PhoenixTransport::InProcess)
         );
         assert_eq!(
-            parsed(&["phoecord", "launch", "--transport", "proxy"]).unwrap(),
+            parsed(&["lunacord-phoenix", "launch", "--transport", "proxy"]).unwrap(),
             Some(PhoenixTransport::Proxy)
         );
-        assert_eq!(parsed(&["phoecord", "launch"]).unwrap(), None);
-        assert!(parsed(&["phoecord", "launch", "--transport", "fast"]).is_err());
-        assert!(parsed(&["phoecord", "launch", "--transport", "proxy", "C:\\x.exe"]).is_err());
+        assert_eq!(parsed(&["lunacord-phoenix", "launch"]).unwrap(), None);
+        assert!(parsed(&["lunacord-phoenix", "launch", "--transport", "fast"]).is_err());
+        assert!(parsed(&["lunacord-phoenix", "launch", "--transport", "proxy", "C:\\x.exe"]).is_err());
     }
 
     #[test]
@@ -2333,7 +2333,7 @@ mod tests {
             cache_error: None,
         };
         let en = choice_line(&Localizer::new("en"), &choice);
-        assert!(en.contains("through the PhoeCord proxy"), "{en}");
+        assert!(en.contains("through the Lunacord Phoenix proxy"), "{en}");
         assert!(en.contains("checked this build now"), "{en}");
         assert!(
             en.ends_with("not found: send: no outgoing send locator"),

@@ -62,7 +62,7 @@ impl ViewRaw {
                     env!("CARGO_PKG_VERSION"),
                     "View the raw JSON of a message, channel, server, role or user",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("ViewRaw".into());
                 m.menu = vec![
                     MenuEntry::new(MENU_VIEW, "menu-view-raw").with_icon("AngleBrackets"),

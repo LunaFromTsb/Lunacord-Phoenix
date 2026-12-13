@@ -8,7 +8,7 @@
 //! slice, so it has no `unsafe`.
 //!
 //! The locators are EUPL-1.2 code (its licence text is in `LICENSES/`), reused
-//! under its GPL-3.0 compatibility clause. `phoecord sigs <exe>` runs every desktop locator on a file.
+//! under its GPL-3.0 compatibility clause. `lunacord-phoenix sigs <exe>` runs every desktop locator on a file.
 
 pub mod arm64;
 #[cfg(desktop_locators)]

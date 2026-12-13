@@ -107,7 +107,7 @@ pub enum Dialog {
         name: String,
     },
     Uninstall,
-    /// "Open Discord" failed: what `phoecord launch` said.
+    /// "Open Discord" failed: what `lunacord-phoenix launch` said.
     StartFailed(Box<crate::backend::LaunchFailure>),
     /// Reset the theme project to PDSTheme's defaults.
     ResetTheme,
@@ -617,7 +617,7 @@ impl App {
             p.text(
                 pos2(mark.right() + 10.0, mark.center().y),
                 Align2::LEFT_CENTER,
-                "Lunacord",
+                "Lunacord Phoenix",
                 theme::semibold(16.0),
                 color::TEXT,
             );

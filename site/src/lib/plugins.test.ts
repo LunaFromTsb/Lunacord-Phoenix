@@ -17,7 +17,7 @@ const md = `# Plugins
 
 ## Vencord core modules
 
-| Module | What it does | Layer | v1.0 | Lunacord |
+| Module | What it does | Layer | v1.0 | Lunacord Phoenix |
 |:---|:---|:---|:---|:---|
 | Settings | Vencord settings UI | ♻️ Replaced | — | settings tab |
 

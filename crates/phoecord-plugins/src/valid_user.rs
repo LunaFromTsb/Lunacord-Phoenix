@@ -231,7 +231,7 @@ impl ValidUser {
                     env!("CARGO_PKG_VERSION"),
                     "Fix mentions of unknown users showing as @unknown-user",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("ValidUser".into());
                 m
             },

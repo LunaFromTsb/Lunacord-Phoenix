@@ -1,26 +1,25 @@
 #!/usr/bin/env bash
-# Builds phoecord-<tag>-windows-x86_64.zip: the Windows binaries without an installer.
-# Used by release.yml (windows runner) and by PhoeCord Portable's launcher, which unpacks the zip
-# into its `app\` folder and matches the asset name `^phoecord-.*-windows-x86_64\.zip$`.
+# Builds lunacord-phoenix-<tag>-windows-x86_64.zip: the Windows binaries without an installer.
+# Used by release.yml and the Lunacord Phoenix Portable launcher.
 #
 # Usage: scripts/package/windows-zip.sh <tag> <out-dir> [<release-dir>]
 #   <tag>          the release tag, e.g. v1.0.3 (a dev build uses dev-<sha>)
 #   <out-dir>      where the .zip is written
-#   <release-dir>  where phoecord.exe and phoecord_loader.dll are (default: target/release)
+#   <release-dir>  where lunacord-phoenix.exe and phoecord_loader.dll are (default: target/release)
 #
 # The zip has NO top-level folder (unpack it straight into the target folder) and the same layout
-# as an installed PhoeCord, so `phoecord.exe` finds the loader the same way (`loader::default_source`):
-#   phoecord.exe
-#   loader\version.dll     the loader, built as phoecord_loader.dll; never beside phoecord.exe,
-#                          where the DLL search order would load it into PhoeCord's own programs
+# as an installed Lunacord Phoenix, so `lunacord-phoenix.exe` finds the loader the same way (`loader::default_source`):
+#   lunacord-phoenix.exe
+#   loader\version.dll     the loader, built as phoecord_loader.dll; never beside the executable,
+#                          where the DLL search order would load it into Lunacord Phoenix's own programs
 #   LICENSE, NOTICE, TERMS.md, TERMS.ru.md, LICENSES\...
-# The window (phoecord-installer.exe) is not in it.
+# The window (lunacord-phoenix-installer.exe) is not in it.
 set -euo pipefail
 
 tag=${1:?usage: windows-zip.sh <tag> <out-dir> [<release-dir>]}
 out=${2:?usage: windows-zip.sh <tag> <out-dir> [<release-dir>]}
 rel=${3:-target/release}
-name="phoecord-$tag-windows-x86_64.zip"
+name="lunacord-phoenix-$tag-windows-x86_64.zip"
 
 # A working Python (on Windows `python3` can be the Microsoft Store stub, which fails).
 py=
@@ -31,7 +30,7 @@ done
 
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-cp "$rel/phoecord.exe" "$stage/"
+cp "$rel/lunacord-phoenix.exe" "$stage/"
 mkdir "$stage/loader"
 cp "$rel/phoecord_loader.dll" "$stage/loader/version.dll"
 for f in LICENSE NOTICE TERMS.md TERMS.ru.md; do
@@ -60,11 +59,11 @@ fi
 "$py" - "$out/$name" <<'PY'
 import sys, zipfile
 names = zipfile.ZipFile(sys.argv[1]).namelist()
-for need in ("phoecord.exe", "loader/version.dll"):
+for need in ("lunacord-phoenix.exe", "loader/version.dll"):
     if need not in names:
         sys.exit(f"::error::{need} is not in {sys.argv[1]}")
 if "version.dll" in names:
-    sys.exit("::error::version.dll beside phoecord.exe")
+    sys.exit("::error::version.dll beside lunacord-phoenix.exe")
 print("\n".join(sorted(names)))
 PY
 echo "wrote $out/$name"

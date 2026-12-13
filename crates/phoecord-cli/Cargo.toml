@@ -1,6 +1,6 @@
 [package]
 name = "phoecord-cli"
-description = "Lunacord command line: phoecord run / launch / setup / plugins"
+description = "Lunacord command line: lunacord-phoenix run / launch / setup / plugins"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -24,14 +24,14 @@ phoecord-installer = { path = "../phoecord-installer" }
 # The launcher-injection module (2.1.7) and what menu entries do outside the client; without the DLL
 # itself.
 phoecord-loader = { path = "../phoecord-loader", default-features = false, features = ["player"] }
-# The structural locators, reading exes from disk (`phoecord sigs`, 2.4.22).
+# The structural locators, reading exes from disk (`lunacord-phoenix sigs`, 2.4.22).
 phoecord-sigs = { path = "../phoecord-sigs", features = ["file"] }
 anyhow.workspace = true
 dirs.workspace = true
 clap = { version = "4", features = ["derive"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 http-body-util = "0.1"
-# PE parsing for `phoecord dev inspect-pe`; already in the tree through wasmtime.
+# PE parsing for `lunacord-phoenix dev inspect-pe`; already in the tree through wasmtime.
 object = { version = "0.41", default-features = false, features = ["read_core", "pe"] }
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
@@ -52,5 +52,5 @@ tempfile = "3"
 workspace = true
 
 [[bin]]
-name = "phoecord"
+name = "lunacord-phoenix"
 path = "src/main.rs"

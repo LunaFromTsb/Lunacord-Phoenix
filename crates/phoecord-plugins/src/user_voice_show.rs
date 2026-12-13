@@ -286,7 +286,7 @@ impl UserVoiceShow {
                     env!("CARGO_PKG_VERSION"),
                     "Show who is in voice (collects voice states)",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("UserVoiceShow".into());
                 m
             },

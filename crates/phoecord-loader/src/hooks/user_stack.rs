@@ -8,7 +8,7 @@
 //! element the render returns. Whatever is pushed onto the stack there is laid out against the
 //! stack, not against the window, so it does not depend on how tall the voice panel is.
 //!
-//! PhoeCord does the same with two inline hooks, both found structurally (`user_panel_render`
+//! Lunacord Phoenix does the same with two inline hooks, both found structurally (`user_panel_render`
 //! and `user_panel_wrap` of `phoecord_sigs::table`):
 //!
 //! - the **render** is only marked: while it runs, the slot it returns its element through is

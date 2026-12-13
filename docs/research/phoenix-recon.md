@@ -1,4 +1,4 @@
-Checked against code: not applicable (a dated recon note: when it was written the only Lunacord code that touched Phoenix was `discover` and `launch` for 2.1.1; the supported builds today are Stable 2.0.101321 and Canary 2.0.101441, see [`RUNBOOK.md`](../RUNBOOK.md) 3h and [`ARCHITECTURE.md`](../ARCHITECTURE.md)); against a local install of Discord Phoenix, file version `0.1.0.2208`, read 2026-11-25/26 (part 1 includes a static pass of the installed binary on 2026-11-26). Part 1's exact addresses and structure offsets are kept in the team's private recon notes, not in this file (ask Nanda for access); the byte signatures Lunacord uses are public in `signatures/phoenix.toml` since 2026-11-27 (2.2.10); this file keeps everything that is useful without them, plus all of part 2.
+Checked against code: not applicable (a dated recon note: when it was written the only Lunacord Phoenix code that touched Phoenix was `discover` and `launch` for 2.1.1; the supported builds today are Stable 2.0.101321 and Canary 2.0.101441, see [`RUNBOOK.md`](../RUNBOOK.md) 3h and [`ARCHITECTURE.md`](../ARCHITECTURE.md)); against a local install of Discord Phoenix, file version `0.1.0.2208`, read 2026-11-25/26 (part 1 includes a static pass of the installed binary on 2026-11-26). Part 1's exact addresses and structure offsets are kept in the team's private recon notes, not in this file (ask Nanda for access); the byte signatures Lunacord Phoenix uses are public in `signatures/phoenix.toml` since 2026-11-27 (2.2.10); this file keeps everything that is useful without them, plus all of part 2.
 
 # Desktop Phoenix reconnaissance (stage 2.1)
 
@@ -10,7 +10,7 @@ Findings about an official Phoenix build, and the steps that produce them. Part 
 
 # Part 1. The binary and the loading path (2.1.1, 2.1.2, 2.1.5–2.1.7)
 
-Facts in part 1 come from a local install, read with read-only tools (`phoecord dev inspect-pe`, PowerShell, `Get-AuthenticodeSignature`, resource APIs used only to read the manifest) and a static pass over the installed binary (headless Ghidra on a private project, never run against Phoenix). No sunbird code or binaries are reproduced (see [`phoenix-desktop.md`](phoenix-desktop.md) §0). **Exact addresses, byte signatures and structure offsets from this static pass are not published here**: they are reverse-engineering detail about a specific shipped build and live in the team's private recon notes instead (consistent with [`docs/AGENTS.md`](../AGENTS.md), "Never commit … disassembly" — the same rule that keeps `local_dumps/transport_dump.txt` gitignored). What follows is everything useful without them.
+Facts in part 1 come from a local install, read with read-only tools (`lunacord-phoenix dev inspect-pe`, PowerShell, `Get-AuthenticodeSignature`, resource APIs used only to read the manifest) and a static pass over the installed binary (headless Ghidra on a private project, never run against Phoenix). No sunbird code or binaries are reproduced (see [`phoenix-desktop.md`](phoenix-desktop.md) §0). **Exact addresses, byte signatures and structure offsets from this static pass are not published here**: they are reverse-engineering detail about a specific shipped build and live in the team's private recon notes instead (consistent with [`docs/AGENTS.md`](../AGENTS.md), "Never commit … disassembly" — the same rule that keeps `local_dumps/transport_dump.txt` gitignored). What follows is everything useful without them.
 
 ## Binary inspection (2.1.2)
 
@@ -68,19 +68,19 @@ DiscordPhoenix/
 
 Everything here was read from the file system, the registry and the logs of the local install (Phoenix `0.1.0.2208`, Windows 11); nothing was started for it. Paths are written with `%LOCALAPPDATA%` instead of the user's profile folder.
 
-**Where Phoenix is, and what `phoecord` does with it** (`discover`, `phoecord paths`, `phoecord launch --channel phoenix`):
+**Where Phoenix is, and what `phoecord` does with it** (`discover`, `lunacord-phoenix paths`, `lunacord-phoenix launch --channel phoenix`):
 
 | What | Where | Used by |
 |:---|:---|:---|
 | Client folder and executable | `%LOCALAPPDATA%\DiscordPhoenix\app\Discord.exe` | `discover` (`Channel::Phoenix`, `Client.root` = `app`); `launch` starts this file from this folder |
-| Version | the `FileVersion` of `Discord.exe`, `0.1.0.2208` (read from the PE version resource with seeks, the 518 MB file is never loaded or run: `phoecord_installer::pe_version`) | `discover`, `phoecord paths` |
+| Version | the `FileVersion` of `Discord.exe`, `0.1.0.2208` (read from the PE version resource with seeks, the 518 MB file is never loaded or run: `phoecord_installer::pe_version`) | `discover`, `lunacord-phoenix paths` |
 | Uninstall entry | `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\DiscordPhoenix`: `InstallLocation` = the `app` folder, `DisplayVersion` = `0.1.0.2208`, `UninstallString` = `app\DiscordPhoenixSetup.exe --uninstall` | not used; the file system is enough and also covers a copy that was never registered. A possible cross-check for 2.2.8 |
 | Start-menu shortcut | `Discord Phoenix.lnk` in the user's Programs folder: target `app\Discord.exe`, no arguments, working directory `app` | `launch` copies the working directory |
 | Autostart | none: the Run key holds entries for Discord and Discord Canary, not for Phoenix | |
-| Data | `%LOCALAPPDATA%\DiscordPhoenix\` next to `app\` (`cache`, `logs`, `store`, `accounts.json`, `session.json`, `app.lock`, `app.port`, …; an `updates` folder is named in the installer's strings but absent here); more in the layout above | never read by Lunacord; `logs\setup.log` and `logs\libdiscord.log` were read for this note |
+| Data | `%LOCALAPPDATA%\DiscordPhoenix\` next to `app\` (`cache`, `logs`, `store`, `accounts.json`, `session.json`, `app.lock`, `app.port`, …; an `updates` folder is named in the installer's strings but absent here); more in the layout above | never read by Lunacord Phoenix; `logs\setup.log` and `logs\libdiscord.log` were read for this note |
 | System helper (Windows service `DiscordSystemHelperPhoenix`) | `%ProgramFiles%\Common Files\Discord\DiscordPhoenix\DiscordSystemHelper.exe`, with its own `logs\` | not a client; not looked for. Installer and uninstaller (2.2.6, 2.2.8) have to know it exists |
 
-The sum: one fixed folder, no `app-x.y.z` folders, no `Update.exe`. That is why `launch` runs the executable directly instead of through Squirrel's `Update.exe --processStart`, and why the version comes from the executable instead of the folder name. `--proxy-server` and the system proxy are what 2.1.3 found Phoenix honours, so `launch` passes the same `--proxy-server=http://<listen>` flag as for the other channels (and sets `HTTPS_PROXY`, which Phoenix ignores, for a client that does honour it). Phoenix keeps one instance (`app.lock`): a second start hands over to the running one, which keeps its old proxy settings, so quit Phoenix completely before `phoecord launch --channel phoenix`.
+The sum: one fixed folder, no `app-x.y.z` folders, no `Update.exe`. That is why `launch` runs the executable directly instead of through Squirrel's `Update.exe --processStart`, and why the version comes from the executable instead of the folder name. `--proxy-server` and the system proxy are what 2.1.3 found Phoenix honours, so `launch` passes the same `--proxy-server=http://<listen>` flag as for the other channels (and sets `HTTPS_PROXY`, which Phoenix ignores, for a client that does honour it). Phoenix keeps one instance (`app.lock`): a second start hands over to the running one, which keeps its old proxy settings, so quit Phoenix completely before `lunacord-phoenix launch --channel phoenix`.
 
 **Update scheme: in-place replacement of `app\`, not versioned folders; inferred, not observed.** No Phoenix update has happened on this install, so none of this is a recording of one. The evidence:
 
@@ -89,15 +89,15 @@ The sum: one fixed folder, no `app-x.y.z` folders, no `Update.exe`. That is why 
 - The client itself logs `discord_desktop_platform::updater::native` with `on: true, phoenix: true` at every start and reports `update_channel: release/phoenix_desktop`; so the updater runs inside the client, not as a separate Squirrel `Update.exe`.
 - Modules are separate: `app\modules\<name>-<n>\…` (today `discord_clips-0`, logged as `module_dir`), tracked by `DiscordPhoenix\modules\state.json` (empty here), so modules can change without the main executable changing.
 
-What this means for Lunacord:
+What this means for Lunacord Phoenix:
 
-1. Discovery needs no knowledge of the update: the path is fixed and the version is read from the executable on every call, so an in-place update shows up as a new version number the next time `phoecord paths` or `launch` runs. A per-build signature set (keyed by version and `.text` hash) notices the new build the same way.
-2. Anything Lunacord puts inside `app\` (the `version.dll` loader of the sideload model) can be replaced or deleted when a build is swapped in. Launcher injection (task 2.1.7, ruling 2026-11-26) puts nothing in `app\`, so it does not have this problem. Only the installer (2.2.8) has to decide whether it wants anything to survive an update.
+1. Discovery needs no knowledge of the update: the path is fixed and the version is read from the executable on every call, so an in-place update shows up as a new version number the next time `lunacord-phoenix paths` or `launch` runs. A per-build signature set (keyed by version and `.text` hash) notices the new build the same way.
+2. Anything Lunacord Phoenix puts inside `app\` (the `version.dll` loader of the sideload model) can be replaced or deleted when a build is swapped in. Launcher injection (task 2.1.7, ruling 2026-11-26) puts nothing in `app\`, so it does not have this problem. Only the installer (2.2.8) has to decide whether it wants anything to survive an update.
 3. If a later Phoenix moves to versioned folders (`app-x.y.z` or similar), `phoenix_at` in `discover.rs` is the one place to change.
 
 **Not known:**
 
-- Linux and macOS. The plan names `~/.config/discord-phoenix` and Flatpak, and [`phoenix-desktop.md`](phoenix-desktop.md) names `discord-phoenix` on Linux, but no Linux or macOS Phoenix was available, so neither the executable's location nor its layout is observed. `discover` looks for nothing there; `phoecord launch -- <path to the executable>` still works with an explicit path.
+- Linux and macOS. The plan names `~/.config/discord-phoenix` and Flatpak, and [`phoenix-desktop.md`](phoenix-desktop.md) names `discord-phoenix` on Linux, but no Linux or macOS Phoenix was available, so neither the executable's location nor its layout is observed. `discover` looks for nothing there; `lunacord-phoenix launch -- <path to the executable>` still works with an explicit path.
 - A real update: the contents of `app\` and of the `updates` folder before and after, the new `setup.log` lines, and whether a running client is replaced or the swap waits for it to quit. Worth one recording the first time Phoenix updates on the owner's machine.
 - Whether Phoenix is also installed system-wide anywhere (only the per-user install and its Program Files service helper were found).
 
@@ -114,14 +114,14 @@ Two static passes were made over the installed binary (2026-11-25 sliced on gate
 
 ## Loading path (2.1.7)
 
-**Decision: launcher injection, not `version.dll` sideload** (ruling, 2026-11-26; `docs/DECISIONS.md`). `phoecord dev inject <exe>` (`crates/phoecord-loader/src/inject.rs`) starts the client with `CreateProcess` suspended, queues an APC on its main thread that calls `LoadLibraryW` on Lunacord's DLL, then resumes it. The DLL is in before the client runs any of its own code, and nothing is placed in `app\`.
+**Decision: launcher injection, not `version.dll` sideload** (ruling, 2026-11-26; `docs/DECISIONS.md`). `lunacord-phoenix dev inject <exe>` (`crates/phoecord-loader/src/inject.rs`) starts the client with `CreateProcess` suspended, queues an APC on its main thread that calls `LoadLibraryW` on Lunacord Phoenix's DLL, then resumes it. The DLL is in before the client runs any of its own code, and nothing is placed in `app\`.
 
-**What was run.** First on a throwaway `cmd.exe`, then on the real Phoenix `0.1.0.2208`, with Lunacord's own loader. `version.dll` stayed the real one from `System32`. `DllMain` and the worker thread ran, the worker detected the build without any RVA (a new `.text` SHA-256 for `0.1.0.2208`), found no signature table for it and left the UI layer off. The client kept running, no crash. Before that, a third-party tool already on the owner's machine had shown the same method on Phoenix in 858 ms (that figure is the tool's, not a bound for Lunacord's loader).
+**What was run.** First on a throwaway `cmd.exe`, then on the real Phoenix `0.1.0.2208`, with Lunacord Phoenix's own loader. `version.dll` stayed the real one from `System32`. `DllMain` and the worker thread ran, the worker detected the build without any RVA (a new `.text` SHA-256 for `0.1.0.2208`), found no signature table for it and left the UI layer off. The client kept running, no crash. Before that, a third-party tool already on the owner's machine had shown the same method on Phoenix in 858 ms (that figure is the tool's, not a bound for Lunacord Phoenix's loader).
 
 **What it means.**
 
-- The in-place update of `app\` (see 2.1.1) cannot remove Lunacord: nothing of Lunacord lives there. After an update only the check cache of 2.2.8 has to notice the new build.
-- Phoenix is Lunacord-modded only when started through `phoecord launch --channel phoenix` (2.2.8: a separate shortcut). Started from its own shortcut, it runs without Lunacord.
+- The in-place update of `app\` (see 2.1.1) cannot remove Lunacord Phoenix: nothing of Lunacord Phoenix lives there. After an update only the check cache of 2.2.8 has to notice the new build.
+- Phoenix is Lunacord Phoenix-modded only when started through `lunacord-phoenix launch --channel phoenix` (2.2.8: a separate shortcut). Started from its own shortcut, it runs without Lunacord Phoenix.
 - Hook timing: the DLL loads before the first instruction of the client, so the "too late from a worker thread" risk of the plan is answered for loading. Whether the worker installs hooks before the first registry read is a 2.2.2/2.2.3 question, since no hook exists yet.
 - Sideload itself was never tested: `version.dll` is in the import table (above), but no stub was ever placed next to `Discord.exe`. The comment at the top of `inject.rs` says Phoenix imports no DLL the loader could sideload; the import table says otherwise, so the honest state is "not tested", not "impossible".
 
@@ -131,12 +131,12 @@ Two static passes were made over the installed binary (2026-11-25 sliced on gate
 
 - **Risk.** These steps run a modified network path against a live account. Client modification and traffic interception break Discord's Terms ([`TERMS.md`](../../TERMS.md)). Use an account you can afford to lose.
 - **Secrets.** Captured traffic contains the account token and personal data. Keep captures in a folder outside the repository and delete them when the findings are written down.
-- **Trusted certificates.** The mitmproxy CA, unlike Lunacord's, has no name constraint: while it is trusted, whoever holds its key can impersonate any site to you. Remove it as soon as the CA steps are done.
+- **Trusted certificates.** The mitmproxy CA, unlike Lunacord Phoenix's, has no name constraint: while it is trusted, whoever holds its key can impersonate any site to you. Remove it as soon as the CA steps are done.
 - **One client.** Quit Discord completely (tray icon too) before every launch. A second start hands over to the running process, which keeps its old environment.
 
 Tools: a built `phoecord`, [mitmproxy](https://mitmproxy.org) (`winget install mitmproxy.mitmproxy`), and for the Linux steps `ss`.
 
-Record the build first. With the loader installed, `%LOCALAPPDATA%\Lunacord\loader.log` has the line `client build: version … .text sha256 …`. Without it:
+Record the build first. With the loader installed, `%LOCALAPPDATA%\Lunacord Phoenix\loader.log` has the line `client build: version … .text sha256 …`. Without it:
 
 ```powershell
 $exe = (Get-Process Discord* | Select-Object -First 1).Path   # while the client runs
@@ -175,7 +175,7 @@ QUIC (UDP) would not appear here and would not pass an HTTP proxy. Check `Get-Ne
 
 ### Step 1. `HTTPS_PROXY` and `--proxy-server`
 
-Start with the environment variable alone. `phoecord launch` also passes `--proxy-server`, which would hide which of the two worked.
+Start with the environment variable alone. `lunacord-phoenix launch` also passes `--proxy-server`, which would hide which of the two worked.
 
 ```powershell
 mitmweb --listen-port 8080          # terminal 1
@@ -217,19 +217,19 @@ Linux: `http_proxy` and `https_proxy` in the environment; on GNOME also the syst
 
 Use whichever method of step 1 or 2 delivered traffic (on this build: `--proxy-server`). First without any added CA: every intercepted handshake must fail. If requests succeed, the client does not verify certificates; record that and tell the owner.
 
-Then Lunacord's own CA, which is what the fallback uses:
+Then Lunacord Phoenix's own CA, which is what the fallback uses:
 
 ```powershell
-phoecord trust                       # CurrentUser\Root
+lunacord-phoenix trust                       # CurrentUser\Root
 $env:PHOECORD_LOG = 'phoecord=debug'
-phoecord run                         # 127.0.0.1:18463
+lunacord-phoenix run                         # 127.0.0.1:18463
 ```
 
 ```powershell
 Start-Process 'C:\path\to\Phoenix\Discord.exe' -ArgumentList '--proxy-server=http://127.0.0.1:18463'
 ```
 
-| `phoecord run` shows | Meaning |
+| `lunacord-phoenix run` shows | Meaning |
 |:---|:---|
 | `gateway connected (…)` | The proxy is used and the CA is trusted |
 | `discord.com:443: …` with a TLS alert such as `UnknownCA` | The proxy is used, the certificate is refused |
@@ -237,13 +237,13 @@ Start-Process 'C:\path\to\Phoenix\Discord.exe' -ArgumentList '--proxy-server=htt
 
 The proxy speaks HTTP/1.1 only. If the client requires HTTP/2, record the error.
 
-**Result without the CA trusted.** `phoecord run` showed `discord.com:443: received fatal alert: UnknownCA`; the client logged `rustls_platform_verifier::verification::windows` / `invalid peer certificate: UnknownIssuer`. So the client verifies certificates, through the Windows verifier.
+**Result without the CA trusted.** `lunacord-phoenix run` showed `discord.com:443: received fatal alert: UnknownCA`; the client logged `rustls_platform_verifier::verification::windows` / `invalid peer certificate: UnknownIssuer`. So the client verifies certificates, through the Windows verifier.
 
-**Result with the CA trusted** (`phoecord trust`, removed afterwards): the connections to `discord.com` and `gateway.discord.gg` were intercepted and worked over HTTP/1.1, the proxy logged `gateway connected (Json, Zstd)`, and the client logged `signed in: READY`. No pin showed on those two hosts, so step 4 was not needed.
+**Result with the CA trusted** (`lunacord-phoenix trust`, removed afterwards): the connections to `discord.com` and `gateway.discord.gg` were intercepted and worked over HTTP/1.1, the proxy logged `gateway connected (Json, Zstd)`, and the client logged `signed in: READY`. No pin showed on those two hosts, so step 4 was not needed.
 
 ### Step 4. Bundled roots or pinning
 
-Do this only if step 3 refused Lunacord's CA. Repeat step 3 with mitmproxy's CA, to rule out the name constraint:
+Do this only if step 3 refused Lunacord Phoenix's CA. Repeat step 3 with mitmproxy's CA, to rule out the name constraint:
 
 ```powershell
 certutil -user -addstore Root "$env:USERPROFILE\.mitmproxy\mitmproxy-ca-cert.cer"
@@ -251,7 +251,7 @@ certutil -user -addstore Root "$env:USERPROFILE\.mitmproxy\mitmproxy-ca-cert.cer
 certutil -user -delstore Root mitmproxy
 ```
 
-If mitmproxy's CA works and Lunacord's does not, the client's verifier rejects something about our certificate (name constraints are the first suspect).
+If mitmproxy's CA works and Lunacord Phoenix's does not, the client's verifier rejects something about our certificate (name constraints are the first suspect).
 
 If both are refused, **that alone does not prove pinning.** A client with its own root set (for example the `webpki-roots` crate) refuses a system-trusted CA too. The two differ in what 2.1.8 can do: a root set can be extended in-process (option 3), a pin cannot be satisfied by any CA of ours. Look for the TLS stack's crate paths, which Rust binaries often keep in panic messages:
 
@@ -261,17 +261,17 @@ grep -a -o -E '(rustls|rustls-platform-verifier|rustls-native-certs|webpki-roots
 
 A name found is evidence that the crate is linked; a name not found proves nothing. Record the output (crate names and versions only, no other bytes of the binary). Telling a pin from a root set for certain needs the verifier located in the binary (with 2.1.5).
 
-Afterwards: `phoecord untrust` if this machine does not otherwise run Lunacord.
+Afterwards: `lunacord-phoenix untrust` if this machine does not otherwise run Lunacord Phoenix.
 
 ### Step 5. Endpoints
 
 With a working setup, use the client for a few minutes (open channels, send a message, upload a file, open settings) and list which hosts went through the proxy and which connected directly.
 
-**Result (2026-11-26, signed in past the account screen, no user actions: start-up, the friends list, about 90 seconds idle with incoming messages).** Through `--proxy-server` (mitmproxy as a plain recorder): `discord.com`, `gateway.discord.gg`, `cdn.discordapp.com` (changelog config, bad-domains list), `status.discord.com`, `latency.discord.media` (`/rtc`) and the Spotify connection's `api.spotify.com` and `dealer.spotify.com`. Through `phoecord launch --channel phoenix` with the same idle session, all of the client's 15 established TCP connections went to `127.0.0.1:18463` and none to a public address; no UDP endpoint was open. Nothing went around the proxy in this window (the Sentry bypass of 2026-11-25 shows only when the client reports an error). **Not covered:** uploads, voice (UDP), and picture and attachment loading from `media.discordapp.net` / `cdn.discordapp.com` while scrolling a channel; they need someone at the keyboard.
+**Result (2026-11-26, signed in past the account screen, no user actions: start-up, the friends list, about 90 seconds idle with incoming messages).** Through `--proxy-server` (mitmproxy as a plain recorder): `discord.com`, `gateway.discord.gg`, `cdn.discordapp.com` (changelog config, bad-domains list), `status.discord.com`, `latency.discord.media` (`/rtc`) and the Spotify connection's `api.spotify.com` and `dealer.spotify.com`. Through `lunacord-phoenix launch --channel phoenix` with the same idle session, all of the client's 15 established TCP connections went to `127.0.0.1:18463` and none to a public address; no UDP endpoint was open. Nothing went around the proxy in this window (the Sentry bypass of 2026-11-25 shows only when the client reports an error). **Not covered:** uploads, voice (UDP), and picture and attachment loading from `media.discordapp.net` / `cdn.discordapp.com` while scrolling a channel; they need someone at the keyboard.
 
-**Result (2026-11-27, two `phoecord launch --channel phoenix --transport proxy` runs, Lunacord's `upstream` pointed at mitmproxy as a recorder of `CONNECT` hosts, nothing decrypted by mitmproxy).** First run tunnel-only (`intercept = []`, no CA trusted), second with the Lunacord CA trusted and the usual `intercept` list (gateway intercepted, full `READY` asked for). In both every TCP connection of the client went to `127.0.0.1:18463` and no UDP endpoint was open; the hosts were the 2026-11-26 set (`discord.com`, `gateway.discord.gg`, `cdn.discordapp.com`, `status.discord.com`, `latency.discord.media`, the Spotify hosts) plus `o64374.ingest.us.sentry.io`, **through the proxy** this time. Both runs stopped at the account screen ("This app isn't available for your account"), which this account had passed on 2026-11-26; the second run shows the screen does not depend on interception or on the full `READY`.
+**Result (2026-11-27, two `lunacord-phoenix launch --channel phoenix --transport proxy` runs, Lunacord Phoenix's `upstream` pointed at mitmproxy as a recorder of `CONNECT` hosts, nothing decrypted by mitmproxy).** First run tunnel-only (`intercept = []`, no CA trusted), second with the Lunacord Phoenix CA trusted and the usual `intercept` list (gateway intercepted, full `READY` asked for). In both every TCP connection of the client went to `127.0.0.1:18463` and no UDP endpoint was open; the hosts were the 2026-11-26 set (`discord.com`, `gateway.discord.gg`, `cdn.discordapp.com`, `status.discord.com`, `latency.discord.media`, the Spotify hosts) plus `o64374.ingest.us.sentry.io`, **through the proxy** this time. Both runs stopped at the account screen ("This app isn't available for your account"), which this account had passed on 2026-11-26; the second run shows the screen does not depend on interception or on the full `READY`.
 
-**Result (2026-11-27, `phoecord launch --channel phoenix --transport proxy --also-inject phoenix.dll`, past the account screen).** The account screen had come back, so this run used `--also-inject` with sunbird's own `phoenix.dll` next to Lunacord's loader — the owner's call on using it for this task specifically is [issue #197](https://github.com/Nanda070/phoecord/issues/197); sunbird's own code is not read or touched by this, Lunacord's loader just hands Windows another DLL to load (same `--also-inject` path a user would use to run any other mod alongside). The client opened straight to the friends list, no account screen. With the tunnel-only sandbox config from the first 2026-11-27 run still in place, three things were done at the keyboard (computer use, server `TEAM`): a short text file uploaded in an empty text channel (sent and processed normally), an existing image opened in another channel (rendered fine), and a voice channel joined for about 18 seconds (showed Connected, left cleanly). All of it still went through `127.0.0.1:18463`: the host list grew two entries not seen before, `discord-attachments-uploads-prd.storage.googleapis.com` (the file upload's actual storage backend, reached through the proxy) and a per-region `*.discord.media` voice/media relay host; no UDP endpoint appeared outside the proxy during the voice join. **Uploads, voice and media while scrolling are no longer open.** Media-while-scrolling was light (one image, not a long scroll); a thorough pass would want a channel with many images/embeds and a look at the volume of `cdn.discordapp.com` / `media.discordapp.net` / `images-ext-1.discordapp.net` traffic, but the mechanism (through the proxy, not around it) is answered. Linux is still not run.
+**Result (2026-11-27, `lunacord-phoenix launch --channel phoenix --transport proxy --also-inject phoenix.dll`, past the account screen).** The account screen had come back, so this run used `--also-inject` with sunbird's own `phoenix.dll` next to Lunacord Phoenix's loader — the owner's call on using it for this task specifically is [issue #197](https://github.com/Nanda070/phoecord/issues/197); sunbird's own code is not read or touched by this, Lunacord Phoenix's loader just hands Windows another DLL to load (same `--also-inject` path a user would use to run any other mod alongside). The client opened straight to the friends list, no account screen. With the tunnel-only sandbox config from the first 2026-11-27 run still in place, three things were done at the keyboard (computer use, server `TEAM`): a short text file uploaded in an empty text channel (sent and processed normally), an existing image opened in another channel (rendered fine), and a voice channel joined for about 18 seconds (showed Connected, left cleanly). All of it still went through `127.0.0.1:18463`: the host list grew two entries not seen before, `discord-attachments-uploads-prd.storage.googleapis.com` (the file upload's actual storage backend, reached through the proxy) and a per-region `*.discord.media` voice/media relay host; no UDP endpoint appeared outside the proxy during the voice join. **Uploads, voice and media while scrolling are no longer open.** Media-while-scrolling was light (one image, not a long scroll); a thorough pass would want a channel with many images/embeds and a look at the volume of `cdn.discordapp.com` / `media.discordapp.net` / `images-ext-1.discordapp.net` traffic, but the mechanism (through the proxy, not around it) is answered. Linux is still not run.
 
 ### Results
 
@@ -281,18 +281,18 @@ With a working setup, use the client for a few minutes (open channels, send a me
 | `--proxy-server` honoured | **yes** | not run |
 | System proxy honoured | **yes** | not run |
 | Verifies certificates | **yes**, `rustls-platform-verifier` (Windows) | not run |
-| Lunacord CA in the system store accepted | **yes** (`CurrentUser\Root`), on `discord.com` and `gateway.discord.gg` | not run |
+| Lunacord Phoenix CA in the system store accepted | **yes** (`CurrentUser\Root`), on `discord.com` and `gateway.discord.gg` | not run |
 | mitmproxy CA in the system store accepted | not needed | not run |
 | TLS crates seen | `rustls` 0.23.46, `rustls-platform-verifier` 0.7.1, `rustls-native-certs` 0.8.5, `aws-lc-rs` 1.18.2; no `webpki-roots` path | not run |
 | HTTP/2 or QUIC required | HTTP/2 not required; no UDP seen outside voice (voice not tested); `h2` 0.4.20 and `quinn` 0.11.9 are linked | not run |
 | Hosts through the proxy | intercepted: `discord.com`, `gateway.discord.gg`; tunnelled: `status.discord.com`, `cdn.discordapp.com`, `latency.discord.media`, `remote-auth-gateway.discord.gg` (signed out), connected-account services (`api.spotify.com`, `dealer.spotify.com`); signed in past the account screen (2026-11-26, and 2026-11-27 via sunbird's patch): the same set, and every TCP connection of the client went to the proxy; uploading a file and joining voice add `discord-attachments-uploads-prd.storage.googleapis.com` and a per-region `*.discord.media` relay, both still through the proxy | not run |
-| Hosts that bypass it | `o64374.ingest.sentry.io` (error reporting), with the flag and with the system proxy; on 2026-11-27 (`phoecord launch`, two runs) `o64374.ingest.us.sentry.io` went through the proxy instead, so the bypass is not constant | not run |
+| Hosts that bypass it | `o64374.ingest.sentry.io` (error reporting), with the flag and with the system proxy; on 2026-11-27 (`lunacord-phoenix launch`, two runs) `o64374.ingest.us.sentry.io` went through the proxy instead, so the bypass is not constant | not run |
 
 ### What the answers mean for 2.1.8
 
-On Windows the first row applies, through `--proxy-server` or the system setting rather than `HTTPS_PROXY`: no hook is needed. `phoecord launch` already passes the flag; a client started any other way needs the flag in its shortcut or the system setting. **Ruling (2026-11-26): option 1, no hook** (`docs/DECISIONS.md`).
+On Windows the first row applies, through `--proxy-server` or the system setting rather than `HTTPS_PROXY`: no hook is needed. `lunacord-phoenix launch` already passes the flag; a client started any other way needs the flag in its shortcut or the system setting. **Ruling (2026-11-26): option 1, no hook** (`docs/DECISIONS.md`).
 
-**Fresh install (2.1.8, 2026-11-26, Windows, a release build from `main`).** Empty config and data folders (`PHOECORD_CONFIG` / `PHOECORD_DATA`), then only `phoecord setup --accept-terms --channel phoenix`: it created the CA, trusted it in `CurrentUser\Root` (one Windows confirmation) and added the "Discord Phoenix (Lunacord)" shortcut, whose command is `phoecord launch --channel phoenix`. That command, with nothing set by hand, chose the proxy (the signature check found no `http_poll`, `gateway_registry` or outgoing-send locator), started the proxy and Phoenix with the loader injected. Result: REST went through the proxy (NoTrack answered `POST /science` locally), the gateway was decoded by the proxy (`gateway connected (Json, Zstd)` once a gateway plugin was on), the loader reported to the proxy (`loader connected: build 0.1.0.2208`), and every established TCP connection of the client was to `127.0.0.1:18463`. **Passes.**
+**Fresh install (2.1.8, 2026-11-26, Windows, a release build from `main`).** Empty config and data folders (`PHOECORD_CONFIG` / `PHOECORD_DATA`), then only `lunacord-phoenix setup --accept-terms --channel phoenix`: it created the CA, trusted it in `CurrentUser\Root` (one Windows confirmation) and added the "Discord Phoenix (Lunacord Phoenix)" shortcut, whose command is `lunacord-phoenix launch --channel phoenix`. That command, with nothing set by hand, chose the proxy (the signature check found no `http_poll`, `gateway_registry` or outgoing-send locator), started the proxy and Phoenix with the loader injected. Result: REST went through the proxy (NoTrack answered `POST /science` locally), the gateway was decoded by the proxy (`gateway connected (Json, Zstd)` once a gateway plugin was on), the loader reported to the proxy (`loader connected: build 0.1.0.2208`), and every established TCP connection of the client was to `127.0.0.1:18463`. **Passes.**
 
 | Proxy setting | System CA | Option (`ARCHITECTURE.md`, "Phoenix and the proxy") |
 |:---|:---|:---|
@@ -310,7 +310,7 @@ This section matters for the proxy fallback only: in-process, the registry hands
 
 ### Encoding and compression
 
-With `phoecord run` working (step 3), the answer is the line it prints for each connection:
+With `lunacord-phoenix run` working (step 3), the answer is the line it prints for each connection:
 
 ```
 gateway connected (Json, Zstd)
@@ -366,7 +366,7 @@ Run the same capture against today's Electron client (`Discord.exe --proxy-serve
 
 **Recorded (2026-11-26):** `HELLO.json`, `READY.json` and `MESSAGE_CREATE.json` from one signed-in Phoenix session, decoded (zstd-stream, one context per connection) and rewritten with `scripts/scrub_fixture.py` (task 2.1.10). On top of the tool, `READY`'s millisecond timestamps, activity start times, decoration expiry and name colours were replaced by fixed values, and the guilds' `data_mode` enum was set back to its real value `"partial"` (the scrubber rewrites every string). Left as captured: Discord's experiment hashes and bucket numbers (`experiments`, `guild_experiments`, `apex_experiments`), which are the client's global rollout configuration, not account data. The raw capture, the decoded events and the id map were deleted after scrubbing.
 
-**Recorded (2026-12-01, task 2.1.10):** Phoenix `GUILD_CREATE`, `MESSAGE_UPDATE`, `MESSAGE_DELETE` and `PRESENCE_UPDATE`, and seven events of Discord Stable `1.0.9270` (`etf`), with `phoecord dev record-fixtures` and `scrub_fixture.py --dir --trim 2`; nothing was edited by hand. Experiment hashes and buckets are left as captured, as above. Seen on the way: Stable also asks for `/?encoding=etf&...&compress=zstd-stream`; 18 seconds after the first connection a second one through the same client's proxy asked for `json` with `zlib-stream` (what opened it was not looked into); the `READY` of this Phoenix run had a `user_settings_proto`, which the 2026-11-26 run's did not (that file was not committed).
+**Recorded (2026-12-01, task 2.1.10):** Phoenix `GUILD_CREATE`, `MESSAGE_UPDATE`, `MESSAGE_DELETE` and `PRESENCE_UPDATE`, and seven events of Discord Stable `1.0.9270` (`etf`), with `lunacord-phoenix dev record-fixtures` and `scrub_fixture.py --dir --trim 2`; nothing was edited by hand. Experiment hashes and buckets are left as captured, as above. Seen on the way: Stable also asks for `/?encoding=etf&...&compress=zstd-stream`; 18 seconds after the first connection a second one through the same client's proxy asked for `json` with `zlib-stream` (what opened it was not looked into); the `READY` of this Phoenix run had a `user_settings_proto`, which the 2026-11-26 run's did not (that file was not committed).
 
 ### Event shapes
 
@@ -408,13 +408,13 @@ Task 2.3.7. The decisions behind the three scenarios are automated and run on ev
 | 2 | `scenario_2_one_missing_locator_costs_only_its_feature` | one missing UI locator turns off only that feature; a missing gateway registry takes dispatch and send to the proxy and keeps REST and the UI; `Plan::all_in_process()` is false, so the launch uses the proxy (all or nothing, ruling 2026-11-26) |
 | 3 | `scenario_3_electron_client_is_not_phoenix` | `ClientKind::of` tells the Electron clients (Stable, PTB, Canary) from Phoenix by Phoenix's fixed `DiscordPhoenix` install folder |
 
-What stays open is the live run inside a client, which needs a Windows PC with Phoenix: the scenarios below, read in `%LOCALAPPDATA%\Lunacord\loader.log` after `phoecord setup --loader`. Scenarios 1 and 2 in a live client also need the locators (2.2.5) and the in-process transport (2.2.7).
+What stays open is the live run inside a client, which needs a Windows PC with Phoenix: the scenarios below, read in `%LOCALAPPDATA%\Lunacord Phoenix\loader.log` after `lunacord-phoenix setup --loader`. Scenarios 1 and 2 in a live client also need the locators (2.2.5) and the in-process transport (2.2.7).
 
 | # | Scenario | How to produce it | Pass when | Live result |
 |:---|:---|:---|:---|:---|
-| 1 | Unknown build | No table for this build in `%LOCALAPPDATA%\Lunacord\signatures\` (an empty folder, or only other builds) | Log: `unknown client build: UI layer stays off, network plugins unaffected`; the client runs; network plugins work through the proxy | **passes** (2026-11-26, Phoenix 0.1.0.2208): `phoecord launch` chose the proxy ("unknown client build" for every entry point), the loader logged exactly that line and reported `UI layer off (unknown client build)`, the gateway was decoded by the proxy, the client reached the friends list |
+| 1 | Unknown build | No table for this build in `%LOCALAPPDATA%\Lunacord Phoenix\signatures\` (an empty folder, or only other builds) | Log: `unknown client build: UI layer stays off, network plugins unaffected`; the client runs; network plugins work through the proxy | **passes** (2026-11-26, Phoenix 0.1.0.2208): `lunacord-phoenix launch` chose the proxy ("unknown client build" for every entry point), the loader logged exactly that line and reported `UI layer off (unknown client build)`, the gateway was decoded by the proxy, the client reached the friends list |
 | 2 | One signature missing | A table for this build with one pattern that matches nothing | Log: `signature <name>: no match; its feature stays off`; only that feature is off | **passes**: with the proxy, the missing entry was logged as above and the others resolved; forced `--transport in-process`, the loader logged the missing response and gateway locators as off and still installed the `send` observer (2.2.2), the client kept working |
-| 3 | Electron client | The loader beside today's `Discord.exe` | No hooks; the client behaves as without the loader; no crash over a normal session | **passes** on Discord Canary 1.0.1364 (the loader copied into `app-1.0.1364\`, `phoecord launch --channel canary`): one worker in the main process, `unknown client build: UI layer stays off`, no transport from `phoecord launch` so no network hook, the client signed in and both gateway connections went through the proxy; the DLL was removed afterwards |
+| 3 | Electron client | The loader beside today's `Discord.exe` | No hooks; the client behaves as without the loader; no crash over a normal session | **passes** on Discord Canary 1.0.1364 (the loader copied into `app-1.0.1364\`, `lunacord-phoenix launch --channel canary`): one worker in the main process, `unknown client build: UI layer stays off`, no transport from `lunacord-phoenix launch` so no network hook, the client signed in and both gateway connections went through the proxy; the DLL was removed afterwards |
 
 For scenario 2, `signatures\broken.toml` with the version from the `client build:` log line:
 
@@ -424,7 +424,7 @@ missing_on_purpose = { aob = "DE AD BE EF DE AD BE EF DE AD BE EF" }
 ```
 
 For scenario 3 the loader can now recognise Phoenix by its install folder (`phoecord_loader::version::ClientKind`), so it can skip every Phoenix hook in an Electron client instead of relying on "no signature matched"; calling it from the loader's worker comes with the in-process wiring (2.2.7).
-On Discord Canary the live run of scenario 3 passed without that recognition (no signature matched and no transport variable came from `phoecord launch`).
+On Discord Canary the live run of scenario 3 passed without that recognition (no signature matched and no transport variable came from `lunacord-phoenix launch`).
 
 ## In-process findings from live runs (2.2.2–2.2.4, 2.3.3; 2026-11-26)
 
@@ -432,11 +432,11 @@ Phoenix `0.1.0.2208` on Windows, with the account accepted. Every run used tempo
 
 - **2.2.2, `send`.** The read-only detour of part 1 (`hooks::detour`) was run live with a logging sink: it installs under Control Flow Guard, the client keeps working, and method and URL are read on every request. Request bodies were all reported unreadable until `hooks::abi` read `bytes::Bytes` in the order rustc stores it here: vtable, pointer, length, data (fixed in its own PR).
 - **2.2.2, `poll`.** The response future's vtable is loaded by exactly one instruction in `send`'s future constructor, which gives a `rip` anchor for the `http_poll` locator (the vtable; `poll` is its fourth word, as in every Rust trait-object vtable). Swapping that slot with a pass-through works live. The output of `poll` is the Ready/Pending enum: when Ready, it carries the HTTP status as a `u16`, a header block the size of an `http::HeaderMap`, and the body as a **`Vec<u8>` (capacity, pointer, length), not a `bytes::Bytes`**; a `204` has an empty, unallocated body. Replacing a response body therefore needs the host's allocator (the `rust_alloc` / `rust_dealloc` shims), as planned.
-- **2.2.2, request body.** The request's body is a `bytes::Bytes` with the usual five-function vtable; the one in use for bodies is the shared (reference-counted) kind. The static kind (no-op drop, never unique) is also in the binary, so a replaced request body can point at memory Lunacord owns, with no host allocation at all.
+- **2.2.2, request body.** The request's body is a `bytes::Bytes` with the usual five-function vtable; the one in use for bodies is the shared (reference-counted) kind. The static kind (no-op drop, never unique) is also in the binary, so a replaced request body can point at memory Lunacord Phoenix owns, with no host allocation at all.
 - **A detour must not be slow or read widely.** A probe that followed every pointer in `poll`'s output stalled the client's start-up; one log line per call did not. Detours do bounded work and no pointer chasing.
 - **2.2.3, the gateway.** The function the first static pass called the registry builder is not on the dispatch path: during a signed-in session it ran once, for one event name, against an empty map. Event names are matched inline by many store-level handlers instead: each is a method of a handler trait (reached through a vtable) that receives the store, the event name as `&str`, and on the stack a slice of **typed** actions (fixed-size records), not JSON. A detour at that level sees typed data and needs more than the four argument registers. The JSON-shaped boundary that `Engine::on_dispatch` wants is earlier, between the decompressed frame and its deserialisation, and is not located yet; a typed message → `serde_json::Value` converter exists and is one candidate for message events.
 - **2.2.4, outgoing frames.** The outgoing encoder builds an ordered map `{ "op": <opcode>, "d": <payload> }` and returns the frame **serialised as a `String`** in its first argument (the input is the typed command, whose variant picks the opcode; one variant carries the opcode itself). A hook after the call reads the JSON text directly; changing it means replacing that `String` with the host allocator. Heartbeat, identify and resume do not go through it.
-- **2.3.3, settings.** The user settings section render is one large function that picks the page by the settings navigation enum and builds it from the Mana/GPUI builders: `div()`, `Div::child`, a style builder, a switch (fixed-size element with its label, a checked flag and an `on_change` slot), a push of an `AnyElement` and a string-to-element builder; the Developer Mode switch is built there. These builders and the section render are located in this build. A Lunacord page means hooking that render for one page value (reusing an unused or hidden page, as another loader does, or adding one to the navigation) and building the page with those builders; nothing is hooked yet. What the page shows and what a click changes is ready as plain data (`ui/settings.rs`, 2026-11-27), so the native part only has to draw a `Page` and report `Edit`s.
+- **2.3.3, settings.** The user settings section render is one large function that picks the page by the settings navigation enum and builds it from the Mana/GPUI builders: `div()`, `Div::child`, a style builder, a switch (fixed-size element with its label, a checked flag and an `on_change` slot), a push of an `AnyElement` and a string-to-element builder; the Developer Mode switch is built there. These builders and the section render are located in this build. A Lunacord Phoenix page means hooking that render for one page value (reusing an unused or hidden page, as another loader does, or adding one to the navigation) and building the page with those builders; nothing is hooked yet. What the page shows and what a click changes is ready as plain data (`ui/settings.rs`, 2026-11-27), so the native part only has to draw a `Page` and report `Edit`s.
 
 # Part 3. Summary and decisions for 2.2–2.4 (2.1.9)
 
@@ -448,8 +448,8 @@ Status of stage 2.1 on 2026-11-26: 2.1.1, 2.1.2, 2.1.5, 2.1.6 and 2.1.7 are done
 |:---|:---|:---|
 | Binary | PE32+ native Rust client, 518 MB, signed by Discord Inc., CFG on, no .NET; 50 imported DLLs, none delay-loaded; no DLL search restriction in the header or manifest | 2.1.2 |
 | Install and update | One fixed folder `%LOCALAPPDATA%\DiscordPhoenix\app`, version from the executable; updates replace `app\` in place (inferred, not observed); modules update apart; a system helper service lives in Program Files | 2.1.1 |
-| Loading path | Launcher injection works with Lunacord's own loader: the DLL is in before the client runs, the build is detected, the loader degrades cleanly with no signatures | 2.1.7 |
-| Proxy reach | `--proxy-server` and the system proxy are honoured, `HTTPS_PROXY` is not; certificates are verified by `rustls-platform-verifier` against the system store; a trusted Lunacord CA is accepted; no pin seen; HTTP/1.1 is enough; Sentry goes around the proxy | 2.1.3 |
+| Loading path | Launcher injection works with Lunacord Phoenix's own loader: the DLL is in before the client runs, the build is detected, the loader degrades cleanly with no signatures | 2.1.7 |
+| Proxy reach | `--proxy-server` and the system proxy are honoured, `HTTPS_PROXY` is not; certificates are verified by `rustls-platform-verifier` against the system store; a trusted Lunacord Phoenix CA is accepted; no pin seen; HTTP/1.1 is enough; Sentry goes around the proxy | 2.1.3 |
 | Gateway wire format | JSON with `zstd-stream`, decoded by today's codec without changes | 2.1.4 |
 | HTTP transport | `reqwest`-based; `send`, its vtable, the response future's `poll` slot and the request layout located; allocator shims located | 2.1.5 |
 | Gateway | One ABI for the per-event handlers; the registry is a per-instance tree reached through the context, built at run time, not a static table; an outgoing send path exists (not for heartbeat, identify, resume); `READY` is handled specially in the connection loop | 2.1.6 |
@@ -465,7 +465,7 @@ What the reconnaissance confirmed, and what each later task takes from it:
 |:---|:---|:---|
 | Phoenix is reached by launcher injection on every launch; nothing is copied into `app\` | **changed** from the plan (sideload `version.dll`); ruling 2026-11-26 | 2.2.8 (shortcut, no reconcile of files after an update), 2.4.5 |
 | The proxy fallback is option 1: `--proxy-server` plus the CA in the system store, no hook | **confirmed**; ruling 2026-11-26 | 2.1.8, 2.2.8 |
-| In-process is the main transport on Windows Phoenix; the choice is made per launch, all or nothing, from a cached `phoecord check` of `Discord.exe` | **new**; rulings 2026-11-26 | 2.2.7 (no per-entry-point handoff), 2.2.8, 2.2.10 |
+| In-process is the main transport on Windows Phoenix; the choice is made per launch, all or nothing, from a cached `lunacord-phoenix check` of `Discord.exe` | **new**; rulings 2026-11-26 | 2.2.7 (no per-entry-point handoff), 2.2.8, 2.2.10 |
 | REST in-process: inline entry on `send`, vtable swap for `poll` | **confirmed**: both located | 2.2.2 |
 | Body replacement waits for pinned allocator shims; until then a local reply is the safe default | **confirmed** | 2.2.2 |
 | Gateway in-process hooks the registry's build/insert path or the context, not a static table | **changed**: the plan expected per-domain tables at fixed addresses | 2.2.3, 2.2.5 (a locator returns a function, not a table address) |
@@ -483,11 +483,11 @@ Updated 2026-11-27 against the phase-2 task table. Answered since stage 2.1: the
 Open, by what has to answer it (RE is Nanda's, ruling 2026-11-27):
 
 - **Where each view renders:** answered by the UI probe (27.11): each view type has two generic wrappers that call its `render` through a closure; the render functions of 44 views are in the private notes. The composer (2.3.15), the call panel (2.3.16), where names are drawn (2.3.13: inside the rows and the DM header), the masked-link dialog (2.3.20) and the role menu (2.3.11) were found in a second pass; only `ManaTheme`'s fields (2.3.1) remain for the UI.
-- **The client's per-frame handler** (2.2.3, 2.2.7): found live 27.11 with its arguments (the frame record with the JSON text as a `Vec<u8>`, the session object); open: building and handing it a frame Lunacord makes (ken).
+- **The client's per-frame handler** (2.2.3, 2.2.7): found live 27.11 with its arguments (the frame record with the JSON text as a `Vec<u8>`, the session object); open: building and handing it a frame Lunacord Phoenix makes (ken).
 - **IDENTIFY and heartbeat** (2.2.4, 2.2.7): IDENTIFY is built once at connect by its own function, which serializes `ClientState` (found live 27.11 with `ClientState`'s layout: `guild_versions` is a `BTreeMap`, emptied for the call; open: installing the hook before IDENTIFY, about 0.35 s after start); the gateway's op 1 heartbeat path is still unconfirmed.
 - **A ready response future** (2.2.2): `Ready`/`Pending` is resolved; **closed, 2026-11-27: a local reply does not need the real future's layout at all — `send` returns an ordinary trait-object fat pointer, so a detour can hand back a self-built vtable of its own; the ready answer's own byte layout was already known.** Only one `Ready(Err)` niche stays open, and it is not needed for a reply that only ever answers `Ok`. **Applied** (live on Phoenix 0.1.0.2208, 2026-11-27: NoTrack's `POST /science` answered locally (204) from the first request on, the client kept running normally).
 - **`ManaTheme`'s fields** (2.3.1): found statically, 2026-11-27 — the first read (`ManaTheme`'s callers, a sibling global) found only font and spacing scales; a colour-token-name survey then found a sorted list of 749 design-token names whose positions match the offsets real callers read, so the palette is 749 packed `0xRRGGBBAA` values, four bytes each, behind a tag + pointer pair on the global. Open: the hook's first dump confirms it (task owner); the extra float after the colours. **The user-name render** (2.3.13, nothing found yet), **per-element voice anchors** (2.3.16: VolumeBooster's slider found, a CallTimer lead), **which `PermissionWatch` record is which prompt** (2.3.20), **the CDN fetch** (2.3.8, 2.3.9: CDN images pass neither the REST `send` hook nor WinHTTP/WinINet; GIF and MP4 go through Windows Media Foundation; static images may have come from the disk cache, so a pass with never-loaded images is next), **the role menu** (2.3.11 follow-up: built by a shared builder, needs an anchor by label).
-- **2.1.3:** closed by the owner (2026-11-27). 2026-11-27 (ruling, [issue #197](https://github.com/Nanda070/phoecord/issues/197)): `phoecord launch --also-inject` with sunbird's own `phoenix.dll` got past the access screen, so uploads, voice and media-while-scrolling finally ran — a text upload, an image render and ~18s in a voice channel all went through the proxy, no UDP endpoint seen outside it. GIF/MP4 media go through Windows Media Foundation, which may bypass `--proxy-server`. Only Linux (and macOS) stay open, checked after the Windows release.
+- **2.1.3:** closed by the owner (2026-11-27). 2026-11-27 (ruling, [issue #197](https://github.com/Nanda070/phoecord/issues/197)): `lunacord-phoenix launch --also-inject` with sunbird's own `phoenix.dll` got past the access screen, so uploads, voice and media-while-scrolling finally ran — a text upload, an image render and ~18s in a voice channel all went through the proxy, no UDP endpoint seen outside it. GIF/MP4 media go through Windows Media Foundation, which may bypass `--proxy-server`. Only Linux (and macOS) stay open, checked after the Windows release.
 - **2.2.8, 2.2.9:** no Phoenix update has been observed yet: how `app\` and `updates` change, whether a running client is swapped, how often builds ship, and a second build to check every signature on.
 - **Sideload:** never tested; not needed while injection works.
 - **Linux and macOS:** checked after the Windows release (ruling 2026-11-27); no Phoenix location or layout is known; the proxy with a plain launch is the plan there.
@@ -495,8 +495,8 @@ Open, by what has to answer it (RE is Nanda's, ruling 2026-11-27):
 Risks:
 
 - **One build.** Every finding and every public signature is from `0.1.0.2208`; a new build turns the hooks off until its table is added (degradation keeps the client working).
-- **The access gate.** Discord's own screen ("This app isn't available for your account") blocks some accounts in Phoenix, on and off; Sunbird gets past it next to Lunacord (`--also-inject`). A build the gate rejects is unusable whatever Lunacord does.
-- **Public signatures.** Anyone, Discord included, can read what Lunacord hooks (accepted, ruling 2026-11-27).
+- **The access gate.** Discord's own screen ("This app isn't available for your account") blocks some accounts in Phoenix, on and off; Sunbird gets past it next to Lunacord Phoenix (`--also-inject`). A build the gate rejects is unusable whatever Lunacord Phoenix does.
+- **Public signatures.** Anyone, Discord included, can read what Lunacord Phoenix hooks (accepted, ruling 2026-11-27).
 - **Detection time.** Hashing `.text` and resolving the table took about 1.1 s on Phoenix after the SIMD scan (#187); the hooks still go in before `READY`.
 - **Terms.** Client modification and traffic interception break Discord's Terms ([`TERMS.md`](../../TERMS.md)); every live run uses an account that can be lost.
 

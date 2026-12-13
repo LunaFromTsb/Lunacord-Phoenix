@@ -1,8 +1,8 @@
-# Porting a plugin to Lunacord
+# Porting a plugin to Lunacord Phoenix
 
 Checked against code: file paths and names by script on 2026-12-10 (0.9.8); the text in full at `a965f75`, 23.11.2026. Whoever re-checks this guide against the code updates this line (rule in `AGENTS.md`).
 
-A step-by-step guide to moving any plugin (a Vencord built-in, a Vencord userplugin, or your own idea) onto Lunacord. Follow the steps in order; every step ends with something you can check.
+A step-by-step guide to moving any plugin (a Vencord built-in, a Vencord userplugin, or your own idea) onto Lunacord Phoenix. Follow the steps in order; every step ends with something you can check.
 
 Related: [`plugins/`](plugins/README.md) (the developer docs for third-party WASM plugins: events, rights, publishing), [`PLUGINS.md`](PLUGINS.md) (which plugin goes where), [`ARCHITECTURE.md`](ARCHITECTURE.md) "Plugin API v1", the templates [`_template/code/plugin.rs`](_template/code/plugin.rs) and [`_template/code/plugin.toml`](_template/code/plugin.toml).
 
@@ -12,9 +12,9 @@ Related: [`plugins/`](plugins/README.md) (the developer docs for third-party WAS
 
 ## 0. Licenses
 
-Lunacord is GPL-3.0-or-later, like Vencord, so Vencord code (and GPL or MIT userplugins) can be reused as is: translate it, copy its regexes, tables and constants. Keep the original copyright line in a comment at the top of the file, which GPL and MIT require.
+Lunacord Phoenix is GPL-3.0-or-later, like Vencord, so Vencord code (and GPL or MIT userplugins) can be reused as is: translate it, copy its regexes, tables and constants. Keep the original copyright line in a comment at the top of the file, which GPL and MIT require.
 
-**Start from Vencord's source by default.** Before writing a plugin, read its Vencord implementation (`src/plugins/<name>/` in the Vencord repository) and take what carries over: which routes and payload fields it changes, regexes, tables and constants (for example ClearURLs' parameter lists), and setting names and defaults, kept 1:1 so `phoecord import-vencord` maps them. React components, webpack patches and CSS do not carry over to GPUI; take their behaviour, not their code. The plugin SDK and templates are MIT, so third-party plugins may use any license.
+**Start from Vencord's source by default.** Before writing a plugin, read its Vencord implementation (`src/plugins/<name>/` in the Vencord repository) and take what carries over: which routes and payload fields it changes, regexes, tables and constants (for example ClearURLs' parameter lists), and setting names and defaults, kept 1:1 so `lunacord-phoenix import-vencord` maps them. React components, webpack patches and CSS do not carry over to GPUI; take their behaviour, not their code. The plugin SDK and templates are MIT, so third-party plugins may use any license.
 
 ---
 
@@ -39,9 +39,9 @@ Ask: *"Could a program between the client and Discord do this by changing the tr
 
 ---
 
-## 2. Map Vencord concepts to Lunacord
+## 2. Map Vencord concepts to Lunacord Phoenix
 
-| Vencord | Lunacord | Notes |
+| Vencord | Lunacord Phoenix | Notes |
 |:---|:---|:---|
 | `definePlugin({ name, description, authors })` | `Manifest::new(id, name, version, description)`, then set `authors`, `vencord`, `fetch`, `menu` | `id` is `snake_case` of the name; set `m.vencord = Some("OriginalName".into())` |
 | `definePluginSettings({ … })` | `[plugins.<id>]` in `config.toml`, read with `host.setting("key")`; described for the settings tab in `Manifest.settings` (`SettingSpec::new(key, kind, default, ftl_key)`, `SettingSpec::choice`; `[[setting]]` in a WASM package's `plugin.toml`; built-ins in `crates/phoecord-plugins/src/settings.rs`) | the plugin still falls back to its own default for a missing key; keep the spec's `default` equal to it |
@@ -67,7 +67,7 @@ Ask: *"Could a program between the client and Discord do this by changing the tr
 | `start()` / `stop()` | nothing: the host calls `wants` / `on_event` only while the plugin is enabled | keep state inside the plugin struct |
 | User-facing strings | `host.t("key", &[("name", value)])` with the plugin's own `.ftl` (section 3.3) | never hard-code user-facing text in any language |
 
-**Check:** for every feature of the original you can name the Lunacord event or `Host` call that does it, or mark it *(2)*.
+**Check:** for every feature of the original you can name the Lunacord Phoenix event or `Host` call that does it, or mark it *(2)*.
 
 ---
 
@@ -96,7 +96,7 @@ Which `Verdict` to return:
 
 A complete, tested example: [`examples/plugins/clear_urls/`](../examples/plugins/clear_urls/) (build and install steps in its README).
 
-Same logic, different packaging: a crate built for `wasm32-wasip2` against `wit/phoecord.wit` (with `phoecord-plugin-sdk`, as in [`examples/hello-plugin`](../examples/hello-plugin/), or with `wit-bindgen` directly; in TypeScript, [`examples/hello-plugin-ts`](../examples/hello-plugin-ts/) builds the component with `componentize-js`), plus a `plugin.toml` from [`_template/code/plugin.toml`](_template/code/plugin.toml) listing `events`, `rights` and `fetch` hosts. The host only delivers the events and allows the `Host` calls the manifest lists. Drop the `plugin.toml` + `plugin.wasm` into the `plugins/<id>/` data folder: a running proxy loads it within 2 seconds. Switch it on with `[plugins.<id>] enabled = true` in `config.toml` (`phoecord enable` knows built-ins only for now).
+Same logic, different packaging: a crate built for `wasm32-wasip2` against `wit/phoecord.wit` (with `phoecord-plugin-sdk`, as in [`examples/hello-plugin`](../examples/hello-plugin/), or with `wit-bindgen` directly; in TypeScript, [`examples/hello-plugin-ts`](../examples/hello-plugin-ts/) builds the component with `componentize-js`), plus a `plugin.toml` from [`_template/code/plugin.toml`](_template/code/plugin.toml) listing `events`, `rights` and `fetch` hosts. The host only delivers the events and allows the `Host` calls the manifest lists. Drop the `plugin.toml` + `plugin.wasm` into the `plugins/<id>/` data folder: a running proxy loads it within 2 seconds. Switch it on with `[plugins.<id>] enabled = true` in `config.toml` (`lunacord-phoenix enable` knows built-ins only for now).
 
 **Check:** the build passes and the proxy log shows the package loaded.
 
@@ -118,7 +118,7 @@ Tests never touch the network and never need a Discord token.
 1. **Matching rule:** unit tests on `matches(...)` with routes or event names that should and should not match.
 2. **Behaviour:** run it through a `Chain` with `NullHost` (see the template) and assert the `Outcome` and the changed payload.
 3. **Gateway plugins:** use recorded payloads from `tests/fixtures/` *(1.1.9)*, never real user data. Feed whole frames (`{"op":0,"t":..,"d":{..}}`), as the proxy does; a test that feeds a bare `d` passes while the plugin sees nothing in production.
-4. **Live check (manual, optional):** `phoecord launch`, switch the plugin on with `phoecord enable <id>`, press Ctrl+R for Gateway plugins, and try it on a test account and a test server.
+4. **Live check (manual, optional):** `lunacord-phoenix launch`, switch the plugin on with `lunacord-phoenix enable <id>`, press Ctrl+R for Gateway plugins, and try it on a test account and a test server.
 
 **Check:** `bash scripts/check.sh` passes.
 
@@ -137,7 +137,7 @@ Tests never touch the network and never need a Discord token.
 
 **What the original does (behaviour only):** while enabled, your typing indicator is never sent; Vencord also offers a chat bar toggle and a `/silenttype` command.
 
-**Layer:** the typing indicator is a REST call (`POST /channels/{id}/typing`), so 🌐 Network. The chat bar button is 🎨 and waits for Phase 2; the toggle works through `phoecord toggle silent_typing` or a `/phoecord` command.
+**Layer:** the typing indicator is a REST call (`POST /channels/{id}/typing`), so 🌐 Network. The chat bar button is 🎨 and waits for Phase 2; the toggle works through `lunacord-phoenix toggle silent_typing` or a `/phoecord` command.
 
 **Mapping:** "block the typing call" → `Event::RestRequest` on that route → `Verdict::Reply { status: 204, body: None }` so the client thinks it succeeded and Discord never hears about it.
 
@@ -160,7 +160,7 @@ impl SilentTyping {
                     env!("CARGO_PKG_VERSION"),
                     "Your typing indicator is never sent",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("SilentTyping".into());
                 m
             },

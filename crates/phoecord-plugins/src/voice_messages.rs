@@ -107,7 +107,7 @@ impl VoiceMessages {
                     env!("CARGO_PKG_VERSION"),
                     "Record a voice message, or send an .ogg file as one, with /phoecord voicemessage",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("VoiceMessages".into());
                 m.fetch = vec![CDN.into(), MEDIA.into()];
                 m

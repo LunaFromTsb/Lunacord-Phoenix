@@ -1,6 +1,6 @@
 //! The proxy's end of the loader ↔ proxy IPC (protocol: [`phoecord_loader::ipc`]).
 //!
-//! `phoecord run` / `launch` call [`spawn`], which owns the per-user named pipe on Windows and the
+//! `lunacord-phoenix run` / `launch` call [`spawn`], which owns the per-user named pipe on Windows and the
 //! per-user Unix socket on Linux (`phoecord_loader::pipe`, task 3.4.3: the loader is preloaded into
 //! Linux Phoenix). Every connection is served on its own thread:
 //! the proxy logs one `loader connected` line, answers `settings.get` / `settings.set` from
@@ -67,7 +67,7 @@ static UI: std::sync::OnceLock<Arc<dyn UiHost>> = std::sync::OnceLock::new();
 static LOADERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// How many loaders (one per Discord Phoenix running through this proxy) are connected now. A
-/// running `phoecord run` installs a downloaded update only at zero (task 2.4.5, 2026-12-11).
+/// running `lunacord-phoenix run` installs a downloaded update only at zero (task 2.4.5, 2026-12-11).
 pub fn loader_connections() -> usize {
     LOADERS.load(std::sync::atomic::Ordering::SeqCst)
 }
@@ -452,7 +452,7 @@ fn reply_to<W: Write>(w: &mut W, m: &Msg) -> std::io::Result<()> {
 }
 
 /// Starts the pipe (Windows) or socket (Unix) server for the current user on a background thread.
-/// A failure to create it (another `phoecord run` owns it) is logged and the proxy goes on without
+/// A failure to create it (another `lunacord-phoenix run` owns it) is logged and the proxy goes on without
 /// IPC.
 pub fn spawn(config: PathBuf) {
     #[cfg(any(windows, unix))]
@@ -476,7 +476,7 @@ pub fn spawn_on(pipe_name: &str, config: PathBuf, sink: Sink) {
         Ok(s) => s,
         Err(e) => {
             return tracing::warn!(
-                "loader IPC is off: cannot create {pipe_name}: {e} (is another phoecord running?)"
+                "loader IPC is off: cannot create {pipe_name}: {e} (is another lunacord-phoenix running?)"
             );
         }
     };

@@ -66,7 +66,7 @@ impl SilentMessageToggle {
                     env!("CARGO_PKG_VERSION"),
                     "Send messages without notifications",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("SilentMessageToggle".into());
                 m.menu = vec![MenuEntry::new(BUTTON, "chat-bar-silent").in_menu(MenuKind::ChatBar)];
                 m

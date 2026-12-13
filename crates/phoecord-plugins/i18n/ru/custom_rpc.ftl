@@ -53,6 +53,6 @@ custom_rpc-preview-left = осталось { $time }
 custom_rpc-preview-large-tooltip = Подсказка большой картинки: { $text }
 custom_rpc-preview-small-tooltip = Подсказка маленькой картинки: { $text }
 custom_rpc-preview-button = Кнопка «{ $label }»: { $url }
-custom_rpc-preview-hint = Измените её на вкладке настроек Lunacord и нажмите «Показать сейчас».
+custom_rpc-preview-hint = Измените её на вкладке настроек Lunacord Phoenix и нажмите «Показать сейчас».
 custom_rpc-preview-show = Показать сейчас
 custom_rpc-preview-close = Закрыть

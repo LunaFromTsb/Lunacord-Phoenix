@@ -1,9 +1,9 @@
 //! Install step (opt-in, Windows only): the native loader DLL.
 //!
-//! `phoecord setup --loader` copies `version.dll` (shipped next to the `phoecord` binary) into the
+//! `lunacord-phoenix setup --loader` copies `version.dll` (shipped next to the `phoecord` binary) into the
 //! newest `app-x.y.z` folder of the chosen client; the Discord client loads it from there (DLL
 //! sideloading). Discord installs every update into a fresh `app-x.y.z` folder, so the copy would
-//! be lost on the next update: [`ensure_loader`] runs on every `phoecord launch` and `phoecord run`
+//! be lost on the next update: [`ensure_loader`] runs on every `lunacord-phoenix launch` and `lunacord-phoenix run`
 //! (autostart) and puts the DLL into the newest folder again.
 //!
 //! Ownership is decided by content. Every copy is logged as [`Step::LoaderCopy`] with the SHA-256 of
@@ -12,7 +12,7 @@
 //! left alone ([`Outcome::Foreign`]). `uninstall` removes every logged copy (old app folders
 //! included) that still holds our bytes, and nothing else.
 //!
-//! Desktop Phoenix is flat (no `app-x.y.z`) and gets the loader injected by `phoecord launch`
+//! Desktop Phoenix is flat (no `app-x.y.z`) and gets the loader injected by `lunacord-phoenix launch`
 //! (2.2.8), so nothing is copied or recorded for it: [`install_loader`] only checks that the DLL
 //! to inject is there.
 //!
@@ -44,7 +44,7 @@ pub enum Outcome {
     SourceMissing { source: PathBuf },
     /// `client_dir` holds no `app-x.y.z` build to put the DLL in.
     NoBuild { client_dir: PathBuf },
-    /// Desktop Phoenix: nothing to copy, `phoecord launch` injects `source`.
+    /// Desktop Phoenix: nothing to copy, `lunacord-phoenix launch` injects `source`.
     InjectedAtLaunch { source: PathBuf },
     /// Desktop Phoenix, and there is no DLL to inject at either place [`default_source`] looks.
     NothingToInject { beside: PathBuf, installed: PathBuf },
@@ -62,10 +62,10 @@ pub struct Reconciled {
 }
 
 /// The folder of the Windows install that holds the DLL (ruling 2.4.5 Q3): a `version.dll` next
-/// to `phoecord.exe` would be loaded into Lunacord's own programs by the DLL search order.
+/// to `lunacord-phoenix.exe` would be loaded into Lunacord's own programs by the DLL search order.
 pub const DLL_DIR: &str = "loader";
 
-/// The Linux loader, a shared object `phoecord launch` preloads into Phoenix (`LD_PRELOAD`).
+/// The Linux loader, a shared object `lunacord-phoenix launch` preloads into Phoenix (`LD_PRELOAD`).
 pub const SO_NAME: &str = "libphoecord_loader.so";
 
 /// Where the packages put [`SO_NAME`] relative to `/usr/bin` (the `.deb` and `.rpm`).
@@ -138,7 +138,7 @@ pub fn is_our_copy(entries: &[Entry], path: &Path, sha256: &str) -> bool {
     )
 }
 
-/// `phoecord setup --loader`: remember that `client` wants the loader, then copy `source` into its
+/// `lunacord-phoenix setup --loader`: remember that `client` wants the loader, then copy `source` into its
 /// newest `app-x.y.z` folder. Safe to repeat. On another OS than Windows nothing is recorded and the
 /// result is [`Outcome::Unsupported`], not an error.
 pub fn install_loader(
@@ -297,7 +297,7 @@ mod tests {
             install(&env, &sys).unwrap();
             let source = default_source(&env);
             std::fs::create_dir_all(source.parent().unwrap()).unwrap();
-            std::fs::write(&source, b"phoecord loader v1").unwrap();
+            std::fs::write(&source, b"lunacord-phoenix loader v1").unwrap();
             let channel_dir = t.path().join("appdata/Local/DiscordCanary");
             let w = World {
                 _t: t,
@@ -376,7 +376,7 @@ mod tests {
         );
         assert_eq!(
             std::fs::read(w.dll("1.0.10")).unwrap(),
-            b"phoecord loader v1"
+            b"lunacord-phoenix loader v1"
         );
         assert!(!w.dll("1.0.9").exists());
         assert!(!w.dll("1.0.10").with_extension("dll.phoecord-new").exists());
@@ -393,7 +393,7 @@ mod tests {
         }));
         assert!(steps.contains(&Step::LoaderCopy {
             path: w.dll("1.0.10"),
-            sha256: phoecord_proxy::trust::sha256_hex(b"phoecord loader v1"),
+            sha256: phoecord_proxy::trust::sha256_hex(b"lunacord-phoenix loader v1"),
         }));
     }
 
@@ -442,7 +442,7 @@ mod tests {
     fn a_new_phoecord_dll_replaces_our_old_one() {
         let w = World::new(Os::Windows);
         w.setup();
-        std::fs::write(&w.source, b"phoecord loader v2").unwrap();
+        std::fs::write(&w.source, b"lunacord-phoenix loader v2").unwrap();
         assert_eq!(
             w.ensure(),
             vec![Outcome::Installed {
@@ -451,7 +451,7 @@ mod tests {
         );
         assert_eq!(
             std::fs::read(w.dll("1.0.10")).unwrap(),
-            b"phoecord loader v2"
+            b"lunacord-phoenix loader v2"
         );
     }
 
@@ -516,7 +516,7 @@ mod tests {
         assert!(r.kept.contains(&(
             Step::LoaderCopy {
                 path: w.dll("1.0.12"),
-                sha256: phoecord_proxy::trust::sha256_hex(b"phoecord loader v1"),
+                sha256: phoecord_proxy::trust::sha256_hex(b"lunacord-phoenix loader v1"),
             },
             Kept::NotOurs
         )));
@@ -535,7 +535,7 @@ mod tests {
     fn uninstall_after_a_dll_update_removes_the_updated_copy() {
         let w = World::new(Os::Windows);
         w.setup();
-        std::fs::write(&w.source, b"phoecord loader v2").unwrap();
+        std::fs::write(&w.source, b"lunacord-phoenix loader v2").unwrap();
         w.ensure();
         let r = uninstall_all(&w.env, &w.sys).unwrap();
         assert!(r.is_clean(), "{:?}", r.failed);

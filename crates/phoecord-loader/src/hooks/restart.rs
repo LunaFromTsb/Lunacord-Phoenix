@@ -6,19 +6,19 @@
 //! and the variables `ZED_RESTART_PID`, `ZED_RESTART_EXECUTABLE` and `ZED_RESTART_ARGUMENTS`, then
 //! quits; the script waits for that process to be gone and `Start-Process`es the exe again (the
 //! script's text is in the exe, next to "failed to restart: PowerShell is unavailable"). The new
-//! process is started by PowerShell, not by `phoecord launch`, so it came back without the loader:
+//! process is started by PowerShell, not by `lunacord-phoenix launch`, so it came back without the loader:
 //! without the access gate's bypass (2.4.26), the UI layer and, on the proxy transport, the proxy
 //! variables (tester, 2026-12-08, on 0.1.0.2498).
 //!
 //! The detour on kernelbase's `CreateProcessInternalW` (where `CreateProcessW`, Rust's
 //! `std::process::Command` and `ShellExecuteExW` all end up) recognises that one spawn by its variables and starts
-//! `phoecord launch --channel phoenix --after-exit <this process>` in its place, without a window,
+//! `lunacord-phoenix launch --channel phoenix --after-exit <this process>` in its place, without a window,
 //! exactly as the settings page's "Restart Discord" does (`ui::system`, 2.3.24): the new launch
 //! waits for this process (and its launch's proxy) to be gone, picks the transport from
 //! `config.toml` and injects the loader before Phoenix runs. Every other spawn passes through
 //! untouched. Phoenix's own restart arguments are not repeated (as with "Restart Discord").
 //!
-//! Only a client a `phoecord launch` started is changed: without [`crate::choice::ENV_LAUNCHER`]
+//! Only a client a `lunacord-phoenix launch` started is changed: without [`crate::choice::ENV_LAUNCHER`]
 //! the restart goes through PowerShell as before. **Not run on Phoenix** (2.5.1).
 
 use crate::choice::{ENV_CACHE, ENV_LAUNCHER, ENV_MODE, ENV_SIGNATURES_HASH};
@@ -146,7 +146,7 @@ pub fn plan_relauncher(
     Some(relaunch(vars, launcher, pid, proxy, dropped))
 }
 
-/// `phoecord launch --channel phoenix --after-exit <pid>` with `vars` less the dropped ones.
+/// `lunacord-phoenix launch --channel phoenix --after-exit <pid>` with `vars` less the dropped ones.
 fn relaunch(
     vars: &[(OsString, OsString)],
     launcher: &Path,
@@ -499,13 +499,13 @@ mod tests {
 
     #[test]
     fn phoenixs_relauncher_of_this_process_is_replaced() {
-        let l = Path::new("C:\\P\\phoecord.exe");
+        let l = Path::new("C:\\P\\lunacord-phoenix.exe");
         let vars = vars(&[("PATH", "x"), (ENV_MODE, "proxy"), ("HTTPS_PROXY", "h")]);
         let line = r#""C:\Users\U\AppData\Local\DiscordPhoenix\app\Discord.exe" --phoenix-relaunch 16964 --proxy-server=http://127.0.0.1:18463"#;
         let p = plan_relauncher(line, &vars, l, 16964, true).unwrap();
         assert_eq!(
             p.command_line,
-            "\"C:\\P\\phoecord.exe\" launch --channel phoenix --after-exit 16964"
+            "\"C:\\P\\lunacord-phoenix.exe\" launch --channel phoenix --after-exit 16964"
         );
         assert_eq!(
             p.dropped_arguments.as_deref(),
@@ -534,7 +534,7 @@ mod tests {
 
     #[test]
     fn only_this_processes_gpui_restart_is_replaced() {
-        let l = Path::new("C:\\Users\\U\\AppData\\Local\\Lunacord\\phoecord.exe");
+        let l = Path::new("C:\\Users\\U\\AppData\\Local\\Lunacord\\lunacord-phoenix.exe");
         assert_eq!(plan(&vars(&[("PATH", "x")]), l, 42, false), None);
         let other = vars(&[(RESTART_EXECUTABLE, "D.exe"), (RESTART_PID, "7")]);
         assert_eq!(
@@ -550,7 +550,7 @@ mod tests {
             (RESTART_PID, "42"),
             (RESTART_ARGUMENTS, "--foo"),
             (ENV_MODE, "proxy"),
-            (ENV_LAUNCHER, "C:\\phoecord.exe"),
+            (ENV_LAUNCHER, "C:\\lunacord-phoenix.exe"),
             ("HTTPS_PROXY", "http://127.0.0.1:18463"),
             ("https_proxy", "http://127.0.0.1:18463"),
             ("NO_PROXY", "localhost"),
@@ -559,7 +559,7 @@ mod tests {
         assert_eq!(p.exe, l);
         assert_eq!(
             p.command_line,
-            "\"C:\\Users\\U\\AppData\\Local\\Lunacord\\phoecord.exe\" launch --channel phoenix --after-exit 42"
+            "\"C:\\Users\\U\\AppData\\Local\\Lunacord\\lunacord-phoenix.exe\" launch --channel phoenix --after-exit 42"
         );
         assert_eq!(
             p.folder.as_deref(),

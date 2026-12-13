@@ -11,7 +11,7 @@
 //! it has returned turns the flags the locator read around: the start's `hide_media_options`
 //! off, the one item's `can_copy_image` and `can_save` on. The viewer's own menu and buttons
 //! then offer what they do for an attachment, and saving goes through the client's own save
-//! (the Downloads folder), as PhoeCord adds no path of its own.
+//! (the Downloads folder), as Lunacord Phoenix adds no path of its own.
 //!
 //! Off until `[plugins.view_icons] enabled = true`; read when the client starts, so a change
 //! needs a client restart. Any miss (the locator, the hook) is a line in `loader.log` and

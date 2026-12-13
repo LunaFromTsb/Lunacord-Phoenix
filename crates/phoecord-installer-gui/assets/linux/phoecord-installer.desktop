@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Lunacord
-Comment=Install, repair and remove Lunacord and its plugins
-Comment[ru]=Установка, починка и удаление Lunacord и его плагинов
-Exec=phoecord-installer
+Name=Lunacord Phoenix
+Comment=Install, repair and remove Lunacord Phoenix and its plugins
+Comment[ru]=Установка, починка и удаление Lunacord Phoenix и его плагинов
+Exec=lunacord-phoenix-installer
 Icon=phoecord-installer
 Terminal=false
 Categories=Utility;

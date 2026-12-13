@@ -1,6 +1,6 @@
 //! Lunacord installer window (stage 1.4.3): terms of use, install / repair / uninstall per
 //! Discord client, and plugin packages, without a terminal. The work itself is done by
-//! `phoecord-installer`, the same code `phoecord setup` and `phoecord uninstall` run.
+//! `phoecord-installer`, the same code `lunacord-phoenix setup` and `lunacord-phoenix uninstall` run.
 //!
 //! `--dry-run` keeps every change inside a sandbox folder (`PHOECORD_GUI_SANDBOX`, default
 //! `<temp>/phoecord-gui-dry-run`) with a simulated trust store; `--demo` adds two made-up Discord
@@ -31,7 +31,7 @@ mod window;
 
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
-    // `phoecord launch` shows this while the setup of an update runs; nothing else is done.
+    // `lunacord-phoenix launch` shows this while the setup of an update runs; nothing else is done.
     if let Some(r) = update_splash::maybe_run(&args) {
         return r;
     }
@@ -46,7 +46,7 @@ fn main() -> eframe::Result<()> {
     let size = fixed.unwrap_or(window::DEFAULT);
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("Lunacord")
+            .with_title("Lunacord Phoenix")
             .with_app_id("dev.phoecord.installer")
             .with_inner_size(size)
             .with_min_inner_size([480.0, 520.0])
@@ -55,7 +55,7 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
     eframe::run_native(
-        "Lunacord",
+        "Lunacord Phoenix",
         options,
         Box::new(move |cc| Ok(Box::new(app::App::new(cc, mode, notes)))),
     )
@@ -83,6 +83,6 @@ mod package_tests {
         for line in desktop.lines() {
             assert_eq!(line, line.trim_end(), "trailing space in {line:?}");
         }
-        assert!(desktop.contains("\nExec=phoecord-installer\n"));
+        assert!(desktop.contains("\nExec=lunacord-phoenix-installer\n"));
     }
 }

@@ -22,11 +22,11 @@ SOFTWARE.
 
 ---
 
-This notice applies to the code Lunacord took from its v0 network proxy:
+This notice applies to the code Lunacord Phoenix took from its v0 network proxy:
 crates/phoecord-core/src/{val.rs,etf.rs,route.rs},
 crates/phoecord-proxy/src/{codec.rs,ca.rs,trust.rs},
 crates/phoecord-plugins/src/no_track.rs,
 and the proxy, REST, Gateway, config, account, launch and selftest modules
-ported in Phase 1 stage 1.1. Those files are distributed as part of Lunacord
+ported in Phase 1 stage 1.1. Those files are distributed as part of Lunacord Phoenix
 under GPL-3.0-or-later (see ../LICENSE); this MIT notice is kept as the MIT
 license requires.

@@ -90,7 +90,7 @@ fn worker(gate_only: bool, launched: Option<Launched>) {
     }
     match &launched {
         Some(l) => log.log(&format!("launched with transport {}", l.mode.name())),
-        None => log.log("no transport from phoecord launch: LD_PRELOAD was set by hand"),
+        None => log.log("no transport from lunacord-phoenix launch: LD_PRELOAD was set by hand"),
     }
     if gate_only {
         log.log("gate-only asked, ignored: Linux Phoenix has no access screen; a full start");
@@ -301,7 +301,7 @@ fn report_network(log: &Logger, scan: &crate::found::Scan<'_>) -> Option<crate::
 }
 
 /// Retries in the background a few times, then gives up quietly: no proxy means a client started
-/// without `phoecord launch`, which is fine.
+/// without `lunacord-phoenix launch`, which is fine.
 fn report_to_proxy(log: &Logger, r: &Report) {
     let name = match pipe::current_pipe_name() {
         Ok(n) => n,

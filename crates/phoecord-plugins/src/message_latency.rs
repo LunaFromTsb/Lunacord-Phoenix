@@ -277,7 +277,7 @@ impl MessageLatency {
                     env!("CARGO_PKG_VERSION"),
                     "Logs messages that took a while to send",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("MessageLatency".into());
                 m
             },

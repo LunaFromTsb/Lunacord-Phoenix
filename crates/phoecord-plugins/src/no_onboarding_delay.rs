@@ -28,7 +28,7 @@ impl NoOnboardingDelay {
             env!("CARGO_PKG_VERSION"),
             "Skips the slow and annoying onboarding delay (Phoenix)",
         );
-        m.authors = vec!["Cheterin Group".into()];
+        m.authors = vec!["LunaRBX".into()];
         m.vencord = Some("NoOnboardingDelay".into());
         NoOnboardingDelay { manifest: m }
     }

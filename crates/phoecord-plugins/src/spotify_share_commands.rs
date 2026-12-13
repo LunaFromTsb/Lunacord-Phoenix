@@ -56,7 +56,7 @@ impl SpotifyShareCommands {
                     env!("CARGO_PKG_VERSION"),
                     "Share your current Spotify track, album or artist with a command",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("SpotifyShareCommands".into());
                 m
             },

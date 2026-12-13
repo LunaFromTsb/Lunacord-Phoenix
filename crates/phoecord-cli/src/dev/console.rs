@@ -1,4 +1,4 @@
-//! `phoecord dev console` (task 1.3.9): attaches to the running proxy's dev endpoint
+//! `lunacord-phoenix dev console` (task 1.3.9): attaches to the running proxy's dev endpoint
 //! (`phoecord-proxy::dev`) with the token from the data folder, prints what the plugins log and
 //! what the chain does with each event, and runs commands typed on stdin.
 

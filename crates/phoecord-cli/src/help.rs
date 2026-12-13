@@ -106,7 +106,7 @@ pub fn localize(mut cmd: Command, l: &Localizer) -> Command {
     cmd
 }
 
-/// Second-level commands (`phoecord dev watch`): the about line is `cmd-<parent>-<child>`, an
+/// Second-level commands (`lunacord-phoenix dev watch`): the about line is `cmd-<parent>-<child>`, an
 /// argument's help is `cli-arg-<parent>-<child>-<arg id>`; whatever has no key keeps its English.
 fn nested(
     mut cmd: Command,
@@ -245,11 +245,11 @@ mod tests {
     fn lang_flag_is_found_before_clap() {
         let v = |a: &[&str]| lang_from_args(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         assert_eq!(
-            v(&["phoecord", "--lang", "ru", "--help"]),
+            v(&["lunacord-phoenix", "--lang", "ru", "--help"]),
             Some("ru".into())
         );
-        assert_eq!(v(&["phoecord", "plugins", "--lang=ru"]), Some("ru".into()));
-        assert_eq!(v(&["phoecord", "launch", "--", "--lang", "ru"]), None);
-        assert_eq!(v(&["phoecord"]), None);
+        assert_eq!(v(&["lunacord-phoenix", "plugins", "--lang=ru"]), Some("ru".into()));
+        assert_eq!(v(&["lunacord-phoenix", "launch", "--", "--lang", "ru"]), None);
+        assert_eq!(v(&["lunacord-phoenix"]), None);
     }
 }

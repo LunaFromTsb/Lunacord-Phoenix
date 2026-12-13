@@ -1,10 +1,10 @@
 # Команда /phoecord. Ответ любой подкоманды `/phoecord <имя>` собирается, пока работает этот
 # плагин, поэтому тексты подкоманд других плагинов тоже лежат здесь, с id плагина в начале ключа.
-plugins-header = Плагины Lunacord
+plugins-header = Плагины Lunacord Phoenix
 plugin-off = Плагин `{ $id }` выключен. Включите его командой `/phoecord toggle { $id }`.
 unknown-command = Неизвестная команда `{ $name }`.
 toggle-unknown = Плагина `{ $id }` нет. Попробуйте `/phoecord plugins`.
-toggle-self = `{ $id }` нельзя выключить отсюда; используйте `phoecord disable { $id }`.
+toggle-self = `{ $id }` нельзя выключить отсюда; используйте `lunacord-phoenix disable { $id }`.
 toggle-on = `{ $id }` теперь включён.
 toggle-off = `{ $id }` теперь выключен.
 toggle-reconnect = Вступит в силу после переподключения Discord (Ctrl+R).
@@ -47,7 +47,7 @@ rmcord-no-reply = Команда rmcord не сработала. Плагин в
 silent_delete-no-reply = Команда SilentDelete не сработала. Плагин включён? Включите: `/phoecord toggle silent_delete`.
 voice_chat_utilities-no-reply = Нечего показать: запустите как `/phoecord vcu`.
 # QuestMaster: `/phoecord quests`.
-quest_master-starting = QuestMaster запускается; прогресс пишется в журнал Lunacord.
+quest_master-starting = QuestMaster запускается; прогресс пишется в журнал Lunacord Phoenix.
 quest_master-already = QuestMaster уже работает. Состояние: `/phoecord quests status`; перезапуск: `/phoecord quests retry`.
 quest_master-stopping = QuestMaster останавливается.
 quest_master-not-running = QuestMaster не запущен.

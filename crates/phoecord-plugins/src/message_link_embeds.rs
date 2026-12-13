@@ -215,7 +215,7 @@ impl MessageLinkEmbeds {
                     env!("CARGO_PKG_VERSION"),
                     "Previews of linked Discord messages",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("MessageLinkEmbeds".into());
                 m
             },

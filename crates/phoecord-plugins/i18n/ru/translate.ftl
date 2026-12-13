@@ -26,4 +26,4 @@ window-auto-off = Автоперевод выключен.
 window-hint = Оставьте поле пустым, чтобы не менять язык. Введите код вроде de или название вроде German; auto определяет язык исходника.
 window-save = Сохранить
 window-close = Закрыть
-window-not-here = Окну перевода нужен Lunacord внутри Phoenix; используйте вкладку настроек или /phoecord translate.
+window-not-here = Окну перевода нужен Lunacord Phoenix внутри Phoenix; используйте вкладку настроек или /phoecord translate.

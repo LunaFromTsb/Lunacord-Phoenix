@@ -25,7 +25,7 @@ impl SendAndForget {
             env!("CARGO_PKG_VERSION"),
             "Stays in the current channel after forwarding a message to one channel or DM (Phoenix)",
         );
-        m.authors = vec!["Cheterin Group".into()];
+        m.authors = vec!["LunaRBX".into()];
         SendAndForget { manifest: m }
     }
 }

@@ -1,7 +1,7 @@
 //! What Lunacord's settings pages ask of Windows (task 2.3.24): open a folder or a link, and
 //! restart the client. Behind [`System`], so the pages' models are tested without either.
 //!
-//! **Restart.** Phoenix gets Lunacord only when `phoecord launch` injects the loader (2.1.7), so
+//! **Restart.** Phoenix gets Lunacord only when `lunacord-phoenix launch` injects the loader (2.1.7), so
 //! a process that merely starts its own exe again would come back without Lunacord. The launcher
 //! tells the loader where it is ([`ENV_LAUNCHER`]); [`Desktop`] starts it again with
 //! `--after-exit <this process>` and ends the client. The new launch waits for the old process to
@@ -18,7 +18,7 @@ use std::process::{Command, Stdio};
 /// Why the client could not be restarted.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RestartError {
-    /// This client was not started by a `phoecord launch` that said where it is.
+    /// This client was not started by a `lunacord-phoenix launch` that said where it is.
     NoLauncher,
     /// The launcher did not start.
     Failed(String),
@@ -68,7 +68,7 @@ impl System for Desktop {
     }
 }
 
-/// `phoecord launch --channel phoenix --after-exit <pid>`, without the variables the first launch
+/// `lunacord-phoenix launch --channel phoenix --after-exit <pid>`, without the variables the first launch
 /// set for this client (its own in `proxy` mode include the proxy ones).
 fn relaunch(launcher: &std::path::Path, pid: u32, mode: Option<Mode>) -> Command {
     let mut c = Command::new(launcher);
@@ -138,7 +138,7 @@ mod tests {
 
     #[test]
     fn the_relaunch_waits_for_this_client_and_drops_the_launch_variables() {
-        let c = relaunch("phoecord.exe".as_ref(), 42, Some(Mode::InProcess));
+        let c = relaunch("lunacord-phoenix.exe".as_ref(), 42, Some(Mode::InProcess));
         let args: Vec<_> = c.get_args().map(|a| a.to_string_lossy()).collect();
         assert_eq!(
             args,
@@ -150,7 +150,7 @@ mod tests {
             !gone.iter().any(|k| k.eq_ignore_ascii_case("https_proxy")),
             "in-process: a proxy variable is the user's own"
         );
-        let c = relaunch("phoecord.exe".as_ref(), 42, Some(Mode::Proxy));
+        let c = relaunch("lunacord-phoenix.exe".as_ref(), 42, Some(Mode::Proxy));
         assert!(
             removed(&c)
                 .iter()

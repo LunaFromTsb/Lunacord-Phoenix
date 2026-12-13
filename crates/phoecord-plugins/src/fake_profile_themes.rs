@@ -34,7 +34,7 @@ impl FakeProfileThemes {
                     env!("CARGO_PKG_VERSION"),
                     "Shows profile theme colours that people hide in their bio",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("FakeProfileThemes".into());
                 m
             },

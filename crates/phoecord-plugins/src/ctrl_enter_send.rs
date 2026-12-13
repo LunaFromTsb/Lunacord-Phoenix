@@ -1,7 +1,7 @@
 //! CtrlEnterSend: Enter starts a new line in the message box and Ctrl+Enter sends (P.87).
 //!
 //! Ported from Sunbird's `plugins/ctrl-enter-send` and its runtime tweak (github.com/
-//! sunbird-tools/sunbird, EUPL-1.2, taken with the owner's leave; PhoeCord's LICENSE stays
+//! sunbird-tools/sunbird, EUPL-1.2, taken with the owner's leave; Lunacord Phoenix's LICENSE stays
 //! GPL-3.0). The loader does the work (`phoecord_loader::hooks::ctrl_enter`, Windows x64): it
 //! changes the modifiers of an Enter key-down before Phoenix's key dispatch sees it, only while a
 //! message box without a suggestion list has the focus. Shift+Enter still starts a new line. The

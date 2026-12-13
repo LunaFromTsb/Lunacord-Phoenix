@@ -10,7 +10,7 @@ use eframe::egui::{self, Id, Rect, Sense, vec2};
 use egui_phosphor::regular as icon;
 use phoecord_proxy::config::Config;
 
-const REPO: &str = "https://github.com/Nanda070/phoecord";
+const REPO: &str = "https://github.com/LunaFromTsb/Lunacord-Phoenix";
 /// PDSTheme, whose theme core the setup carries (3.1.1, 3.1.5).
 const PDSTHEME: &str = "https://github.com/PrikolProvider/PDSTheme";
 const SIMPLE_ICONS: &str = "https://github.com/simple-icons/simple-icons";
@@ -306,7 +306,7 @@ impl App {
         let (r, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
         theme::paint_mark(ui.painter(), r);
         ui.add_space(theme::S4);
-        widgets::h1(ui, "Lunacord");
+        widgets::h1(ui, "Lunacord Phoenix");
         widgets::muted(
             ui,
             self.tr.f(

@@ -8,14 +8,14 @@ The installer window ships as a real installer on each OS, built by
 
 | OS | Files | Notes |
 |:---|:---|:---|
-| Windows | `Lunacord_<version>_x64-setup.exe` (NSIS, Lunacord's own template `assets/installer/nsis/installer.nsi`) | Per-user install, no administrator prompt; Start menu entry and uninstaller; the loader in `loader\version.dll`; stops the proxy before copying; removing Lunacord runs `phoecord uninstall` first |
+| Windows | `lunacord-phoenix-installer_<version>_x64-setup.exe` (NSIS, Lunacord Phoenix's own template `assets/installer/nsis/installer.nsi`) | Per-user install, no administrator prompt; Start menu entry and uninstaller; the loader in `loader\version.dll`; stops the proxy before copying; removing Lunacord Phoenix runs `lunacord-phoenix uninstall` first |
 | macOS | `Lunacord_<version>_<arch>.dmg` with `Lunacord.app` | Drag into Applications; the DMG shows the GPL first |
 | Linux | `Lunacord_<version>_amd64.deb`, `Lunacord_<version>_x86_64.rpm` | Both binaries in `/usr/bin`, a menu entry for the window; built on Ubuntu 22.04 (glibc 2.35) |
 
 The file names are a contract: installed copies look for exactly these names when they update
 themselves (`phoecord_installer::update::asset_name`).
 
-The Windows `phoecord-<tag>-windows-x86_64.zip` (no installer, for PhoeCord Portable) is not built here but by `scripts/package/windows-zip.sh`.
+The Windows `phoecord-<tag>-windows-x86_64.zip` (no installer, for Lunacord Phoenix Portable) is not built here but by `scripts/package/windows-zip.sh`.
 
 Both binaries go in: the window (`phoecord-installer`) and the proxy (`phoecord`), side by side,
 because the window looks for `phoecord` next to itself.
@@ -54,8 +54,8 @@ Commit what it writes; packaging only reads those files.
 
 Installed copies update themselves from GitHub Releases (task 2.4.5; `docs/ARCHITECTURE.md`,
 "Installer and releases"). The Windows setup understands `/S` (silent), `/R` (start the window
-afterwards) and `/LAUNCHPROXY` (start `phoecord run` afterwards); an uninstall with `/UPDATE` keeps
-what `phoecord setup` did. CLI archives are never updated automatically.
+afterwards) and `/LAUNCHPROXY` (start `lunacord-phoenix run` afterwards); an uninstall with `/UPDATE` keeps
+what `lunacord-phoenix setup` did. CLI archives are never updated automatically.
 
 ## Not signed
 

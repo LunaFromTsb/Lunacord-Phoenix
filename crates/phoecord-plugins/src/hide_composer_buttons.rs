@@ -27,7 +27,7 @@ impl HideComposerButtons {
             env!("CARGO_PKG_VERSION"),
             "Hides the Nitro Gift button in the message bar (Phoenix)",
         );
-        m.authors = vec!["Cheterin Group".into()];
+        m.authors = vec!["LunaRBX".into()];
         HideComposerButtons { manifest: m }
     }
 }

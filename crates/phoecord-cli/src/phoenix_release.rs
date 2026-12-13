@@ -270,7 +270,7 @@ fn report(l10n: &Localizer, release: PhoenixRelease, result: &Result<Update>) {
     }
 }
 
-/// Starts `phoecord phoenix-update` with no window, so this launch does not wait for it.
+/// Starts `lunacord-phoenix phoenix-update` with no window, so this launch does not wait for it.
 fn download_in_background(release: PhoenixRelease, data: &Path) {
     let started = std::env::current_exe().and_then(|exe| {
         std::fs::create_dir_all(data)?;
@@ -289,7 +289,7 @@ fn download_in_background(release: PhoenixRelease, data: &Path) {
     }
 }
 
-/// `phoecord phoenix install`: the newest build of the release into Discord's own folder, and
+/// `lunacord-phoenix phoenix install`: the newest build of the release into Discord's own folder, and
 /// the shortcuts that start it through Lunacord. On Linux the build goes to
 /// `~/.local/share/phoecord-phoenix/app` and the shortcut is a `.desktop` entry.
 pub(crate) fn install_command(
@@ -423,7 +423,7 @@ fn say_progress(
     }
 }
 
-/// `phoecord phoenix-update`: downloads the newest build of the release and checks it, so the
+/// `lunacord-phoenix phoenix-update`: downloads the newest build of the release and checks it, so the
 /// next launch has the answer at once.
 pub(crate) fn update_command(
     paths: &Paths,

@@ -176,7 +176,7 @@ pub mod patched_entry;
 pub mod profile;
 /// A log-only probe of `ProfileView`'s state where the viewed user's offset is not known.
 pub mod profile_probe;
-/// Phoenix's own restart (Ctrl+R) goes through `phoecord launch`, so it keeps Lunacord.
+/// Phoenix's own restart (Ctrl+R) goes through `lunacord-phoenix launch`, so it keeps Lunacord.
 #[cfg(windows)]
 pub mod restart;
 /// PermissionsViewer's button beside the client's own role pills, on the roles section's builder

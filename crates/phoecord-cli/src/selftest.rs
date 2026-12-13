@@ -1,4 +1,4 @@
-//! `phoecord selftest`: run the proxy on a spare port and talk to the real Discord through it, without
+//! `lunacord-phoenix selftest`: run the proxy on a spare port and talk to the real Discord through it, without
 //! logging in. Checks that interception works, that the CA chain is accepted, and that every gateway
 //! encoding and compression survives a decode → re-encode round trip.
 

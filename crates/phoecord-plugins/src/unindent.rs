@@ -21,7 +21,7 @@ impl Unindent {
                     env!("CARGO_PKG_VERSION"),
                     "Strip shared indentation from code blocks you send",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("Unindent".into());
                 m
             },

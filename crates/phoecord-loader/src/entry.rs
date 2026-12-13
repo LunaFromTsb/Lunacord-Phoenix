@@ -195,7 +195,7 @@ struct Report {
 
 fn run() {
     let log = Logger::from_env();
-    // Portable mode (`phoecord_core::portable`): `phoecord launch` gave this client its folders.
+    // Portable mode (`phoecord_core::portable`): `lunacord-phoenix launch` gave this client its folders.
     if let Some(root) = std::env::var_os(phoecord_core::portable::ENV_ROOT) {
         log.log(&format!(
             "portable: root {}",
@@ -241,7 +241,7 @@ fn warn_unsupported(log: &Logger, installed: Option<&str>) {
 }
 
 /// Retries in the background (this is our own thread, never the client's), a few times, then
-/// gives up quietly: no proxy means a client started without `phoecord run`, which is fine.
+/// gives up quietly: no proxy means a client started without `lunacord-phoenix run`, which is fine.
 fn report_to_proxy(log: &Logger, r: Report) {
     let name = match pipe::current_pipe_name() {
         Ok(n) => n,
@@ -285,12 +285,12 @@ fn analyze(log: &Logger) -> Option<Report> {
         env!("CARGO_PKG_VERSION"),
         exe.display()
     ));
-    // Set by `phoecord launch --channel phoenix` (2.2.8): in `in-process` the loader starts the
+    // Set by `lunacord-phoenix launch --channel phoenix` (2.2.8): in `in-process` the loader starts the
     // transport itself (2.2.7, after the build is known).
     let launched = crate::choice::Launched::from_env();
     match &launched {
         Some(l) => log.log(&format!("launched with transport {}", l.mode.name())),
-        None => log.log("no transport from phoecord launch: proxy-era behaviour"),
+        None => log.log("no transport from lunacord-phoenix launch: proxy-era behaviour"),
     }
 
     let started = Instant::now();
@@ -501,15 +501,15 @@ fn configure_access_gate(log: &Logger) {
     }
 }
 
-/// Phoenix's own restart (Ctrl+R) through `phoecord launch` (`hooks::restart`), so the new process
-/// gets the loader again. Only in a client a `phoecord launch` started and said where it is.
+/// Phoenix's own restart (Ctrl+R) through `lunacord-phoenix launch` (`hooks::restart`), so the new process
+/// gets the loader again. Only in a client a `lunacord-phoenix launch` started and said where it is.
 #[cfg(target_arch = "x86_64")]
 fn configure_restart(log: &Logger) {
     let Some(launcher) = std::env::var_os(crate::choice::ENV_LAUNCHER)
         .map(std::path::PathBuf::from)
         .filter(|p| p.is_file())
     else {
-        return log.log("restart: off (not started by phoecord launch)");
+        return log.log("restart: off (not started by lunacord-phoenix launch)");
     };
     let proxy =
         crate::choice::Launched::from_env().is_some_and(|l| l.mode == crate::choice::Mode::Proxy);
@@ -532,15 +532,15 @@ fn configure_restart(log: &Logger) {
     }
 }
 
-/// Pins made from the running Phoenix window start through `phoecord launch` (`taskbar`, #416).
-/// Only in a client a `phoecord launch` started and said where it is.
+/// Pins made from the running Phoenix window start through `lunacord-phoenix launch` (`taskbar`, #416).
+/// Only in a client a `lunacord-phoenix launch` started and said where it is.
 #[cfg(target_arch = "x86_64")]
 fn configure_taskbar(log: &Logger) {
     let Some(launcher) = std::env::var_os(crate::choice::ENV_LAUNCHER)
         .map(std::path::PathBuf::from)
         .filter(|p| p.is_file())
     else {
-        return log.log("taskbar: off (not started by phoecord launch)");
+        return log.log("taskbar: off (not started by lunacord-phoenix launch)");
     };
     // The window may not exist yet: the thread waits for it and logs the result itself.
     crate::taskbar::start(launcher);
@@ -3104,7 +3104,7 @@ fn shortcut_surface(hooks: &mut crate::hooks::view_wrap::ViewHooks, log: &Logger
 
 /// Ctrl+R restarts Phoenix through Lunacord, the way "Restart now" in Lunacord's settings does:
 /// Phoenix 2.0.101321's own Ctrl+R (`nav::Restart`) did nothing live. Only in a client a
-/// `phoecord launch` started and said where it is, else the key stays the client's.
+/// `lunacord-phoenix launch` started and said where it is, else the key stays the client's.
 #[cfg(target_arch = "x86_64")]
 fn restart_key(log: &Logger) {
     use crate::ui::system::{Desktop, RestartError, System};
@@ -3112,7 +3112,7 @@ fn restart_key(log: &Logger) {
         .map(std::path::PathBuf::from)
         .is_some_and(|p| p.is_file());
     if !launched {
-        return log.log("shortcuts: Ctrl+R stays the client's (not started by phoecord launch)");
+        return log.log("shortcuts: Ctrl+R stays the client's (not started by lunacord-phoenix launch)");
     }
     crate::hooks::shortcut::on_restart(|| {
         let log = Logger::from_env();

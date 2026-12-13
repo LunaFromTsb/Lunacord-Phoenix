@@ -1,7 +1,7 @@
-//! The per-launch transport choice for Desktop Phoenix (task 2.2.8): what `phoecord launch` tells
+//! The per-launch transport choice for Desktop Phoenix (task 2.2.8): what `lunacord-phoenix launch` tells
 //! the loader it injects, and the check cache both of them write.
 //!
-//! `phoecord launch --channel phoenix` picks the transport before the client starts, because
+//! `lunacord-phoenix launch --channel phoenix` picks the transport before the client starts, because
 //! `--proxy-server` can only be passed at process start (rulings, 2026-11-26). It runs the hook
 //! locators on `Discord.exe` on disk ([`crate::check::transport_plan`]) and keeps the verdict in
 //! [`CheckCache`] (`phoenix-check.json` in Lunacord's data folder), keyed by the client's `.text`
@@ -46,7 +46,7 @@ pub const ENV_SIGNATURES_HASH: &str = "PHOECORD_SIGNATURES_HASH";
 pub const ENV_LAUNCHER: &str = "PHOECORD_LAUNCHER";
 /// Gate-only (2.4.30): `1` when the launcher wants the access gate's bypass and nothing else,
 /// as on a Discord build Lunacord was not checked on. Phoenix's own restart passes it on to the
-/// next launch, since the restarted `phoecord launch` inherits this process's environment.
+/// next launch, since the restarted `lunacord-phoenix launch` inherits this process's environment.
 pub const ENV_GATE_ONLY: &str = "PHOECORD_GATE_ONLY";
 /// The Phoenix build a launch started (2.4.30): `installed`, or a version kept beside it.
 /// Phoenix's own restart passes it on, so Ctrl+R starts the same build again.
@@ -93,7 +93,7 @@ impl Mode {
     }
 }
 
-/// What `phoecord launch` told this process (the loader side of the seam).
+/// What `lunacord-phoenix launch` told this process (the loader side of the seam).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Launched {
     pub mode: Mode,
@@ -103,8 +103,8 @@ pub struct Launched {
 }
 
 impl Launched {
-    /// From this process's environment; `None` when it was not started by `phoecord launch` (an
-    /// Electron client with the sideloaded DLL, `phoecord dev inject`): such a process keeps the
+    /// From this process's environment; `None` when it was not started by `lunacord-phoenix launch` (an
+    /// Electron client with the sideloaded DLL, `lunacord-phoenix dev inject`): such a process keeps the
     /// proxy-era behaviour.
     pub fn from_env() -> Option<Launched> {
         Launched::from_vars(|k| std::env::var(k).ok())
@@ -213,7 +213,7 @@ impl CheckCache {
     }
 }
 
-/// Marks a build failed in the cache file at `cache`: the next `phoecord launch --channel phoenix`
+/// Marks a build failed in the cache file at `cache`: the next `lunacord-phoenix launch --channel phoenix`
 /// uses the proxy until the signature folder's hash changes. The seam for the loader (see the
 /// module docs); `text_hash` is the running build's, `signatures_hash` the one the launcher passed
 /// in [`ENV_SIGNATURES_HASH`].
@@ -263,7 +263,7 @@ mod tests {
                 signatures_hash: Some("ab".into()),
             })
         );
-        // Not started by `phoecord launch`, or a value it never writes: nothing.
+        // Not started by `lunacord-phoenix launch`, or a value it never writes: nothing.
         assert_eq!(Launched::from_vars(|_| None), None);
         assert_eq!(Launched::from_vars(vars("auto")), None);
     }

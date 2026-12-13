@@ -43,7 +43,7 @@ session has the account token; `TERMS.md` on client modification and traffic int
 **Check which account a client is signed in to before it goes through the recorder:** `READY`
 arrives as soon as it connects.
 
-`phoecord dev record-fixtures --out <dir>` is the recorder: Lunacord's own proxy with no plugins,
+`lunacord-phoenix dev record-fixtures --out <dir>` is the recorder: Lunacord Phoenix's own proxy with no plugins,
 which decodes the gateway with its usual codec (`phoecord-proxy/src/codec.rs`: `json` or `etf`,
 `zlib-stream` or `zstd-stream`, as the client asks) and writes one `<EVENT>.json` per wanted
 event. It never writes a raw frame or anything the client sends, replaces `token` and `*_token`
@@ -52,18 +52,18 @@ events names the encoding and compression seen: those of the first recorded even
 connection in another format is not recorded into the same folder. A later sample replaces a saved one only when it
 says more (text in a message, an edit time, a guild with channels, a presence with an activity).
 
-It needs Lunacord's CA trusted (`phoecord trust`), no other Lunacord running (`phoecord stop`) and
+It needs Lunacord Phoenix's CA trusted (`lunacord-phoenix trust`), no other Lunacord Phoenix running (`lunacord-phoenix stop`) and
 the client quit completely (tray icon too). One run per client:
 
 ```powershell
 # Desktop Phoenix (json)
-phoecord dev record-fixtures --out "$env:USERPROFILE\phoecord-fixtures\phoenix" --channel phoenix
+lunacord-phoenix dev record-fixtures --out "$env:USERPROFILE\phoecord-fixtures\phoenix" --channel phoenix
 
 # Today's Electron client (etf); any installed Electron channel signed in to the throwaway
-phoecord dev record-fixtures --out "$env:USERPROFILE\phoecord-fixtures\etf" --channel canary
+lunacord-phoenix dev record-fixtures --out "$env:USERPROFILE\phoecord-fixtures\etf" --channel canary
 
 # The same web app in a browser (json): a new, empty profile, deleted afterwards (it keeps the sign-in)
-phoecord dev record-fixtures --out "$env:USERPROFILE\phoecord-fixtures\json" -- "C:\Program Files\Google\Chrome\Application\chrome.exe" "--user-data-dir=$env:USERPROFILE\phoecord-fixtures\chrome-profile" https://discord.com/login
+lunacord-phoenix dev record-fixtures --out "$env:USERPROFILE\phoecord-fixtures\json" -- "C:\Program Files\Google\Chrome\Application\chrome.exe" "--user-data-dir=$env:USERPROFILE\phoecord-fixtures\chrome-profile" https://discord.com/login
 ```
 
 What produces each event (the second account is a friend of the throwaway, in a direct message with

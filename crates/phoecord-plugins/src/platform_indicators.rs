@@ -372,7 +372,7 @@ impl PlatformIndicators {
                     env!("CARGO_PKG_VERSION"),
                     "Desktop, mobile and web indicators (collects client status)",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("PlatformIndicators".into());
                 m
             },

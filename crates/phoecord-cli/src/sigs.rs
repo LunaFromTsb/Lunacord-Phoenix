@@ -1,4 +1,4 @@
-//! `phoecord sigs <exe> [--no-addresses]` (task 2.4.22): runs every structural locator on a client
+//! `lunacord-phoenix sigs <exe> [--no-addresses]` (task 2.4.22): runs every structural locator on a client
 //! exe read from disk, without running it, and prints each as found or missed. The in-process
 //! transport's targets (`http_send`, `rust_alloc`, `gateway_frame`, `frame_schedule`, ...) are
 //! printed with the RVAs they resolve to; the other locators by name and status. Fails (exit

@@ -2,7 +2,7 @@
 //! ([`linux`], task 3.4.3).
 //!
 //! Built as a `cdylib` named like a system DLL the client loads from its own folder (`version.dll`
-//! or `winhttp.dll`), or on Linux as `libphoecord_loader.so`, which `phoecord launch` preloads
+//! or `winhttp.dll`), or on Linux as `libphoecord_loader.so`, which `lunacord-phoenix launch` preloads
 //! into Phoenix and whose constructor stands in for `DllMain`. Every export is forwarded to the system copy ([`proxy_dll`]); on a worker
 //! thread ([`entry`]) the loader identifies the client build ([`version`]), loads the signature
 //! tables ([`signatures`]), finds client functions by AOB signature ([`aob`]) and installs hooks
@@ -20,7 +20,7 @@
 //! that applies it comes after the Phoenix reconnaissance), the degradation plan ([`plan`]) and the
 //! in-process transport that applies it (`transport`; no detour calls it yet). Getting into
 //! Phoenix itself ([`inject`], 2.1.7) is launcher injection, not sideload: live-confirmed on a
-//! real Phoenix process (via `phoecord dev inject`, `crates/phoecord-cli/src/dev/inject.rs`) —
+//! real Phoenix process (via `lunacord-phoenix dev inject`, `crates/phoecord-cli/src/dev/inject.rs`) —
 //! this crate's own `DllMain` and worker ran inside it, detected the build and degraded cleanly
 //! with no signature table for it yet, no crash.
 //!
@@ -32,7 +32,7 @@ pub mod aob;
 pub mod check;
 pub mod choice;
 /// The typed locators of the in-process hook targets (`hooks::found` is this module). Built without
-/// the `dll` feature too: `phoecord launch` runs the same locators on `Discord.exe` on disk to pick
+/// the `dll` feature too: `lunacord-phoenix launch` runs the same locators on `Discord.exe` on disk to pick
 /// Phoenix's transport (2.2.8).
 #[path = "hooks/found.rs"]
 pub mod found;

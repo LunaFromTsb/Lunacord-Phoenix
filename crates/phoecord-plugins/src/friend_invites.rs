@@ -39,7 +39,7 @@ impl FriendInvites {
                     env!("CARGO_PKG_VERSION"),
                     "Create, list and revoke friend invite links with commands",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("FriendInvites".into());
                 m
             },

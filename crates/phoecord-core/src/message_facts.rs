@@ -1,4 +1,4 @@
-//! What PhoeCord knows about each message it saw, kept to decide which plugin entries a message's
+//! What Lunacord Phoenix knows about each message it saw, kept to decide which plugin entries a message's
 //! context menu draws ([`MenuWhen`](crate::MenuWhen)).
 //!
 //! The transport feeds [`shared`] from the gateway (`MESSAGE_CREATE`, `MESSAGE_UPDATE`,

@@ -1,5 +1,5 @@
 //! The loader on Linux (task 3.4.3): `libphoecord_loader.so`, preloaded into Discord Phoenix by
-//! `phoecord launch` with `LD_PRELOAD`.
+//! `lunacord-phoenix launch` with `LD_PRELOAD`.
 //!
 //! How it maps onto the Windows loader:
 //!
@@ -24,7 +24,7 @@
 //! (`early`).
 
 pub mod elf;
-/// The structural locators on the client's ELF file, cached per build; `phoecord launch` runs
+/// The structural locators on the client's ELF file, cached per build; `lunacord-phoenix launch` runs
 /// them too.
 #[cfg(target_arch = "x86_64")]
 pub mod locate;

@@ -1,6 +1,6 @@
 [package]
 name = "phoecord-installer-gui"
-description = "Lunacord installer window: terms, install / repair / uninstall, plugin packages"
+description = "Lunacord Phoenix installer window: terms, install / repair / uninstall, plugin packages"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,7 +10,7 @@ authors.workspace = true
 publish = false
 
 [[bin]]
-name = "phoecord-installer"
+name = "lunacord-phoenix-installer"
 path = "src/main.rs"
 
 [build-dependencies]
@@ -53,13 +53,13 @@ workspace = true
 # a .deb on Linux; the .rpm comes from `cargo generate-rpm` ([package.metadata.generate-rpm]
 # below, ruling Q2). Both binaries ship together: the window finds `phoecord` next to itself.
 [package.metadata.packager]
-product-name = "Lunacord"
+product-name = "Lunacord Phoenix"
 identifier = "dev.phoecord.installer"
-publisher = "Cheterin Group"
-copyright = "Copyright (C) 2026 Cheterin Group. GPL-3.0-or-later."
+publisher = "LunaRBX"
+copyright = "Copyright (C) 2026 LunaRBX. GPL-3.0-or-later."
 category = "Utility"
-description = "Native mod loader for Discord: install, repair and remove Lunacord and its plugins"
-homepage = "https://github.com/Nanda070/phoecord"
+description = "Native mod loader for Discord: install, repair and remove Lunacord Phoenix and its plugins"
+homepage = "https://github.com/LunaFromTsb/Lunacord-Phoenix"
 license-file = "../../LICENSE"
 icons = ["assets/icon/icon.icns", "assets/icon/icon.ico", "assets/icon/icon-256.png"]
 out-dir = "../../target/packages"
@@ -67,8 +67,8 @@ binaries-dir = "../../target/release"
 # The loader is built everywhere so one command works on every OS; only the NSIS template ships it.
 before-packaging-command = "cargo build --release --locked -p phoecord-installer-gui -p phoecord-cli -p phoecord-loader"
 binaries = [
-    { path = "phoecord-installer", main = true },
-    { path = "phoecord", main = false },
+    { path = "lunacord-phoenix-installer", main = true },
+    { path = "lunacord-phoenix", main = false },
 ]
 formats = ["nsis", "app", "dmg", "deb"]
 # The licences travel with the app (owner, PR #66 review): next to the exe on Windows, in
@@ -90,7 +90,7 @@ minimum-system-version = "13.0"
 # Per-user install (no administrator prompt), like Discord itself.
 installer-mode = "currentUser"
 # Lunacord's copy of cargo-packager's template: ships the loader in `loader\`, stops the proxy
-# before files are replaced, runs `phoecord uninstall` when Lunacord is removed (rulings Q3, Q6, Q7)
+# before files are replaced, runs `lunacord-phoenix uninstall` when Lunacord is removed (rulings Q3, Q6, Q7)
 # and understands the updater's `/LAUNCHPROXY`.
 template = "assets/installer/nsis/installer.nsi"
 installer-icon = "assets/icon/icon.ico"
@@ -123,11 +123,11 @@ desktop-template = "assets/linux/phoecord-installer.desktop"
 # files as the .deb: both binaries in /usr/bin, a menu entry for the window, its icon, the licences.
 [package.metadata.generate-rpm]
 name = "phoecord"
-summary = "Lunacord: Vencord-style plugins for Discord (installer window and proxy)"
+summary = "Lunacord Phoenix: Vencord-style plugins for Discord (installer window and proxy)"
 release = "1"
 assets = [
-    { source = "target/release/phoecord-installer", dest = "/usr/bin/phoecord-installer", mode = "755" },
-    { source = "target/release/phoecord", dest = "/usr/bin/phoecord", mode = "755" },
+    { source = "target/release/lunacord-phoenix-installer", dest = "/usr/bin/lunacord-phoenix-installer", mode = "755" },
+    { source = "target/release/lunacord-phoenix", dest = "/usr/bin/lunacord-phoenix", mode = "755" },
     { source = "assets/linux/phoecord-installer.desktop", dest = "/usr/share/applications/phoecord-installer.desktop", mode = "644" },
     { source = "assets/icon/icon-256.png", dest = "/usr/share/icons/hicolor/256x256/apps/phoecord-installer.png", mode = "644" },
     # The loader Phoenix is started with (`LD_PRELOAD`); the same place as in the .deb.

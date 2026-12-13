@@ -262,7 +262,7 @@ impl MemberCount {
                     env!("CARGO_PKG_VERSION"),
                     "Online, total and voice member counts",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("MemberCount".into());
                 m
             },

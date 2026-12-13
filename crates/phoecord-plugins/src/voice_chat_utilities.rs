@@ -550,7 +550,7 @@ impl VoiceChatUtilities {
                     env!("CARGO_PKG_VERSION"),
                     "Move, mute, deafen or disconnect everyone in a voice channel",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("VoiceChatUtilities".into());
                 m.menu = vec![
                     MenuEntry::new(MENU_TOOLS, "menu-voice-tools")

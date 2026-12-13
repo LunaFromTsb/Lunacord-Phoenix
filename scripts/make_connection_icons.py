@@ -4,7 +4,7 @@
 ShowConnections draws one icon per linked account. The icons are the marks of Simple Icons
 (https://github.com/simple-icons/simple-icons, CC0-1.0), pinned to TAG below, drawn in white on a
 transparent background at SIZE x SIZE pixels. The plugin bundles the PNGs with include_bytes!, so
-no icon is ever fetched when Lunacord runs; this script is the only thing that touches the
+no icon is ever fetched when Lunacord Phoenix runs; this script is the only thing that touches the
 network, and only when the icons are made again.
 
     python -m pip install resvg-py

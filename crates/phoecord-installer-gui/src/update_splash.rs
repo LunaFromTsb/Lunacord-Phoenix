@@ -1,7 +1,7 @@
-//! The "Updating PhoeCord to x.y.z" splash (owner, 2026-12-13): a small borderless window that
-//! `phoecord launch` opens while the setup of a downloaded update runs, so the user can see that
-//! PhoeCord is updating instead of waiting for a Discord that starts late. Started as
-//! `phoecord-installer --update-splash <version> --data <folder> --lang <code>` (from a copy of
+//! The "Updating Lunacord Phoenix to x.y.z" splash (owner, 2026-12-13): a small borderless window that
+//! `lunacord-phoenix launch` opens while the setup of a downloaded update runs, so the user can see that
+//! Lunacord Phoenix is updating instead of waiting for a Discord that starts late. Started as
+//! `lunacord-phoenix-installer --update-splash <version> --data <folder> --lang <code>` (from a copy of
 //! this exe: the setup replaces the real one); the protocol that ends it is
 //! `phoecord_installer::update_splash`.
 //!
@@ -51,7 +51,7 @@ pub fn maybe_run(args: &[String]) -> Option<eframe::Result<()>> {
     let lang = value("--lang");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("PhoeCord")
+            .with_title("Lunacord Phoenix")
             .with_app_id("dev.phoecord.update-splash")
             .with_inner_size(SIZE)
             .with_decorations(false)
@@ -65,7 +65,7 @@ pub fn maybe_run(args: &[String]) -> Option<eframe::Result<()>> {
         ..Default::default()
     };
     Some(eframe::run_native(
-        "PhoeCord update",
+        "Lunacord Phoenix update",
         options,
         Box::new(move |cc| {
             theme::apply(&cc.egui_ctx);
@@ -395,7 +395,7 @@ mod tests {
         // Missing `--data`: not the splash (and not run here, which would open a window).
         assert!(a(&[proto::FLAG, "1.0.3"]).iter().all(|x| x != "--data"));
         assert!(
-            maybe_run(&a(&["phoecord-installer"])).is_none(),
+            maybe_run(&a(&["lunacord-phoenix-installer"])).is_none(),
             "no flag: the normal window"
         );
         assert!(maybe_run(&a(&[proto::FLAG, "1.0.3"])).is_none());

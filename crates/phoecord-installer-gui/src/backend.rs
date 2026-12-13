@@ -1,5 +1,5 @@
 //! Everything the window does to the machine, run off the UI thread. All of it goes through
-//! `phoecord-installer` (the same functions `phoecord setup` / `uninstall` call); this module only
+//! `phoecord-installer` (the same functions `lunacord-phoenix setup` / `uninstall` call); this module only
 //! adds threads, progress messages and a sandbox for dry runs.
 
 use anyhow::{Context as _, Result, bail};
@@ -67,7 +67,7 @@ impl Mode {
         }
     }
 
-    /// Where the installer works. `proxy_exe` is the `phoecord` binary next to this window's
+    /// Where the installer works. `proxy_exe` is the `lunacord-phoenix` binary next to this window's
     /// binary (autostart and the shortcut run it), not the window itself.
     pub fn env(&self) -> Result<Env> {
         let mut env = match &self.sandbox {
@@ -110,12 +110,12 @@ impl Mode {
     }
 }
 
-/// The `phoecord` binary: `PHOECORD_BIN`, else next to this executable.
+/// The `lunacord-phoenix` binary: `PHOECORD_BIN`, else next to this executable.
 pub fn proxy_exe() -> PathBuf {
     if let Some(p) = std::env::var_os("PHOECORD_BIN") {
         return PathBuf::from(p);
     }
-    let name = format!("phoecord{}", std::env::consts::EXE_SUFFIX);
+    let name = format!("lunacord-phoenix{}", std::env::consts::EXE_SUFFIX);
     std::env::current_exe()
         .ok()
         .and_then(|e| e.parent().map(|d| d.join(&name)))
@@ -524,7 +524,7 @@ impl Backend {
                 let env = b.mode.env()?;
                 if env.skip_host_write("uninstall (nothing was installed on this PC)") {
                     anyhow::bail!(
-                        "portable mode: nothing was installed on this PC; delete the PhoeCord Portable folder to remove it"
+                        "portable mode: nothing was installed on this PC; delete the Lunacord Phoenix Portable folder to remove it"
                     );
                 }
                 let sys = b.mode.system();
@@ -536,14 +536,14 @@ impl Backend {
         });
     }
 
-    /// Start `channel` through Lunacord (`phoecord launch --channel <c>`, detached) and watch the
+    /// Start `channel` through Lunacord (`lunacord-phoenix launch --channel <c>`, detached) and watch the
     /// first seconds: [`Msg::Launched`] carries what `phoecord` said if it stopped.
     pub fn launch(&self, channel: Channel, client: Option<PathBuf>) {
         self.launch_client(channel, client, None);
     }
 
     /// [`Backend::launch`] of one Phoenix build (2.4.30): `installed` or a version kept beside it
-    /// (`phoecord launch --build`); `None` leaves `[phoenix] build` to choose.
+    /// (`lunacord-phoenix launch --build`); `None` leaves `[phoenix] build` to choose.
     pub fn launch_build(&self, channel: Channel, build: Option<String>) {
         self.launch_client(channel, None, build);
     }
@@ -579,14 +579,14 @@ impl Backend {
 /// Why "Open Discord" failed.
 #[derive(Debug)]
 pub struct LaunchFailure {
-    /// The last lines `phoecord launch` wrote (already localized by it), or why it could not start.
+    /// The last lines `lunacord-phoenix launch` wrote (already localized by it), or why it could not start.
     /// Empty: it stopped without a word.
     pub said: String,
     /// Its whole output, when it got that far.
     pub log: Option<PathBuf>,
 }
 
-/// How long the window watches `phoecord launch` at most before calling the start a success.
+/// How long the window watches `lunacord-phoenix launch` at most before calling the start a success.
 const LAUNCH_WATCH: Duration = Duration::from_secs(8);
 /// Once the proxy answers, this long alive is enough.
 const LAUNCH_SETTLE: Duration = Duration::from_secs(2);
@@ -796,7 +796,7 @@ mod tests {
             data: dir.join("data"),
         };
         std::fs::write(&paths.config, "listen = \"127.0.0.1:1\"\n").unwrap();
-        let exe = dir.join("phoecord");
+        let exe = dir.join("lunacord-phoenix");
         std::fs::write(&exe, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
         (paths, exe)
@@ -845,7 +845,7 @@ mod tests {
             data: t.path().join("data"),
         };
         std::fs::write(&paths.config, format!("listen = \"{addr}\"\n")).unwrap();
-        let exe = t.path().join("phoecord");
+        let exe = t.path().join("lunacord-phoenix");
         std::fs::write(&exe, "#!/bin/sh\nexit 0\n").unwrap();
         {
             use std::os::unix::fs::PermissionsExt;

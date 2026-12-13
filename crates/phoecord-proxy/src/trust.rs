@@ -1,6 +1,6 @@
 //! Add the local CA to the certificate stores Discord reads (and remove it again).
 
-use crate::ca::CA_NAME;
+use crate::ca::{CA_NAME, PREVIOUS_CA_NAME};
 use anyhow::{Context, Result, bail};
 use std::path::Path;
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -182,7 +182,7 @@ pub fn install(ca: &Path) -> Result<()> {
         // desktop to show it on): only the store itself says whether the CA is in.
         if !is_trusted(ca)? {
             bail!(
-                "Windows did not add the CA to Current User > Trusted Root: the confirmation was                  declined or could not be shown. Run `phoecord trust` again from a normal window                  and answer Yes"
+                "Windows did not add the CA to Current User > Trusted Root: the confirmation was                  declined or could not be shown. Run `lunacord-phoenix trust` again from a normal window                  and answer Yes"
             );
         }
         println!("trusted in your Windows certificate store (Current User > Trusted Root)");
@@ -198,7 +198,35 @@ pub fn install(ca: &Path) -> Result<()> {
             .arg(ca))?;
         println!("trusted in your login keychain");
     }
+    remove_previous_ca_name();
     Ok(())
+}
+
+/// Remove the prior Lunacord certificate after the renamed certificate is trusted.
+/// Failure is harmless: the old CA has the same Discord-only name constraints, and the new
+/// certificate is already installed under its own subject.
+fn remove_previous_ca_name() {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    for db in nss_dbs() {
+        if db.join("cert9.db").exists() {
+            let _ = run(crate::process::command("certutil")
+                .arg("-d")
+                .arg(format!("sql:{}", db.display()))
+                .args(["-D", "-n", PREVIOUS_CA_NAME]));
+        }
+    }
+    #[cfg(windows)]
+    {
+        let _ = crate::process::command("certutil")
+            .args(["-user", "-delstore", "Root", PREVIOUS_CA_NAME])
+            .output();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = crate::process::command("security")
+            .args(["delete-certificate", "-c", PREVIOUS_CA_NAME])
+            .output();
+    }
 }
 
 pub fn uninstall() -> Result<()> {
@@ -216,6 +244,7 @@ pub fn uninstall() -> Result<()> {
     run(crate::process::command("certutil").args(["-user", "-delstore", "Root", CA_NAME]))?;
     #[cfg(target_os = "macos")]
     run(crate::process::command("security").args(["delete-certificate", "-c", CA_NAME]))?;
+    remove_previous_ca_name();
     Ok(())
 }
 

@@ -1,4 +1,4 @@
-//! `phoecord dev inspect-pe <exe>` (task 2.1.2, binary inspection).
+//! `lunacord-phoenix dev inspect-pe <exe>` (task 2.1.2, binary inspection).
 //!
 //! A read-only look at a Windows PE image: which DLLs it imports (and which of them are candidates
 //! for sideloading), the DLL search restrictions recorded in the image (`DllCharacteristics`, the

@@ -5,7 +5,7 @@
 //! through the proxy by accident. Desktop Phoenix is a different kind of client (its own folder and
 //! updater, a native TLS stack that needs Lunacord's CA in the system store): it is started only by
 //! an explicit `--channel phoenix` and never counts as "the only installed client", so adding it
-//! to a machine does not change what a bare `phoecord launch` does.
+//! to a machine does not change what a bare `lunacord-phoenix launch` does.
 
 use crate::Channel;
 use crate::discover::{Client, Source};
@@ -19,7 +19,7 @@ pub struct NoDiscord;
 
 impl std::fmt::Display for NoDiscord {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("no Discord found; pass the command: phoecord launch -- <path to Discord>")
+        f.write_str("no Discord found; pass the command: lunacord-phoenix launch -- <path to Discord>")
     }
 }
 
@@ -92,7 +92,7 @@ pub fn choose(clients: &[Client], want: Option<Channel>) -> Result<Client> {
     }
 }
 
-/// [`choose`], or with `root` the client of `want` in that folder (`phoecord launch --client`:
+/// [`choose`], or with `root` the client of `want` in that folder (`lunacord-phoenix launch --client`:
 /// Lunacord's own Phoenix install next to the early-access one). A folder that holds no such
 /// client any more (Discord replaced an early-access build) falls back to [`choose`].
 pub fn choose_in(clients: &[Client], want: Option<Channel>, root: Option<&Path>) -> Result<Client> {
@@ -278,7 +278,7 @@ pub enum Occupant {
     Other,
 }
 
-/// `phoecord <version>` from an answer to `GET /__phoecord`.
+/// `lunacord-phoenix <version>` from an answer to `GET /__phoecord`.
 fn parse_identity(answer: &str) -> Option<String> {
     let (head, body) = answer.split_once("\r\n\r\n")?;
     if !head.starts_with("HTTP/1.1 200") {

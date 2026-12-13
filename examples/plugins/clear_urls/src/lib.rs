@@ -198,7 +198,7 @@ impl Guest for ClearUrls {
             name: "ClearURLs (WASM example)".into(),
             version: "0.1.0".into(),
             description: "Strips tracking parameters from links you send".into(),
-            authors: vec!["matvee".into(), "Cheterin Group".into()],
+            authors: vec!["matvee".into(), "LunaRBX".into()],
             vencord: Some("ClearURLs".into()),
             layers: vec![Layer::Network],
             api: 1,

@@ -36,7 +36,7 @@ pub struct Env {
     pub home: PathBuf,
     /// The user's config folder (`$XDG_CONFIG_HOME`; Linux systemd user units live under it).
     pub config_home: PathBuf,
-    /// The `phoecord` binary that autostart runs as `phoecord run`.
+    /// The `phoecord` binary that autostart runs as `lunacord-phoenix run`.
     pub proxy_exe: PathBuf,
     /// Windows: the user's Start Menu `Programs` folder.
     pub start_menu: PathBuf,
@@ -67,7 +67,7 @@ impl Env {
             os: Os::current(),
             data_dir: phoecord_proxy::config::Paths::resolve().data,
             config_home: dirs::config_dir().unwrap_or_else(|| home.join(".config")),
-            proxy_exe: std::env::current_exe().context("cannot find the phoecord binary")?,
+            proxy_exe: std::env::current_exe().context("cannot find the lunacord-phoenix binary")?,
             start_menu: dirs::data_dir()
                 .unwrap_or_else(|| home.join("AppData/Roaming"))
                 .join("Microsoft/Windows/Start Menu/Programs"),
@@ -311,7 +311,7 @@ impl System for RealSystem {
                 .args([
                     "-NoProfile",
                     "-Command",
-                    "Get-CimInstance Win32_Process -Filter \"Name='phoecord.exe'\" |                      ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }",
+                    "Get-CimInstance Win32_Process -Filter \"Name='lunacord-phoenix.exe'\" |                      ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }",
                 ])
                 .output()
         } else {
@@ -459,7 +459,7 @@ pub mod fake {
             data_dir: root.join("data/phoecord"),
             home: root.join("home"),
             config_home: root.join("home/.config"),
-            proxy_exe: root.join("bin/phoecord"),
+            proxy_exe: root.join("bin/lunacord-phoenix"),
             start_menu: root.join("appdata/Start Menu/Programs"),
             applications_dir: root.join("home/.local/share/applications"),
             portable: false,
@@ -469,26 +469,26 @@ pub mod fake {
     #[test]
     fn selects_only_proxy_processes_of_our_binaries() {
         let exes = [
-            PathBuf::from("C:/Users/a b/phoecord.exe"),
-            PathBuf::from("D:/x/phoecord.exe"),
+            PathBuf::from("C:/Users/a b/lunacord-phoenix.exe"),
+            PathBuf::from("D:/x/lunacord-phoenix.exe"),
         ];
         let listing = [
-            r#"10	"C:\Users\a b\phoecord.exe" run"#,
-            r"11	C:\Users\a b\phoecord.exe launch --channel canary",
-            r#"12	"c:\users\a b\PHOECORD.EXE" --lang ru run"#,
-            r#"13	"C:\Users\a b\phoecord.exe" uninstall"#,
-            r#"14	"E:\other\phoecord.exe" run"#,
-            r#"15	"D:\x\phoecord.exe" run"#,
-            r#"99	"D:\x\phoecord.exe" run"#,
+            r#"10	"C:\Users\a b\lunacord-phoenix.exe" run"#,
+            r"11	C:\Users\a b\lunacord-phoenix.exe launch --channel canary",
+            r#"12	"c:\users\a b\LUNACORD-PHOENIX.EXE" --lang ru run"#,
+            r#"13	"C:\Users\a b\lunacord-phoenix.exe" uninstall"#,
+            r#"14	"E:\other\lunacord-phoenix.exe" run"#,
+            r#"15	"D:\x\lunacord-phoenix.exe" run"#,
+            r#"99	"D:\x\lunacord-phoenix.exe" run"#,
         ]
         .join("\n");
         assert_eq!(
             select_proxy_pids(&listing, &exes, Os::Windows, 99),
             vec![10, 11, 12, 15]
         );
-        let ps = " 7 /home/u/bin/phoecord run\n 8 /home/u/bin/phoecord plugins\n 9 /usr/bin/phoecord run\n";
+        let ps = " 7 /home/u/bin/lunacord-phoenix run\n 8 /home/u/bin/lunacord-phoenix plugins\n 9 /usr/bin/lunacord-phoenix run\n";
         assert_eq!(
-            select_proxy_pids(ps, &[PathBuf::from("/home/u/bin/phoecord")], Os::Linux, 1),
+            select_proxy_pids(ps, &[PathBuf::from("/home/u/bin/lunacord-phoenix")], Os::Linux, 1),
             vec![7]
         );
     }

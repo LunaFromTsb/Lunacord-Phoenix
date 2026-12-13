@@ -90,7 +90,7 @@ impl ExpressionManager {
             env!("CARGO_PKG_VERSION"),
             "Clone, rename and delete custom emoji",
         );
-        m.authors = vec!["Cheterin Group".into()];
+        m.authors = vec!["LunaRBX".into()];
         m.vencord = Some("ExpressionManager".into());
         m.fetch = vec![CDN.into()];
         m.menu = vec![

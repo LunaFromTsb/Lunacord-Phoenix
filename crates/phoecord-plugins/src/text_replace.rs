@@ -43,7 +43,7 @@ impl TextReplace {
                     env!("CARGO_PKG_VERSION"),
                     "Replace text in the messages you send",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("TextReplace".into());
                 m
             },

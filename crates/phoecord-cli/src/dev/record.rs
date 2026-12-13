@@ -1,4 +1,4 @@
-//! `phoecord dev record-fixtures --out <dir>` (task 2.1.10): a proxy with no plugins that saves one
+//! `lunacord-phoenix dev record-fixtures --out <dir>` (task 2.1.10): a proxy with no plugins that saves one
 //! decoded `<EVENT>.json` per wanted gateway event ([`phoecord_proxy::record`]), optionally
 //! starting the client to record. `tests/fixtures/README.md` has the whole procedure.
 
@@ -103,7 +103,7 @@ mod tests {
     #[test]
     fn takes_a_folder_and_a_channel_or_a_command() {
         let ok = |line: &[&str]| {
-            let mut args = vec!["phoecord", "dev", "record-fixtures"];
+            let mut args = vec!["lunacord-phoenix", "dev", "record-fixtures"];
             args.extend(line);
             Cli::try_parse_from(args).is_ok()
         };

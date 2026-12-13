@@ -31,7 +31,7 @@ pub enum Step {
     LaunchAgent { label: String, plist: PathBuf },
     /// Linux systemd user unit enabled (the file itself is a separate `File` step).
     SystemdUnit { unit: String },
-    /// `phoecord setup --loader`: the user wants the loader DLL in the client whose channel folder
+    /// `lunacord-phoenix setup --loader`: the user wants the loader DLL in the client whose channel folder
     /// (holding the `app-x.y.z` builds) is `client_dir`. Changes nothing by itself; it tells
     /// [`crate::loader::ensure_loader`] what to keep in place after Discord updates.
     LoaderWanted {

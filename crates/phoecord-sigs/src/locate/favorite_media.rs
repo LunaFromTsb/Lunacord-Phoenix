@@ -1069,7 +1069,7 @@ pub struct PosterStar {
     pub context_size: usize,
 }
 
-/// [`FavoriteMedia::poster`] with why it is `None`, for `phoecord sigs`.
+/// [`FavoriteMedia::poster`] with why it is `None`, for `lunacord-phoenix sigs`.
 pub fn poster(ix: &Index<'_>, found: &FavoriteMedia) -> Found<PosterStar> {
     let video = found.video.as_ref().ok_or(NO_VIDEO_STAR)?;
     poster_star(ix, Abi::of(ix.isa)?, found.render, video)

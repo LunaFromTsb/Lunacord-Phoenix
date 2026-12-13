@@ -1,17 +1,17 @@
 # phoecord-installer-gui
 
-The Lunacord installer window (`phoecord-installer`, stage 1.4.3): terms of use, install / repair /
+The Lunacord Phoenix installer window (`lunacord-phoenix-installer`, stage 1.4.3): terms of use, install / repair /
 uninstall per Discord client, and plugin packages, without a terminal. All changes to the machine go
-through `phoecord-installer`, the same code `phoecord setup` and `phoecord uninstall` run.
+through `lunacord-phoenix-installer`, the same code `lunacord-phoenix setup` and `lunacord-phoenix uninstall` run.
 
-The window starts the `phoecord` binary for autostart, shortcuts and "Open Discord", so ship both
+The window starts the `lunacord-phoenix` binary for autostart, shortcuts and "Open Discord", so ship both
 files in one folder (or point `PHOECORD_BIN` at it).
 
 ```bash
 cargo build -p phoecord-cli -p phoecord-installer-gui
-./target/debug/phoecord-installer                    # the real thing
-./target/debug/phoecord-installer --dry-run --demo   # sandbox + two made-up Discord installs
-./target/debug/phoecord-installer --dry-run --open path/to/plugin.zip
+./target/debug/lunacord-phoenix-installer                    # the real thing
+./target/debug/lunacord-phoenix-installer --dry-run --demo   # sandbox + two made-up Discord installs
+./target/debug/lunacord-phoenix-installer --dry-run --open path/to/plugin.zip
 ```
 
 `--dry-run` keeps every folder under `PHOECORD_GUI_SANDBOX` (default `<temp>/phoecord-gui-dry-run`)

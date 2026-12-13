@@ -80,7 +80,7 @@ fn run(data_dir: Option<std::path::PathBuf>) -> Vec<String> {
         .and_then(|c| super::locate::cached_by_version(&c, &build));
     let Some(targets) = cached else {
         out.push(format!(
-            "early hooks off: nothing located for build {build} yet (`phoecord launch` locates \
+            "early hooks off: nothing located for build {build} yet (`lunacord-phoenix launch` locates \
              before the client starts; this run's worker does it otherwise)"
         ));
         return out;

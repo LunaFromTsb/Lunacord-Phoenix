@@ -1,4 +1,4 @@
-//! `phoecord dev …`: tools for plugin authors. Each subcommand lives in its own file.
+//! `lunacord-phoenix dev …`: tools for plugin authors. Each subcommand lives in its own file.
 
 pub mod console;
 mod inject;

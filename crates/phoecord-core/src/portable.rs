@@ -1,13 +1,13 @@
 //! Portable mode (groundwork for Lunacord Portable, plan `phoecord-portable` M1; Windows only).
 //!
-//! A file `portable.txt` beside the running `phoecord.exe`, or one folder up (the layout
-//! `<root>\app\phoecord.exe` + `<root>\portable.txt`), makes Lunacord run from the folder that
+//! A file `portable.txt` beside the running `lunacord-phoenix.exe`, or one folder up (the layout
+//! `<root>\app\lunacord-phoenix.exe` + `<root>\portable.txt`), makes Lunacord run from the folder that
 //! holds it: every path Lunacord and the Discord Phoenix it starts use is inside that folder, so
 //! nothing is written to the real `%APPDATA%` / `%LOCALAPPDATA%`.
 //!
 //! ```text
 //! <root>\portable.txt
-//! <root>\app\phoecord.exe ...          Lunacord itself (the launcher's business)
+//! <root>\app\lunacord-phoenix.exe ...          Lunacord itself (the launcher's business)
 //! <root>\phoenix\DiscordPhoenix\app    the one place Phoenix is installed, updated and found
 //! <root>\data\phoecord\                PHOECORD_CONFIG (config.toml) and PHOECORD_DATA
 //! <root>\data\local\                   LOCALAPPDATA of the client (the loader's Lunacord\ folder)
@@ -258,7 +258,7 @@ mod tests {
     fn marker_beside_the_exe() {
         let root = temp("beside");
         fs::write(root.join(MARKER), "").unwrap();
-        let p = Portable::find(&root.join("phoecord.exe")).unwrap();
+        let p = Portable::find(&root.join("lunacord-phoenix.exe")).unwrap();
         assert_eq!(p.root(), root);
         fs::remove_dir_all(&root).unwrap();
     }
@@ -268,7 +268,7 @@ mod tests {
         let root = temp("up");
         fs::create_dir_all(root.join("app")).unwrap();
         fs::write(root.join(MARKER), "").unwrap();
-        let p = Portable::find(&root.join("app").join("phoecord.exe")).unwrap();
+        let p = Portable::find(&root.join("app").join("lunacord-phoenix.exe")).unwrap();
         assert_eq!(p.root(), root);
         fs::remove_dir_all(&root).unwrap();
     }
@@ -279,7 +279,7 @@ mod tests {
         fs::create_dir_all(root.join("app")).unwrap();
         fs::write(root.join(MARKER), "").unwrap();
         fs::write(root.join("app").join(MARKER), "").unwrap();
-        let p = Portable::find(&root.join("app").join("phoecord.exe")).unwrap();
+        let p = Portable::find(&root.join("app").join("lunacord-phoenix.exe")).unwrap();
         assert_eq!(p.root(), root.join("app"));
         fs::remove_dir_all(&root).unwrap();
     }
@@ -289,18 +289,18 @@ mod tests {
         let root = temp("none");
         fs::create_dir_all(root.join("a").join("b")).unwrap();
         fs::write(root.join(MARKER), "").unwrap();
-        assert!(Portable::find(&root.join("a").join("b").join("phoecord.exe")).is_none());
+        assert!(Portable::find(&root.join("a").join("b").join("lunacord-phoenix.exe")).is_none());
         // A directory called portable.txt is not the marker.
         let other = temp("dir");
         fs::create_dir_all(other.join(MARKER)).unwrap();
-        assert!(Portable::find(&other.join("phoecord.exe")).is_none());
+        assert!(Portable::find(&other.join("lunacord-phoenix.exe")).is_none());
         fs::remove_dir_all(&root).unwrap();
         fs::remove_dir_all(&other).unwrap();
     }
 
     #[test]
     fn a_bare_exe_name_finds_nothing() {
-        assert!(Portable::find(Path::new("phoecord.exe")).is_none());
+        assert!(Portable::find(Path::new("lunacord-phoenix.exe")).is_none());
         assert!(Portable::find(Path::new("")).is_none());
     }
 

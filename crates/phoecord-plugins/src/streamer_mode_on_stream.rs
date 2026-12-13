@@ -36,7 +36,7 @@ impl StreamerModeOnStream {
             env!("CARGO_PKG_VERSION"),
             "Automatically enables streamer mode when you start streaming in Discord",
         );
-        m.authors = vec!["Cheterin Group".into()];
+        m.authors = vec!["LunaRBX".into()];
         m.vencord = Some("StreamerModeOnStream".into());
         StreamerModeOnStream {
             manifest: m,

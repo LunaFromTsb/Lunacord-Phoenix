@@ -56,7 +56,7 @@ impl NewGuildSettings {
                     env!("CARGO_PKG_VERSION"),
                     "Automatically mute new servers and change other settings on joining",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("NewGuildSettings".into());
                 m
             },

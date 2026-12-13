@@ -10,7 +10,7 @@
 //! register it in `builtin()` with [`Commands::with`].
 //!
 //! Unverified against a live client: the shapes below follow the public API documentation and
-//! Vencord's `sendBotMessage`; check them with `phoecord launch` on a test account.
+//! Vencord's `sendBotMessage`; check them with `lunacord-phoenix launch` on a test account.
 
 use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -256,7 +256,7 @@ impl Commands {
                     env!("CARGO_PKG_VERSION"),
                     "The /phoecord slash command: plugins, toggle",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("CommandsAPI".into());
                 m
             },

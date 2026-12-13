@@ -1,14 +1,14 @@
 # Checks run for task 2.5.1 (batches 1 and 2)
 
-Run 2026-12-06 on the owner's machine: Windows 11, Phoenix 0.1.0.2498 (`.text` sha256 `150b5198…2eec82dadf`), Lunacord 0.9.1 (CLI built from `main` at `a32930c1`). Nothing was written to the user's Discord account. The 2.5.1 row in `README.md` stays open; each check below is one item taken out of it. "No table" means `main` has no signature table for 2498 yet (PR #311 adds it).
+Run 2026-12-06 on the owner's machine: Windows 11, Phoenix 0.1.0.2498 (`.text` sha256 `150b5198…2eec82dadf`), Lunacord Phoenix 0.9.1 (CLI built from `main` at `a32930c1`). Nothing was written to the user's Discord account. The 2.5.1 row in `README.md` stays open; each check below is one item taken out of it. "No table" means `main` has no signature table for 2498 yet (PR #311 adds it).
 
 ## Client-free checks
 
-### 1. `phoecord check <Discord.exe>` on 0.1.0.2498 (builds) — PARTIAL
-Run: `phoecord check %LOCALAPPDATA%\DiscordPhoenix\app\Discord.exe`.
+### 1. `lunacord-phoenix check <Discord.exe>` on 0.1.0.2498 (builds) — PARTIAL
+Run: `lunacord-phoenix check %LOCALAPPDATA%\DiscordPhoenix\app\Discord.exe`.
 Expected: all signatures found. Saw: `No signature table matches this build`; typed locators 2 of 5; structural locators 16 of 16; exit with `error: the signature check failed`. The failure is the missing table, not a locator regression.
 
-### 2. `phoecord check --no-addresses` on 0.1.0.2498 (builds, 2.2.6) — PASS (for the log format)
+### 2. `lunacord-phoenix check --no-addresses` on 0.1.0.2498 (builds, 2.2.6) — PASS (for the log format)
 Same counts as check 1 (typed 2/5, structural 16/16), no addresses or offsets printed (only found/missed), so the output is safe to paste into a log. Exit code is still the "signature check failed" error because of the missing table.
 
 ### 3. Typed locators on 2498 (2.2.5) — PARTIAL
@@ -20,18 +20,18 @@ Typed locators follow the "unique or off" rule (`hooks/found.rs`); the registry 
 ### 5. `discover` finds a renamed `DiscordDevelopment.exe` (2.4.22 b) — FAIL
 Did: a throwaway test (not committed) built a temp folder `DiscordPhoenix\app` holding `DiscordDevelopment.exe` and a `discord-packaging.json` with `"runtime_executable": "DiscordDevelopment.exe"`, then called `phoecord_installer::discover::clients_at(app)`. The real install was not touched.
 Expected: 1 client. Saw: 0. Control, same folder with the file named `Discord.exe`: 1.
-Cause (not fixed): `discover.rs` `phoenix_at` only looks for the constant `PHOENIX_EXE = "Discord.exe"`. `discord_build.rs` knows the second name (`CLIENTS`, `packaged`), but `discover` does not use it, so a package that renames the executable is invisible to `discover`, to `phoecord launch --channel phoenix` and to the installer's client tiles.
+Cause (not fixed): `discover.rs` `phoenix_at` only looks for the constant `PHOENIX_EXE = "Discord.exe"`. `discord_build.rs` knows the second name (`CLIENTS`, `packaged`), but `discover` does not use it, so a package that renames the executable is invisible to `discover`, to `lunacord-phoenix launch --channel phoenix` and to the installer's client tiles.
 
 ### 6. The loader's build log line on 2498 (2.4.22 b) — PASS for the line, FINDING for the mismatch
 `loader.log` (two runs, pids 14880 and 24608): `client build: version 0.1.0.2498 .text sha256 150b5198… (detected in 414 ms)` followed by `unknown client build: no signature table; structural locators only, the UI layer stays off` and `using signature table none (structural locators only)`. So the line exists and is accurate for `main`.
-Finding: `launch.log` for the run with pid 24608 says `loader connected: build 0.1.0.2498, hash 150b…, UI layer on (loader 0.9.1)` while `loader.log` of the same pid says the UI layer stays off. The proxy side's "UI layer on" is wrong for this run (the loader used was `D:\LunacordTest\loader\version.dll`, a test copy). The Install tab row (Supported / checked build) was not run: the installer GUI is not an installed app that computer use can open.
+Finding: `launch.log` for the run with pid 24608 says `loader connected: build 0.1.0.2498, hash 150b…, UI layer on (loader 0.9.1)` while `loader.log` of the same pid says the UI layer stays off. The proxy side's "UI layer on" is wrong for this run (the loader used was `D:\Lunacord PhoenixTest\loader\version.dll`, a test copy). The Install tab row (Supported / checked build) was not run: the installer GUI is not an installed app that computer use can open.
 
 ## Checks that needed the client
 
-Phoenix 0.1.0.2498 was started with the installed `D:\LunacordTest\phoecord.exe launch --channel phoenix` (loader `D:\LunacordTest\loader\version.dll`, only `no_track` on), used for a few minutes, and closed. Computer-use access to the window was not granted in time, so nothing was checked by eye: the evidence is `loader.log` and the proxy's replies. Nothing was sent, reacted to or changed in the Discord account.
+Phoenix 0.1.0.2498 was started with the installed `D:\Lunacord PhoenixTest\lunacord-phoenix.exe launch --channel phoenix` (loader `D:\Lunacord PhoenixTest\loader\version.dll`, only `no_track` on), used for a few minutes, and closed. Computer-use access to the window was not granted in time, so nothing was checked by eye: the evidence is `loader.log` and the proxy's replies. Nothing was sent, reacted to or changed in the Discord account.
 
 ### 7. NoTrack through the proxy — PASS (proxy level; Phoenix's own traffic not seen)
-With `no_track` on: `POST /api/v9/science`, `/track`, `/metrics` through `127.0.0.1:18463` (curl with the Lunacord CA) → 204 each. With `no_track` switched off in `config.toml` (live, no restart): `POST /track` and `/metrics` → 400 from Discord; switched back on: `/track` → 204. So the plugin answers locally and the config change applies live. Not seen: Phoenix's own tracking calls. Neither `launch.log` nor `loader.log` records plugin actions or client traffic, and the client's own log shows no connection through the proxy in this run. ClearURLs and SilentTyping act on messages the user would send or on the typing indicator, which needs a write: needs a write, skipped.
+With `no_track` on: `POST /api/v9/science`, `/track`, `/metrics` through `127.0.0.1:18463` (curl with the Lunacord Phoenix CA) → 204 each. With `no_track` switched off in `config.toml` (live, no restart): `POST /track` and `/metrics` → 400 from Discord; switched back on: `/track` → 204. So the plugin answers locally and the config change applies live. Not seen: Phoenix's own tracking calls. Neither `launch.log` nor `loader.log` records plugin actions or client traffic, and the client's own log shows no connection through the proxy in this run. ClearURLs and SilentTyping act on messages the user would send or on the typing indicator, which needs a write: needs a write, skipped.
 
 ### 8. Theme engine, first pick with no `theme.toml` at start (2.3.22) — PARTIAL
 Phoenix started with no `theme.toml` (`theme: no …\theme.toml yet; the client keeps its own colours`). Copied `themes\light.toml` to `theme.toml` while it ran: `theme: "Discord Light" loaded (11 colours, 0 remapped)` 4 s later, no restart, no crash. Not verified: that a colour changed on screen. Note `0 remapped` here and `colour remap: on 1 copy of the colour builder, 0 entries` at start: none of the 11 tokens remapped anything, so the pick may be invisible on 2498 (to be confirmed by eye).
@@ -40,7 +40,7 @@ Phoenix started with no `theme.toml` (`theme: no …\theme.toml yet; the client 
 Replaced `theme.toml` with `themes\high-contrast.toml`: `theme: "High Contrast" loaded (11 colours, 0 remapped)` 4 s later, client still responding. Same limit as check 8 (nothing seen on screen, 0 remapped). `mana_theme` resolved structurally on 2498: `set_global 0x1987d0 … colours 0xbb8 … applied at the next overlay render`. Removing the file gave `theme.toml removed: the client's own colours`. State restored: no `theme.toml` now.
 
 ### 10. Launch on 2498 with the installed loader — PASS with a finding
-`phoecord launch --channel phoenix` started Phoenix 0.1.0.2498 with the loader; `loader.log`: `network: through the proxy for this launch`, `ipc: reported to the proxy`. Findings: (a) `launch.log` says `UI layer on` where `loader.log` says the UI layer is off (no table): see check 6; (b) the UI-layer hooks log `off (… no signature for this build)`, as expected until PR #311; (c) a `phoecord.exe` built in a worktree finds no `version.dll` next to it and starts the client without the loader (`no loader at …\target\release\version.dll`): only the installed copy under `D:\LunacordTest` loads it.
+`lunacord-phoenix launch --channel phoenix` started Phoenix 0.1.0.2498 with the loader; `loader.log`: `network: through the proxy for this launch`, `ipc: reported to the proxy`. Findings: (a) `launch.log` says `UI layer on` where `loader.log` says the UI layer is off (no table): see check 6; (b) the UI-layer hooks log `off (… no signature for this build)`, as expected until PR #311; (c) a `lunacord-phoenix.exe` built in a worktree finds no `version.dll` next to it and starts the client without the loader (`no loader at …\target\release\version.dll`): only the installed copy under `D:\Lunacord PhoenixTest` loads it.
 
 ## Four plugins on Phoenix 0.1.0.2498 (2026-12-09, #425)
 
@@ -68,28 +68,28 @@ Replaced `theme.toml` with `themes\high-contrast.toml`: `theme: "High Contrast" 
 ## Bugs found (not fixed)
 1. `discover` does not find a renamed `DiscordDevelopment.exe` (check 5): `discover.rs` `phoenix_at` only knows `Discord.exe`.
 2. `launch.log` reports `UI layer on` while the loader runs with the UI layer off on a build with no table (checks 6, 10).
-3. A worktree-built `phoecord.exe` starts Phoenix without the loader (check 10c): expected by design, but the message is the only hint.
+3. A worktree-built `lunacord-phoenix.exe` starts Phoenix without the loader (check 10c): expected by design, but the message is the only hint.
 4. Theme `light` and `high-contrast` remap 0 colours on 2498 (checks 8, 9): to be looked at by eye.
 
 # Batch 2 (2026-12-10)
 
-Run 2026-12-10 on a Windows machine with a Russian UI (`ru-RU`): Phoenix 0.1.0.2498, Lunacord 0.9.7 built from `main` with #428 (2.4.28, 2.4.29), proxy transport, `loader.log` says `using signature table 0.1.0.2498`. Nothing was written to the user's Discord account.
+Run 2026-12-10 on a Windows machine with a Russian UI (`ru-RU`): Phoenix 0.1.0.2498, Lunacord Phoenix 0.9.7 built from `main` with #428 (2.4.28, 2.4.29), proxy transport, `loader.log` says `using signature table 0.1.0.2498`. Nothing was written to the user's Discord account.
 
 ### 11. Gateway observer on the proxy transport (2.4.28) — PASS
 `gateway observer: read-only gateway inflate hook installed; the loader's plugins see dispatches, the proxy keeps the wire`. A `config.toml` broken mid-run logs `...: TOML parse error ...; keeping the settings in force`; fixed, `config.toml changed, N plugin(s) on (...)` within about 20 s, no restart. With PlatformIndicators, CallTimer, TypingIndicator and ShowMeYourName on, after Ctrl+R: platform icons, the call timer, the typing line and the real names show; nothing doubled. Not done: the media probe's `messages-with-media-known`.
 
 ### 12. Taskbar pin of a running Phoenix (2.4.29) — PASS
-`taskbar: pins of this window start through <phoecord.exe>`; a pin made from that window starts Phoenix with the loader and no access screen. A pin made earlier, or from a window running an older loader, starts plain `Discord.exe`. Phoenix started from Discord's own shortcut loads the system `version.dll` and writes nothing to `loader.log`, so `taskbar: off` and `restart: off` are not logged there.
+`taskbar: pins of this window start through <lunacord-phoenix.exe>`; a pin made from that window starts Phoenix with the loader and no access screen. A pin made earlier, or from a window running an older loader, starts plain `Discord.exe`. Phoenix started from Discord's own shortcut loads the system `version.dll` and writes nothing to `loader.log`, so `taskbar: off` and `restart: off` are not logged there.
 
 ### 13. UI hooks with the 2498 table (PR #311) — PASS, one part open
-`settings page: hooked` and `Lunacord's page drawn` (the page opens, a theme picked there applies); `member rows: platform indicators on`, `chat bar: on (plugin buttons)`, `typing rows: TypingIndicator on`, `call timer: hover card on`. Still open: `view wrap: without the avatar and the text fields (layouts of 2498 not adapted yet, 2.5.1)`. This replaces "All UI-hook checks" under "Not run"; checks 1, 2, 3, 6 and 10 ran before the table and are to be run again.
+`settings page: hooked` and `Lunacord Phoenix's page drawn` (the page opens, a theme picked there applies); `member rows: platform indicators on`, `chat bar: on (plugin buttons)`, `typing rows: TypingIndicator on`, `call timer: hover card on`. Still open: `view wrap: without the avatar and the text fields (layouts of 2498 not adapted yet, 2.5.1)`. This replaces "All UI-hook checks" under "Not run"; checks 1, 2, 3, 6 and 10 ran before the table and are to be run again.
 
 ### 14. ClientTheme after a reopen and a restart (2.3.22) — PASS for the log, colours not checked by eye
-A theme picked in Lunacord's page stays after the settings close and after Ctrl+R (`theme: installed: N colours themed` again after the restart). `colour remap: on 1 copy of the colour builder, 0 entries` is still logged with High Contrast, so bug 4 stays open until the colours are checked on screen.
+A theme picked in Lunacord Phoenix's page stays after the settings close and after Ctrl+R (`theme: installed: N colours themed` again after the restart). `colour remap: on 1 copy of the colour builder, 0 entries` is still logged with High Contrast, so bug 4 stays open until the colours are checked on screen.
 
 ### 15. Checks 1, 2, 3, 6 and 10 again, with the 2498 table — PASS
-Lunacord 0.9.7 built from `main` at `79fbb912`, the fresh loader copied over `version.dll`.
-- 1. `phoecord check %LOCALAPPDATA%\DiscordPhoenix\app\Discord.exe`: signature table 0.1.0.2498, 80 of 80 found; typed locators 3 of 5; structural 16 of 16; exit 0 (batch 1: no table, exit error).
+Lunacord Phoenix 0.9.7 built from `main` at `79fbb912`, the fresh loader copied over `version.dll`.
+- 1. `lunacord-phoenix check %LOCALAPPDATA%\DiscordPhoenix\app\Discord.exe`: signature table 0.1.0.2498, 80 of 80 found; typed locators 3 of 5; structural 16 of 16; exit 0 (batch 1: no table, exit error).
 - 2. With `--no-addresses`: the same counts, no addresses or offsets printed, exit 0.
 - 3. Typed locators: `settings_page` is now found; `gateway_registry` and `colour_builder` as before; `http_send` and `allocator` are still not found as typed locators and stay covered by the structural `http_send` and `rust_alloc`.
 - 6. `loader.log`: `client build: version 0.1.0.2498 .text sha256 150b5198… (detected in 430 ms)`, `using signature table 0.1.0.2498`; `launch.log`, same pid: `loader connected: build 0.1.0.2498, hash 150b5198…, UI layer on (loader 0.9.7, ...)`. Both say the UI layer is on: bug 2 does not reproduce with the table.
@@ -97,10 +97,10 @@ Lunacord 0.9.7 built from `main` at `79fbb912`, the fresh loader copied over `ve
 
 ## Member-list clicks on 0.1.0.2498 (2026-12-09) — the client's own
 
-A left or right click on a member-list row does nothing; clicks on message authors and DM rows work. Same with ForceOwnerCrown off, with `PHOECORD_SKIP` naming every part, and with `--gate-only` (the access gate is the only hook), so it is not Lunacord's. Known issue in RUNBOOK 2a. Phoenix without the loader cannot be tried: the access screen blocks it.
+A left or right click on a member-list row does nothing; clicks on message authors and DM rows work. Same with ForceOwnerCrown off, with `PHOECORD_SKIP` naming every part, and with `--gate-only` (the access gate is the only hook), so it is not Lunacord Phoenix's. Known issue in RUNBOOK 2a. Phoenix without the loader cannot be tried: the access screen blocks it.
 
 ## Found in batch 2
-5. `phoecord setup --channel phoenix --loader` reports `no app-x.y.z build` for Phoenix's flat layout, although Phoenix gets its loader injected by `phoecord launch` (#434).
+5. `lunacord-phoenix setup --channel phoenix --loader` reports `no app-x.y.z build` for Phoenix's flat layout, although Phoenix gets its loader injected by `lunacord-phoenix launch` (#434).
 6. `settings_page`'s modal test read English text while the page follows the system language, so `check.ps1` failed on a Russian UI (#431).
 7. `element_image_into_any` has no signature for 0.1.0.2498, so the chat background and the avatars in the typing rows stay off (check 15).
 
@@ -112,14 +112,14 @@ Bug 2 is closed by check 15 (it came from the missing table). Still not run: che
 |:---|:---|:---|:---|
 | PermissionsViewer | "Channel Permissions" did nothing; no "View Permissions" | `loader.log` shows the click reached the plugin; the proxy had no window to open (`Host::open_modal` refused) | Windows relayed to the loader (#425), entries renamed; fixed, live check pending |
 | VoiceChatUtilities | No entry in the voice channel menu | No menu entry existed | "Voice Tools" added; fixed, live check pending |
-| CopyEmojiMarkdown | The entry copied nothing | `phoecord.exe` set no clipboard writer, link opener or downloader for the plugins it runs | Set by `shell::register_outside`; fixed, live check pending |
+| CopyEmojiMarkdown | The entry copied nothing | `lunacord-phoenix.exe` set no clipboard writer, link opener or downloader for the plugins it runs | Set by `shell::register_outside`; fixed, live check pending |
 | rmcord | No button | The title bar button was never ported | "Delete My Messages" in the channel menu, with a confirmation; fixed, live check pending |
 
 A first recheck on 2026-12-09 at 22:06 saw "View Permissions", "Voice Tools" and "Delete My Messages" in a text channel's menu and the click reach the plugin; no window was drawn, because the loader did not register its modal surface behind a proxy (fixed in #425 afterwards). Not rechecked since.
 
 ## Live checks pending: settings UI (2026-12-09, PR #433)
 
-Fixed in code and unit-tested; the two new signatures resolve on 0.1.0.2498 with `phoecord check`. Nothing below was seen on screen.
+Fixed in code and unit-tested; the two new signatures resolve on 0.1.0.2498 with `lunacord-phoenix check`. Nothing below was seen on screen.
 
 | Item | Status |
 |---|---|
@@ -140,7 +140,7 @@ Fixed in code and unit-tested; the two new signatures resolve on 0.1.0.2498 with
 | UserVoiceShow | did not show on 2498 | archived (owner), see #448 |
 | DisableCallIdle | not found: both patches apply and cover the only client timers (disassembly) | **not checked live**: needs 4 minutes alone in a DM call and a server AFK timeout |
 
-## Rail and chat bar, 2026-12-09 (0.1.0.2498, `phoecord launch`)
+## Rail and chat bar, 2026-12-09 (0.1.0.2498, `lunacord-phoenix launch`)
 
 The owner found these broken in a live test.
 

@@ -16,7 +16,7 @@ impl SilentTyping {
                     env!("CARGO_PKG_VERSION"),
                     "Your typing indicator is never sent",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("SilentTyping".into());
                 m
             },

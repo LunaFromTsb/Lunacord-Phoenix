@@ -24,7 +24,7 @@ serde.workspace = true
 serde_json.workspace = true
 memchr = "2"
 # The structural locators (2.4.22): hook targets and layouts found from code flow, per build.
-# `file`: the Linux loader and `phoecord launch` read the client's ELF from disk (3.4.3).
+# `file`: the Linux loader and `lunacord-phoenix launch` read the client's ELF from disk (3.4.3).
 phoecord-sigs = { path = "../phoecord-sigs", features = ["file"] }
 sha2 = "0.11"
 toml = "1.2"

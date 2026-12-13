@@ -1,4 +1,4 @@
-//! Every desktop locator on one x86-64 image, as `phoecord sigs` prints them: the structural
+//! Every desktop locator on one x86-64 image, as `lunacord-phoenix sigs` prints them: the structural
 //! locators' own checks, then the in-process transport's targets ([`crate::targets::Targets`]).
 
 use crate::{

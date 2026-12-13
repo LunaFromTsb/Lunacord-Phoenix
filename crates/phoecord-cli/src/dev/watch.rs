@@ -1,4 +1,4 @@
-//! `phoecord dev watch <plugin source folder>` (task 1.3.10).
+//! `lunacord-phoenix dev watch <plugin source folder>` (task 1.3.10).
 //!
 //! Builds the plugin for `wasm32-wasip2`, copies `plugin.toml`, `plugin.wasm` and `i18n/*.ftl`
 //! into `plugins/<id>/` of the data folder, and does it again whenever a source file changes.

@@ -87,7 +87,7 @@ def main() -> int:
 
         # NSIS: welcome / finish sidebar (164x314) and the page header (150x57).
         side = canvas(164, 314, (82, 120), 72, tmp)
-        text(side, (82, 186), "Lunacord", 20, TEXT, anchor="ma")
+        text(side, (82, 186), "Lunacord Phoenix", 20, TEXT, anchor="ma")
         text(side, (82, 214), "Discord, your way", 11, MUTED, FONT_REGULAR, anchor="ma")
         bmp(side, "nsis-sidebar.bmp")
         head = canvas(150, 57, (124, 28), 34, tmp)
@@ -98,8 +98,8 @@ def main() -> int:
         paper, ink, soft = (0xFB, 0xF6, 0xF6), (0x2A, 0x14, 0x19), (0x8A, 0x6E, 0x74)
         dmg = Image.new("RGBA", (640, 400), (*paper, 255))
         dmg = Image.alpha_composite(dmg, glow((640, 400), (180, 190), 110, 46))
-        text(dmg, (320, 46), "Install Lunacord", 22, ink, anchor="ma")
-        text(dmg, (320, 80), "Drag Lunacord into Applications", 13, soft, FONT_REGULAR, anchor="ma")
+        text(dmg, (320, 46), "Install Lunacord Phoenix", 22, ink, anchor="ma")
+        text(dmg, (320, 80), "Drag Lunacord Phoenix into Applications", 13, soft, FONT_REGULAR, anchor="ma")
         d = ImageDraw.Draw(dmg)
         d.line((266, 190, 370, 190), fill=(*ACCENT, 255), width=2)
         d.polygon([(370, 184), (381, 190), (370, 196)], fill=(*ACCENT, 255))

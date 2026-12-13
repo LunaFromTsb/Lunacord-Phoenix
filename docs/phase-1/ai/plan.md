@@ -1,6 +1,6 @@
 # Phase 1: implementation plan
 
-**Goal:** Lunacord works end-to-end on today's Discord with ≥ 8 plugins, WASM plugins, English and Russian, a GUI installer and a proven loader, before Phoenix Canary ships.
+**Goal:** Lunacord Phoenix works end-to-end on today's Discord with ≥ 8 plugins, WASM plugins, English and Russian, a GUI installer and a proven loader, before Phoenix Canary ships.
 **Spec:** [`spec.md`](spec.md) · **Ledger:** [`ledger.md`](ledger.md) · **For people:** [`../README.md`](../README.md)
 
 Tasks are grouped by stage. Each has files, steps and "done when". Statuses and owners are in the "Tasks" table of [`README.md`](../README.md), the only place status is tracked. Every task PR also does the living-docs steps from `docs/AGENTS.md`; they are not repeated below.
@@ -82,7 +82,7 @@ Tasks are grouped by stage. Each has files, steps and "done when". Statuses and 
 - `Proxy` struct of spec §3.2.
 - Tests: non-loopback refused; non-intercepted host tunnelled byte-for-byte (local echo server).
 
-**Done when:** `phoecord run` accepts a `CONNECT` and tunnels a non-Discord host.
+**Done when:** `lunacord-phoenix run` accepts a `CONNECT` and tunnels a non-Discord host.
 
 ### 1.1.5. REST through `Chain` (Nanda)
 
@@ -92,7 +92,7 @@ Tasks are grouped by stage. Each has files, steps and "done when". Statuses and 
 - `Chain::rest_response`; request body decoded only if wanted; `Replied` answered locally; `Changed` re-serialized with a correct `Content-Length`.
 - Test: `no_track` makes `POST /api/v9/science` return 204 without an upstream call.
 
-**Done when:** with Discord running through `phoecord run`, analytics calls are answered locally and everything else works.
+**Done when:** with Discord running through `lunacord-phoenix run`, analytics calls are answered locally and everything else works.
 
 ### 1.1.6. Gateway through `Chain` (Nanda)
 
@@ -112,7 +112,7 @@ Tasks are grouped by stage. Each has files, steps and "done when". Statuses and 
 - Port v0 `launch.rs` into the installer crate; the CLI calls library functions only.
 - All user-facing strings collected in one module per crate, ready for 1.7.
 
-**Done when:** a fresh machine goes from `cargo install` to a running client with `phoecord setup && phoecord launch`.
+**Done when:** a fresh machine goes from `cargo install` to a running client with `lunacord-phoenix setup && lunacord-phoenix launch`.
 
 ### 1.1.8. `selftest` (Nanda)
 
@@ -121,7 +121,7 @@ Tasks are grouped by stage. Each has files, steps and "done when". Statuses and 
 - Port v0 `selftest.rs`: REST through the proxy with the local CA; Gateway HELLO round trip for JSON/zlib-stream and ETF/zstd-stream; no login.
 - A manual-only CI job (`workflow_dispatch`) that runs it.
 
-**Done when:** `phoecord selftest` prints "all checks passed" against the real Discord.
+**Done when:** `lunacord-phoenix selftest` prints "all checks passed" against the real Discord.
 
 ### 1.1.9. Gateway fixtures (matvee)
 
@@ -150,7 +150,7 @@ Tasks are grouped by stage. Each has files, steps and "done when". Statuses and 
 
 - `upstream = "socks5://127.0.0.1:1080"` or `"http://host:port"` in `config.toml`; every outgoing connection of the proxy (intercepted and tunnelled) goes through it; unset = direct, as today.
 
-**Done when:** with an upstream set, `phoecord selftest` passes through it (a test with a local fake SOCKS5 server), and a broken upstream gives a clear error.
+**Done when:** with an upstream set, `lunacord-phoenix selftest` passes through it (a test with a local fake SOCKS5 server), and a broken upstream gives a clear error.
 
 ### 1.1.12. Transport boundary (Nanda)
 
@@ -186,7 +186,7 @@ Each plugin: port or write it on Plugin API v1 from `docs/_template/code/plugin.
 
 - Remove game activities from op 3 presence updates; on toggle, `emit_send` the current presence again.
 
-**Done when:** `phoecord toggle game_activity_toggle` hides or shows your game at once.
+**Done when:** `lunacord-phoenix toggle game_activity_toggle` hides or shows your game at once.
 
 ### 1.2.4. `relationship_notifier` (Nanda)
 
@@ -204,14 +204,14 @@ Each plugin: port or write it on Plugin API v1 from `docs/_template/code/plugin.
 
 **Done when:** an emoji from another server is sent as a linked image; your real Nitro status is never sent upstream.
 
-### 1.2.6. `message_logger` and `phoecord log` (Nanda)
+### 1.2.6. `message_logger` and `lunacord-phoenix log` (Nanda)
 
 **Files:** `crates/phoecord-plugins/src/message_logger.rs`, `crates/phoecord-cli/src/log.rs`
 
 - LRU cache of `MESSAGE_CREATE` (size from settings); on `MESSAGE_DELETE` rewrite to a `MESSAGE_UPDATE` marking it deleted; on `MESSAGE_UPDATE` keep previous versions; ignore own messages by default.
-- Append to `data/plugins/message_logger/messages.jsonl` if `write_log`; `phoecord log -n 20`.
+- Append to `data/plugins/message_logger/messages.jsonl` if `write_log`; `lunacord-phoenix log -n 20`.
 
-**Done when:** a deleted message stays visible with a "deleted" marker and shows up in `phoecord log`.
+**Done when:** a deleted message stays visible with a "deleted" marker and shows up in `lunacord-phoenix log`.
 
 ### 1.2.7. `clear_urls` (matvee)
 
@@ -225,11 +225,11 @@ Each plugin: port or write it on Plugin API v1 from `docs/_template/code/plugin.
 
 **Files:** `crates/phoecord-plugins/src/commands.rs`
 
-- Merge Lunacord commands into `GET …/application-commands` search responses; answer their `POST /interactions` locally with an ephemeral-looking message dispatched to the client.
+- Merge Lunacord Phoenix commands into `GET …/application-commands` search responses; answer their `POST /interactions` locally with an ephemeral-looking message dispatched to the client.
 
-**Done when:** `/phoecord plugins` lists plugins in the client without anything reaching Discord.
+**Done when:** `/lunacord-phoenix plugins` lists plugins in the client without anything reaching Discord.
 
-### 1.2.9. `phoecord import-vencord` (buslan07)
+### 1.2.9. `lunacord-phoenix import-vencord` (buslan07)
 
 **Files:** `crates/phoecord-installer/src/vencord.rs`, `crates/phoecord-cli/src/**`
 
@@ -289,7 +289,7 @@ Every row of [`docs/PLUGINS.md`](../../PLUGINS.md) whose "Where" column names a 
 
 - Load `data/plugins/<id>/plugin.toml` + `plugin.wasm`; validate `api`; `events` globs → `wants`; watcher reloads a changed package between events.
 
-**Done when:** copying a package into the folder enables it without restarting Lunacord.
+**Done when:** copying a package into the folder enables it without restarting Lunacord Phoenix.
 
 ### 1.3.5. Rights (Nanda)
 
@@ -327,7 +327,7 @@ Every row of [`docs/PLUGINS.md`](../../PLUGINS.md) whose "Where" column names a 
 
 **Files:** `crates/phoecord-cli/src/dev.rs`, a local endpoint in `crates/phoecord-proxy`
 
-`phoecord dev console` attaches to the running proxy and shows, live and filterable: every plugin's log lines, the events the chain sees (REST and Gateway, with a `--filter` on event name or route), verdicts and timings per plugin. Commands in the console: toggle a plugin, reload it, show its settings and KV, replay the last event of a kind into one plugin. Loopback only, behind a per-start token written to the data folder (same rule as the loader pipe: only the user who runs the proxy).
+`lunacord-phoenix dev console` attaches to the running proxy and shows, live and filterable: every plugin's log lines, the events the chain sees (REST and Gateway, with a `--filter` on event name or route), verdicts and timings per plugin. Commands in the console: toggle a plugin, reload it, show its settings and KV, replay the last event of a kind into one plugin. Loopback only, behind a per-start token written to the data folder (same rule as the loader pipe: only the user who runs the proxy).
 
 **Done when:** a plugin author sees their `log` lines and the events they get without restarting anything, and can toggle and reload from the console.
 
@@ -335,7 +335,7 @@ Every row of [`docs/PLUGINS.md`](../../PLUGINS.md) whose "Where" column names a 
 
 **Files:** `crates/phoecord-plugin-runtime/src/package.rs`, `crates/phoecord-cli/src/dev.rs`
 
-Replace the 2 s folder scan with file-system notifications, so a changed `plugin.wasm`, `plugin.toml` or `i18n/*.ftl` reloads at once; `phoecord dev watch <plugin source folder>` runs `cargo build --target wasm32-wasip2 --release`, copies the result into `plugins/<id>/` and reloads it.
+Replace the 2 s folder scan with file-system notifications, so a changed `plugin.wasm`, `plugin.toml` or `i18n/*.ftl` reloads at once; `lunacord-phoenix dev watch <plugin source folder>` runs `cargo build --target wasm32-wasip2 --release`, copies the result into `plugins/<id>/` and reloads it.
 
 **Done when:** saving a source file of `examples/plugins/clear_urls` reloads it in the running proxy in under 300 ms after the build ends (measured, in the PR).
 
@@ -343,7 +343,7 @@ Replace the 2 s folder scan with file-system notifications, so a changed `plugin
 
 **Files:** `catalog/plugins.json` (or a separate repository), `crates/phoecord-cli`, `crates/phoecord-installer-gui/src/tabs/plugins.rs`
 
-An index of community WASM plugins: id, name, author, description, version, download URL, SHA-256, rights. `phoecord install <id|url>` and a Catalog view in the installer window's Plugins tab install from it through the existing staging and rights dialog; updates are offered when the index has a newer version. Entries are added by pull request and reviewed like code; a download whose hash does not match is refused.
+An index of community WASM plugins: id, name, author, description, version, download URL, SHA-256, rights. `lunacord-phoenix install <id|url>` and a Catalog view in the installer window's Plugins tab install from it through the existing staging and rights dialog; updates are offered when the index has a newer version. Entries are added by pull request and reviewed like code; a download whose hash does not match is refused.
 
 **Done when:** a plugin from the catalog installs, updates and uninstalls from both the CLI and the window, and a tampered download is refused.
 
@@ -365,7 +365,7 @@ Read access to the client's local cache (a `stores.sql`-like API) is not in Phas
 
 - Create and trust the CA (via `phoecord-proxy::{ca,trust}`); autostart per OS (spec §3.4); `data/install.log` of every step.
 
-**Done when:** `phoecord setup` installs CA trust and autostart through the logged steps (tests over a fake `System` on all 3 OSes); the reboot check on real machines is 1.4.6.
+**Done when:** `lunacord-phoenix setup` installs CA trust and autostart through the logged steps (tests over a fake `System` on all 3 OSes); the reboot check on real machines is 1.4.6.
 
 ### 1.4.3. Installer GUI (Kennurken)
 
@@ -378,20 +378,20 @@ Read access to the client's local cache (a `stores.sql`-like API) is not in Phas
   - **motion**: animated tab switches, hover and press states, progress for each install step, smooth list changes (egui `animate_*` and custom easing); nothing that blocks input;
   - one obvious main action per screen, plain words, no terminal knowledge needed, every error says what to do next;
   - client list with Install / Uninstall / Repair and a live status per client.
-- **Terms screen that must be accepted**: on first start the app shows the Lunacord terms (1.4.7) and a scrollable text with "I accept" and "Quit"; nothing is installed until the user accepts. The accepted terms version is stored in the data folder; a new version of the terms is shown again.
+- **Terms screen that must be accepted**: on first start the app shows the Lunacord Phoenix terms (1.4.7) and a scrollable text with "I accept" and "Quit"; nothing is installed until the user accepts. The accepted terms version is stored in the data folder; a new version of the terms is shown again.
 - **Plugins tab**, so userplugins are easier to add than in Vencord (no rebuild, no terminal): a list of built-in plugins and installed packages with an on/off switch each; "Install from file" (a `.zip` or folder with `plugin.toml` + `plugin.wasm`) and "Install from link" (HTTPS only); before installing, a dialog shows the plugin's name, version, author, `events` and `rights` in plain words and installs only after the user confirms; "Remove" deletes the package folder and its data after a confirm. Packages go into the data folder's `plugins/`, where the proxy picks them up without a restart (1.3.4).
 
-**Done when:** a non-developer accepts the terms, installs and removes Lunacord without a terminal, and installs, switches off and removes a WASM plugin from a file without a terminal; the owner signs off on the look (dark red, tabs, motion).
+**Done when:** a non-developer accepts the terms, installs and removes Lunacord Phoenix without a terminal, and installs, switches off and removes a WASM plugin from a file without a terminal; the owner signs off on the look (dark red, tabs, motion).
 
 ### 1.4.7. Terms of use (Nanda)
 
 **Files:** `TERMS.md` (repository root), its Russian version, `crates/phoecord-installer-gui/**` (shows it)
 
-- Plain-language terms the user accepts before installing: Lunacord modifies the Discord client and breaks Discord's Terms of Service, the account risk is the user's; no warranty (GPL-3.0 §15–16); what Lunacord does on the computer (local CA limited to Discord domains, local proxy, no telemetry, nothing leaves the machine); third-party plugins are the user's choice and run with the rights they show; where to report problems and leaks (`SECURITY.md`).
-- A version number in the file; the installer and `phoecord setup` record which version was accepted.
-- `phoecord setup` shows the same terms and asks to type "yes" before the first install.
+- Plain-language terms the user accepts before installing: Lunacord Phoenix modifies the Discord client and breaks Discord's Terms of Service, the account risk is the user's; no warranty (GPL-3.0 §15–16); what Lunacord Phoenix does on the computer (local CA limited to Discord domains, local proxy, no telemetry, nothing leaves the machine); third-party plugins are the user's choice and run with the rights they show; where to report problems and leaks (`SECURITY.md`).
+- A version number in the file; the installer and `lunacord-phoenix setup` record which version was accepted.
+- `lunacord-phoenix setup` shows the same terms and asks to type "yes" before the first install.
 
-**Done when:** the owner approves the text (English and Russian), and neither the GUI nor `phoecord setup` installs anything before the terms are accepted.
+**Done when:** the owner approves the text (English and Russian), and neither the GUI nor `lunacord-phoenix setup` installs anything before the terms are accepted.
 
 ### 1.4.4. Full rollback (Nanda)
 
@@ -399,14 +399,14 @@ Read access to the client's local cache (a `stores.sql`-like API) is not in Phas
 
 - Undo every logged step: CA from stores, loader DLL, autostart, folders.
 
-**Done when:** `phoecord uninstall` undoes every logged step, keeps going after a failed one and leaves an empty tree (tests over a fake `System` on all 3 OSes); the check on real machines is 1.4.6.
+**Done when:** `lunacord-phoenix uninstall` undoes every logged step, keeps going after a failed one and leaves an empty tree (tests over a fake `System` on all 3 OSes); the check on real machines is 1.4.6.
 
 ### 1.4.6. Manual check on real machines (Nanda)
 
 **Files:** none (results go into the ledger line that closes it).
 
 - Never on your own Discord install: use a VM (`scripts/dev/New-TestVm.ps1` creates one on Hyper-V) or a second OS user account, with Discord Canary and a test account.
-- On Windows, macOS and Linux: `phoecord setup`, reboot, check the proxy runs and Discord connects through it; then `phoecord uninstall` and check no Lunacord file, trust-store entry or autostart entry is left.
+- On Windows, macOS and Linux: `lunacord-phoenix setup`, reboot, check the proxy runs and Discord connects through it; then `lunacord-phoenix uninstall` and check no Lunacord Phoenix file, trust-store entry or autostart entry is left.
 
 **Done when:** all three OSes pass, or each failure has an issue.
 
@@ -416,11 +416,11 @@ Read access to the client's local cache (a `stores.sql`-like API) is not in Phas
 
 Found on 23.11 while checking 1.4.6 on Windows (Discord Canary on D:, the owner's Stable with Vencord untouched):
 
-1. `uninstall` left `ca.pem` and `ca.key`: the CA had been created by `launch` before `setup`, and `setup` logs only what it creates. Lunacord's own CA files belong to Lunacord whoever made them: `uninstall` removes them (and `install.log`), keeps `config.toml`.
-2. `uninstall` did not stop a running proxy (it kept listening on 18463): stop Lunacord's own proxy processes first.
+1. `uninstall` left `ca.pem` and `ca.key`: the CA had been created by `launch` before `setup`, and `setup` logs only what it creates. Lunacord Phoenix's own CA files belong to Lunacord Phoenix whoever made them: `uninstall` removes them (and `install.log`), keeps `config.toml`.
+2. `uninstall` did not stop a running proxy (it kept listening on 18463): stop Lunacord Phoenix's own proxy processes first.
 3. `launch` without arguments picks Stable, then Canary, then PTB, so it silently runs the main client through the proxy: add `--channel stable|ptb|canary`; with no flag and more than one client installed, list them and ask.
-4. `launch` fails with "address in use" when the proxy already runs from autostart: detect Lunacord on the port and only start the client with the proxy flag.
-5. The autostarted proxy is useless on its own, because the client's own shortcut does not pass `--proxy-server`: `setup` adds a Start-menu shortcut "Discord (Lunacord)" for the chosen channel that runs `phoecord launch --channel …`; `uninstall` removes it (logged).
+4. `launch` fails with "address in use" when the proxy already runs from autostart: detect Lunacord Phoenix on the port and only start the client with the proxy flag.
+5. The autostarted proxy is useless on its own, because the client's own shortcut does not pass `--proxy-server`: `setup` adds a Start-menu shortcut "Discord (Lunacord Phoenix)" for the chosen channel that runs `lunacord-phoenix launch --channel …`; `uninstall` removes it (logged).
 
 Also learnt: commands started from a packaged (MSIX) app such as the Claude desktop app write AppData and HKCU into the app's private cache, so manual checks must run from a normal terminal.
 
@@ -430,10 +430,10 @@ Also learnt: commands started from a packaged (MSIX) app such as the Claude desk
 
 **Files:** `crates/phoecord-installer/src/ca.rs`, `crates/phoecord-installer/src/system.rs`
 
-Found in the 1.4.6 re-check on 24.11: `ca.pem` had been recreated after it was trusted, and `setup` skipped trusting because `install.log` already had a `ca_trusted` line for the same path. The proxy then signed with an untrusted CA and Discord Canary restarted in a loop. `phoecord trust` fixed it by hand.
+Found in the 1.4.6 re-check on 24.11: `ca.pem` had been recreated after it was trusted, and `setup` skipped trusting because `install.log` already had a `ca_trusted` line for the same path. The proxy then signed with an untrusted CA and Discord Canary restarted in a loop. `lunacord-phoenix trust` fixed it by hand.
 
 - Record the certificate's fingerprint in the `ca_trusted` step; `ensure_ca` trusts again when the fingerprint differs or the store no longer holds it (a `System::is_trusted(fingerprint)` check: Windows `certutil -user -verifystore Root <thumbprint>`, macOS `security find-certificate -Z`, Linux NSS `certutil -L`).
-- `run` and `launch` warn once when the CA they load is not trusted, and say `phoecord trust` fixes it.
+- `run` and `launch` warn once when the CA they load is not trusted, and say `lunacord-phoenix trust` fixes it.
 
 **Done when:** a test over the fake `System` recreates the CA between two `setup` runs and the second run trusts the new one; the warning has a test.
 
@@ -458,7 +458,7 @@ On a real Mac (Apple Silicon, macOS 13+), with the `.dmg` of the next release or
 
 > **Cancelled** (owner's ruling, 2026-11-26).
 
-After every release, submit the release's Windows files (`Lunacord_<v>_x64-setup.exe`, both `.msi`, `phoecord.exe` and `version.dll` from the CLI archive) to the Microsoft Defender file submission as "incorrectly detected" (software developer), and note the submission ids in the ledger. Start with v0.5.0.
+After every release, submit the release's Windows files (`lunacord-phoenix-installer_<v>_x64-setup.exe`, both `.msi`, `lunacord-phoenix.exe` and `version.dll` from the CLI archive) to the Microsoft Defender file submission as "incorrectly detected" (software developer), and note the submission ids in the ledger. Start with v0.5.0.
 
 **Done when:** v0.5.0's files are submitted and the step is in `docs/GOVERNANCE.md` "Releases" under Kennurken's name.
 
@@ -502,7 +502,7 @@ After every release, submit the release's Windows files (`Lunacord_<v>_x64-setup
 
 - Named pipe per user; messages: status, settings get/set, UI events (JSON lines).
 
-**Done when:** the loader reports its status to `phoecord run`, visible in the proxy log.
+**Done when:** the loader reports its status to `lunacord-phoenix run`, visible in the proxy log.
 
 ### 1.5.6. Survive Discord updates (Kennurken)
 
@@ -535,7 +535,7 @@ Found in 1.5.7 on 24.11 (Discord Canary 1.0.1355): Electron starts 7 processes, 
 
 > **Moved to Phase 2 as 2.2.11** (owner's ruling, 2026-11-26).
 
-On Windows with Discord Canary, from the next release or a `main` build: put `version.dll` in the newest `app-x.y.z` (`phoecord setup --loader --channel canary`), start `phoecord launch --channel canary`, use the client for 10 minutes, quit. Check: `loader.log` has one `client build` line per start (no worker in child processes, 1.5.8), the `.text` hash equals the file's (the in-memory hash matches), detection takes under 20 ms, and the proxy log shows `loader connected: build …` (IPC, 1.5.5); no crash; `phoecord uninstall` removes the DLL.
+On Windows with Discord Canary, from the next release or a `main` build: put `version.dll` in the newest `app-x.y.z` (`lunacord-phoenix setup --loader --channel canary`), start `lunacord-phoenix launch --channel canary`, use the client for 10 minutes, quit. Check: `loader.log` has one `client build` line per start (no worker in child processes, 1.5.8), the `.text` hash equals the file's (the in-memory hash matches), detection takes under 20 ms, and the proxy log shows `loader connected: build …` (IPC, 1.5.5); no crash; `lunacord-phoenix uninstall` removes the DLL.
 
 **Done when:** every check passes, written in the ledger with the Canary build.
 

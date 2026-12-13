@@ -85,7 +85,7 @@ pub struct Proxy {
     package_watcher: std::sync::Mutex<Option<DebouncedWatcher>>,
     /// Decode (and re-encode) the gateway even when no plugin needs it (self-test).
     pub force_decode: bool,
-    /// Set by `phoecord dev record-fixtures` only (see [`Proxy::record_into`]).
+    /// Set by `lunacord-phoenix dev record-fixtures` only (see [`Proxy::record_into`]).
     recorder: std::sync::OnceLock<record::Recorder>,
     /// Servers the gateway never carried that were fetched over REST ([`Proxy::complete_guild`]):
     /// each is asked once, and the answer (`None` when it failed) is kept.
@@ -151,7 +151,7 @@ impl Proxy {
     }
 
     /// Write this proxy's dev console token to `dev-token` in the data folder, so
-    /// `phoecord dev console` can attach. Call it for the proxy that serves the client only.
+    /// `lunacord-phoenix dev console` can attach. Call it for the proxy that serves the client only.
     pub fn publish_dev_token(&self) -> Result<()> {
         dev::write_token(&self.paths.data, &self.dev_token)
     }

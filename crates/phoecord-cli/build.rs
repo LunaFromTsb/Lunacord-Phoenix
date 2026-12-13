@@ -1,4 +1,4 @@
-//! Embeds the app icon and version info in `phoecord.exe` (the proxy that autostart and the
+//! Embeds the app icon and version info in `lunacord-phoenix.exe` (the proxy that autostart and the
 //! shortcuts run), so Task Manager and Explorer show the Lunacord icon for it too. The icon file is
 //! shared with the installer window. Other targets need nothing.
 
@@ -12,11 +12,11 @@ fn main() {
     }
     let mut res = winresource::WindowsResource::new();
     res.set_icon(ICON)
-        .set("ProductName", "Lunacord")
-        .set("FileDescription", "Lunacord proxy")
+        .set("ProductName", "Lunacord Phoenix")
+        .set("FileDescription", "Lunacord Phoenix proxy")
         .set(
             "LegalCopyright",
-            "Copyright (C) 2026 Cheterin Group. GPL-3.0-or-later.",
+            "Copyright (C) 2026 LunaRBX. GPL-3.0-or-later.",
         );
     res.compile().expect("embedding the Windows icon resource");
 }

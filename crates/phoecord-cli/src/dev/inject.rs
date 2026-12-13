@@ -1,4 +1,4 @@
-//! `phoecord dev inject <exe>` (task 2.1.7 prototype): launcher injection into a client that does
+//! `lunacord-phoenix dev inject <exe>` (task 2.1.7 prototype): launcher injection into a client that does
 //! not import a DLL this loader could sideload — Phoenix, as of `docs/research/phoenix-recon.md`.
 //!
 //! Starts `exe` suspended, queues an APC that calls `LoadLibraryW` on the loader DLL on the
@@ -8,7 +8,7 @@
 //! argument handling and the result message.
 //!
 //! This is a developer tool for proving the mechanism and measuring it (2.1.7's "done when").
-//! `phoecord launch --channel phoenix` injects the same way, with the transport it picked
+//! `lunacord-phoenix launch --channel phoenix` injects the same way, with the transport it picked
 //! (`phoecord_installer::phoenix`, 2.2.8).
 
 use crate::tf;

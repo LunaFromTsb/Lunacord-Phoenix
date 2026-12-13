@@ -219,7 +219,7 @@ impl FixEmbeds {
                     env!("CARGO_PKG_VERSION"),
                     "Rewrite X, Instagram and TikTok links you send for working embeds",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m
             },
         }

@@ -1022,7 +1022,7 @@ impl PermissionsViewer {
             env!("CARGO_PKG_VERSION"),
             "What users, channels and roles are allowed to do",
         );
-        m.authors = vec!["Cheterin Group".into()];
+        m.authors = vec!["LunaRBX".into()];
         m.vencord = Some("PermissionsViewer".into());
         m.menu = vec![
             MenuEntry::new(MENU_USER, "menu-view-permissions")

@@ -1,4 +1,4 @@
-//! `phoecord signatures install <file or folder>` and `phoecord signatures list` (task 2.2.10):
+//! `lunacord-phoenix signatures install <file or folder>` and `lunacord-phoenix signatures list` (task 2.2.10):
 //! the signature hot-fix path. The work is in `phoecord_installer::signatures`.
 
 use crate::tf;

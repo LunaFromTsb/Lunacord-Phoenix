@@ -28,7 +28,7 @@ pub struct Config {
     /// `launch`, `setup` and the window look in them next to the default places.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub clients: Vec<PathBuf>,
-    /// `[phoenix]`: how `phoecord launch --channel phoenix` runs Desktop Phoenix (2.2.8).
+    /// `[phoenix]`: how `lunacord-phoenix launch --channel phoenix` runs Desktop Phoenix (2.2.8).
     pub phoenix: Phoenix,
     /// One table per plugin id; `enabled` is a key inside it, the rest are the plugin's own settings.
     pub plugins: BTreeMap<String, toml::Table>,
@@ -90,11 +90,11 @@ pub fn upstream_is_valid(s: &str) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Phoenix {
-    /// Which transport a Phoenix launch uses; `phoecord launch --transport` overrides it.
+    /// Which transport a Phoenix launch uses; `lunacord-phoenix launch --transport` overrides it.
     pub transport: PhoenixTransport,
-    /// Other DLLs `phoecord launch` loads into Phoenix after Lunacord's loader, in this order (for
+    /// Other DLLs `lunacord-phoenix launch` loads into Phoenix after Lunacord's loader, in this order (for
     /// example another mod the user runs alongside, such as Sunbird's `phoenix.dll`).
-    /// `phoecord launch --also-inject` replaces the list for one launch. Empty by default.
+    /// `lunacord-phoenix launch --also-inject` replaces the list for one launch. Empty by default.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub also_inject: Vec<PathBuf>,
     /// Ask the gateway for a full `READY` (every guild with its channels, roles and emojis) by
@@ -110,17 +110,17 @@ pub struct Phoenix {
     /// Gate-only (2.4.30): start Phoenix with the access gate's bypass and no other hook, no
     /// plugins and no proxy. `auto` (the default) does so on a Discord build Lunacord has no
     /// signature table for, where its other hooks would stay off or miss; `on` always, `off` never.
-    /// `phoecord launch --gate-only` and `--full` override it for one launch.
+    /// `lunacord-phoenix launch --gate-only` and `--full` override it for one launch.
     pub gate_only: GateOnly,
-    /// Which Phoenix build `phoecord launch --channel phoenix` starts (2.4.30): `None` (the
+    /// Which Phoenix build `lunacord-phoenix launch --channel phoenix` starts (2.4.30): `None` (the
     /// default) or `latest` follows `release` (2.4.31; `latest` downloads a newer build before
     /// starting), `installed` is the installed one, a version one of the builds kept beside it
     /// (`…\DiscordPhoenix\phoecord-builds\<version>`). `--build` overrides it for one launch. A
     /// version no longer there starts the installed build.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub build: Option<String>,
-    /// The Phoenix release `phoecord launch --channel phoenix` follows when `build` is unset
-    /// (2.4.31). `phoecord launch --release` overrides it for one launch.
+    /// The Phoenix release `lunacord-phoenix launch --channel phoenix` follows when `build` is unset
+    /// (2.4.31). `lunacord-phoenix launch --release` overrides it for one launch.
     pub release: PhoenixRelease,
     /// Let builds kept beside the installed one share its data folders (2.4.30). Off by
     /// default: each kept build runs with `LIBDISCORD_DATA_DIR` = `<build>\data\local` and
@@ -288,7 +288,7 @@ impl Config {
         let body = toml::to_string_pretty(self)?;
         let text = format!(
             "# Lunacord config. Changes apply live (no restart), except `listen`.\n\
-             # Plugins: `phoecord plugins`; switch with `phoecord enable NAME` / `phoecord disable NAME`.\n\n{body}"
+             # Plugins: `lunacord-phoenix plugins`; switch with `lunacord-phoenix enable NAME` / `lunacord-phoenix disable NAME`.\n\n{body}"
         );
         let tmp = path.with_extension("toml.tmp");
         std::fs::write(&tmp, text)?;

@@ -1,4 +1,4 @@
-# QuestMaster: the script's log lines (Lunacord log and questmaster.log) and notifications.
+# QuestMaster: the script's log lines (Lunacord Phoenix log and questmaster.log) and notifications.
 qm-file-path = [System] Logging to file: { $path }
 qm-session-start = === QuestMaster { $version } session start ===
 qm-timer-failed = [System] Could not set a timer: { $error }

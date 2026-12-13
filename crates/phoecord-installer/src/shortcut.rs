@@ -1,12 +1,12 @@
 //! Install step: a menu shortcut that starts one Discord channel through the proxy.
 //!
 //! The client's own shortcut does not pass `--proxy-server`, so a proxy that runs at login is not
-//! used by it. This shortcut runs `phoecord launch --channel <c>` instead (which reuses the running
+//! used by it. This shortcut runs `lunacord-phoenix launch --channel <c>` instead (which reuses the running
 //! proxy).
 //!
-//! * Windows: `<Start Menu>\Programs\Discord Canary (Lunacord).lnk`, made through [`System`].
-//! * Linux: `$XDG_DATA_HOME/applications/Discord Canary (Lunacord).desktop`.
-//! * macOS: skipped; `phoecord launch --channel <c>` is the way.
+//! * Windows: `<Start Menu>\Programs\Discord Canary (Lunacord Phoenix).lnk`, made through [`System`].
+//! * Linux: `$XDG_DATA_HOME/applications/Discord Canary (Lunacord Phoenix).desktop`.
+//! * macOS: skipped; `lunacord-phoenix launch --channel <c>` is the way.
 //!
 //! The file is logged as a `File` step, so `uninstall` removes it like any other file.
 
@@ -29,7 +29,7 @@ pub enum Outcome {
     Unsupported(Os),
 }
 
-/// `Discord Canary (Lunacord)`.
+/// `Discord Canary (Lunacord Phoenix)`.
 pub fn name(channel: Channel) -> String {
     let client = match channel {
         Channel::Stable => "Discord",
@@ -38,7 +38,7 @@ pub fn name(channel: Channel) -> String {
         // Its own name, so it is never taken for Discord's own Phoenix shortcut (2.2.8).
         Channel::Phoenix => "Discord Phoenix",
     };
-    format!("{client} (Lunacord)")
+    format!("{client} (Lunacord Phoenix)")
 }
 
 /// The arguments the shortcut passes: `launch --channel canary`.
@@ -104,7 +104,7 @@ pub fn target_name(t: &Target) -> String {
         None => name(t.channel),
         Some(root) => {
             let plain = name(t.channel);
-            let base = plain.strip_suffix(" (Lunacord)").unwrap_or(&plain);
+            let base = plain.strip_suffix(" (Lunacord Phoenix)").unwrap_or(&plain);
             format!("{base} (Lunacord, {})", folder_tag(root))
         }
     }
@@ -263,7 +263,7 @@ pub fn install_target_shortcut(
                 &format!("Start {name} through Lunacord"),
             )?;
             if t.channel == Channel::Phoenix {
-                // The client's own icon replaces this one when `phoecord launch` starts.
+                // The client's own icon replaces this one when `lunacord-phoenix launch` starts.
                 brand(sys, &file, Some(&env.proxy_exe));
             }
         }
@@ -450,11 +450,11 @@ mod tests {
 
     #[test]
     fn names_follow_the_channel() {
-        assert_eq!(name(Channel::Canary), "Discord Canary (Lunacord)");
-        assert_eq!(name(Channel::Stable), "Discord (Lunacord)");
-        assert_eq!(name(Channel::Ptb), "Discord PTB (Lunacord)");
+        assert_eq!(name(Channel::Canary), "Discord Canary (Lunacord Phoenix)");
+        assert_eq!(name(Channel::Stable), "Discord (Lunacord Phoenix)");
+        assert_eq!(name(Channel::Ptb), "Discord PTB (Lunacord Phoenix)");
         assert_eq!(arguments(Channel::Ptb), "launch --channel ptb");
-        assert_eq!(name(Channel::Phoenix), "Discord Phoenix (Lunacord)");
+        assert_eq!(name(Channel::Phoenix), "Discord Phoenix (Lunacord Phoenix)");
         assert_eq!(arguments(Channel::Phoenix), "launch --channel phoenix");
     }
 
@@ -464,11 +464,11 @@ mod tests {
         let e = env(Os::Windows, t.path());
         let sys = FakeSystem::default();
         let r = install_with(&e, &sys, Some(Channel::Phoenix)).unwrap();
-        let lnk = e.start_menu.join("Discord Phoenix (Lunacord).lnk");
+        let lnk = e.start_menu.join("Discord Phoenix (Lunacord Phoenix).lnk");
         assert_eq!(
             r.shortcut,
             Outcome::Created {
-                name: "Discord Phoenix (Lunacord)".into(),
+                name: "Discord Phoenix (Lunacord Phoenix)".into(),
                 path: lnk.clone()
             }
         );
@@ -499,11 +499,11 @@ mod tests {
         let e = env(Os::Windows, t.path());
         let sys = FakeSystem::default();
         let r = install_with(&e, &sys, Some(Channel::Canary)).unwrap();
-        let lnk = e.start_menu.join("Discord Canary (Lunacord).lnk");
+        let lnk = e.start_menu.join("Discord Canary (Lunacord Phoenix).lnk");
         assert_eq!(
             r.shortcut,
             Outcome::Created {
-                name: "Discord Canary (Lunacord)".into(),
+                name: "Discord Canary (Lunacord Phoenix)".into(),
                 path: lnk.clone()
             }
         );
@@ -530,9 +530,9 @@ mod tests {
         e.proxy_exe = "/opt/phoecord/phoecord".into();
         let sys = FakeSystem::default();
         install_with(&e, &sys, Some(Channel::Stable)).unwrap();
-        let f = e.applications_dir.join("Discord (Lunacord).desktop");
+        let f = e.applications_dir.join("Discord (Lunacord Phoenix).desktop");
         let text = std::fs::read_to_string(&f).unwrap();
-        assert!(text.contains("Name=Discord (Lunacord)"), "{text}");
+        assert!(text.contains("Name=Discord (Lunacord Phoenix)"), "{text}");
         assert!(
             text.contains("Exec=\"/opt/phoecord/phoecord\" launch --channel stable"),
             "{text}"
@@ -542,7 +542,7 @@ mod tests {
 
     #[test]
     fn exec_words_are_quoted_for_a_desktop_file() {
-        assert_eq!(exec_word("/usr/bin/phoecord"), "\"/usr/bin/phoecord\"");
+        assert_eq!(exec_word("/usr/bin/lunacord-phoenix"), "\"/usr/bin/lunacord-phoenix\"");
         assert_eq!(exec_word("/home/a b/50%"), "\"/home/a b/50%%\"");
         assert_eq!(exec_word("a\"b$c`d"), "\"a\\\\\"b\\\\$c\\\\`d\"");
         assert_eq!(exec_word("a\\b"), "\"a\\\\\\\\b\"");
@@ -551,13 +551,13 @@ mod tests {
     #[test]
     fn a_desktop_entry_quotes_an_argument_with_a_space_and_names_its_icon() {
         let text = desktop_entry(
-            "Discord Phoenix (Lunacord)",
-            Path::new("/usr/bin/phoecord"),
+            "Discord Phoenix (Lunacord Phoenix)",
+            Path::new("/usr/bin/lunacord-phoenix"),
             &["launch".into(), "--client".into(), "/home/a b/app".into()],
             Some("/home/a b/discord.png"),
         );
         assert!(
-            text.contains("Exec=\"/usr/bin/phoecord\" launch --client \"/home/a b/app\"\n"),
+            text.contains("Exec=\"/usr/bin/lunacord-phoenix\" launch --client \"/home/a b/app\"\n"),
             "{text}"
         );
         assert!(text.contains("Icon=/home/a b/discord.png\n"), "{text}");
@@ -582,7 +582,7 @@ mod tests {
         let ta = Target::of(&listed, &a);
         let tb = Target::of(&listed, &b);
         assert_eq!(ta.root, None);
-        assert_eq!(target_name(&ta), "Discord Phoenix (Lunacord)");
+        assert_eq!(target_name(&ta), "Discord Phoenix (Lunacord Phoenix)");
         assert_eq!(tb.root, Some(b.root.clone()));
         assert_ne!(target_name(&tb), target_name(&ta));
         assert!(target_name(&tb).starts_with("Discord Phoenix (Lunacord, "));
@@ -609,7 +609,7 @@ mod tests {
         // The custom one is on; the default one is not, and no plain shortcut was made.
         assert_eq!(is_set_up(&e, &listed, &b), Some(true));
         assert_eq!(is_set_up(&e, &listed, &a), Some(false));
-        assert!(!e.start_menu.join("Discord Phoenix (Lunacord).lnk").exists());
+        assert!(!e.start_menu.join("Discord Phoenix (Lunacord Phoenix).lnk").exists());
         assert!(
             sys.calls().iter().any(
                 |c| c.contains("--client") && c.contains("D:/Games/Discord/phoenix-2.0.101304")
@@ -629,7 +629,7 @@ mod tests {
             channel: Channel::Phoenix,
             root: Some(b.root),
         };
-        let text = desktop_text(Path::new("/usr/bin/phoecord"), &t);
+        let text = desktop_text(Path::new("/usr/bin/lunacord-phoenix"), &t);
         assert!(
             text.contains("launch --channel phoenix --client \"/opt/discord phoenix\"\n"),
             "{text}"
@@ -694,7 +694,7 @@ mod tests {
 
     #[test]
     fn the_app_id_is_the_one_the_loader_gives_the_window() {
-        assert_eq!(PHOENIX_APP_ID, "Lunacord.DiscordPhoenix");
+        assert_eq!(PHOENIX_APP_ID, "LunacordPhoenix.DiscordPhoenix");
     }
 
     #[test]
@@ -709,13 +709,13 @@ mod tests {
     #[test]
     fn the_brand_script_quotes_every_value_and_sets_icon_and_id() {
         let s = brand_script(
-            Path::new(r"C:\Users\O'Neil\Start Menu\Discord Phoenix (Lunacord).lnk"),
+            Path::new(r"C:\Users\O'Neil\Start Menu\Discord Phoenix (Lunacord Phoenix).lnk"),
             Some(Path::new(r"C:\Discord\phoenix-2\Discord.exe")),
-            "Lunacord.DiscordPhoenix",
+            "LunacordPhoenix.DiscordPhoenix",
         );
         assert!(s.starts_with("Add-Type -TypeDefinition @'\n"), "{s}");
         assert!(s.contains("\n'@; [PcLnk]::Brand("), "{s}");
-        assert!(s.contains(r"'C:\Users\O''Neil\Start Menu\Discord Phoenix (Lunacord).lnk'"));
+        assert!(s.contains(r"'C:\Users\O''Neil\Start Menu\Discord Phoenix (Lunacord Phoenix).lnk'"));
         assert!(s.contains(r"'C:\Discord\phoenix-2\Discord.exe', 'Lunacord.DiscordPhoenix')"));
         let none = brand_script(Path::new("a.lnk"), None, "X");
         assert!(none.ends_with("Brand('a.lnk', '', 'X')"), "{none}");
@@ -757,7 +757,7 @@ mod tests {
             .collect();
         assert_eq!(brands.len(), 1, "{brands:?}");
         assert!(
-            brands[0].contains("Discord Phoenix (Lunacord).lnk"),
+            brands[0].contains("Discord Phoenix (Lunacord Phoenix).lnk"),
             "{brands:?}"
         );
         assert!(brands[0].ends_with(PHOENIX_APP_ID), "{brands:?}");
@@ -766,7 +766,7 @@ mod tests {
     #[test]
     fn repair_brands_an_old_shortcut_once() {
         let t = tempfile::tempdir().unwrap();
-        let lnk = t.path().join("Discord Phoenix (Lunacord).lnk");
+        let lnk = t.path().join("Discord Phoenix (Lunacord Phoenix).lnk");
         std::fs::write(&lnk, b"lnk").unwrap();
         let sys = FakeSystem::default();
         let exe = Path::new(r"C:\D\Discord.exe");
@@ -787,12 +787,12 @@ mod tests {
     #[test]
     fn the_powershell_quotes_every_value() {
         let s = lnk_script(
-            Path::new(r"C:\Users\O'Neil\Start Menu\Discord (Lunacord).lnk"),
-            Path::new(r"C:\Program Files\phoecord.exe"),
+            Path::new(r"C:\Users\O'Neil\Start Menu\Discord (Lunacord Phoenix).lnk"),
+            Path::new(r"C:\Program Files\lunacord-phoenix.exe"),
             "launch --channel canary",
             "Start $(evil) through Lunacord",
         );
-        assert!(s.contains(r"'C:\Users\O''Neil\Start Menu\Discord (Lunacord).lnk'"));
+        assert!(s.contains(r"'C:\Users\O''Neil\Start Menu\Discord (Lunacord Phoenix).lnk'"));
         assert!(s.contains("$s.Arguments = 'launch --channel canary'"));
         assert!(s.contains("'Start $(evil) through Lunacord'"));
     }

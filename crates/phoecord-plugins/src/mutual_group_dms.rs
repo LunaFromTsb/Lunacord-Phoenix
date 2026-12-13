@@ -367,7 +367,7 @@ impl MutualGroupDms {
                     env!("CARGO_PKG_VERSION"),
                     "Lists the group DMs you share with a user",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("MutualGroupDMs".into());
                 m
             },

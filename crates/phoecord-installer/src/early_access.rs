@@ -4,7 +4,7 @@
 //! Phoenix into `%LOCALAPPDATA%\Discord\phoenix-<version>\` next to the Electron `app-<version>`
 //! folders, with its data in `Discord\phoenix`. That Phoenix resolves its static imports from
 //! System32 only, so a `version.dll` beside it is never loaded: Lunacord gets in only through
-//! `phoecord launch --channel phoenix`, which starts the newest `phoenix-<version>` in place and
+//! `lunacord-phoenix launch --channel phoenix`, which starts the newest `phoenix-<version>` in place and
 //! injects the loader (the "Discord Phoenix (Lunacord)" shortcut runs exactly that). Nothing of
 //! Lunacord's goes into Discord's folder.
 //!
@@ -178,7 +178,7 @@ pub fn install_shortcut_name() -> String {
 }
 
 /// Makes sure the "Discord Phoenix (Lunacord)" shortcuts exist (Start menu, and `desktop`'s) for
-/// the early-access Phoenix: `phoecord launch --channel phoenix`, which starts the newest
+/// the early-access Phoenix: `lunacord-phoenix launch --channel phoenix`, which starts the newest
 /// `phoenix-x.y.z` in place and injects the loader. When Lunacord's own install is also there
 /// (`phoecord_install`), it gets a second shortcut with [`install_shortcut_name`] that starts it
 /// by its folder. The files are logged, so `uninstall` removes them. Done once per state, and
@@ -308,7 +308,7 @@ pub fn repair_shortcut_icons(
 }
 
 /// The `.desktop` entries "Discord Phoenix (Lunacord)" on Linux, in `applications_dir`: the plain
-/// name starts the first Phoenix of `clients` through `phoecord launch --channel phoenix` (Discord's
+/// name starts the first Phoenix of `clients` through `lunacord-phoenix launch --channel phoenix` (Discord's
 /// early-access one first, as `launch` picks it), and when Lunacord's own install is also there,
 /// a second entry with [`install_shortcut_name`] starts it by its folder (`--client`). Each
 /// entry names the Phoenix package's icon when it ships one. The files are logged, so `uninstall`
@@ -394,7 +394,7 @@ mod tests {
         let discord = t.path().join("Local/Discord");
         let ours = early(&discord, "2.0.101321");
         let foreign = early(&discord, "2.0.101400");
-        std::fs::write(ours.join("version.dll"), b"phoecord loader").unwrap();
+        std::fs::write(ours.join("version.dll"), b"lunacord-phoenix loader").unwrap();
         std::fs::write(ours.join(BESIDE_FILE), b"mode=proxy\n").unwrap();
         std::fs::write(foreign.join("version.dll"), b"someone else's").unwrap();
         std::fs::create_dir_all(&e.data_dir).unwrap();
@@ -632,7 +632,7 @@ mod linux_tests {
     fn a_linux_phoenix_gets_a_desktop_entry_that_uninstall_removes() {
         let t = tempfile::tempdir().unwrap();
         let mut e = env(Os::Linux, t.path());
-        e.proxy_exe = "/usr/bin/phoecord".into();
+        e.proxy_exe = "/usr/bin/lunacord-phoenix".into();
         let config = t.path().join("home/.config");
         phoenix_build(&config.join("discord/phoenix-2.0.101321"));
         let clients = clients_of(&config, None);
@@ -645,7 +645,7 @@ mod linux_tests {
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains("Name=Discord Phoenix (Lunacord)\n"), "{text}");
         assert!(
-            text.contains("Exec=\"/usr/bin/phoecord\" launch --channel phoenix\n"),
+            text.contains("Exec=\"/usr/bin/lunacord-phoenix\" launch --channel phoenix\n"),
             "{text}"
         );
         assert!(text.contains("Icon=discord\n"), "{text}");

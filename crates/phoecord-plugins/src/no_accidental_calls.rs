@@ -25,7 +25,7 @@ impl NoAccidentalCalls {
             env!("CARGO_PKG_VERSION"),
             "Hides the DM header's call buttons; call from the \"+\" menu or a right-click instead (Phoenix)",
         );
-        m.authors = vec!["Cheterin Group".into()];
+        m.authors = vec!["LunaRBX".into()];
         NoAccidentalCalls { manifest: m }
     }
 }

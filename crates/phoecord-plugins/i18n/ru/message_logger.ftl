@@ -28,4 +28,4 @@ window-empty = (без текста)
 window-removed = Удалённые вложения: { $files }
 window-close = Закрыть
 history-none = Для этого сообщения ничего не записано: ни правок, ни удаления.
-history-no-window = Окну истории нужен Lunacord внутри Phoenix.
+history-no-window = Окну истории нужен Lunacord Phoenix внутри Phoenix.

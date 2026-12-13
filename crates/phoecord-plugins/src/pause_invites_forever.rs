@@ -61,7 +61,7 @@ impl PauseInvitesForever {
                     env!("CARGO_PKG_VERSION"),
                     "Pause invites to a server indefinitely",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("PauseInvitesForever".into());
                 m.menu = vec![
                     MenuEntry::new(MENU, "menu-pause-invites")

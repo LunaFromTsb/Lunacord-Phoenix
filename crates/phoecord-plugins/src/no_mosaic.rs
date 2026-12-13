@@ -31,7 +31,7 @@ impl NoMosaic {
             env!("CARGO_PKG_VERSION"),
             "Removes Discord image mosaic",
         );
-        m.authors = vec!["Cheterin Group".into()];
+        m.authors = vec!["LunaRBX".into()];
         m.vencord = Some("NoMosaic".into());
         NoMosaic { manifest: m }
     }

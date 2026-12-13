@@ -1,20 +1,20 @@
 //! Taskbar pins of a running Phoenix start through Lunacord (issue #416).
 //!
-//! Desktop Phoenix gets the loader only when `phoecord launch --channel phoenix` starts it. If a
+//! Desktop Phoenix gets the loader only when `lunacord-phoenix launch --channel phoenix` starts it. If a
 //! user pins the running window to the taskbar, Windows pins plain `Discord.exe`, and every start
 //! from that pin comes without the loader (and without the access gate's bypass, 2.4.26).
 //!
 //! The fix: once the client's main window exists, the loader sets that window's AppUserModel
 //! properties (`RelaunchCommand`, `RelaunchDisplayNameResource`, `RelaunchIconResource`, then
-//! `ID`). A pin made from the window afterwards runs `phoecord launch --channel phoenix`.
+//! `ID`). A pin made from the window afterwards runs `lunacord-phoenix launch --channel phoenix`.
 //!
 //! A window with an explicit ID takes its taskbar icon from a Start menu shortcut with the same
-//! ID, so the "Discord Phoenix (Lunacord)" shortcuts `phoecord` makes carry [`APP_ID`] and the
+//! ID, so the "Discord Phoenix (Lunacord Phoenix)" shortcuts `phoecord` makes carry [`APP_ID`] and the
 //! client's icon (`phoecord_installer::shortcut::brand`); `RelaunchIconResource` is the fallback.
 //!
 //! Plan §2.4 item 6 stays: Discord's own files and shortcuts are not touched, and there is no
 //! IFEO. Only pins made after this change are affected; an older pin keeps starting plain
-//! `Discord.exe`. Only a client a `phoecord launch` started is changed
+//! `Discord.exe`. Only a client a `lunacord-phoenix launch` started is changed
 //! ([`crate::choice::ENV_LAUNCHER`] names the launcher).
 //!
 //! Known gap: Microsoft recommends clearing these properties before the window is destroyed. We
@@ -25,10 +25,10 @@
 use std::path::Path;
 
 /// The AppUserModel ID given to the Phoenix window, and to the Start menu shortcuts that start it.
-pub const APP_ID: &str = "Lunacord.DiscordPhoenix";
+pub const APP_ID: &str = "LunacordPhoenix.DiscordPhoenix";
 
-/// The name a pin shows: the same as the Start menu shortcut `phoecord install` creates.
-pub const DISPLAY_NAME: &str = "Discord Phoenix (Lunacord)";
+/// The name a pin shows: the same as the Start menu shortcut `lunacord-phoenix install` creates.
+pub const DISPLAY_NAME: &str = "Discord Phoenix (Lunacord Phoenix)";
 
 /// The command a pin runs: `"<launcher>" launch --channel phoenix`. `None` when the path is not
 /// valid Unicode or holds a `"`, which cannot be quoted.
@@ -330,19 +330,19 @@ mod tests {
 
     #[test]
     fn command_quotes_the_path() {
-        let p = PathBuf::from(r"C:\Program Files\Lunacord\phoecord.exe");
+        let p = PathBuf::from(r"C:\Program Files\Lunacord\lunacord-phoenix.exe");
         assert_eq!(
             relaunch_command(&p).as_deref(),
-            Some(r#""C:\Program Files\Lunacord\phoecord.exe" launch --channel phoenix"#)
+            Some(r#""C:\Program Files\Lunacord\lunacord-phoenix.exe" launch --channel phoenix"#)
         );
     }
 
     #[test]
     fn command_without_spaces_is_still_quoted() {
-        let p = PathBuf::from(r"C:\pc\phoecord.exe");
+        let p = PathBuf::from(r"C:\pc\lunacord-phoenix.exe");
         assert_eq!(
             relaunch_command(&p).as_deref(),
-            Some(r#""C:\pc\phoecord.exe" launch --channel phoenix"#)
+            Some(r#""C:\pc\lunacord-phoenix.exe" launch --channel phoenix"#)
         );
     }
 
@@ -377,7 +377,7 @@ mod tests {
     #[test]
     fn non_unicode_paths_are_refused() {
         use std::os::unix::ffi::OsStrExt;
-        let p = Path::new(std::ffi::OsStr::from_bytes(b"/x/\xff/phoecord"));
+        let p = Path::new(std::ffi::OsStr::from_bytes(b"/x/\xff/lunacord-phoenix"));
         assert_eq!(relaunch_command(p), None);
         assert_eq!(icon_resource(p, 1), None);
     }

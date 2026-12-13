@@ -37,7 +37,7 @@ impl OverrideForumDefaults {
                     env!("CARGO_PKG_VERSION"),
                     "Your own default forum layout and sort order",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("OverrideForumDefaults".into());
                 m
             },

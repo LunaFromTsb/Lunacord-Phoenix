@@ -1,4 +1,4 @@
-/* Lunacord site, 3.3.2: "dark, technical, with a live diagram". Colours come only from the tokens
+/* Lunacord Phoenix site, 3.3.2: "dark, technical, with a live diagram". Colours come only from the tokens
  * (src/styles/tokens.css and the rule generated from theme.rs and the logo); sizes are CSS px and
  * the whole site renders at zoom .8, so the real size is ×0.8. */
 @import "./tokens.css";
@@ -406,7 +406,7 @@ pre.code { margin: 0; padding: 18px; overflow-x: auto; background: var(--surface
   .hero .ledger { animation-delay: .32s; }
 
   /* fig. 1 (desktop): a spark per lane, 250 ms apart. Pass and rewrite reach Discord and their
-   * result slides in; a drop bursts at the Lunacord node. The spark moves by transform only. */
+   * result slides in; a drop bursts at the Lunacord Phoenix node. The spark moves by transform only. */
   .hero .lane .spark { animation: travel 1.6s var(--ease-io) both; }
   .hero .lane[data-v="drop"] .spark { animation-name: travel-drop; }
   .hero .lane[data-v="drop"] .spark::after { animation: burst 1.6s var(--ease-io) both; animation-delay: inherit; }

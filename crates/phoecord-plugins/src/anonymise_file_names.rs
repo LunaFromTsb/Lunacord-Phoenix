@@ -70,7 +70,7 @@ impl AnonymiseFileNames {
                     env!("CARGO_PKG_VERSION"),
                     "Anonymise uploaded file names",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("AnonymiseFileNames".into());
                 m
             },

@@ -1,6 +1,6 @@
 //! Loader ↔ proxy IPC: the message types, the line codec and the retry schedule.
 //!
-//! The loader (inside the Discord client) is the *client* and `phoecord run` / `launch` is the
+//! The loader (inside the Discord client) is the *client* and `lunacord-phoenix run` / `launch` is the
 //! *server* of a per-user Windows named pipe ([`crate::pipe`]). This module has no OS code, so
 //! both sides use it (the proxy depends on this crate with the `dll` feature off) and the tests run
 //! on every OS. It is the one place that defines the protocol.
@@ -860,7 +860,7 @@ pub fn pipe_name(user_sid: &str) -> String {
 }
 
 /// Waits (ms) before each connection attempt of the loader; after the last one it gives up. The
-/// proxy usually runs already (the client is started by `phoecord launch`), and when it starts a
+/// proxy usually runs already (the client is started by `lunacord-phoenix launch`), and when it starts a
 /// moment later the later attempts catch it.
 pub const CONNECT_DELAYS_MS: [u64; 5] = [0, 500, 2_000, 5_000, 15_000];
 

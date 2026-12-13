@@ -9,7 +9,7 @@
 //! message menu, "Quick Mention". It asks Discord for the message (the menu gives its id only),
 //! and puts `<@author> ` in the message box the way GifPaste does: on the clipboard, then Ctrl+V
 //! to the client once the menu has closed (`outside::paste`). The mention stays on the clipboard.
-//! On the proxy transport the plugins run in `phoecord.exe`, which pastes into the client's
+//! On the proxy transport the plugins run in `lunacord-phoenix.exe`, which pastes into the client's
 //! window (its process id comes with the loader's `hello`). Where that cannot be done (the client
 //! is not in front) the mention is copied and a notification says to paste it. Not ported:
 //! leaving the entry out where the user may not send (the client refuses the send there anyway).

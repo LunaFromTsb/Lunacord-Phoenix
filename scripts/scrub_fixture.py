@@ -28,7 +28,7 @@ array of several. --map reads and updates a local id-mapping file (real snowflak
 snowflake): pass the same file across every fixture from one capture so repeated ids stay
 consistent, and never commit that file — it is the key that would undo the scrub.
 
-With --dir, INPUT is the folder `phoecord dev record-fixtures` filled: every *.json in it is
+With --dir, INPUT is the folder `lunacord-phoenix dev record-fixtures` filled: every *.json in it is
 scrubbed with one map that stays in memory (with --trim N, long lists and maps keyed by ids are
 first cut to N entries, so less of a real account is kept at all), the result is checked for real ids and names that got
 through (then nothing is written), and what was kept as captured is listed for the human review.

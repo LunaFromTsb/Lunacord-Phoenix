@@ -6,7 +6,7 @@
 //! The plugin remembers recent messages. When Discord says one was deleted, the client gets an edit
 //! instead, with a "deleted" line on top; edits get their earlier versions underneath. Like Vencord,
 //! this only lasts until the client reloads the channel. With `write_log` every deletion and edit is
-//! also appended to `data/plugins/message_logger/messages.jsonl` (read it with `phoecord log`).
+//! also appended to `data/plugins/message_logger/messages.jsonl` (read it with `lunacord-phoenix log`).
 //! What it showed is also kept as [`Marks`], which the loader's hook on Phoenix's message row reads.
 //! While that hook is on in the same process ([`Marks::show_in_rows`], an in-process launch), the
 //! rows say it instead and the text is left as it was: a deletion becomes an update with the
@@ -481,7 +481,7 @@ impl MessageLogger {
                     env!("CARGO_PKG_VERSION"),
                     "Keep deleted messages visible and show edit history",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("MessageLogger".into());
                 m.menu = vec![
                     MenuEntry::new(MENU_HISTORY, "menu-view-edit-history").with_icon("Clock"),

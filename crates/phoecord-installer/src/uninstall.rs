@@ -112,7 +112,7 @@ fn undo(step: &Step, entries: &[Entry], sys: &dyn System) -> Result<Outcome> {
     }
 }
 
-/// Stop the running Lunacord proxies (`phoecord stop`): those of this binary and of every binary
+/// Stop the running Lunacord proxies (`lunacord-phoenix stop`): those of this binary and of every binary
 /// the install log names. The Windows setup runs this before it replaces files (ruling 2.4.5 Q7);
 /// the autostart entry or the window starts the new one.
 pub fn stop_proxies(env: &Env, sys: &dyn System) -> Result<Vec<u32>> {
@@ -489,7 +489,7 @@ mod tests {
         let mut entries = log.read().unwrap();
         for en in &mut entries {
             if let Step::RunKey { value, .. } = &mut en.step {
-                *value = "\"D:/old/phoecord.exe\" run".into();
+                *value = "\"D:/old/lunacord-phoenix.exe\" run".into();
             }
         }
         log.rewrite(&entries).unwrap();
@@ -514,7 +514,7 @@ mod tests {
         );
         assert!(stop < calls.iter().position(|c| c == "untrust_ca").unwrap());
         assert!(
-            calls[stop].contains("D:/old/phoecord.exe"),
+            calls[stop].contains("D:/old/lunacord-phoenix.exe"),
             "{}",
             calls[stop]
         );

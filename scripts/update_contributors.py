@@ -13,7 +13,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-REPO = "Nanda070/phoecord"
+REPO = "LunaFromTsb/Lunacord-Phoenix"
 README = Path(__file__).resolve().parent.parent / "README.md"
 START, END = "<!-- contributors:start -->", "<!-- contributors:end -->"
 

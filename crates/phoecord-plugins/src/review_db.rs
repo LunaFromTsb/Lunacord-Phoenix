@@ -119,7 +119,7 @@ impl ReviewDb {
                     env!("CARGO_PKG_VERSION"),
                     "Read the reviews people left on a user with /phoecord reviews",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("ReviewDB".into());
                 m.fetch = vec![HOST.into()];
                 m

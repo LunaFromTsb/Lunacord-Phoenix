@@ -1,6 +1,6 @@
 # Settings tab labels (2.4.2)
 setting-sort-by-affinity = Sort by affinity
-# ImplicitRelationships (P.4): its page in Lunacord's settings section.
+# ImplicitRelationships (P.4): its page in Lunacord Phoenix's settings section.
 implicit-friends = Implicit Friends
 implicit-heading = Implicit — { $count }
 implicit-affinity = affinity { $score }

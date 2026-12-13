@@ -432,7 +432,7 @@ impl BetterActivities {
             env!("CARGO_PKG_VERSION"),
             "Shows activity icons in the member list and allows showing all activities",
         );
-        m.authors = vec!["Cheterin Group".into()];
+        m.authors = vec!["LunaRBX".into()];
         m.vencord = Some("BetterActivities".into());
         BetterActivities {
             manifest: m,

@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 
 /// The index in the Lunacord repository, as served from `main`.
 pub const DEFAULT_URL: &str =
-    "https://raw.githubusercontent.com/Nanda070/phoecord/main/catalog/plugins.json";
+    "https://raw.githubusercontent.com/LunaFromTsb/Lunacord-Phoenix/main/catalog/plugins.json";
 /// Overrides [`DEFAULT_URL`] (a mirror, or a test server). Plain `http://` is accepted only for
 /// this computer.
 pub const URL_ENV: &str = "PHOECORD_CATALOG_URL";

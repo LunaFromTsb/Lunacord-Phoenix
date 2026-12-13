@@ -1,8 +1,8 @@
-//! The "Updating PhoeCord to x.y.z" splash (owner, 2026-12-13): while `phoecord launch` hands
+//! The "Updating Lunacord Phoenix to x.y.z" splash (owner, 2026-12-13): while `lunacord-phoenix launch` hands
 //! over to the setup of a downloaded update, nothing was on screen for the seconds the setup
-//! takes, so the user could not tell PhoeCord was updating.
+//! takes, so the user could not tell Lunacord Phoenix was updating.
 //!
-//! The window is the installer GUI's `--update-splash` mode (`phoecord-installer-gui`); this
+//! The window is the installer GUI's `--update-splash` mode (`lunacord-phoenix-installer`); this
 //! module is the protocol between it and `phoecord`, all through two small files in
 //! `<data>/updates/`:
 //!
@@ -12,7 +12,7 @@
 //!   the client ([`Outcome::Started`]) or the one that could not hand over ([`Outcome::Failed`]).
 //!   The splash polls it ([`next`]) and fades out.
 //!
-//! The setup replaces `phoecord-installer.exe` and ends it when it runs, so the splash runs from
+//! The setup replaces `lunacord-phoenix-installer.exe` and ends it when it runs, so the splash runs from
 //! a copy in the temp folder ([`copy_for_run`]). A splash that nobody ends closes itself after
 //! [`MAX_SECS`]. No network, no registry; nothing here changes how the update is installed.
 

@@ -62,7 +62,7 @@ pub fn new_token() -> Result<String> {
 
 /// Write `token` to the data folder (owner-only on Unix; on Windows the user's profile folder is
 /// already private to the user). Only the proxy that serves the user's client does this: a
-/// short-lived proxy on the same data folder (`phoecord selftest`) must not replace the token of
+/// short-lived proxy on the same data folder (`lunacord-phoenix selftest`) must not replace the token of
 /// the running one.
 pub fn write_token(data: &Path, token: &str) -> Result<()> {
     std::fs::create_dir_all(data)?;

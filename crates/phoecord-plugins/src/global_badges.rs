@@ -213,7 +213,7 @@ impl GlobalBadges {
                     env!("CARGO_PKG_VERSION"),
                     "Badges from other client mods on profiles (fetched from badges.equicord.org)",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.fetch = vec![HOST.into()];
                 m
             },

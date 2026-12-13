@@ -16,7 +16,7 @@
 //! attachments it has then. A file over [`MAX_BYTES`] is refused (what Lunacord's upload sends).
 //! Differences from Vencord: one file per click (Vencord: several); no chat bar button while
 //! editing and no paste of files (Phoenix's message box is native and not hooked); where no dialog
-//! can be shown (the proxy transport's `phoecord.exe`) a notification says so.
+//! can be shown (the proxy transport's `lunacord-phoenix.exe`) a notification says so.
 
 use crate::copy_file_contents::fetch_message;
 use crate::outside::{self, Pick};
@@ -398,7 +398,7 @@ mod tests {
 
     #[test]
     fn without_a_dialog_it_says_so() {
-        // No picker in tests: as in `phoecord.exe` on the proxy transport.
+        // No picker in tests: as in `lunacord-phoenix.exe` on the proxy transport.
         let p = AddAttachments::new();
         let mut h = host_with(message(ME, ""));
         click(&p, &mut h);

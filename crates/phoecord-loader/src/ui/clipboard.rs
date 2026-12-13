@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 static CLIENT_PID: AtomicU32 = AtomicU32::new(0);
 
 /// Tells [`paste_text`] which process is the client, for a process that does not host it
-/// (`phoecord.exe` on the proxy transport): a window of that process in front counts as the
+/// (`lunacord-phoenix.exe` on the proxy transport): a window of that process in front counts as the
 /// client's, as one of this process does.
 pub fn set_client_pid(pid: u32) {
     CLIENT_PID.store(pid, Ordering::Relaxed);
