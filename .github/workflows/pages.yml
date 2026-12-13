@@ -77,3 +77,6 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v5
+        with:
+          # Pages has recently needed more than ten minutes to sync this site.
+          timeout: 1800000
