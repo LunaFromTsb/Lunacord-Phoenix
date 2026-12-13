@@ -86,19 +86,15 @@ export const FAQ: Bi<Category[]> = {
       items: [
         {
           q: "Which systems are supported?",
-          a: "Windows 10 and 11 (x64), macOS 13 Ventura or later (Apple Silicon only; Intel Macs build from source since 0.10.1) and Linux x86_64 (`.deb` for Debian, Ubuntu, Mint; `.rpm` for Fedora, openSUSE). Other Linux distributions can use the command-line archive. Lunacord Phoenix's on-screen part in Discord Phoenix runs on Windows and, since 1.0.0, on Linux (Phoenix Stable, through the proxy); on macOS you get the network plugins.",
+          a: "Windows 10 and 11 (x64). Current installers and supported builds are Windows-only.",
         },
         {
           q: "Which file do I download?",
-          a: "Windows: `lunacord-phoenix-installer_<version>_x64-setup.exe`. Mac with Apple Silicon (M1 and newer): `..._aarch64.dmg`. Intel Mac: no installer since 0.10.1, [build from source](/wiki#build). Debian, Ubuntu, Mint: `..._amd64.deb`. Fedora, openSUSE: `..._x86_64.rpm`. The `phoecord-*` archives are the command-line tool (with the Linux loader beside it), no window. The [Download](/download) page links the right file for you.",
+          a: "Download `lunacord-phoenix-installer_<version>_x64-setup.exe` for Windows 10 or 11 (x64) from the [Download](/download) page.",
         },
         {
           q: "Windows says \"Windows protected your PC\". Is that normal?",
           a: "Yes. Releases have no publisher certificate, so SmartScreen warns. Click **More info**, then **Run anyway**. First check the file against `SHA256SUMS` with `Get-FileHash .\\<file> -Algorithm SHA256`.",
-        },
-        {
-          q: "macOS says the app is blocked or \"damaged\".",
-          a: "The app is only ad-hoc signed. Right-click it, choose **Open**, then **Open** again. If that is not enough: System Settings, Privacy and Security, **Open Anyway**. As a last resort run `xattr -dr com.apple.quarantine /Applications/Lunacord Phoenix.app` in Terminal.",
         },
         {
           q: "My antivirus flags `version.dll`.",
@@ -114,11 +110,11 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "How do I update by hand?",
-          a: "Install the new file over the old one: run the new setup (it keeps your settings), drag the new app into Applications, or install the new `.deb`/`.rpm`. Settings, the CA and plugins live in the data folder and stay.",
+          a: "Run the new Windows setup over the existing install. It keeps your settings, certificate and plugins.",
         },
         {
           q: "How do I uninstall it?",
-          a: "Windows: Settings, Installed apps, remove Lunacord Phoenix. macOS and Linux: press **Uninstall** in the Lunacord Phoenix window (or run `lunacord-phoenix uninstall`) first, then move the app to the Bin or run `sudo apt remove phoecord` / `sudo dnf remove phoecord`. It removes the certificate, the autostart entry, the shortcuts and the files Lunacord Phoenix added. Your `config.toml` and plugin packages stay until you delete them.",
+          a: "In Windows Settings, open Installed apps and remove Lunacord Phoenix, or run `lunacord-phoenix uninstall`. Your `config.toml` and plugin packages stay until you delete them.",
         },
       ],
     },
@@ -144,11 +140,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "What does not work yet?",
-          a: "In a server's menu, on Stable and on Canary, Lunacord Phoenix's entries sit in one \"Lunacord Phoenix\" submenu. A click on a member-list row opens no profile and no menu: that is Phoenix's own issue (it happens without Lunacord Phoenix's plugins too), so click the author of a message or open the DM instead. A newer Canary may start gate-only until it is supported. Phoenix on Linux is supported since 1.0.0.",
-        },
-        {
-          q: "Does Lunacord Phoenix run in Discord Phoenix on Linux?",
-          a: "Yes, since 1.0.0, on Discord Phoenix **Stable 2.0.101321** (x86_64). Install the `.deb` or `.rpm`, open **Lunacord Phoenix** from the app menu, press **Install Lunacord Phoenix**, and start Discord with the **Discord Phoenix (Lunacord Phoenix)** entry. Lunacord Phoenix's settings pages, plugin entries in the right-click menus, profile sections, plugin windows, themes and the plugins' parts in the chat work there; it runs through the proxy, so the certificate must be trusted (NSS `certutil`). Not on Linux yet: the in-process transport, the owner crown, streamer mode's automatic switch and CharacterCounter. Phoenix itself needs `libxkbcommon-x11`.",
+          a: "In a server's menu, on Stable and on Canary, Lunacord Phoenix's entries sit in one \"Lunacord Phoenix\" submenu. A click on a member-list row opens no profile and no menu: that is Phoenix's own issue (it happens without Lunacord Phoenix's plugins too), so click the author of a message or open the DM instead. A newer Canary may start gate-only until it is supported.",
         },
         {
           q: "How do I turn plugins on and off?",
@@ -224,7 +216,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Is there a character counter?",
-          a: "Yes: CharacterCounter (off by default) shows a muted \"152/2000\" in the chat bar's button row (4000 with Nitro), turning yellow, orange and red as you near the limit. It works on Windows in Discord Phoenix Stable 2.0.101321; it is not on Linux. If it ever misbehaves, start Discord with the environment variable `PHOECORD_DRAFT_READER=off`.",
+          a: "Yes: CharacterCounter (off by default) shows a muted \"152/2000\" in the chat bar's button row (4000 with Nitro), turning yellow, orange and red as you near the limit. It works on Windows in Discord Phoenix Stable 2.0.101321. If it ever misbehaves, start Discord with the environment variable `PHOECORD_DRAFT_READER=off`.",
         },
         {
           q: "Is there a portable version?",
@@ -246,7 +238,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Certificate or TLS errors in the client.",
-          a: "The local CA is not trusted. Run `lunacord-phoenix trust` and restart Discord. On Linux the NSS `certutil` tool must be installed; Flatpak and Snap have their own NSS databases. If Discord restarts in a loop or never finishes \"Starting\", this is the usual cause.",
+          a: "The local CA is not trusted. Run `lunacord-phoenix trust` and restart Discord. If Discord restarts in a loop or never finishes \"Starting\", this is the usual cause.",
         },
         {
           q: "It works in the browser but not in the app.",
@@ -388,19 +380,15 @@ export const FAQ: Bi<Category[]> = {
       items: [
         {
           q: "Какие системы поддерживаются?",
-          a: "Windows 10 и 11 (x64), macOS 13 Ventura и новее (только Apple Silicon; на Intel Mac с 0.10.1 сборка из исходников) и Linux x86_64 (`.deb` для Debian, Ubuntu, Mint; `.rpm` для Fedora, openSUSE). Для других дистрибутивов Linux есть архив с консольной утилитой. Экранная часть Lunacord Phoenix в Discord Phoenix работает на Windows и с 1.0.0 на Linux (Phoenix Stable, через прокси); на macOS работают сетевые плагины.",
+          a: "Windows 10 и 11 (x64). Текущие установщики и поддерживаемые сборки доступны только для Windows.",
         },
         {
           q: "Какой файл скачать?",
-          a: "Windows: `lunacord-phoenix-installer_<версия>_x64-setup.exe`. Mac с Apple Silicon (M1 и новее): `..._aarch64.dmg`. Intel Mac: установщика с 0.10.1 нет, [соберите из исходников](/ru/wiki#build). Debian, Ubuntu, Mint: `..._amd64.deb`. Fedora, openSUSE: `..._x86_64.rpm`. Архивы `phoecord-*` содержат консольную утилиту (в Linux рядом с ней загрузчик), без окна. Страница [Скачать](/ru/download) сама ведёт на нужный файл.",
+          a: "Скачайте `lunacord-phoenix-installer_<версия>_x64-setup.exe` для Windows 10 или 11 (x64) на странице [Скачать](/ru/download).",
         },
         {
           q: "Windows пишет «Система Windows защитила ваш компьютер». Это нормально?",
           a: "Да. У релизов нет сертификата издателя, поэтому SmartScreen предупреждает. Нажмите **Подробнее**, затем **Выполнить в любом случае**. Сначала сверьте файл с `SHA256SUMS`: `Get-FileHash .\\<файл> -Algorithm SHA256`.",
-        },
-        {
-          q: "macOS блокирует приложение или пишет «повреждено».",
-          a: "Приложение подписано только ad-hoc. Нажмите на нём правой кнопкой, выберите **Открыть**, затем ещё раз **Открыть**. Если не помогло: «Системные настройки», «Конфиденциальность и безопасность», **Всё равно открыть**. В крайнем случае выполните в Терминале `xattr -dr com.apple.quarantine /Applications/Lunacord Phoenix.app`.",
         },
         {
           q: "Антивирус ругается на `version.dll`.",
@@ -416,11 +404,11 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Как обновить вручную?",
-          a: "Поставьте новый файл поверх старого: запустите новый установщик (он сохранит настройки), перетащите новое приложение в «Программы» или установите новый `.deb`/`.rpm`. Настройки, CA и плагины лежат в папке данных и остаются.",
+          a: "Запустите новый установщик Windows поверх старого. Настройки, сертификат и плагины сохранятся.",
         },
         {
           q: "Как удалить?",
-          a: "Windows: «Параметры», «Установленные приложения», удалить Lunacord Phoenix. macOS и Linux: сначала нажмите **Удалить** в окне Lunacord Phoenix (или выполните `lunacord-phoenix uninstall`), затем перенесите приложение в Корзину или выполните `sudo apt remove phoecord` / `sudo dnf remove phoecord`. Удаляются сертификат, автозапуск, ярлыки и файлы, которые добавил Lunacord Phoenix. Ваш `config.toml` и пакеты плагинов остаются, пока вы их не удалите.",
+          a: "В «Параметрах» Windows откройте «Установленные приложения» и удалите Lunacord Phoenix или выполните `lunacord-phoenix uninstall`. `config.toml` и пакеты плагинов останутся, пока вы их не удалите.",
         },
       ],
     },
@@ -446,11 +434,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Что пока не работает?",
-          a: "В меню сервера, на Stable и на Canary, пункты Lunacord Phoenix собраны в одно подменю «Lunacord Phoenix». Клик по участнику в списке участников не открывает ни профиль, ни меню: это ошибка самого Phoenix (бывает и без плагинов Lunacord Phoenix), так что кликайте по автору сообщения или откройте ЛС. Более новый Canary может запускаться только с обходом, пока его не поддержат. Phoenix на Linux поддерживается с 1.0.0.",
-        },
-        {
-          q: "Работает ли Lunacord Phoenix в Discord Phoenix на Linux?",
-          a: "Да, с 1.0.0, в Discord Phoenix **Stable 2.0.101321** (x86_64). Поставьте `.deb` или `.rpm`, откройте **Lunacord Phoenix** из меню приложений, нажмите **Install Lunacord Phoenix** и запускайте Discord через пункт **Discord Phoenix (Lunacord Phoenix)**. Страницы настроек Lunacord Phoenix, пункты плагинов в контекстных меню, разделы профиля, окна плагинов, темы и части плагинов в чате там работают; всё идёт через прокси, так что сертификат должен быть доверенным (NSS `certutil`). В Linux пока нет: работы внутри процесса, короны владельца, автоматического переключения режима стримера и CharacterCounter. Самому Phoenix нужна `libxkbcommon-x11`.",
+          a: "В меню сервера, на Stable и на Canary, пункты Lunacord Phoenix собраны в одно подменю «Lunacord Phoenix». Клик по участнику в списке участников не открывает ни профиль, ни меню: это ошибка самого Phoenix (бывает и без плагинов Lunacord Phoenix), так что кликайте по автору сообщения или откройте ЛС. Более новый Canary может запускаться только с обходом, пока его не поддержат.",
         },
         {
           q: "Как включать и выключать плагины?",
@@ -526,7 +510,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Есть ли счётчик символов?",
-          a: "Да: CharacterCounter (по умолчанию выключен) показывает тусклое «152/2000» в ряду кнопок над полем ввода (4000 с Nitro), жёлтое, оранжевое и красное по мере приближения к лимиту. Работает на Windows в Discord Phoenix Stable 2.0.101321, в Linux его нет. Если он когда-нибудь глючит, запустите Discord с переменной окружения `PHOECORD_DRAFT_READER=off`.",
+          a: "Да: CharacterCounter (по умолчанию выключен) показывает тусклое «152/2000» в ряду кнопок над полем ввода (4000 с Nitro), жёлтое, оранжевое и красное по мере приближения к лимиту. Работает на Windows в Discord Phoenix Stable 2.0.101321. Если он когда-нибудь глючит, запустите Discord с переменной окружения `PHOECORD_DRAFT_READER=off`.",
         },
         {
           q: "Есть ли портативная версия?",
@@ -548,7 +532,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Ошибки сертификата или TLS в клиенте.",
-          a: "Локальному CA не доверяют. Выполните `lunacord-phoenix trust` и перезапустите Discord. В Linux должна быть установлена утилита NSS `certutil`; у Flatpak и Snap свои базы NSS. Если Discord перезапускается по кругу или не заканчивает «Starting», обычно причина в этом.",
+          a: "Локальному CA не доверяют. Выполните `lunacord-phoenix trust` и перезапустите Discord. Если Discord перезапускается по кругу или не заканчивает «Starting», обычно причина в этом.",
         },
         {
           q: "В браузере работает, в приложении нет.",

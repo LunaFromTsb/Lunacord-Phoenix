@@ -27,8 +27,6 @@ const highlights = HIGHLIGHTS.map((n) => plugins.find((p) => p.name === n)).filt
           id="hero-download"
           href={s.prefix + "/download"}
           data-windows={s.hero.downloadFor.windows}
-          data-macos={s.hero.downloadFor.macos}
-          data-linux={s.hero.downloadFor.linux}
         >{s.hero.download}</a>
         <a class="btn btn-ghost" href={s.prefix + "/about"}>{s.hero.about}</a>
       </div>
@@ -68,6 +66,5 @@ const highlights = HIGHLIGHTS.map((n) => plugins.find((p) => p.name === n)).filt
   // Obsidian's idea: name the visitor's system on the button. Without JS it stays "Download".
   const a = document.getElementById("hero-download");
   const ua = navigator.userAgent;
-  const os = /Windows/i.test(ua) ? "windows" : /Mac/i.test(ua) && !/iPhone|iPad/i.test(ua) ? "macos" : /Linux|X11/i.test(ua) && !/Android/i.test(ua) ? "linux" : null;
-  if (a && os && a.dataset[os]) a.textContent = a.dataset[os]!;
+  if (a && /Windows/i.test(ua) && a.dataset.windows) a.textContent = a.dataset.windows;
 </script>

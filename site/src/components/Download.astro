@@ -22,18 +22,6 @@ const pr = await getPortableRelease();
       <p class="note">{s.os.windows.note}</p>
       <a class="btn btn-primary" href={r.assets.windows}>{s.os.windows.button}</a>
     </div>
-    <div class="os" data-os="macos">
-      <h2>{s.os.macos.name}</h2>
-      <p class="note">{s.os.macos.note}</p>
-      <a class="btn btn-primary" href={r.assets.macosArm}>{s.os.macos.arm}</a>
-      <p class="note">{s.os.macos.intel} <a href={`${s.prefix}/wiki#build`}>{s.os.macos.intelLink}</a></p>
-    </div>
-    <div class="os" data-os="linux">
-      <h2>{s.os.linux.name}</h2>
-      <p class="note">{s.os.linux.note}</p>
-      <a class="btn btn-primary" href={r.assets.deb}>{s.os.linux.deb}</a>
-      <a class="btn btn-ghost" href={r.assets.rpm}>{s.os.linux.rpm}</a>
-    </div>
   </div>
   <p class="dl-meta">
     {r.tag && <>{s.release} <a href={r.url}>{r.tag}</a> · </>}
@@ -74,6 +62,5 @@ cargo run --release -- setup`}</pre>
 
 <script>
   const ua = navigator.userAgent;
-  const os = /Windows/i.test(ua) ? "windows" : /Mac/i.test(ua) ? "macos" : /Linux|X11/i.test(ua) ? "linux" : null;
-  if (os) document.querySelector(`.os[data-os="${os}"]`)?.classList.add("current");
+  if (/Windows/i.test(ua)) document.querySelector('.os[data-os="windows"]')?.classList.add("current");
 </script>

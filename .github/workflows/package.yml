@@ -1,11 +1,7 @@
 name: Package
 
-# Native installers for the installer window (task 2.4.5): the NSIS setup .exe on Windows (with the
-# loader in `loader\`), Lunacord Phoenix.app in a .dmg on macOS, a .deb and an .rpm on Linux. The macOS
-# app is ad-hoc signed (no certificate), so Gatekeeper says "unidentified developer" instead of
-# "damaged"; nothing else is signed. The Linux packages are installed in CI (Ubuntu runner, Fedora
-# container) to prove a user can install them. The files are kept as
-# workflow artifacts for 14 days. release.yml calls this workflow (workflow_call) on a `v*` tag and
+# Native Windows NSIS setup .exe for the installer window (with the loader in `loader\\`). Files are
+# kept as workflow artifacts for 14 days. release.yml calls this workflow (workflow_call) on a `v*` tag and
 # attaches the installers to the GitHub release, so there is no tag trigger here. It no longer runs on
 # pull requests (owner, 2026-12-08: 18-25 minutes on every PR touching the installer or Cargo.lock):
 # release.yml calls it on every push to main, and a PR that changes packaging runs it by hand
@@ -25,7 +21,6 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   PACKAGER_VERSION: "0.11.8"
-  GENERATE_RPM_VERSION: "0.21.1"
 
 jobs:
   package:
@@ -37,11 +32,6 @@ jobs:
         include:
           - os: windows-latest
             formats: nsis
-          # 22.04, not latest: its glibc (2.35) is old enough for Debian 12 and Ubuntu 22.04.
-          - os: ubuntu-22.04
-            formats: deb
-          - os: macos-latest
-            formats: app dmg
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -49,14 +39,6 @@ jobs:
       - name: Install cargo-packager
         shell: bash
         run: cargo install cargo-packager --locked --version "$PACKAGER_VERSION"
-      - name: ALSA headers (the setup's UI sounds, rodio / cpal)
-        if: runner.os == 'Linux'
-        shell: bash
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
-      - name: Install cargo-generate-rpm
-        if: runner.os == 'Linux'
-        shell: bash
-        run: cargo install cargo-generate-rpm --locked --version "$GENERATE_RPM_VERSION"
       - name: Build the installers
         shell: bash
         working-directory: crates/phoecord-installer-gui
@@ -64,10 +46,6 @@ jobs:
           args=()
           for f in ${{ matrix.formats }}; do args+=(-f "$f"); done
           cargo packager --release "${args[@]}"
-      - name: Build the .rpm
-        if: runner.os == 'Linux'
-        shell: bash
-        run: cargo generate-rpm -p crates/phoecord-installer-gui -o target/packages/
       - name: Check the loader is in the setup
         if: runner.os == 'Windows'
         shell: bash
@@ -79,64 +57,19 @@ jobs:
           if grep -E '(^|[ \/])version\.dll$' listing.txt | grep -v loader; then
             echo "::error::version.dll next to the binaries"; exit 1
           fi
-      - name: Sign the app (ad hoc) and refresh the .dmg
-        if: runner.os == 'macOS'
-        shell: bash
-        run: bash scripts/package/sign-macos.sh target/packages
-      - name: Verify the signature
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          codesign --verify --deep --strict --verbose=2 "target/packages/Lunacord Phoenix.app"
-          dmg=$(ls target/packages/*.dmg | head -n1)
-          mnt=$(mktemp -d)
-          hdiutil attach "$dmg" -mountpoint "$mnt" -nobrowse -quiet
-          codesign --verify --deep --strict --verbose=2 "$mnt/Lunacord Phoenix.app"
-          hdiutil detach "$mnt" -quiet
       - name: Name the files
         shell: bash
         run: bash scripts/package/name-files.sh target/packages
-      - name: Install the .deb (Ubuntu) and the .rpm (Fedora)
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          deb=$(ls target/packages/Lunacord_*_amd64.deb)
-          rpm=$(ls target/packages/Lunacord_*_x86_64.rpm)
-          sudo apt-get install -y "./$deb"
-          lunacord-phoenix --version
-          dpkg-query -L phoecord
-          test -x /usr/bin/lunacord-phoenix-installer
-          dpkg-query -L phoecord | grep -Eq '^/usr/share/applications/[^/]+[.]desktop$'
-          # The loader Phoenix is started with (`LD_PRELOAD`), where `phoecord` looks for it.
-          test -f /usr/lib/phoecord-installer/libphoecord_loader.so
-          # The updater tells a .deb install from an .rpm one by this file.
-          test -f /var/lib/dpkg/info/phoecord.list
-          sudo apt-get remove -y phoecord
-          docker run --rm -v "$PWD/target/packages:/p:ro" fedora:41 bash -euc "
-            dnf install -y /p/$(basename "$rpm") >/dev/null
-            lunacord-phoenix --version
-            test -x /usr/bin/lunacord-phoenix-installer
-            rpm -ql phoecord | grep -Eq '^/usr/share/applications/[^/]+[.]desktop$'
-            test -f /usr/lib/phoecord-installer/libphoecord_loader.so
-            rpm -q --recommends phoecord | grep -q certutil
-          "
       - name: SHA256SUMS
         shell: bash
         working-directory: target/packages
         run: |
-          rm -rf 'Lunacord Phoenix.app'
-          # Git Bash on Windows ships sha256sum but not shasum; macOS has shasum.
-          if command -v sha256sum >/dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
-          find . -maxdepth 1 -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.deb' -o -name '*.rpm' \) \
-            -exec $sum {} + | sed 's#\./##' | tee SHA256SUMS-${{ matrix.os }}.txt
+          sha256sum *.exe | sed 's#\./##' | tee SHA256SUMS-${{ matrix.os }}.txt
       - uses: actions/upload-artifact@v7
         with:
           name: lunacord-phoenix-installers-${{ matrix.os }}
           path: |
             target/packages/*.exe
-            target/packages/*.dmg
-            target/packages/*.deb
-            target/packages/*.rpm
             target/packages/SHA256SUMS-*.txt
           if-no-files-found: error
           retention-days: 14

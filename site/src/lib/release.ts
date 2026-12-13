@@ -5,7 +5,7 @@
 export const REPO = "https://github.com/LunaFromTsb/Lunacord-Phoenix";
 export const LATEST = `${REPO}/releases/latest`;
 
-export type Target = "windows" | "macosArm" | "deb" | "rpm";
+export type Target = "windows";
 
 export interface Release {
   tag: string | null;
@@ -15,9 +15,6 @@ export interface Release {
 
 const PATTERNS: Record<Target, RegExp> = {
   windows: /_x64-setup\.exe$/,
-  macosArm: /_aarch64\.dmg$/,
-  deb: /_amd64\.deb$/,
-  rpm: /_x86_64\.rpm$/,
 };
 
 function fallback(): Release {

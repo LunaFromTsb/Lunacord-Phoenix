@@ -44,7 +44,7 @@ export function structuredData(version?: string | null) {
     name: "Lunacord Phoenix",
     url: SITE,
     applicationCategory: "CommunicationApplication",
-    operatingSystem: "Windows, macOS, Linux",
+    operatingSystem: "Windows",
     license: "https://www.gnu.org/licenses/gpl-3.0.html",
     offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
     downloadUrl: `${SITE}/download`,
