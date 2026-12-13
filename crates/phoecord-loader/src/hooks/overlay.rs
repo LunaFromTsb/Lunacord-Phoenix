@@ -699,7 +699,10 @@ mod tests {
         hook.after(&call_on(&mut out));
         assert_eq!(
             texts(&take()),
-            ["Lunacord Phoenix", "На этой сборке Discord отключена 1 функция."]
+            [
+                "Lunacord Phoenix",
+                "На этой сборке Discord отключена 1 функция."
+            ]
         );
     }
 
