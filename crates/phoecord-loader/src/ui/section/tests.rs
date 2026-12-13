@@ -539,10 +539,10 @@ fn removing_a_package_asks_from_its_modal_and_no_goes_back_to_it() {
 #[test]
 fn leaving_a_page_drops_what_waited_there() {
     let mut state = State::default();
-    state.enter(SectionPage::Lunacord);
+    state.enter(SectionPage::PhoeCord);
     state.press(&Press::AskRestart, true);
     state.tell(true, vec!["x".into()]);
-    state.enter(SectionPage::Lunacord);
+    state.enter(SectionPage::PhoeCord);
     assert!(state.pending.is_some() && state.notice.is_some());
     state.enter(SectionPage::Themes);
     assert!(state.pending.is_none() && state.notice.is_none());

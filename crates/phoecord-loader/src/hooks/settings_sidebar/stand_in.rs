@@ -23,7 +23,7 @@ pub struct Click {
     pub data: usize,
     pub window: usize,
     pub app: usize,
-    pub selected_then: Option<LunacordPage>,
+    pub selected_then: Option<PhoeCordPage>,
 }
 
 #[derive(Debug, Default)]
