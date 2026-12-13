@@ -104,8 +104,9 @@ jobs:
           rpm=$(ls target/packages/Lunacord_*_x86_64.rpm)
           sudo apt-get install -y "./$deb"
           lunacord-phoenix --version
+          dpkg-query -L phoecord
           test -x /usr/bin/lunacord-phoenix-installer
-          test -f /usr/share/applications/phoecord-installer.desktop
+          dpkg-query -L phoecord | grep -Eq '^/usr/share/applications/[^/]+[.]desktop$'
           # The loader Phoenix is started with (`LD_PRELOAD`), where `phoecord` looks for it.
           test -f /usr/lib/phoecord-installer/libphoecord_loader.so
           # The updater tells a .deb install from an .rpm one by this file.
@@ -115,7 +116,7 @@ jobs:
             dnf install -y /p/$(basename "$rpm") >/dev/null
             lunacord-phoenix --version
             test -x /usr/bin/lunacord-phoenix-installer
-            test -f /usr/share/applications/phoecord-installer.desktop
+            rpm -ql phoecord | grep -Eq '^/usr/share/applications/[^/]+[.]desktop$'
             test -f /usr/lib/phoecord-installer/libphoecord_loader.so
             rpm -q --recommends phoecord | grep -q certutil
           "

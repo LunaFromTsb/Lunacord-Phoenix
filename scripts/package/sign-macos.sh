@@ -8,7 +8,7 @@
 # Usage: bash scripts/package/sign-macos.sh [dir]   (default: target/packages)
 set -euo pipefail
 cd "${1:-target/packages}"
-app=Lunacord Phoenix.app
+app="Lunacord Phoenix.app"
 [ -d "$app" ] || { echo "no $app in $PWD" >&2; exit 1; }
 
 codesign --force --deep --sign - "$app"
