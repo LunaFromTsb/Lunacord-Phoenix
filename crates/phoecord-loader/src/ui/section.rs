@@ -212,6 +212,20 @@ pub enum Node {
         on: bool,
         press: Press,
     },
+    /// A setting's label, and right after its text a compact "↺" that puts the setting back to its
+    /// default. `reset` is `Some` only while the value differs from the default.
+    Label {
+        text: String,
+        reset: Option<Press>,
+    },
+    /// A flag setting that is off its default: the label with the "↺" right after the text, and
+    /// the client's switch, drawn without a label of its own, at the far end of the row.
+    ResetSwitch {
+        label: String,
+        on: bool,
+        press: Press,
+        reset: Press,
+    },
     /// Buttons side by side, wrapping.
     Buttons(Vec<Button>),
     /// Vencord's quick action tiles: buttons of one width, wrapping.
@@ -640,82 +654,7 @@ pub fn plugin_window(
     };
     let mut out = vec![Node::Title(window.title.clone())];
     for item in &window.body {
-        match item {
-            ModalItem::Text(text) => out.push(Node::Text(text.clone())),
-            ModalItem::Muted(text) => out.push(Node::Muted(text.clone())),
-            ModalItem::Alert(text) => out.push(Node::Alert(text.clone())),
-            ModalItem::Field { id, label } => {
-                let value = state
-                    .window_typed
-                    .get(&(plugin.to_string(), id.clone()))
-                    .cloned()
-                    .unwrap_or_default();
-                out.push(Node::Heading(label.clone()));
-                out.push(Node::Field {
-                    id: FieldId::Window {
-                        plugin: plugin.to_string(),
-                        field: id.clone(),
-                    },
-                    shown: value.clone(),
-                    value,
-                });
-            }
-            ModalItem::Row {
-                action,
-                title,
-                detail,
-                tag,
-            } => {
-                let mut children = vec![Node::Text(if tag.is_empty() {
-                    title.clone()
-                } else {
-                    format!("{title}  \u{b7}  {tag}")
-                })];
-                if !detail.is_empty() {
-                    children.push(Node::Muted(detail.clone()));
-                }
-                out.push(Node::Card {
-                    tone: CardTone::Plain,
-                    press: Some(Press::Window {
-                        plugin: plugin.to_string(),
-                        action: action.clone(),
-                    }),
-                    children,
-                });
-            }
-            ModalItem::Choice {
-                action,
-                label,
-                open,
-                options,
-                picked,
-            } => out.push(Node::Dropdown {
-                label: label.clone(),
-                open: *open,
-                toggle: Press::Window {
-                    plugin: plugin.to_string(),
-                    action: action.clone(),
-                },
-                options: options
-                    .iter()
-                    .enumerate()
-                    .map(|(i, option)| Button {
-                        label: option.clone(),
-                        tone: if *picked == Some(i) {
-                            ButtonTone::Selected
-                        } else {
-                            ButtonTone::Plain
-                        },
-                        press: Press::Window {
-                            plugin: plugin.to_string(),
-                            action: format!("{action}:{i}"),
-                        },
-                    })
-                    .collect(),
-            }),
-            // Neither page's window has pictures.
-            _ => {}
-        }
+        window_item(state, plugin, item, &mut out);
     }
     let buttons: Vec<Button> = window
         .buttons
@@ -737,7 +676,123 @@ pub fn plugin_window(
     if !buttons.is_empty() {
         out.push(Node::Buttons(buttons));
     }
+    // The side pane under the buttons: QuestMaster's filter, options and log.
+    for item in &window.side {
+        window_item(state, plugin, item, &mut out);
+    }
     out
+}
+
+/// One item of a plugin's window as page nodes, into `out`.
+fn window_item(state: &State, plugin: &str, item: &ModalItem, out: &mut Vec<Node>) {
+    match item {
+        ModalItem::Text(text) => out.push(Node::Text(text.clone())),
+        ModalItem::Muted(text) => out.push(Node::Muted(text.clone())),
+        ModalItem::Alert(text) => out.push(Node::Alert(text.clone())),
+        ModalItem::Field { id, label } => {
+            let value = state
+                .window_typed
+                .get(&(plugin.to_string(), id.clone()))
+                .cloned()
+                .unwrap_or_default();
+            out.push(Node::Heading(label.clone()));
+            out.push(Node::Field {
+                id: FieldId::Window {
+                    plugin: plugin.to_string(),
+                    field: id.clone(),
+                },
+                shown: value.clone(),
+                value,
+            });
+        }
+        ModalItem::Row {
+            action,
+            title,
+            detail,
+            tag,
+        } => {
+            let mut children = vec![Node::Text(if tag.is_empty() {
+                title.clone()
+            } else {
+                format!("{title}  \u{b7}  {tag}")
+            })];
+            if !detail.is_empty() {
+                children.push(Node::Muted(detail.clone()));
+            }
+            out.push(Node::Card {
+                tone: CardTone::Plain,
+                press: Some(Press::Window {
+                    plugin: plugin.to_string(),
+                    action: action.clone(),
+                }),
+                children,
+            });
+        }
+        ModalItem::Choice {
+            action,
+            label,
+            open,
+            options,
+            picked,
+        } => out.push(Node::Dropdown {
+            label: label.clone(),
+            open: *open,
+            toggle: Press::Window {
+                plugin: plugin.to_string(),
+                action: action.clone(),
+            },
+            options: options
+                .iter()
+                .enumerate()
+                .map(|(i, option)| Button {
+                    label: option.clone(),
+                    tone: if *picked == Some(i) {
+                        ButtonTone::Selected
+                    } else {
+                        ButtonTone::Plain
+                    },
+                    press: Press::Window {
+                        plugin: plugin.to_string(),
+                        action: format!("{action}:{i}"),
+                    },
+                })
+                .collect(),
+        }),
+        // A line of a list (QuestMaster's quests, its filter and options): a card that presses
+        // its action, marked while selected.
+        ModalItem::Entry {
+            action,
+            label,
+            selected,
+            ..
+        } => out.push(Node::Card {
+            tone: if *selected {
+                CardTone::Active
+            } else {
+                CardTone::Plain
+            },
+            press: Some(Press::Window {
+                plugin: plugin.to_string(),
+                action: action.clone(),
+            }),
+            children: vec![Node::Text(label.clone())],
+        }),
+        ModalItem::Flag {
+            label, state, note, ..
+        } => {
+            let mark = match state {
+                Some(true) => "\u{2713} ",
+                Some(false) => "\u{2715} ",
+                None => "",
+            };
+            out.push(Node::Text(format!("{mark}{label}")));
+            if let Some(note) = note {
+                out.push(Node::Muted(note.clone()));
+            }
+        }
+        // No page's window has pictures.
+        _ => {}
+    }
 }
 
 fn draft(src: &Source<'_>, plugin: &str, key: &str) -> Option<plugins_page::Draft> {
@@ -1192,17 +1247,41 @@ fn settings_modal(dialog: Dialog, remove_label: &str, ui: Ui<'_>) -> Node {
         let control = field.control;
         let plugin = dialog.id.clone();
         let key = control.key.clone();
+        // The compact reset: only where the value is not the default (or the file holds a bad one).
+        let reset = (control.stored == Stored::Invalid
+            || (control.stored != Stored::Default && control.value != control.default))
+            .then(|| Press::Reset {
+                plugin: plugin.clone(),
+                key: key.clone(),
+            });
         match control.kind {
-            SettingKind::Bool => children.push(Node::Switch {
-                label: control.label,
-                on: control.value == Val::Bool(true),
-                press: Press::Flag {
+            SettingKind::Bool => {
+                let press = Press::Flag {
                     plugin: plugin.clone(),
                     key: key.clone(),
-                },
-            }),
+                };
+                let on = control.value == Val::Bool(true);
+                // The client's switch has its own label, so with a reset the label and the arrow
+                // are drawn here, together, and the switch without one.
+                children.push(match reset {
+                    Some(reset) => Node::ResetSwitch {
+                        label: control.label,
+                        on,
+                        press,
+                        reset,
+                    },
+                    None => Node::Switch {
+                        label: control.label,
+                        on,
+                        press,
+                    },
+                });
+            }
             SettingKind::Choice => {
-                children.push(Node::Text(control.label));
+                children.push(Node::Label {
+                    text: control.label,
+                    reset,
+                });
                 let buttons = control.options.iter().enumerate().map(|(index, option)| {
                     let tone = if option.0 == control.value {
                         ButtonTone::Selected
@@ -1220,7 +1299,10 @@ fn settings_modal(dialog: Dialog, remove_label: &str, ui: Ui<'_>) -> Node {
             }
             _ => {
                 read_only = true;
-                children.push(Node::Text(control.label));
+                children.push(Node::Label {
+                    text: control.label,
+                    reset,
+                });
                 let shown = if control.text.is_empty() {
                     plain("phoenix-section-empty")
                 } else if field.secret {
@@ -1245,13 +1327,6 @@ fn settings_modal(dialog: Dialog, remove_label: &str, ui: Ui<'_>) -> Node {
             }
         }
         children.extend(field.warning.map(Node::Alert));
-        if control.stored != Stored::Default {
-            children.push(Node::Buttons(vec![button(
-                plain("phoenix-settings-reset"),
-                ButtonTone::Plain,
-                Press::Reset { plugin, key },
-            )]));
-        }
     }
     if read_only {
         children.push(Node::NoInput(plain("phoenix-section-read-only")));
@@ -1393,6 +1468,8 @@ pub fn presses(nodes: &[Node]) -> Vec<&Press> {
     for node in nodes {
         match node {
             Node::Switch { press, .. } => out.push(press),
+            Node::ResetSwitch { press, reset, .. } => out.extend([reset, press]),
+            Node::Label { reset, .. } => out.extend(reset.as_ref()),
             Node::Buttons(buttons) | Node::Tiles(buttons) => {
                 out.extend(buttons.iter().map(|b| &b.press))
             }

@@ -45,13 +45,7 @@ const NAMES_CHARS: usize = 600;
 const MAX_TASKS: usize = MAX_ROWS / 2 - 8;
 /// Quest lines drawn in the picker.
 const MAX_PICKS: usize = MAX_ROWS - 16;
-const KINDS: [Kind; 5] = [
-    Kind::Video,
-    Kind::Game,
-    Kind::Stream,
-    Kind::Activity,
-    Kind::Achievement,
-];
+const KINDS: [Kind; 3] = [Kind::Video, Kind::Game, Kind::Stream];
 /// The colour of a claim line (the script's success green).
 const CLAIM_GREEN: u32 = 0x3BA55C;
 /// How large a window may be, roughly as JSON: the proxy hands a window to the loader as one line
@@ -125,6 +119,9 @@ pub(super) struct Opts {
     pub(super) enroll: bool,
     pub(super) claim: bool,
     pub(super) delay: bool,
+    pub(super) games: usize,
+    pub(super) videos: usize,
+    pub(super) hide: bool,
 }
 
 /// What the windows remember between draws.
@@ -134,7 +131,7 @@ pub(super) struct Ui {
     pub(super) open: bool,
     /// The last window given to the host, and when.
     drawn: Option<Modal>,
-    drawn_at: Option<u64>,
+    pub(super) drawn_at: Option<u64>,
     /// A [`TIMER_TAG`] timer is pending.
     pub(super) timer: bool,
     /// The picker's checked quests, and the picker they belong to.
@@ -569,10 +566,11 @@ fn picker(st: &Engine, host: &dyn Host) -> Modal {
         }
     }
     m = m.with_side(ModalItem::Muted(host.t("qm-ui-options-title", &[])));
+    // The settings' own names, in the settings' order.
     for (key, label, on) in [
-        ("enroll", "qm-ui-opt-enroll", ui.opts.enroll),
-        ("claim", "qm-ui-opt-claim", ui.opts.claim),
-        ("delay", "qm-ui-opt-delay", ui.opts.delay),
+        ("enroll", "setting-auto-enroll", ui.opts.enroll),
+        ("claim", "setting-auto-claim", ui.opts.claim),
+        ("delay", "setting-random-delay", ui.opts.delay),
     ] {
         let label = host.t(label, &[]);
         let line = if on {
@@ -582,6 +580,24 @@ fn picker(st: &Engine, host: &dyn Host) -> Modal {
         };
         m = m.with_side(entry(format!("opt:{key}"), line, None, on));
     }
+    // The two limits: a click steps the number up, from the most back to 1.
+    for (key, label, n) in [
+        ("games", "setting-concurrent-games", ui.opts.games),
+        ("videos", "setting-concurrent-videos", ui.opts.videos),
+    ] {
+        let line = host.t(
+            "qm-ui-opt-number",
+            &[("label", &host.t(label, &[])), ("n", &n.to_string())],
+        );
+        m = m.with_side(entry(format!("opt:{key}"), line, None, false));
+    }
+    let label = host.t("setting-hide-activity", &[]);
+    let line = if ui.opts.hide {
+        host.t("qm-ui-opt-on", &[("label", &label)])
+    } else {
+        label
+    };
+    m = m.with_side(entry("opt:hide".into(), line, None, ui.opts.hide));
     let all_on = !shown.is_empty() && picked == shown.len();
     let toggle = if all_on {
         "qm-ui-select-none"
@@ -745,9 +761,15 @@ impl Engine {
     /// A click on the title bar button or the settings page, or `/lunacord quests open`: show
     /// the window, starting QuestMaster (the picker) when it is not running.
     pub(super) fn ui_show(&mut self, host: &mut dyn Host) {
+        self.ui_show_as(host, false);
+    }
+
+    fn ui_show_as(&mut self, host: &mut dyn Host, asked: bool) {
         self.ui.open = true;
-        self.ui.asked = false;
+        self.ui.asked = asked;
         self.ui.drawn = None;
+        // The first draw is never held back by the throttle of an earlier one.
+        self.ui.drawn_at = None;
         if !self.active() {
             self.open(host, None);
         }
@@ -755,9 +777,11 @@ impl Engine {
 
     /// The user asked for the window: [`Engine::ui_show`], and a notification if it cannot be
     /// shown.
-    pub(super) fn ui_ask(&mut self, host: &mut dyn Host) {
-        self.ui_show(host);
-        self.ui.asked = true;
+    pub(super) fn ui_ask(&mut self, host: &mut dyn Host, from: &str) {
+        // Said for the live checks: a click that reached the plugin (one per click).
+        let line = host.t("qm-ui-asked", &[("from", from)]);
+        host.log(&line);
+        self.ui_show_as(host, true);
     }
 
     pub(super) fn ui_event(&mut self, host: &mut dyn Host, event: UiEvent<'_>) {
@@ -765,8 +789,8 @@ impl Engine {
             UiEvent::TitleBarAction {
                 entry: TITLE_BUTTON,
                 ..
-            }
-            | UiEvent::SettingsPageAction { entry: PAGE } => self.ui_ask(host),
+            } => self.ui_ask(host, "title_bar"),
+            UiEvent::SettingsPageAction { entry: PAGE } => self.ui_ask(host, "settings_page"),
             UiEvent::ModalAction {
                 modal: WINDOW,
                 action,
@@ -850,6 +874,9 @@ impl Engine {
                         "enroll" => o.enroll = !o.enroll,
                         "claim" => o.claim = !o.claim,
                         "delay" => o.delay = !o.delay,
+                        "hide" => o.hide = !o.hide,
+                        "games" => o.games = o.games % MAX_GAMES + 1,
+                        "videos" => o.videos = o.videos % MAX_VIDEOS + 1,
                         _ => {}
                     }
                 } else if let Some(id) = other.strip_prefix("claim:") {
@@ -877,6 +904,9 @@ impl Engine {
         self.auto_enroll = o.enroll;
         self.auto_claim = o.claim;
         self.random_delay = o.delay;
+        self.games_at_once = o.games;
+        self.videos_at_once = o.videos;
+        self.hide_activity = o.hide;
         self.choose(host, Sel::Many(chosen));
     }
 
@@ -925,6 +955,9 @@ impl Engine {
             enroll: self.auto_enroll,
             claim: self.auto_claim,
             delay: self.random_delay,
+            games: self.games_at_once,
+            videos: self.videos_at_once,
+            hide: self.hide_activity,
         };
     }
 
@@ -971,6 +1004,11 @@ impl Engine {
                 Ok(()) => {
                     self.ui.drawn = Some(modal);
                     self.ui.drawn_at = Some(now);
+                    // Once per ask, for the live checks: the window left the plugin.
+                    if std::mem::take(&mut self.ui.asked) {
+                        let line = host.t("qm-ui-window-sent", &[]);
+                        host.log(&line);
+                    }
                 }
                 // The host draws no windows: the commands and the log remain. Say why, once per
                 // try, so a window that never shows is not silent.

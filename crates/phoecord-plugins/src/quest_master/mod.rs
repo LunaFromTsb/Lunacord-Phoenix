@@ -23,7 +23,7 @@
 //!   "Authorize application?" dialog (Authorize, "don't ask again this session", Cancel; 60 s).
 //!
 //! Progress and the script's log lines go to the PhoeCord log; with `fileLogging` every line,
-//! debug included, is also appended to `plugins/quest_master/questmaster.log` in PhoeCord's data
+//! debug included, is also appended to `plugins/quest_master/questmaster.log` in Lunacord Phoenix's data
 //! folder (`%APPDATA%\phoecord` on Windows; the script's
 //! `Documents/QuestMaster/questmaster.log`). A completed quest raises a desktop notification, as
 //! the script's `Notification` does; its toasts are notifications too.
@@ -116,7 +116,7 @@ const MAX_TIME_MS: u64 = 25 * 60 * 1000;
 const MAX_TASK_FAILURES: u32 = 5;
 const MAX_RETRIES: u32 = 3;
 const LOG_FILE: &str = "questmaster.log";
-/// Where [`LOG_FILE`] is, in PhoeCord's data folder (`Paths::plugin_dir`).
+/// Where [`LOG_FILE`] is, in Lunacord Phoenix's data folder (`Paths::plugin_dir`).
 const LOG_PATH: &str = "plugins/quest_master/questmaster.log";
 /// Timer that runs what a `/lunacord quests` command asked for, in this plugin's own scope.
 const CMD_TAG: &str = "cmd";
@@ -126,6 +126,10 @@ const CLIENT_ERRORS: [u16; 5] = [400, 403, 404, 409, 410];
 const VIDEO_SPEED: f64 = 7.0;
 const VIDEO_MAX_FUTURE: i64 = 10;
 const TICK_MS: u64 = 1000;
+/// The most game quests run at once; `concurrentGames` is cut to 1..=this, as the settings tab does.
+pub const MAX_GAMES: usize = 4;
+/// The most video quests run at once; `concurrentVideos` is cut to 1..=this.
+pub const MAX_VIDEOS: usize = 8;
 /// Dispatches that feed the channel lookup and `autoStart`.
 const DISPATCHES: &[&str] = &[
     "READY",
@@ -192,6 +196,17 @@ impl ApiErr {
 }
 
 /// `Mods.API.<method>(...)`: a 2xx body, or the error the RestAPI would throw.
+/// How many quests of one lane run at once: the setting `key` (`default` when unset or unusable)
+/// brought into `1..=max`, whatever the config file holds.
+fn lane_limit(host: &dyn Host, key: &str, default: f64, max: usize) -> usize {
+    let n = setting_num(host, key, default);
+    if n.is_finite() {
+        (n.max(1.0) as usize).min(max)
+    } else {
+        max
+    }
+}
+
 fn call(host: &mut dyn Host, method: &str, route: &str, body: Option<&Val>) -> Result<Val, ApiErr> {
     match host.rest(method, route, body) {
         Ok(r) if (200..300).contains(&r.status) => Ok(r.body.unwrap_or(Val::Null)),
@@ -441,6 +456,11 @@ struct Engine {
     auto_enroll: bool,
     auto_claim: bool,
     random_delay: bool,
+    /// How many game and video quests run at once, and whether the faked game stays out of the
+    /// presence: the settings, or what the window's options chose for the run.
+    games_at_once: usize,
+    videos_at_once: usize,
+    hide_activity: bool,
     /// The QuestStore copy, in Discord's order.
     quests: Vec<Val>,
     /// Picker ids (in order) and the selection.
@@ -487,6 +507,9 @@ impl Default for Engine {
             auto_enroll: true,
             auto_claim: false,
             random_delay: false,
+            games_at_once: 1,
+            videos_at_once: 3,
+            hide_activity: false,
             quests: Vec::new(),
             picker: Vec::new(),
             selection: None,
@@ -668,7 +691,7 @@ impl Engine {
                     self.claim_wake_now(host, &id);
                 }
                 Cmd::Refresh => self.refresh(host),
-                Cmd::Open => self.ui_ask(host),
+                Cmd::Open => self.ui_ask(host, "command"),
                 Cmd::Consent { app, yes, remember } => self.consent_cmd(host, app, yes, remember),
             }
         }
@@ -761,6 +784,9 @@ impl Engine {
         self.auto_enroll = flag(host, "autoEnroll", true);
         self.auto_claim = flag(host, "autoClaim", false);
         self.random_delay = flag(host, "randomDelay", false);
+        self.games_at_once = lane_limit(host, "concurrentGames", 1.0, MAX_GAMES);
+        self.videos_at_once = lane_limit(host, "concurrentVideos", 3.0, MAX_VIDEOS);
+        self.hide_activity = flag(host, "hideActivity", false);
         self.skipped.clear();
         self.reset_traffic();
         self.selection = sel;
@@ -768,6 +794,13 @@ impl Engine {
             self.say(host, Lvl::Info, "qm-file-path", &[("path", LOG_PATH)]);
             let line = host.t("qm-session-start", &[("version", PLUGIN_VERSION)]);
             self.file_log(host, Lvl::Info, &line);
+        }
+        // The window asked for shows "loading" at once: the quest list below is a Discord call
+        // that can take a moment, and the window used to wait for it.
+        if self.ui.open {
+            self.ui_sync(host, true);
+            // The list that follows is drawn at once too, not after the throttle.
+            self.ui.drawn_at = None;
         }
         self.load(host);
         true
@@ -960,13 +993,8 @@ impl Engine {
                 continue;
             };
             let app = q_app_id(&q);
+            // Not a game, stream or video quest: ignored, no card and no log line.
             let Some((kind, key, target)) = detect_type(cfg, app.as_deref()) else {
-                let name = q_config(&q)
-                    .and_then(|c| get(c, "messages"))
-                    .and_then(|m| pick(m, "questName", "quest_name"))
-                    .and_then(text)
-                    .unwrap_or_else(|| id.clone());
-                self.say(host, Lvl::Warn, "qm-unknown-type", &[("name", &name)]);
                 continue;
             };
             if target <= 0.0 {
@@ -1017,8 +1045,7 @@ impl Engine {
             let ms = self.rng.rnd(4000, 6000);
             return self.after(host, ms, "cyc", "post");
         }
-        let game_limit = setting_num(host, "concurrentGames", 1.0).max(1.0) as usize;
-        let video_limit = setting_num(host, "concurrentVideos", 3.0).max(1.0) as usize;
+        let (game_limit, video_limit) = (self.games_at_once, self.videos_at_once);
         let args = [
             ("videos", videos.to_string()),
             ("vlimit", video_limit.to_string()),
@@ -2572,7 +2599,7 @@ impl Plugin for QuestMaster {
                 st.voice_seen(payload.get("d").unwrap_or(payload));
             }
             Event::Send { op, payload } if op == spoof::PRESENCE_UPDATE => {
-                if st.presence_sent(&*host, payload) {
+                if st.presence_sent(payload) {
                     return Verdict::Changed;
                 }
             }

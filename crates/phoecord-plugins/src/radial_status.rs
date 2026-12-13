@@ -31,10 +31,67 @@ pub fn color(status: Status) -> u32 {
     }
 }
 
-/// The ring's width for an avatar of `side` pixels: 2 px from 32 px up, thinner on the
+/// What a ring shows: the presence model's statuses, and the two more the client's own avatar
+/// can say (offline, streaming), as Gibbu's theme draws them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Online,
+    Idle,
+    DoNotDisturb,
+    Offline,
+    Streaming,
+}
+
+impl Tone {
+    /// The ring's colour, `0xRRGGBB`: Discord's own status colours.
+    pub fn rgb(self) -> u32 {
+        match self {
+            Tone::Online => color(Status::Online),
+            Tone::Idle => color(Status::Idle),
+            Tone::DoNotDisturb => color(Status::DoNotDisturb),
+            // Gibbu's offline grey (`--rs-offline-color`).
+            Tone::Offline => 0x80848e,
+            Tone::Streaming => 0x593695,
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Tone::Online => "online",
+            Tone::Idle => "idle",
+            Tone::DoNotDisturb => "dnd",
+            Tone::Offline => "offline",
+            Tone::Streaming => "streaming",
+        }
+    }
+}
+
+impl From<Status> for Tone {
+    fn from(status: Status) -> Tone {
+        match status {
+            Status::Online => Tone::Online,
+            Status::Idle => Tone::Idle,
+            Status::DoNotDisturb => Tone::DoNotDisturb,
+        }
+    }
+}
+
+/// The ring's width for an avatar of `side` pixels: Gibbu's `--rs-width`, 2 px, thinner on the
 /// smallest avatars.
 pub fn width(side: u16) -> f32 {
     if side >= 32 { 2.0 } else { 1.5 }
+}
+
+/// The gap between the ring and the picture: Gibbu's `--rs-small-spacing` (2 px), and
+/// `--rs-large-spacing` (3 px) on the popouts' and profiles' avatars (80 px and more).
+pub fn gap(side: u16) -> f32 {
+    if side >= 80 { 3.0 } else { 2.0 }
+}
+
+/// The side the picture is drawn at inside an avatar box of `side` pixels, as Gibbu's theme
+/// insets it (the ring on the box's edge, then the gap): `side - 2 * (width + gap)`.
+pub fn picture(side: u16) -> f32 {
+    f32::from(side) - 2.0 * (width(side) + gap(side))
 }
 
 pub struct RadialStatus {

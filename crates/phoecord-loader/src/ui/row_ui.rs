@@ -5,8 +5,7 @@
 //!
 //! What it shows follows Vencord's MessageLogger and Translate (GPL-3.0-or-later, by Vendicated
 //! and contributors): `deleteStyle` (a red overlay over the whole message, Vencord's
-//! `hsl(0 85% 61% / 15%)`, the default here; or red text and a tint for Phoenix/theme text
-//! styles), with no line of its own under a
+//! `hsl(0 85% 61% / 15%)`, the default here; or red text), with no line of its own under a
 //! deleted message; `inlineEdits` (earlier versions above the message's text, muted, each with
 //! "(edited)" as Vencord's `messagelogger-edited`; otherwise behind a "History" button),
 //! `collapseDeleted` (a deleted message folded into one line until shown), attachments an edit
@@ -16,7 +15,7 @@
 //! "Translating…" pulses until the answer is drawn.
 //!
 //! AntiRickroll (task P.8): a message with a rickroll link gets the script's red line under it
-//! ("⚠️ This link is a known rickroll."), and, where clicks reach Lunacord, a "Details" link
+//! ("⚠️ This link is a known rickroll."), and, where clicks reach Lunacord Phoenix, a "Details" link
 //! that opens the plugin's Rickroll Check window.
 //!
 //! FakeNitro (task 2.4.11): a message whose links stand for emoji or stickers
@@ -38,7 +37,7 @@ use phoecord_plugins::translate::MessageTranslation;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-/// The hover group of a row Lunacord composed.
+/// The hover group of a row Lunacord Phoenix composed.
 pub const ROW_GROUP: &str = "phoecord-row";
 
 /// The keys of the row's strings, so a test can check both languages have them.
@@ -65,7 +64,7 @@ pub const KEYS: &[&str] = &[
 /// Vencord's own default is `text`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DeleteStyle {
-    /// The message's text in red, with a tint for explicitly coloured client text.
+    /// The message's text in red.
     Text,
     /// A red tint over the whole message, its text in its own colour.
     #[default]
@@ -176,7 +175,7 @@ pub struct Ctx<'a> {
     pub tr: &'a Localizer,
     /// An ISO time as a short local one.
     pub time: &'a dyn Fn(&str) -> Option<String>,
-    /// Clicks reach Lunacord: else no button is drawn.
+    /// Clicks reach Lunacord Phoenix: else no button is drawn.
     pub clickable: bool,
 }
 
@@ -312,7 +311,7 @@ pub fn plan(row: &Row<'_>, s: &RowSettings, state: &RowState, ctx: &mut Ctx<'_>)
 }
 
 /// AntiRickroll's line: the script's warning in red, and a "Details" link to its window when
-/// clicks reach Lunacord.
+/// clicks reach Lunacord Phoenix.
 fn rickroll(id: u64, hit: &Rickroll, ctx: &mut Ctx<'_>) -> Node {
     let key = if hit.custom {
         "phoenix-row-rickroll-custom"
@@ -421,13 +420,10 @@ fn logged(
             let tint = ctx
                 .motions
                 .progress(Key::new("ml-tint", id, 0), TINT, ctx.now);
-            // Phoenix and some themes set a colour on each text element, which can override
-            // `text_color` inherited from this wrapper. The final tint makes the red visible
-            // regardless of those per-element styles.
             out.around = Some(match s.delete_style {
                 DeleteStyle::Text => Around {
                     text: Some(DELETED_RED),
-                    wash: Some((DELETED_RED, mix(0.0, WASH, tint))),
+                    wash: None,
                 },
                 DeleteStyle::Overlay => Around {
                     text: None,
@@ -456,15 +452,16 @@ fn logged(
             }
             Node::column(4.0, parts)
         } else {
-            let pill = Node::pill(ctx.t("phoenix-message-edited"), Tone::Muted);
-            let mut line = vec![ctx.pop(pill, Key::new("ml-edited", id, 0))];
+            // No "Edited" pill: the client already shows "(edited)" after the text (Vencord
+            // adds nothing there). Only the muted, small "History (n)" link.
             if ctx.clickable {
                 let count = mark.changes.len().to_string();
                 let label = ctx.t1("phoenix-row-history", "count", &count);
                 let press = ctx.press("history", id, RowAction::History(id));
-                line.push(Node::link(label, Tone::Accent, press));
+                Node::row(6.0, vec![Node::link(label, Tone::Muted, press)])
+            } else {
+                Node::row(6.0, vec![])
             }
-            Node::row(6.0, line)
         };
         out.edits = Some(edits);
         out.content = Some(mark.current.content.clone()).filter(|c| !c.trim().is_empty());
@@ -864,9 +861,9 @@ mod tests {
         assert!(texts(&plan).is_empty(), "{:?}", texts(&plan));
     }
 
-    /// The text style: red text with a row tint for Phoenix/theme text colours.
+    /// The text style: the text in red, and no line either.
     #[test]
-    fn the_text_style_reddens_the_text_and_row_without_a_line() {
+    fn the_text_style_reddens_the_text_without_a_line() {
         let mut f = Fixture::new(false);
         let mark = deleted();
         let s = RowSettings {
@@ -878,7 +875,7 @@ mod tests {
             plan.around,
             Some(Around {
                 text: Some(DELETED_RED),
-                wash: Some((DELETED_RED, WASH))
+                wash: None
             })
         );
         assert!(texts(&plan).is_empty());
@@ -1011,7 +1008,7 @@ mod tests {
         };
         let mut state = RowState::default();
         let plan = f.plan(&row(Some(&mark), None), &s, &state);
-        assert_eq!(texts(&plan), ["Edited", "History (1)"]);
+        assert_eq!(texts(&plan), ["History (1)"]);
         state.toggle_history(ID);
         let plan = f.plan(&row(Some(&mark), None), &s, &state);
         assert_eq!(texts(&plan), ["helo (edited)", "Hide history"]);
@@ -1144,7 +1141,7 @@ mod tests {
     }
 
     /// P.8: the script's red line under a rickroll, by kind, with "Details" only where clicks
-    /// reach Lunacord.
+    /// reach Lunacord Phoenix.
     #[test]
     fn a_rickroll_gets_the_warning_and_a_details_link() {
         let known = Rickroll {

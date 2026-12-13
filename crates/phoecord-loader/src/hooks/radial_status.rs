@@ -8,47 +8,44 @@
 //! there with avatars on screen (1.0.4's log, #723). The hook is on all of them, on every OS.
 //!
 //! * **Before the render** the avatar is read from its cell ([`avatar::avatar_of`]: its side from
-//!   the size byte) and its user from its picture's link ([`avatar::find_link`], as ViewIcons
-//!   reads it). From the avatars with a link the hooks learn where the avatar keeps its user's id
-//!   ([`LEARN_FROM`] of them agree on a word); an avatar with no link is then read there, so the
-//!   same user gets the same answer whatever its picture holds on that frame.
-//!   A user with a status (the model's, else the last one seen within [`STICKY`], so a presence
-//!   list being replaced does not make the ring flicker) gets `0xff` in the avatar's status byte
-//!   ([`avatar::Layout::status_at`], decoded from the render's code), the `None` the render draws
-//!   no status dot for.
-//! * **After the render** a round ring of the status colour, as large as the avatar, is centred
-//!   over its element ([`Builders::centre_over`]: a root as large as the element, not as its
-//!   parent, so a profile's avatar with its cut-out border keeps the ring on the picture). It
-//!   takes no room in the layout. Live on 1.0.4+#733 the ring sat at the top left of the avatar's
-//!   parent ([`Builders::cover`]'s root fills the parent): off the picture in a profile, and in
-//!   the member list's rows wherever the row put it.
+//!   the size byte), and its status byte gets `0xff` ([`avatar::Layout::status_at`], decoded from
+//!   the render's code): the `None` the render draws no status dot for, on every avatar (the
+//!   plugin's look has no dots). **What the byte held is the client's own status for that
+//!   avatar** ([`tone_of_byte`]: online, idle, dnd, offline, streaming, as the client's table of
+//!   names and values says); when it held one, that is the ring's. As in Gibbu's theme, only an
+//!   avatar that shows a status gets a ring: one whose byte was already `0xff` (the voice list,
+//!   message authors, or a dot drawn beside it) gets none. Before, such avatars were looked up by
+//!   user id and presence, which was flaky live (rings that came and went in the voice list).
+//! * **Gibbu's geometry**: before the render of an avatar that gets a ring its size byte is set
+//!   to [`inset_size`]'s (the client's side nearest the box less the ring and the gap on each
+//!   side: 32 px box, 24 px picture; 40, 32; 80, 72), so the picture is drawn smaller; after it,
+//!   a root padded by what the picture lost (`Builders::centre_in`) holds it, so the footprint
+//!   stays whatever the element adds around the picture (a profile's cut-out border), and a round
+//!   ring of the status colour, as large as the picture was, is centred on it. Nothing grows past the avatar's footprint.
+//!   Where the client has no near side (16, 20, 96, 120, 152 px) the picture keeps its size and
+//!   the ring lies on its edge (`Builders::centre_over`).
 //! * **The dots beside avatars**: a profile's header, the DM rows and the member list's nodes draw
 //!   their own status dot next to an `Avatar` that has none ([`dot`]); their metrics are made
 //!   empty, for every user.
 //!
-//! Avatars with no user (Discord's default pictures, before the id is learned) and users with no
-//! status seen keep the avatar's own look. Where the status byte was not decoded the ring is drawn
-//! and the avatar's own dot stays.
+//! Where the status byte was not decoded no ring is drawn and the avatars' own dots stay.
 //!
 //! The log says once each what the hooks saw (`radial status: …`): the first render of each
-//! closure with its name, an avatar it could not read, one with no user (its words, as ViewIcons
-//! logs them), a user with no status yet, where the user id was learned (or that no word holds
-//! it), the first dot hidden (with what the status byte held: `0xff` means the avatar draws no dot
-//! itself) and the first dot beside an avatar hidden, and the first ring with its geometry. Every
-//! [`SUMMARY_EVERY`] ([`SUMMARIES`] times) a line counts the renders per closure, the rings, the
-//! users found by the learned id or a kept status, the misses and the dots hidden.
+//! closure with its name, an avatar it could not read, the first dot hidden (with what the status
+//! byte held: `0xff` means the avatar shows no status itself), the first dot beside an avatar
+//! hidden per size, and the first ring with its geometry. Every [`SUMMARY_EVERY`] ([`SUMMARIES`]
+//! times) a line counts the renders per closure, the rings, the avatars with no status of their
+//! own, and the dots hidden and emptied.
 
 use crate::found::View;
 use crate::hooks::abi::Memory;
-use crate::hooks::avatar::{self, AVATAR_AT, Cell, Seen};
+use crate::hooks::avatar::{self, Cell, Seen};
 use crate::hooks::element::{Block, Builders};
 use crate::hooks::guard::LogFn;
 use crate::hooks::style::{Border, Hsla, Length, Style};
 use crate::hooks::view_wrap::{RenderCall, ViewHook, ViewHooks};
-use phoecord_plugins::platform_indicators::Status;
-use phoecord_plugins::radial_status::{color, width};
+use phoecord_plugins::radial_status::{Tone, picture, width};
 use std::cell::Cell as StdCell;
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -67,50 +64,82 @@ pub fn poke(at: usize, value: u8) {
     unsafe { (at as *mut u8).write(value) }
 }
 
-/// The ring for an avatar of `side` pixels and `status`.
-pub fn ring(side: u16, status: Status) -> Style {
+/// What the avatar's own status byte says, as the client's table names its values (Stable
+/// 2.0.101321: `none` 0xff, `online` 0, `idle` 1, `dnd` 2, `offline` 3, `streaming` 4, a table
+/// of names and values beside `mana_gpui`'s avatar status). `None` for 0xff and anything else.
+pub fn tone_of_byte(byte: u8) -> Option<Tone> {
+    match byte {
+        0 => Some(Tone::Online),
+        1 => Some(Tone::Idle),
+        2 => Some(Tone::DoNotDisturb),
+        3 => Some(Tone::Offline),
+        4 => Some(Tone::Streaming),
+        _ => None,
+    }
+}
+
+/// What the picture of an avatar of `side` pixels loses on each side when drawn at
+/// [`inset_size`]'s side: the padding that gives the footprint back.
+pub fn inset_pad(side: u16) -> Option<f32> {
+    let picture = avatar::SIDES.get(usize::from(inset_size(side)?))?;
+    Some((f32::from(side) - f32::from(*picture)) / 2.0)
+}
+
+/// The ring for an avatar box of `side` pixels and `tone`, after Gibbu's theme: a circle of
+/// [`width`] on the box's own edge (nothing grows past the avatar's footprint), centred over the
+/// avatar's element; the picture inside is drawn smaller ([`inset_size`]). It never shrinks (in
+/// a box narrower than itself it would turn oval, as on #735's profile popout).
+pub fn ring(side: u16, tone: Tone) -> Style {
     let side = f32::from(side);
     Style {
         width: Some(Length::Px(side)),
         height: Some(Length::Px(side)),
+        min_width: Some(Length::Px(side)),
+        min_height: Some(Length::Px(side)),
+        shrink: Some(0.0),
         border: Some(Border {
             width: width(side as u16),
-            color: Hsla::rgb(color(status), 1.0),
+            color: Hsla::rgb(tone.rgb(), 1.0),
         }),
         radius: Some(side / 2.0),
         ..Style::default()
     }
 }
 
-/// How long a user's last status seen in the model is kept when a later render finds none there
-/// (a presence list being replaced): the ring stays steady instead of flickering.
-pub const STICKY: Duration = Duration::from_secs(30);
+/// The size index the picture of an avatar box of `side` pixels is drawn at inside its ring:
+/// the client's side nearest below Gibbu's inset ([`picture`]: the box less the ring and the gap
+/// on each side), within 4 px under it or 2 px over (a gap of 1 to 5 px). `None` where the
+/// client has no such side (16, 20, 96, 120 and 152 px): there the picture keeps its size and
+/// the ring lies on its edge.
+pub fn inset_size(side: u16) -> Option<u8> {
+    let target = picture(side);
+    avatar::SIDES
+        .iter()
+        .enumerate()
+        .filter(|&(_, &s)| {
+            let s = f32::from(s);
+            s < f32::from(side) && s >= target - 4.0 && s <= target + 2.0
+        })
+        .max_by_key(|&(_, &s)| s)
+        .and_then(|(i, _)| u8::try_from(i).ok())
+}
+
 /// How often the hook sums up what it did in `loader.log`, and how many times at most.
 pub const SUMMARY_EVERY: Duration = Duration::from_secs(10);
 pub const SUMMARIES: usize = 6;
-/// Renders with a link the user id's place in the avatar is learned from.
-pub const LEARN_FROM: u32 = 3;
-/// The most avatar words looked through for the user id.
-const WORDS: usize = 64;
 
 /// The time; a stand-in in tests.
 pub type Clock = fn() -> Instant;
 
 thread_local! {
-    /// The side and status `before` read, for the `after` of the same render.
-    static PENDING: StdCell<Option<(u16, Status)>> = const { StdCell::new(None) };
+    /// The side and tone `before` read, and whether the picture was made smaller, for the `after`
+    /// of the same render.
+    static PENDING: StdCell<Option<(u16, Tone, bool)>> = const { StdCell::new(None) };
 }
 
-/// What the hooks of all the avatar closures share: the user id's place in the avatar, learned
-/// from the renders whose avatar has a link, the statuses seen, and the counts for the summary.
+/// What the hooks of all the avatar closures share: the counts for the summary.
 #[derive(Default)]
 pub struct Memo {
-    /// The words equal to the user's id on every render with a link so far (bit `i`: word `i`).
-    mask: u64,
-    links: u32,
-    /// `Some(offset)` once learned.
-    user_at: Option<usize>,
-    statuses: HashMap<u64, (Status, Instant)>,
     counts: Counts,
     since: Option<Instant>,
     summaries: usize,
@@ -120,10 +149,7 @@ pub struct Memo {
 struct Counts {
     renders: Vec<(View, usize)>,
     rings: usize,
-    by_id: usize,
-    kept: usize,
-    no_user: usize,
-    no_status: usize,
+    inset: usize,
     hidden: usize,
     no_dot: usize,
 }
@@ -145,26 +171,23 @@ impl Counts {
             .collect::<Vec<_>>()
             .join(", ");
         format!(
-            "radial status: last {} s: {renders} avatar renders ({views}), {} rings, {} users by \
-             the learned id, {} by a kept status, {} without a user, {} with no status; dots: {} \
-             hidden, {} had none",
+            "radial status: last {} s: {renders} avatar renders ({views}), {} rings ({} with the \
+             picture drawn smaller), {} avatars with no status of their own (no ring); dots: {} \
+             hidden, {} beside avatars emptied",
             every.as_secs(),
             self.rings,
-            self.by_id,
-            self.kept,
-            self.no_user,
-            self.no_status,
+            self.inset,
+            self.no_dot,
             self.hidden,
-            self.no_dot
+            dot::emptied()
         )
     }
 }
 
 /// The ring surface.
-pub struct RingHook<M, S> {
+pub struct RingHook<M> {
     memory: M,
     builders: Builders,
-    status: S,
     status_at: Option<usize>,
     poke: Poke,
     cell: Cell,
@@ -182,23 +205,18 @@ pub struct RingHook<M, S> {
 #[derive(Clone, Copy)]
 enum Said {
     NoAvatar,
-    NoLink,
-    NoStatus,
     Ring,
-    Learned,
-    NotLearned,
     Hidden,
     NoDot,
 }
 
-const SAID: usize = 8;
+const SAID: usize = 4;
 
-impl<M, S> RingHook<M, S>
+impl<M> RingHook<M>
 where
     M: Memory + Send + Sync + 'static,
-    S: Fn(u64) -> Option<Status> + Send + Sync + 'static,
 {
-    /// `status_at`: the avatar's status byte, `None` to leave the client's dot.
+    /// `status_at`: the avatar's status byte; `None` draws no ring and leaves the client's dot.
     ///
     /// # Safety
     /// `builders` must be the client's own functions (with the style functions), the hook may
@@ -208,7 +226,6 @@ where
     pub unsafe fn new(
         memory: M,
         builders: Builders,
-        status: S,
         status_at: Option<usize>,
         poke: Poke,
         log: LogFn,
@@ -216,7 +233,6 @@ where
         RingHook {
             memory,
             builders,
-            status,
             status_at,
             poke,
             cell: Cell::Ref,
@@ -240,88 +256,6 @@ where
         self.memo.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The avatar's words (at most [`WORDS`]).
-    fn words(&self, at: usize) -> Vec<usize> {
-        let count = (avatar::layout().len / 8).min(WORDS);
-        let mut bytes = vec![0u8; count * 8];
-        if !self.memory.read(at, &mut bytes) {
-            return Vec::new();
-        }
-        bytes
-            .as_chunks::<8>()
-            .0
-            .iter()
-            .map(|w| u64::from_le_bytes(*w) as usize)
-            .collect()
-    }
-
-    /// Learns where the avatar keeps its user's id from a render whose link named `user`.
-    fn learn(&self, at: usize, user: u64) {
-        let bits = self
-            .words(at)
-            .iter()
-            .enumerate()
-            .filter(|(_, w)| **w as u64 == user)
-            .fold(0u64, |mask, (i, _)| mask | 1 << i);
-        let mut memo = self.memo();
-        memo.mask = if memo.links == 0 {
-            bits
-        } else {
-            memo.mask & bits
-        };
-        memo.links = memo.links.saturating_add(1);
-        let (mask, links) = (memo.mask, memo.links);
-        memo.user_at =
-            (links >= LEARN_FROM && mask != 0).then(|| mask.trailing_zeros() as usize * 8);
-        let user_at = memo.user_at;
-        drop(memo);
-        match user_at {
-            Some(off) => self.once(Said::Learned, || {
-                format!(
-                    "radial status: an avatar keeps its user's id at +{off:#x} (learned from \
-                     {links} avatars with a link); avatars without a link are read there"
-                )
-            }),
-            None if mask == 0 && links >= LEARN_FROM => self.once(Said::NotLearned, || {
-                "radial status: no avatar word holds its user's id: only avatars with a link of \
-                 their own get a ring"
-                    .to_owned()
-            }),
-            None => {}
-        }
-    }
-
-    /// The user of an avatar with no link, at the learned place.
-    fn learned_user(&self, at: usize) -> Option<u64> {
-        let off = self.memo().user_at?;
-        let id = self.memory.word(at + off)? as u64;
-        // A snowflake: past 2015 and below the sign bit.
-        (id > 1 << 40 && id < 1 << 62).then_some(id)
-    }
-
-    /// The user's status: the model's, else the last one seen within [`STICKY`].
-    fn status_of(&self, user: u64, now: Instant) -> Option<Status> {
-        let fresh = (self.status)(user);
-        let mut memo = self.memo();
-        match fresh {
-            Some(status) => {
-                memo.statuses.insert(user, (status, now));
-                Some(status)
-            }
-            None => match memo.statuses.get(&user) {
-                Some(&(status, seen)) if now.saturating_duration_since(seen) < STICKY => {
-                    memo.counts.kept += 1;
-                    Some(status)
-                }
-                Some(_) => {
-                    memo.statuses.remove(&user);
-                    None
-                }
-                None => None,
-            },
-        }
-    }
-
     /// Logs the counts every [`SUMMARY_EVERY`], [`SUMMARIES`] times.
     fn summary(&self, now: Instant) {
         let mut memo = self.memo();
@@ -337,11 +271,23 @@ where
         (self.log)(&line);
     }
 
-    /// Hides the dot: `0xff` in the status byte; logs once what the byte held.
-    fn hide_dot(&self, at: usize) {
-        let Some(byte) = self.status_at else {
-            return;
-        };
+    /// Rings the avatar at `at` after its render: first its picture is made smaller (its size
+    /// byte set to [`inset_size`]'s, where the client has such a side), so the ring and the gap
+    /// fit inside the box as in Gibbu's theme.
+    fn pend(&self, at: usize, side: u16, tone: Tone) {
+        let inset = inset_size(side).is_some_and(|index| {
+            (self.poke)(at + avatar::layout().size_at, index);
+            true
+        });
+        if inset {
+            self.memo().counts.inset += 1;
+        }
+        PENDING.with(|p| p.set(Some((side, tone, inset))));
+    }
+
+    /// Hides the dot: `0xff` in the status byte; logs once what the byte held, and returns it.
+    fn hide_dot(&self, at: usize) -> Option<u8> {
+        let byte = self.status_at?;
         let mut was = [0u8; 1];
         let read = self.memory.read(at + byte, &mut was);
         (self.poke)(at + byte, NO_STATUS);
@@ -349,7 +295,7 @@ where
             self.memo().counts.no_dot += 1;
             self.once(Said::NoDot, || {
                 format!(
-                    "radial status: an avatar's status byte (+{byte:#x}) was already 0xff: the \
+                    "radial status: an avatar's status byte (+{byte:#x}) was already 0xff: \
                      client draws no dot on it, a dot beside it comes from elsewhere"
                 )
             });
@@ -366,13 +312,13 @@ where
                 )
             });
         }
+        read.then_some(was[0])
     }
 }
 
-impl<M, S> ViewHook for RingHook<M, S>
+impl<M> ViewHook for RingHook<M>
 where
     M: Memory + Send + Sync + 'static,
-    S: Fn(u64) -> Option<Status> + Send + Sync + 'static,
 {
     fn before(&self, call: &RenderCall) {
         PENDING.with(|p| p.set(None));
@@ -406,57 +352,19 @@ where
                 return;
             }
         };
-        let user = match avatar::find_link(&self.memory, at) {
-            Some(picture) => {
-                self.learn(at, picture.user);
-                Some(picture.user)
-            }
-            None => {
-                let user = self.learned_user(at);
-                if user.is_some() {
-                    self.memo().counts.by_id += 1;
-                }
-                user
-            }
-        };
-        let Some(user) = user else {
-            self.memo().counts.no_user += 1;
-            self.once(Said::NoLink, || {
-                let start = self
-                    .memory
-                    .word(call.state)
-                    .map(|cell| match self.cell {
-                        Cell::Ref => cell + AVATAR_AT,
-                        Cell::Plain => cell,
-                    })
-                    .unwrap_or(0);
-                format!(
-                    "radial status: an avatar of {side} px holds no user's avatar link (its \
-                     words: {})",
-                    avatar::word_kinds(&self.memory, start, avatar::layout().len)
-                )
-            });
-            return;
-        };
-        let Some(status) = self.status_of(user, now) else {
-            self.memo().counts.no_status += 1;
-            self.once(Said::NoStatus, || {
-                format!(
-                    "radial status: no status known yet for an avatar's user ({side} px); the \
-                     presences come from the gateway (PlatformIndicators' model)"
-                )
-            });
-            return;
-        };
-        self.hide_dot(at);
-        PENDING.with(|p| p.set(Some((side, status))));
+        // The plugin's look has no status dots: the avatar's own goes for every user, as the
+        // dots beside avatars do ([`dot`]). What it held is the client's own status for this
+        // avatar: the ring's. An avatar that shows no status gets no ring (Gibbu's theme).
+        if let Some(tone) = self.hide_dot(at).and_then(tone_of_byte) {
+            self.pend(at, side, tone);
+        }
     }
 
     fn after(&self, call: &RenderCall) {
-        let Some((side, status)) = PENDING.with(|p| p.take()) else {
+        let Some((side, tone, inset)) = PENDING.with(|p| p.take()) else {
             return;
         };
-        let style = ring(side, status);
+        let style = ring(side, tone);
         let block = Block {
             style,
             click: None,
@@ -472,8 +380,13 @@ where
         // wrote its element to `out`, on the UI thread.
         let done = unsafe {
             self.builders.block(&block).and_then(|built| {
+                // The picture was drawn smaller: the root's padding gives back what it lost, so
+                // the footprint stays and everything stays centred on the element (a profile's
+                // avatar is larger than its picture by its cut-out border; #746 fixed the root at
+                // the picture's side, which put the ring up and left of the border there).
+                let keep = inset.then(|| inset_pad(side)).flatten();
                 self.builders
-                    .centre_over(&self.memory, call.out, &[built.element])
+                    .centre_in(&self.memory, call.out, &[built.element], keep)
             })
         };
         match done {
@@ -481,13 +394,22 @@ where
                 self.memo().counts.rings += 1;
                 self.once(Said::Ring, || {
                     format!(
-                        "radial status: first ring drawn ({side} px, {}; a {side}x{side} px div, \
-                         border {} px #{:06x}, radius {}, centred over the avatar's element \
-                         {:#x} (vtable {:#x}) in a root as large as it, {})",
-                        status.id(),
+                        "radial status: first ring drawn ({side} px, {}; a {side}x{side} px \
+                         circle, border {} px #{:06x}, {}, centred over the avatar's element \
+                         {:#x} (vtable {:#x}), {})",
+                        tone.id(),
                         width(side),
-                        color(status),
-                        f32::from(side) / 2.0,
+                        tone.rgb(),
+                        match inset {
+                            true => format!(
+                                "the picture drawn at {} px in a {side} px box",
+                                inset_size(side)
+                                    .and_then(|i| avatar::SIDES.get(usize::from(i)))
+                                    .copied()
+                                    .unwrap_or(side)
+                            ),
+                            false => "the picture at its own size".to_owned(),
+                        },
                         element[0],
                         element[1],
                         call.view.signature()
@@ -524,39 +446,118 @@ pub const VIEWS: [(View, Cell); 4] = [
 ///
 /// # Safety
 /// As [`RingHook::new`].
-pub unsafe fn add<M, S>(
+pub unsafe fn add<M>(
     hooks: &mut ViewHooks,
     memory: M,
     builders: Builders,
-    status: S,
     status_at: Option<usize>,
     log: LogFn,
 ) where
     M: Memory + Clone + Send + Sync + 'static,
-    S: Fn(u64) -> Option<Status> + Clone + Send + Sync + 'static,
 {
     // One memo, one set of once-lines and one off switch for every closure: an avatar may be
-    // drawn by any of them, and what is learned or decided holds for all.
+    // drawn by any of them.
     let memo: Arc<Mutex<Memo>> = Arc::default();
     let said = Arc::new([const { AtomicBool::new(false) }; SAID]);
     let off = Arc::new(AtomicBool::new(false));
     for (view, cell) in VIEWS {
         // SAFETY: forwarded from the caller's contract; `poke` writes this process.
-        let mut hook = unsafe {
-            RingHook::new(
-                memory.clone(),
-                builders,
-                status.clone(),
-                status_at,
-                poke,
-                log.clone(),
-            )
-        };
+        let mut hook =
+            unsafe { RingHook::new(memory.clone(), builders, status_at, poke, log.clone()) };
         hook.cell = cell;
         hook.memo = memo.clone();
         hook.said = said.clone();
         hook.off = off.clone();
         hooks.add(view, hook);
+    }
+}
+
+/// The profile's custom status bubble without its tail (P.85): the bubble
+/// (`discord_desktop_profile::nav::profile::status_bubble::Hosted`, a leyline tree lowered to
+/// GPUI elements) draws small "thought" circles that stand out of its box toward the avatar, on
+/// the ring. After each render of the bubble (its closures [`View::StatusBubble`] and
+/// [`View::StatusBubble2`], sigs' `status_bubble_closures`) its element is put in a box as large
+/// as itself that draws nothing outside ([`Builders::clip`]): the bubble stays, the circles go.
+/// The bubble only shows on a profile, whose avatar has its ring.
+pub struct BubbleHook<M> {
+    memory: M,
+    builders: Builders,
+    log: LogFn,
+    said: AtomicBool,
+    off: AtomicBool,
+}
+
+impl<M: Memory + Send + Sync + 'static> BubbleHook<M> {
+    /// # Safety
+    /// `builders` must be the client's own functions (with the style functions), and the hook
+    /// may run only after the bubble's render closures, on the thread that draws it.
+    pub unsafe fn new(memory: M, builders: Builders, log: LogFn) -> Self {
+        BubbleHook {
+            memory,
+            builders,
+            log,
+            said: AtomicBool::new(false),
+            off: AtomicBool::new(false),
+        }
+    }
+}
+
+impl<M: Memory + Send + Sync + 'static> ViewHook for BubbleHook<M> {
+    fn after(&self, call: &RenderCall) {
+        if self.off.load(Ordering::Acquire) {
+            return;
+        }
+        // SAFETY: what `new` requires: the client's builders, right after the bubble's render
+        // wrote its element to `out`, on the UI thread.
+        match unsafe { self.builders.clip(&self.memory, call.out) } {
+            Ok(true) => {
+                if !self.said.swap(true, Ordering::AcqRel) {
+                    (self.log)(&format!(
+                        "radial status: the status bubble's tail hidden (its element in a box of \
+                         its own size that clips, {})",
+                        call.view.signature()
+                    ));
+                }
+            }
+            Ok(false) => {
+                if !self.off.swap(true, Ordering::AcqRel) {
+                    (self.log)(
+                        "radial status: the status bubble's tail stays (its box took no clip)",
+                    );
+                }
+            }
+            Err(e) => {
+                if !self.off.swap(true, Ordering::AcqRel) {
+                    (self.log)(&format!(
+                        "radial status: the status bubble's tail stays ({e:?})"
+                    ));
+                }
+            }
+        }
+    }
+}
+
+/// Registers [`BubbleHook`] on both of the bubble's render closures.
+///
+/// # Safety
+/// As [`BubbleHook::new`].
+pub unsafe fn add_bubble<M>(hooks: &mut ViewHooks, memory: M, builders: Builders, log: LogFn)
+where
+    M: Memory + Clone + Send + Sync + 'static,
+{
+    // SAFETY: forwarded from the caller's contract.
+    let hook = Arc::new(unsafe { BubbleHook::new(memory, builders, log) });
+    for view in [View::StatusBubble, View::StatusBubble2] {
+        hooks.add(view, SharedBubble(hook.clone()));
+    }
+}
+
+/// One [`BubbleHook`] on both closures, so it logs and turns off once in all.
+struct SharedBubble<M>(Arc<BubbleHook<M>>);
+
+impl<M: Memory + Send + Sync + 'static> ViewHook for SharedBubble<M> {
+    fn after(&self, call: &RenderCall) {
+        self.0.after(call);
     }
 }
 
@@ -582,26 +583,40 @@ pub mod dot {
     #[cfg(all(windows, target_arch = "x86_64"))]
     pub use install::prepare;
 
+    /// How many dots beside avatars the detour emptied since the last call (0 where it is not
+    /// in place).
+    pub fn emptied() -> usize {
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        {
+            install::EMPTIED.swap(0, std::sync::atomic::Ordering::Relaxed)
+        }
+        #[cfg(not(all(windows, target_arch = "x86_64")))]
+        {
+            0
+        }
+    }
+
     #[cfg(all(windows, target_arch = "x86_64"))]
     mod install {
         use super::{FLOATS, hidden};
         use crate::hook::{HookError, HookSet};
         use crate::hooks::guard::LogFn;
         use std::sync::OnceLock;
-        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
         /// `metrics(out, size, bool, bool) -> out`, Win64.
         type MetricsFn = unsafe extern "C" fn(*mut f32, u8, u8, u8) -> *mut f32;
 
         static ORIGINAL: OnceLock<MetricsFn> = OnceLock::new();
+        pub(super) static EMPTIED: AtomicUsize = AtomicUsize::new(0);
         static LOG: OnceLock<LogFn> = OnceLock::new();
-        static SAID: AtomicBool = AtomicBool::new(false);
+        static SIZES: AtomicU32 = AtomicU32::new(0);
 
         /// Adds the detour over the metrics at `target` to `set` (installed with the set).
         ///
         /// # Safety
         /// `target` must be the status dot's metrics the structural locator found in this
-        /// image: a Win64 function of [`MetricsFn`]'s signature that writes five `f32`s to `out`.
+        /// image: a Win64 function of `MetricsFn`'s signature that writes five `f32`s to `out`.
         pub unsafe fn prepare(
             set: &mut HookSet,
             target: usize,
@@ -633,12 +648,15 @@ pub mod dot {
                 let floats = out.cast::<[f32; FLOATS]>();
                 let was = floats.read_unaligned();
                 floats.write_unaligned(hidden(was));
-                if !SAID.swap(true, Ordering::AcqRel)
+                EMPTIED.fetch_add(1, Ordering::Relaxed);
+                // Once per size index (16 of them): which avatars' dots go through here.
+                let bit = 1u32 << (size & 31);
+                if SIZES.fetch_or(bit, Ordering::AcqRel) & bit == 0
                     && let Some(log) = LOG.get()
                 {
                     log(&format!(
-                        "radial status: first status dot beside an avatar hidden (size index \
-                         {size}, it was {:.1}x{:.1} px at {:.1}, {:.1})",
+                        "radial status: a status dot beside an avatar hidden (size index \
+                         {size}, first of its size; it was {:.1}x{:.1} px at {:.1}, {:.1})",
                         was[2], was[3], was[0], was[1]
                     ));
                 }
@@ -648,20 +666,15 @@ pub mod dot {
     }
 }
 
-/// The status the built-in `radial_status` reads: PlatformIndicators' presence model.
-pub fn plugin_status(user: u64) -> Option<Status> {
-    phoecord_plugins::platform_indicators::shared_presences().status(user)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::hooks::avatar::{AVATAR_AT, AVATAR_LEN, SIZE_AT};
     use crate::hooks::element::stand_in;
+    use phoecord_plugins::radial_status::Tone;
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
-    const USER: u64 = 715_548_813_896_581_222;
     const LINK: &str = "https://cdn.discordapp.com/avatars/715548813896581222/a_0f9e.webp?size=40";
     const STATE: usize = 0x1000;
     const CELL: usize = 0x2000;
@@ -701,6 +714,8 @@ mod tests {
         let avatar = CELL + AVATAR_AT;
         m.put(avatar, &[0u8; AVATAR_LEN]);
         m.put(avatar + SIZE_AT, &[4]);
+        // No status of its own: the avatar's dot is drawn beside it, or not at all.
+        m.put(avatar + STATUS_AT, &[NO_STATUS]);
         m.put_word(avatar + 3 * 8, TEXT as u64);
         m.put_word(avatar + 4 * 8, link.len() as u64);
         m.put(TEXT, link.as_bytes());
@@ -714,6 +729,7 @@ mod tests {
         m.put_word(STATE, CELL as u64);
         m.put(CELL, &[0u8; AVATAR_LEN]);
         m.put(CELL + SIZE_AT, &[4]);
+        m.put(CELL + STATUS_AT, &[NO_STATUS]);
         m.put_word(CELL + 3 * 8, TEXT as u64);
         m.put_word(CELL + 4 * 8, link.len() as u64);
         m.put(TEXT, link.as_bytes());
@@ -748,176 +764,14 @@ mod tests {
         }
     }
 
-    fn hook(
-        m: Bytes,
-        status: fn(u64) -> Option<Status>,
-    ) -> RingHook<Bytes, fn(u64) -> Option<Status>> {
+    fn hook(m: Bytes) -> RingHook<Bytes> {
         let log: LogFn = Arc::new(|_| {});
         // SAFETY: the stand-in builders over buffers of this test; `record` writes nothing.
-        unsafe { RingHook::new(m, stand_in::BUILDERS, status, Some(STATUS_AT), record, log) }
-    }
-
-    #[test]
-    fn a_user_with_a_status_loses_the_dot_and_gets_a_ring() {
-        let original = [0x11usize, 0x22, 0x33, 0];
-        let mut out = original;
-        let at = (&raw mut out) as usize;
-        let mut m = avatar(LINK);
-        for (i, w) in original.iter().enumerate() {
-            m.put_word(at + 8 * i, *w as u64);
-        }
-        poked();
-        let h = hook(m, |u| (u == USER).then_some(Status::Idle));
-        stand_in::take();
-        h.before(&call(at));
-        h.after(&call(at));
-        let calls = stand_in::take();
-        assert!(poked().contains(&(CELL + AVATAR_AT + STATUS_AT, NO_STATUS)));
-        assert_ne!(out, original, "the avatar is covered");
-        assert!(calls.iter().any(|c| matches!(
-            c,
-            stand_in::Call::Push {
-                child: [0x11, 0x22, 0x33, 0],
-                ..
-            }
-        )));
-    }
-
-    #[test]
-    fn an_avatar_in_a_plain_cell_loses_the_dot_and_gets_a_ring() {
-        let original = [0x44usize, 0x55, 0x66, 0];
-        let mut out = original;
-        let at = (&raw mut out) as usize;
-        let mut m = plain_avatar(LINK);
-        for (i, w) in original.iter().enumerate() {
-            m.put_word(at + 8 * i, *w as u64);
-        }
-        poked();
-        let mut h = hook(m, |u| (u == USER).then_some(Status::Online));
-        h.cell = Cell::Plain;
-        stand_in::take();
-        h.before(&call_on(View::Avatar3, at));
-        h.after(&call_on(View::Avatar3, at));
-        stand_in::take();
-        assert_eq!(poked(), [(CELL + STATUS_AT, NO_STATUS)]);
-        assert_ne!(out, original, "the avatar is covered");
-    }
-
-    #[test]
-    fn an_empty_plain_cell_is_left_alone() {
-        let mut m = plain_avatar(LINK);
-        m.put_word(CELL, u64::MAX - 1);
-        poked();
-        let mut h = hook(m, |_| Some(Status::Online));
-        h.cell = Cell::Plain;
-        stand_in::take();
-        h.before(&call_on(View::Avatar4, 0x7000));
-        h.after(&call_on(View::Avatar4, 0x7000));
-        assert!(poked().is_empty());
-        assert!(stand_in::take().is_empty());
-    }
-
-    #[test]
-    fn the_ring_is_on_every_avatar_closure_on_every_os() {
-        let mut hooks = ViewHooks::new();
-        let log: LogFn = Arc::new(|_| {});
-        // SAFETY: registered only, never run.
-        unsafe {
-            add(
-                &mut hooks,
-                Bytes::default(),
-                stand_in::BUILDERS,
-                |_| None,
-                Some(STATUS_AT),
-                log,
-            );
-        }
-        assert_eq!(
-            hooks.views(),
-            [View::Avatar, View::Avatar2, View::Avatar3, View::Avatar4]
-        );
-        assert!(
-            VIEWS.iter().all(|&(view, cell)| (cell == Cell::Plain)
-                == matches!(view, View::Avatar3 | View::Avatar4))
-        );
-    }
-
-    #[test]
-    fn no_status_or_no_link_leaves_the_avatar_alone() {
-        for (m, status) in [
-            (avatar(LINK), (|_| None) as fn(u64) -> Option<Status>),
-            (
-                avatar("https://cdn.discordapp.com/embed/avatars/1.png?size=40&xxxxxxxxxxxx"),
-                |_| Some(Status::Online),
-            ),
-            (Bytes::default(), |_| Some(Status::Online)),
-        ] {
-            poked();
-            let h = hook(m, status);
-            stand_in::take();
-            h.before(&call(0x7000));
-            h.after(&call(0x7000));
-            assert!(poked().is_empty());
-            assert!(stand_in::take().is_empty());
-        }
-    }
-
-    #[test]
-    fn what_the_hook_saw_is_logged_once_each() {
-        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
-        let log: LogFn = {
-            let lines = lines.clone();
-            Arc::new(move |l: &str| lines.lock().unwrap().push(l.to_owned()))
-        };
-        let say = |m: Bytes, status: fn(u64) -> Option<Status>| {
-            // SAFETY: as in `hook`.
-            let h = unsafe {
-                RingHook::new(
-                    m,
-                    stand_in::BUILDERS,
-                    status,
-                    Some(STATUS_AT),
-                    record,
-                    log.clone(),
-                )
-            };
-            for _ in 0..3 {
-                h.before(&call(0x7000));
-                h.after(&call(0x7000));
-            }
-            stand_in::take();
-            std::mem::take(&mut *lines.lock().unwrap())
-        };
-        let no_status = say(avatar(LINK), |_| None);
-        assert_eq!(no_status.len(), 3, "{no_status:?}");
-        assert!(
-            no_status[0].contains("first avatar render (avatar_render, Ref cell: 40 px)"),
-            "{no_status:?}"
-        );
-        assert!(no_status[1].contains("no status known yet"));
-        // The link's id is in no word of this avatar: said once three links are seen.
-        assert!(no_status[2].contains("no avatar word holds its user's id"));
-        let no_link = say(
-            avatar("https://cdn.discordapp.com/embed/avatars/1.png?size=40&xxxxxxxxxxxx"),
-            |_| Some(Status::Online),
-        );
-        assert_eq!(no_link.len(), 2, "{no_link:?}");
-        assert!(no_link[1].contains("holds no user's avatar link"));
-        let empty = say(Bytes::default(), |_| Some(Status::Online));
-        assert_eq!(empty.len(), 1, "{empty:?}");
-        assert!(empty[0].contains("NoAvatar"), "{empty:?}");
-    }
-
-    /// Where the stand-in avatars keep their user's id, when they do.
-    const ID_WORD: usize = 9;
-
-    fn with_id(mut m: Bytes, avatar: usize) -> Bytes {
-        m.put_word(avatar + ID_WORD * 8, USER);
-        m
+        unsafe { RingHook::new(m, stand_in::BUILDERS, Some(STATUS_AT), record, log) }
     }
 
     /// One render of `h` into a real element slot (the stand-in builders write it); the pokes.
-    fn render(h: &mut RingHook<Bytes, fn(u64) -> Option<Status>>) -> Vec<(usize, u8)> {
+    fn render(h: &mut RingHook<Bytes>) -> Vec<(usize, u8)> {
         let mut out = [0x11usize, 0x22, 0x33, 0];
         let at = (&raw mut out) as usize;
         for (i, w) in out.iter().enumerate() {
@@ -945,43 +799,38 @@ mod tests {
     }
 
     #[test]
-    fn the_user_id_is_learned_from_linked_avatars_and_read_where_there_is_no_link() {
+    fn an_avatar_with_no_status_of_its_own_gets_no_ring_whoever_it_is() {
+        // A user's own picture link, as message authors and the voice list have, but no status.
+        let mut h = hook(avatar(LINK));
+        assert_eq!(render(&mut h), [(CELL + AVATAR_AT + STATUS_AT, NO_STATUS)]);
+        assert_eq!(h.memo().counts.rings, 0);
+        assert_eq!(h.memo().counts.no_dot, 1);
+        // An empty cell: nothing at all.
+        let mut h = hook(Bytes::default());
+        assert!(render(&mut h).is_empty());
+    }
+
+    #[test]
+    fn what_the_hook_saw_is_logged_once_each() {
         let (log, lines) = logging();
-        let avatar_at = CELL + AVATAR_AT;
+        let mut m = avatar(LINK);
+        m.put(CELL + AVATAR_AT + STATUS_AT, &[2]);
         // SAFETY: as in `hook`.
-        let mut h = unsafe {
-            RingHook::new(
-                with_id(avatar(LINK), avatar_at),
-                stand_in::BUILDERS,
-                (|u| (u == USER).then_some(Status::Idle)) as fn(u64) -> Option<Status>,
-                Some(STATUS_AT),
-                record,
-                log,
-            )
-        };
-        for _ in 0..LEARN_FROM {
+        let mut h = unsafe { RingHook::new(m, stand_in::BUILDERS, Some(STATUS_AT), record, log) };
+        for _ in 0..3 {
             render(&mut h);
         }
+        let lines = lines_of(&lines);
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines[0].contains("first avatar render (avatar_render, Ref cell: 40 px)"));
+        assert!(lines[1].contains("first dot hidden (status byte +0x175 was 0x02, now 0xff)"));
         assert!(
-            lines_of(&lines)
-                .iter()
-                .any(|l| l.contains(&format!("user's id at +{:#x}", ID_WORD * 8))),
+            lines[2].contains("first ring drawn (40 px, dnd;"),
+            "{lines:?}"
         );
-        // The same user's avatar, now without a link (its picture already decoded).
-        h.memory = with_id(
-            avatar("https://cdn.discordapp.com/embed/avatars/1.png?size=40&xxxxxxxxxxxx"),
-            avatar_at,
-        );
-        assert_eq!(
-            render(&mut h),
-            [(avatar_at + STATUS_AT, NO_STATUS)],
-            "a ring by the id"
-        );
-        assert_eq!(h.memo().counts.by_id, 1);
     }
 
     thread_local! {
-        static KNOWN: StdCell<bool> = const { StdCell::new(true) };
         static NOW: StdCell<Option<Instant>> = const { StdCell::new(None) };
     }
 
@@ -994,41 +843,122 @@ mod tests {
     }
 
     #[test]
-    fn a_status_missing_on_one_render_keeps_the_last_one_for_a_while() {
+    fn the_summary_counts_since_the_last_one() {
         let (log, lines) = logging();
+        let mut m = avatar(LINK);
+        m.put(CELL + AVATAR_AT + STATUS_AT, &[0]);
         // SAFETY: as in `hook`.
-        let mut h = unsafe {
-            RingHook::new(
-                avatar(LINK),
-                stand_in::BUILDERS,
-                (|_| KNOWN.with(|k| k.get()).then_some(Status::Online))
-                    as fn(u64) -> Option<Status>,
-                Some(STATUS_AT),
-                record,
-                log,
-            )
-        };
+        let mut h = unsafe { RingHook::new(m, stand_in::BUILDERS, Some(STATUS_AT), record, log) };
         h.clock = now;
-        let rings = |h: &mut RingHook<Bytes, fn(u64) -> Option<Status>>| render(h).len();
-        KNOWN.with(|k| k.set(true));
-        assert_eq!(rings(&mut h), 1);
-        KNOWN.with(|k| k.set(false));
-        later(Duration::from_secs(5));
-        assert_eq!(rings(&mut h), 1, "kept");
-        later(STICKY);
-        assert_eq!(rings(&mut h), 0, "gone after a while");
-        // That render came past the summary's interval: the counts of the two before it.
-        let summary = lines_of(&lines);
-        let summary = summary
-            .iter()
-            .find(|l| l.contains("avatar renders"))
-            .unwrap();
+        render(&mut h);
+        render(&mut h);
+        later(SUMMARY_EVERY);
+        render(&mut h);
+        let lines = lines_of(&lines);
+        let summary = lines.iter().find(|l| l.contains("avatar renders")).unwrap();
         assert!(
-            summary.contains("2 avatar renders (avatar_render 2), 2 rings"),
+            summary.contains("2 avatar renders (avatar_render 2), 2 rings (2 with the picture"),
             "{summary}"
         );
-        assert!(summary.contains("1 by a kept status"), "{summary}");
-        assert!(summary.contains("2 hidden"), "{summary}");
+        assert!(summary.contains("dots: 2 hidden"), "{summary}");
+    }
+
+    #[test]
+    fn an_avatar_in_a_plain_cell_loses_the_dot_and_gets_a_ring() {
+        let original = [0x44usize, 0x55, 0x66, 0];
+        let mut out = original;
+        let at = (&raw mut out) as usize;
+        let mut m = plain_avatar(LINK);
+        m.put(CELL + STATUS_AT, &[0]);
+        for (i, w) in original.iter().enumerate() {
+            m.put_word(at + 8 * i, *w as u64);
+        }
+        poked();
+        let mut h = hook(m);
+        h.cell = Cell::Plain;
+        stand_in::take();
+        h.before(&call_on(View::Avatar3, at));
+        h.after(&call_on(View::Avatar3, at));
+        stand_in::take();
+        // The dot goes, and the 40 px picture is drawn at 32 px (size index 3) inside the ring.
+        assert_eq!(
+            poked(),
+            [(CELL + STATUS_AT, NO_STATUS), (CELL + SIZE_AT, 3)]
+        );
+        assert_ne!(out, original, "the avatar is covered");
+    }
+
+    #[test]
+    fn an_empty_plain_cell_is_left_alone() {
+        let mut m = plain_avatar(LINK);
+        m.put_word(CELL, u64::MAX - 1);
+        poked();
+        let mut h = hook(m);
+        h.cell = Cell::Plain;
+        stand_in::take();
+        h.before(&call_on(View::Avatar4, 0x7000));
+        h.after(&call_on(View::Avatar4, 0x7000));
+        assert!(poked().is_empty());
+        assert!(stand_in::take().is_empty());
+    }
+
+    #[test]
+    fn the_bubble_is_put_in_a_box_that_clips_and_said_once() {
+        let original = [0x11usize, 0x22, 0x33, 0];
+        let mut out = original;
+        let at = (&raw mut out) as usize;
+        let mut m = Bytes::default();
+        for (i, w) in original.iter().enumerate() {
+            m.put_word(at + 8 * i, *w as u64);
+        }
+        let (log, lines) = logging();
+        // SAFETY: the stand-in builders over buffers of this test.
+        let h = unsafe { BubbleHook::new(m, stand_in::BUILDERS, log) };
+        stand_in::take();
+        h.after(&call_on(View::StatusBubble, at));
+        let calls = stand_in::take();
+        assert_ne!(out, original, "the bubble is wrapped");
+        assert!(calls.iter().any(|c| matches!(
+            c,
+            stand_in::Call::Push {
+                child: [0x11, 0x22, 0x33, 0],
+                ..
+            }
+        )));
+        let lines = lines_of(&lines);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("tail hidden"), "{lines:?}");
+        // Not an element: off, said once.
+        let (log, lines) = logging();
+        // SAFETY: as above.
+        let h = unsafe { BubbleHook::new(Bytes::default(), stand_in::BUILDERS, log) };
+        h.after(&call_on(View::StatusBubble2, 0x7000));
+        h.after(&call_on(View::StatusBubble2, 0x7000));
+        assert_eq!(lines_of(&lines).len(), 1);
+    }
+
+    #[test]
+    fn the_ring_is_on_every_avatar_closure_on_every_os() {
+        let mut hooks = ViewHooks::new();
+        let log: LogFn = Arc::new(|_| {});
+        // SAFETY: registered only, never run.
+        unsafe {
+            add(
+                &mut hooks,
+                Bytes::default(),
+                stand_in::BUILDERS,
+                Some(STATUS_AT),
+                log,
+            );
+        }
+        assert_eq!(
+            hooks.views(),
+            [View::Avatar, View::Avatar2, View::Avatar3, View::Avatar4]
+        );
+        assert!(
+            VIEWS.iter().all(|&(view, cell)| (cell == Cell::Plain)
+                == matches!(view, View::Avatar3 | View::Avatar4))
+        );
     }
 
     #[test]
@@ -1040,19 +970,74 @@ mod tests {
             m.put(at + STATUS_AT, &[byte]);
             // SAFETY: as in `hook`.
             let mut h = unsafe {
-                RingHook::new(
-                    m,
-                    stand_in::BUILDERS,
-                    (|_| Some(Status::Online)) as fn(u64) -> Option<Status>,
-                    Some(STATUS_AT),
-                    record,
-                    log.clone(),
-                )
+                RingHook::new(m, stand_in::BUILDERS, Some(STATUS_AT), record, log.clone())
             };
             render(&mut h);
             let lines = lines_of(&lines);
             assert!(lines.iter().any(|l| l.contains(says)), "{lines:?}");
         }
+    }
+
+    #[test]
+    fn the_avatars_own_status_rings_it_without_a_user() {
+        const NO_LINK: &str = "https://cdn.discordapp.com/embed/avatars/1.png?size=40&xxxxxxxxxxxx";
+        for (byte, tone) in [
+            (0u8, Tone::Online),
+            (1, Tone::Idle),
+            (2, Tone::DoNotDisturb),
+            (3, Tone::Offline),
+            (4, Tone::Streaming),
+        ] {
+            let mut m = plain_avatar(NO_LINK);
+            m.put(CELL + STATUS_AT, &[byte]);
+            // No user and no model: the byte alone decides.
+            let mut h = hook(m);
+            h.cell = Cell::Plain;
+            assert_eq!(
+                render(&mut h),
+                [(CELL + STATUS_AT, NO_STATUS), (CELL + SIZE_AT, 3)]
+            );
+            assert_eq!(h.memo().counts.inset, 1, "{tone:?}");
+            assert_eq!(h.memo().counts.rings, 1, "{tone:?}");
+            assert_eq!(tone_of_byte(byte), Some(tone));
+        }
+        assert_eq!(tone_of_byte(NO_STATUS), None);
+        assert_eq!(tone_of_byte(5), None);
+        assert_eq!(
+            ring(32, Tone::Offline).border.unwrap().color,
+            Hsla::rgb(0x80848e, 1.0)
+        );
+    }
+
+    #[test]
+    fn the_picture_is_drawn_at_the_clients_side_nearest_gibbus_inset() {
+        // (box, picture): the box less a 2 px ring and a 2 px gap (3 px from 80 px up) on each
+        // side, at the client's nearest side.
+        let at = |side: u16| inset_size(side).map(|i| avatar::SIDES[usize::from(i)]);
+        assert_eq!(at(16), None);
+        assert_eq!(at(20), None);
+        assert_eq!(at(24), Some(16));
+        assert_eq!(at(32), Some(24));
+        assert_eq!(at(40), Some(32));
+        assert_eq!(at(48), Some(40));
+        assert_eq!(at(56), Some(48));
+        assert_eq!(at(72), Some(60));
+        assert_eq!(at(80), Some(72));
+        // No side of the client's near enough: the picture keeps its size.
+        assert_eq!(at(96), None);
+        assert_eq!(at(120), None);
+        assert_eq!(at(152), None);
+    }
+
+    #[test]
+    fn the_root_is_padded_by_what_the_picture_lost() {
+        // A list's 32 px avatar: 24 px picture + 4 px each side = 32 px, as before; a profile's
+        // 80 px avatar with its cut-out border keeps border + 80 px, the ring centred on it.
+        assert_eq!(inset_pad(32), Some(4.0));
+        assert_eq!(inset_pad(40), Some(4.0));
+        assert_eq!(inset_pad(72), Some(6.0));
+        assert_eq!(inset_pad(80), Some(4.0));
+        assert_eq!(inset_pad(16), None);
     }
 
     #[test]
@@ -1065,8 +1050,12 @@ mod tests {
 
     #[test]
     fn the_ring_is_as_large_as_the_avatar_and_round() {
-        let style = ring(40, Status::DoNotDisturb);
+        // On the 40 px box's own edge: 40 px across, round, never shrunk.
+        let style = ring(40, Tone::DoNotDisturb);
         assert_eq!(style.width, Some(Length::Px(40.0)));
+        assert_eq!(style.height, Some(Length::Px(40.0)));
+        assert_eq!(style.min_width, Some(Length::Px(40.0)));
+        assert_eq!(style.shrink, Some(0.0));
         assert_eq!(style.radius, Some(20.0));
         let border = style.border.unwrap();
         assert_eq!(border.width, 2.0);

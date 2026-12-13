@@ -233,11 +233,16 @@ pub fn serve_connection<R: BufRead, W: Write>(
                         // A click that reached no plugin is said at info: with the click not
                         // logged, a menu entry that does nothing could not be told from one
                         // that was never clicked.
-                        if let Err(e) = ui.menu_action(&plugin, &entry, &click) {
-                            tracing::info!(
+                        match ui.menu_action(&plugin, &entry, &click) {
+                            // Said for the live checks: which plugin heard which entry (no ids).
+                            Ok(()) => tracing::info!(
+                                "loader {} menu click {plugin}/{entry} given to {plugin}",
+                                click.menu
+                            ),
+                            Err(e) => tracing::info!(
                                 "loader {} menu click {plugin}/{entry} ran nothing: {e}",
                                 click.menu
-                            );
+                            ),
                         }
                     }
                     (None, _) => {
@@ -345,17 +350,23 @@ pub fn serve_connection<R: BufRead, W: Write>(
                     phoecord_transport::phoenix_store::set_data_dir(dir);
                 }
             }
-            Msg::LoggerSub { id } => {
+            Msg::LoggerSub { id, keeps_own } => {
                 // This connection now only carries MessageLogger's marks, until the loader goes;
                 // meanwhile its rows draw them, so the plugin leaves the text alone.
                 let marks = phoecord_plugins::message_logger::shared_marks();
                 marks.show_in_rows();
+                if keeps_own {
+                    marks.client_keeps_own();
+                }
                 tracing::info!(
-                    "message logger: loader subscribed (subscription {id}; {} now draw the rows, kept deletions are dropped for the client)",
+                    "message logger: loader subscribed (subscription {id}; {} now draw the rows, kept deletions are dropped for the client; the client keeps your own deleted messages: {keeps_own})",
                     marks.rows()
                 );
                 let end = serve_logger(&mut writer, &|| marks.all(), GATE_TICK);
                 marks.rows_gone();
+                if keeps_own {
+                    marks.own_keeper_gone();
+                }
                 tracing::info!(
                     "message logger: loader unsubscribed (subscription {id}: {end}; {} left{})",
                     marks.rows(),

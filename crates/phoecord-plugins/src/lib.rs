@@ -16,6 +16,7 @@ pub mod better_activities;
 pub mod better_gif_alt_text;
 pub mod better_search;
 pub mod better_sessions;
+pub mod better_settings;
 pub mod better_youtube_embeds;
 pub mod bigger_stream_preview;
 pub mod block_keywords;
@@ -25,6 +26,7 @@ pub mod character_counter;
 pub mod clear_urls;
 pub mod client_theme;
 pub mod commands;
+pub mod composer_select;
 pub mod copy_emoji_markdown;
 pub mod copy_file_contents;
 pub mod copy_user_urls;
@@ -1053,6 +1055,16 @@ pub const I18N: &[(&str, &str, &str)] = &[
         include_str!("../i18n/ru/no_animations.ftl"),
     ),
     (
+        "better_settings",
+        "en",
+        include_str!("../i18n/en/better_settings.ftl"),
+    ),
+    (
+        "better_settings",
+        "ru",
+        include_str!("../i18n/ru/better_settings.ftl"),
+    ),
+    (
         "fix_spotify_embeds",
         "en",
         include_str!("../i18n/en/fix_spotify_embeds.ftl"),
@@ -1143,6 +1155,16 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "character_counter",
         "ru",
         include_str!("../i18n/ru/character_counter.ftl"),
+    ),
+    (
+        "composer_select",
+        "en",
+        include_str!("../i18n/en/composer_select.ftl"),
+    ),
+    (
+        "composer_select",
+        "ru",
+        include_str!("../i18n/ru/composer_select.ftl"),
     ),
 ];
 
@@ -1354,6 +1376,7 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(relationship_notifier::RelationshipNotifier::new()),
         Box::new(gif_paste::GifPaste::new()),
         Box::new(ctrl_enter_send::CtrlEnterSend::new()),
+        Box::new(composer_select::ComposerSelect::new()),
         Box::new(fake_nitro::FakeNitro::with_view(
             fake_nitro_view::shared_view(),
         )),
@@ -1454,6 +1477,7 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(disable_call_idle::DisableCallIdle::new()),
         Box::new(streamer_mode_on_stream::StreamerModeOnStream::new()),
         Box::new(no_animations::NoAnimations::new()),
+        Box::new(better_settings::BetterSettings::new()),
         Box::new(voice_chat_double_click::VoiceChatDoubleClick::new()),
         Box::new(fix_spotify_embeds::FixSpotifyEmbeds::new()),
         Box::new(better_youtube_embeds::BetterYouTubeEmbeds::new()),

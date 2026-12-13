@@ -127,9 +127,13 @@ pub mod menu_sink;
 pub mod radial_status;
 /// SpotifyControls' now-playing card over the account panel (task 2.3.17).
 pub mod spotify_player;
+pub mod status_bubble_probe;
 /// VoiceChatDoubleClick (P.74): a voice channel joins on the second click.
 pub mod voice_join;
 pub use crate::found;
+/// MessageLogger's red text where the client takes the body's colour: the body builder.
+#[cfg(feature = "dll")]
+pub mod body_tint;
 /// CtrlEnterSend (P.87): Enter and Ctrl+Enter swap in the message box.
 pub mod ctrl_enter;
 /// Env switches to find which half of the settings section a crash needs (task 2.3.24).
@@ -144,6 +148,9 @@ pub mod http;
 /// The client's text field on Lunacord's pages (task 2.3.24).
 pub mod input;
 pub mod input_handler;
+/// ComposerSelect (P.88): Ctrl+Shift+Up/Down extend the selection in the message box, Ctrl+Up/Down
+/// move the caret by paragraph.
+pub mod line_select;
 /// The rail's and the DM list's order, and PinDMs' pin on a DM row (task 2.3.19).
 #[cfg(feature = "dll")]
 pub mod lists;
@@ -159,6 +166,7 @@ pub mod member_nodes;
 /// PlatformIndicators on the member list, drawn with the UI kit (task 2.4.9).
 #[cfg(feature = "dll")]
 pub mod member_row;
+pub mod message_body;
 pub mod message_click;
 pub mod message_command;
 pub mod message_row;
@@ -176,6 +184,9 @@ pub mod overlay;
 pub mod owner_crown;
 /// What stands at a function's entry beside a mod that patched it (task 2.3.24).
 pub mod patched_entry;
+/// MessageLogger keeps your own deleted message in place: Phoenix's pending delete.
+#[cfg(feature = "dll")]
+pub mod pending_delete;
 pub mod plain_folder_icon;
 pub mod portable;
 pub mod profile;

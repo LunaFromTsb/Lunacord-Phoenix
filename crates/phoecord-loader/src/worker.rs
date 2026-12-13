@@ -575,6 +575,10 @@ pub fn prepare_linux_theme(
         log.log(&format!("{ID}: shipped themes not written ({e})"));
     }
     let path = crate::theme::user_theme_path(&paths.config);
+    // Shipped themes the user never edited get Lunacord Phoenix's newer text.
+    crate::ui::themes::refresh_logged(&paths.data.join("themes"), &path, &mut |m| {
+        log.log(&format!("{ID}: {m}"))
+    });
     let mut theme = match crate::theme::Theme::at_start(&path) {
         Ok((theme, problems)) => {
             for p in problems {
@@ -1001,17 +1005,20 @@ pub fn radial_status_surface(
     let out: crate::hooks::guard::LogFn =
         std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
     radial_status_dots(base, log, out.clone());
+    log.log(
+        "radial status: the status bubble's tail is hidden on status_bubble_render and \
+         status_bubble_render_2",
+    );
+    // SAFETY: the builders are the client's own, and `add_bubble` puts the hook on the bubble's
+    // render closures only (sigs' `status_bubble_closures`); it writes only the element of the
+    // render it runs after.
+    unsafe {
+        radial_status::add_bubble(hooks, crate::hooks::ProcessMemory, builders, out.clone());
+    }
     // SAFETY: the builders are the client's own, `add` puts the hook on `Avatar`'s render
     // closures only, and its writes go to the status byte of the avatar being rendered.
     unsafe {
-        radial_status::add(
-            hooks,
-            crate::hooks::ProcessMemory,
-            builders,
-            radial_status::plugin_status,
-            status_at,
-            out,
-        );
+        radial_status::add(hooks, crate::hooks::ProcessMemory, builders, status_at, out);
     }
 }
 
@@ -1955,6 +1962,7 @@ pub fn modal_surface(
     });
     // The Sessions, Experiments, Implicit Friends and QuestMaster settings pages open their plugin's
     // window and answer it.
+    crate::ui::plugin_pages::set_log(hook_log.clone());
     crate::ui::plugin_pages::connect(
         std::sync::Arc::new(|plugin, entry| {
             use crate::hooks::context_menu::MenuSink as _;
@@ -2109,6 +2117,9 @@ pub fn message_row_surface(
     {
         return;
     }
+    // On its own hook: the red text needs none of the row's builders.
+    body_tint_hook(base, log, &config);
+    pending_delete_hook(base, log, &config);
     let found = match scan.element_builders() {
         Ok(found) => found,
         Err(e) => {
@@ -3316,9 +3327,12 @@ pub fn title_bar_surface(
             None
         }
     };
-    let buttons = title_bar::TitleButtons::new(
+    let clicks: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    let buttons = title_bar::TitleButtons::logged(
         Some(std::sync::Arc::new(LazyMenu)),
         crate::hooks::typing::shown_channel,
+        clicks,
     );
     if !buttons.route() {
         return log.log("title bar buttons: off, clicks not routed");
@@ -3721,6 +3735,7 @@ pub fn row_ui_surface(
             },
             |message| phoecord_plugins::translate::shared_translations().dismiss(message),
         )
+        .with_frames(frames)
         .with_rickroll(|channel, message| {
             // The plugin opens its window: never on the UI thread (P.8).
             std::thread::spawn(move || {
@@ -3771,6 +3786,211 @@ pub fn row_ui_surface(
                 latency: crate::worker::header_marks_on(config).1,
             },
             shared,
+        );
+    }
+    message_body_surface(hooks, base, log, builders);
+}
+
+/// MessageLogger's red text (`deleteStyle = "text"`) where the client takes the body text's
+/// colour ([`crate::hooks::body_tint`], Sunbird's way): a hook on the body's builder, where the
+/// structural locators found it. Whether the hook is in.
+#[cfg(not(all(windows, target_arch = "x86_64")))]
+fn body_tint_hook(
+    _base: usize,
+    log: &Logger,
+    _config: &phoecord_transport::config::Config,
+) -> bool {
+    log.log("message rows: body colour: off (Windows only for now)");
+    false
+}
+
+/// MessageLogger keeps your own deleted message in place ([`crate::hooks::pending_delete`],
+/// Sunbird's way): hooks on Phoenix's pending delete, where the structural locators found it.
+/// Whether the hooks are in.
+#[cfg(not(all(windows, target_arch = "x86_64")))]
+fn pending_delete_hook(
+    _base: usize,
+    log: &Logger,
+    _config: &phoecord_transport::config::Config,
+) -> bool {
+    log.log("message logger: own deletions: not kept in place (Windows only for now)");
+    false
+}
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn pending_delete_hook(
+    base: usize,
+    log: &Logger,
+    config: &phoecord_transport::config::Config,
+) -> bool {
+    use crate::hooks::pending_delete;
+    let ignore_self = config
+        .plugins
+        .get("message_logger")
+        .and_then(|t| t.get("ignoreSelf").or_else(|| t.get("ignore_self")))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    // Under `ignoreSelf` your own deletions are not kept: the client takes them off itself.
+    if !config.is_enabled("message_logger")
+        || ignore_self
+        || crate::hooks::skip::skipped("pending_delete")
+    {
+        return false;
+    }
+    let Some(layouts) = crate::structural::layouts() else {
+        log.log("message logger: own deletions: not kept in place (no structural layouts)");
+        return false;
+    };
+    let found = match &layouts.pending_delete {
+        Ok(found) => *found,
+        Err(e) => {
+            log.log(&format!(
+                "message logger: own deletions: not kept in place ({e})"
+            ));
+            return false;
+        }
+    };
+    let Ok(mut set) = crate::hook::global().lock() else {
+        log.log("message logger: own deletions: not kept in place (hook set poisoned)");
+        return false;
+    };
+    // SAFETY: both targets are the unique matches of their structural locator in this image.
+    let placed =
+        unsafe { pending_delete::prepare(&mut set, base + found.record, base + found.remove) }
+            .and_then(|()| set.install_all());
+    match placed {
+        Ok(()) => {
+            // Told to the plugin with the marks' subscription (`hooks::logger_marks`), or in
+            // this process once the rows draw the marks.
+            pending_delete::KEEPS_OWN.store(true, std::sync::atomic::Ordering::Release);
+            log.log(&format!(
+                "message logger: own deletions: kept in place (pending delete record rva {:#x}, removal rva {:#x})",
+                found.record, found.remove
+            ));
+            true
+        }
+        Err(e) => {
+            log.log(&format!(
+                "message logger: own deletions: not kept in place ({e})"
+            ));
+            false
+        }
+    }
+}
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn body_tint_hook(base: usize, log: &Logger, config: &phoecord_transport::config::Config) -> bool {
+    use crate::hooks::body_tint;
+    use crate::ui::row_ui::DeleteStyle;
+    if !config.is_enabled("message_logger")
+        || row_settings(config).delete_style != DeleteStyle::Text
+        || crate::hooks::skip::skipped("body_tint")
+    {
+        return false;
+    }
+    let Some(layouts) = crate::structural::layouts() else {
+        log.log("message rows: body colour: off (no structural layouts)");
+        return false;
+    };
+    let found = match &layouts.body_colors {
+        Ok(found) => *found,
+        Err(e) => {
+            log.log(&format!("message rows: body colour: off ({e})"));
+            return false;
+        }
+    };
+    let layout = body_tint::Layout {
+        message_id: found.message_id,
+        row_colors: found.row_colors,
+    };
+    // The same marks the row hook draws from: collapsed deleted messages are hidden anyway.
+    let red = |id| phoecord_plugins::message_logger::shared_marks().is_deleted(id);
+    let Ok(mut set) = crate::hook::global().lock() else {
+        log.log("message rows: body colour: off (hook set poisoned)");
+        return false;
+    };
+    // SAFETY: the target is the unique match of its structural locator in this image, and the
+    // layout was decoded from it.
+    let placed = unsafe { body_tint::prepare(&mut set, base + found.build, layout, Box::new(red)) }
+        .and_then(|()| set.install_all());
+    match placed {
+        Ok(()) => {
+            log.log(&format!(
+                "message rows: body colour: deleted text red in the body's builder (rva {:#x}, message id +{:#x}, colours +{:#x})",
+                found.build, found.message_id, found.row_colors
+            ));
+            true
+        }
+        Err(e) => {
+            log.log(&format!("message rows: body colour: off ({e})"));
+            false
+        }
+    }
+}
+
+/// MessageLogger's red text and earlier versions in the message row's body on 2.0.x
+/// ([`crate::hooks::message_body`]): hooks the closures that render the body, where the
+/// structural locators found them; without them the row keeps both as before.
+fn message_body_surface(
+    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    base: usize,
+    log: &Logger,
+    builders: crate::hooks::element::Builders,
+) {
+    use crate::hooks::{abi::Memory, message_body};
+    let Some(layouts) = crate::structural::layouts() else {
+        return;
+    };
+    let body = match &layouts.message_body {
+        Ok(body) => body,
+        Err(e) => return log.log(&format!("message rows: body: off ({e})")),
+    };
+    let layout = message_body::Layout {
+        name: base + body.name,
+        name_len: body.name_len,
+        len: body.len,
+    };
+    // How a `Div`'s style is reached, from the client's own accessor: without it the red text is
+    // a wrapper only.
+    let div_style = builders.styling.and_then(|styling| {
+        let mut code = [0u8; 40];
+        crate::hooks::ProcessMemory
+            .read(styling.style as usize, &mut code)
+            .then(|| message_body::DivStyle::decode(&code))
+            .flatten()
+    });
+    message_body::configure(layout);
+    log.log(&format!(
+        "message rows: body: {} render closures (cells {:?}, value {:#x} bytes; div style {})",
+        body.closures.len(),
+        body.closures.iter().map(|c| c.cell).collect::<Vec<_>>(),
+        body.len,
+        if div_style.is_some() {
+            "read"
+        } else {
+            "not recognised: red on a wrapper only"
+        },
+    ));
+    let cells = body.closures.iter().map(|c| c.cell).collect::<Vec<_>>();
+    let out: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    // SAFETY: the builders are the client's own; `add` puts each hook on the body closure whose
+    // cell it is given (sigs' `message_body`, in `message_body_render`'s order), and the layout
+    // was decoded from this image.
+    unsafe {
+        message_body::add(
+            hooks,
+            crate::hooks::ProcessMemory,
+            builders,
+            crate::hooks::header_name::Image {
+                base,
+                len: client_image_len(),
+            },
+            &cells,
+            layout,
+            div_style,
+            crate::hooks::row_ui::ROW_KEYS,
+            out,
         );
     }
 }
@@ -3934,7 +4154,7 @@ pub fn ask_proxy_for_timeouts() {
 }
 
 /// The settings of the 2.4.9 row: `[plugins.message_logger]`'s `deleteStyle`, `inlineEdits` and
-/// `collapseDeleted` (Vencord's names and defaults, but `deleteStyle` defaults to `overlay`),
+/// `collapseDeleted` (Vencord's names; `deleteStyle` defaults to `overlay` and `inlineEdits` to off, as the settings list shows),
 /// the "Translate" button while Translate is on, and where the row's message text starts.
 pub fn row_settings(config: &phoecord_transport::config::Config) -> crate::ui::row_ui::RowSettings {
     use crate::ui::row_ui::{DeleteStyle, RowSettings};
@@ -3950,7 +4170,7 @@ pub fn row_settings(config: &phoecord_transport::config::Config) -> crate::ui::r
             .and_then(|t| t.get("deleteStyle"))
             .and_then(|v| v.as_str())
             .map_or(DeleteStyle::Overlay, DeleteStyle::parse),
-        inline_edits: flag("inlineEdits", true),
+        inline_edits: flag("inlineEdits", false),
         collapse_deleted: flag("collapseDeleted", false),
         translate_button: config.is_enabled("translate"),
         text_column: crate::hooks::message_row::text_column(),

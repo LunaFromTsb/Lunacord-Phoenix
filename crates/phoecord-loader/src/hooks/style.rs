@@ -160,6 +160,9 @@ pub struct Style {
     /// What does not fit scrolls up and down (`overflow-y: scroll`); the wheel moves it only on a
     /// block with an id ([`crate::hooks::element::Block::id`]), else it is only cut off.
     pub scroll_y: bool,
+    /// What lies outside the block is not drawn, both ways (`overflow: clip`; P.85: the profile
+    /// status bubble's tail circles, which stand out of the bubble).
+    pub clip: bool,
     pub background: Option<Hsla>,
     pub border: Option<Border>,
     /// Each corner on its own (top left, top right, bottom right, bottom left), in pixels; over
@@ -231,6 +234,9 @@ const MARGIN: [usize; 4] = [0x218, 0x220, 0x228, 0x230];
 /// (found live with the heights above).
 const OVERFLOW_Y: usize = 0x271;
 const SCROLL: u8 = 3;
+/// `overflow.x`, and `Overflow::Clip` (GPUI's `Visible`, `Clip`, `Hidden`, `Scroll`).
+const OVERFLOW_X: usize = 0x270;
+const CLIP: u8 = 1;
 const BORDER_COLOR: usize = 0x250;
 const WRAP: usize = 0x276;
 const DISPLAY: usize = 0x277;
@@ -362,6 +368,12 @@ impl Style {
         if self.scroll_y {
             fields.push(byte(OVERFLOW_Y, SCROLL));
         }
+        if self.clip {
+            fields.push(byte(OVERFLOW_X, CLIP));
+            if !self.scroll_y {
+                fields.push(byte(OVERFLOW_Y, CLIP));
+            }
+        }
         fields.extend(self.height.map(|h| length(HEIGHT, h)));
         if let Some(color) = self.background {
             // A solid fill in sRGB; the gradient's fields stay zero.
@@ -442,6 +454,73 @@ pub unsafe fn write(into: *mut u8, style: &Style) -> bool {
     true
 }
 
+/// Whether the `StyleRefinement` at `from` sets a text colour of its own.
+///
+/// # Safety
+/// As [`write()`]: `from` is a `StyleRefinement` of the matched build, readable.
+pub unsafe fn has_text_color(from: *const u8) -> bool {
+    // SAFETY: the tag is inside the style, by the caller's contract; read unaligned.
+    unsafe { from.add(TEXT_COLOR).cast::<u32>().read_unaligned() != NONE }
+}
+
+/// How many bytes of a `StyleRefinement` [`looks_like_refinement`] reads.
+pub const REFINEMENT_LEN: usize = SIZE;
+
+/// Whether `bytes` (the first [`REFINEMENT_LEN`] bytes at an address) read as a
+/// `StyleRefinement` of the matched build: the tags of the text colour, the opacity and the
+/// font size hold one of their few values, a set text colour is a colour, and the one-byte enums
+/// (position, overflow) are in range. A pointer that only looked like a `Div`'s style (an element
+/// reached through a stale word) fails it far more often than not, so nothing is written there.
+#[must_use]
+pub fn looks_like_refinement(bytes: &[u8]) -> bool {
+    let word = |at: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+    };
+    let float = |at: usize| word(at).map(f32::from_bits);
+    if bytes.len() < SIZE {
+        return false;
+    }
+    let colour_ok = match word(TEXT_COLOR) {
+        Some(NONE) => true,
+        Some(SOME) => (1..=4).all(|i| {
+            float(TEXT_COLOR + 4 * i).is_some_and(|v| v.is_finite() && (-0.01..=1.01).contains(&v))
+        }),
+        _ => false,
+    };
+    let opacity_ok = matches!(word(OPACITY), Some(NONE | SOME));
+    let font_ok = matches!(word(FONT_SIZE), Some(PIXELS | 1 | NO_ABSOLUTE));
+    let position_ok = matches!(bytes[POSITION], 0 | ABSOLUTE | NO_POSITION);
+    let overflow_ok = [OVERFLOW_X, OVERFLOW_Y]
+        .iter()
+        .all(|&at| matches!(bytes[at], 0..=SCROLL | NO_ENUM));
+    colour_ok && opacity_ok && font_ok && position_ok && overflow_ok
+}
+
+/// Whether the `StyleRefinement` read into `bytes` sets a text colour (`false` when it does not
+/// read as one).
+#[must_use]
+pub fn text_color_in(bytes: &[u8]) -> bool {
+    looks_like_refinement(bytes)
+        && bytes
+            .get(TEXT_COLOR..TEXT_COLOR + 4)
+            .is_some_and(|tag| tag != NONE.to_le_bytes())
+}
+
+/// Sets the text colour of the `StyleRefinement` at `into` to `color`, whatever it was (a
+/// deleted message's text in red over the colour the client's own `Div` gives it).
+/// `Option<Hsla>` owns nothing, so the old value is written over without a drop.
+///
+/// # Safety
+/// As [`write()`]: `into` is a `StyleRefinement` of the matched build, readable and writable,
+/// not borrowed elsewhere while this runs.
+pub unsafe fn force_text_color(into: *mut u8, color: Hsla) {
+    let field = words(TEXT_COLOR, NONE, SOME, &parts(color));
+    // SAFETY: the field lies inside the style, by the caller's contract.
+    unsafe {
+        std::ptr::copy_nonoverlapping(field.bytes.as_ptr(), into.add(field.at), field.bytes.len())
+    };
+}
+
 #[cfg(test)]
 pub(crate) mod stand_in {
     //! The unset tags the client's `StyleRefinement::default` writes, for every field here.
@@ -491,7 +570,9 @@ pub(crate) mod stand_in {
         unsafe { at.add(POSITION).write(NO_POSITION) };
         word(BACKGROUND_SPACE, NO_BACKGROUND);
         word(STRIKE, NO_STRIKE);
-        for offset in [WRAP, DISPLAY, DIRECTION, ALIGN, JUSTIFY, CURSOR, OVERFLOW_Y] {
+        for offset in [
+            WRAP, DISPLAY, DIRECTION, ALIGN, JUSTIFY, CURSOR, OVERFLOW_X, OVERFLOW_Y,
+        ] {
             // SAFETY: as above.
             unsafe { at.add(offset).write(NO_ENUM) };
         }
@@ -510,6 +591,27 @@ mod tests {
         // SAFETY: `SIZE` zeroed bytes.
         unsafe { stand_in::unset(style.0.as_mut_ptr()) };
         style
+    }
+
+    #[test]
+    fn a_refinement_looks_like_one_and_stray_bytes_do_not() {
+        let mut style = fresh();
+        assert!(looks_like_refinement(&style.0));
+        // SAFETY: a fresh refinement of `SIZE` bytes.
+        unsafe {
+            assert!(write(style.0.as_mut_ptr(), &all()));
+        }
+        assert!(looks_like_refinement(&style.0));
+        assert!(!looks_like_refinement(&style.0[..SIZE - 1]));
+        // Text (a label, a path) where a style was hoped for.
+        assert!(!looks_like_refinement(&[b'a'; SIZE]));
+        assert!(!looks_like_refinement(&[0xff; SIZE]));
+        let mut bad = fresh();
+        bad.0[TEXT_COLOR..TEXT_COLOR + 4].copy_from_slice(&7u32.to_le_bytes());
+        assert!(!looks_like_refinement(&bad.0));
+        let mut bad = fresh();
+        bad.0[POSITION] = 9;
+        assert!(!looks_like_refinement(&bad.0));
     }
 
     fn word(style: &Refinement, at: usize) -> u32 {
@@ -550,6 +652,7 @@ mod tests {
             min_height: Some(Length::Px(0.0)),
             max_height: Some(Length::Fraction(0.9)),
             scroll_y: true,
+            clip: false,
             background: Some(color),
             border: Some(Border { width: 1.5, color }),
             radius: Some(12.0),
@@ -560,6 +663,18 @@ mod tests {
             pointer: true,
             blocks_hits: false,
         }
+    }
+
+    #[test]
+    fn clip_sets_both_overflows_to_clip() {
+        let mut style = fresh();
+        let clip = Style {
+            clip: true,
+            ..Style::default()
+        };
+        // SAFETY: a stand-in `StyleRefinement`.
+        assert!(unsafe { write(style.0.as_mut_ptr(), &clip) });
+        assert_eq!([style.0[OVERFLOW_X], style.0[OVERFLOW_Y]], [CLIP, CLIP]);
     }
 
     #[test]
@@ -615,6 +730,33 @@ mod tests {
             [0.1, 0.2, 0.3, 0.4]
         );
         assert!(style.0[0x168..0x198].iter().all(|b| *b == 0));
+    }
+
+    #[test]
+    fn a_text_colour_is_forced_over_one_already_set() {
+        let mut style = fresh();
+        let green = Style {
+            text_color: Some(Hsla::rgb(0x00ff00, 1.0)),
+            ..Style::default()
+        };
+        // SAFETY: a fresh refinement of `SIZE` bytes.
+        unsafe {
+            assert!(!has_text_color(style.0.as_ptr()));
+            assert!(write(style.0.as_mut_ptr(), &green));
+            assert!(has_text_color(style.0.as_ptr()));
+            let red = Hsla::rgb(0xF23F43, 1.0);
+            force_text_color(style.0.as_mut_ptr(), red);
+            assert_eq!(word(&style, TEXT_COLOR), SOME);
+            assert_eq!(
+                [4, 8, 12, 16].map(|o| float(&style, TEXT_COLOR + o)),
+                parts(red)
+            );
+        }
+        // Nothing else moved: the rest is as a fresh one.
+        let mut other = fresh();
+        let at = TEXT_COLOR..TEXT_COLOR + 20;
+        other.0[at.clone()].copy_from_slice(&style.0[at]);
+        assert_eq!(other.0, style.0);
     }
 
     #[test]

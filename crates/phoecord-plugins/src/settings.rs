@@ -82,12 +82,14 @@ pub const KNOWN: &[&str] = &[
     "no_f1",
     "no_pending_count",
     "no_animations",
+    "better_settings",
     "voice_chat_double_click",
     "fix_spotify_embeds",
     "better_youtube_embeds",
     "more_quick_reactions",
     "hide_composer_buttons",
     "character_counter",
+    "composer_select",
     "client_theme",
     "no_mosaic",
     "call_timer",
@@ -604,6 +606,24 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 Val::Bool(true),
                 "setting-keep-attachments",
             ),
+            SettingSpec::choice(
+                "deleteStyle",
+                vec![Val::Str("overlay".into()), Val::Str("text".into())],
+                Val::Str("overlay".into()),
+                "setting-delete-style",
+            ),
+            SettingSpec::new(
+                "inlineEdits",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-inline-edits",
+            ),
+            SettingSpec::new(
+                "collapseDeleted",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-collapse-deleted",
+            ),
             SettingSpec::new(
                 "ignoreBots",
                 SettingKind::Bool,
@@ -1060,13 +1080,15 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 SettingKind::Number,
                 Val::Int(1),
                 "setting-concurrent-games",
-            ),
+            )
+            .ranged(1.0, super::quest_master::MAX_GAMES as f64),
             SettingSpec::new(
                 "concurrentVideos",
                 SettingKind::Number,
                 Val::Int(3),
                 "setting-concurrent-videos",
-            ),
+            )
+            .ranged(1.0, super::quest_master::MAX_VIDEOS as f64),
             SettingSpec::new(
                 "hideActivity",
                 SettingKind::Bool,
@@ -1601,6 +1623,12 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-spotify-keep-activity",
             ),
         ],
+        "better_settings" => vec![SettingSpec::new(
+            "disableFade",
+            SettingKind::Bool,
+            Val::Bool(true),
+            "setting-better-settings-disable-fade",
+        )],
         "no_animations" => vec![SettingSpec::new(
             "messageFade",
             SettingKind::Bool,
@@ -1678,6 +1706,12 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             SettingKind::Bool,
             Val::Bool(true),
             "setting-character-counter-color-effects",
+        )],
+        "composer_select" => vec![SettingSpec::new(
+            "wholeText",
+            SettingKind::Bool,
+            Val::Bool(false),
+            "setting-composer-select-whole-text",
         )],
         "client_theme" => vec![SettingSpec::new(
             "color",

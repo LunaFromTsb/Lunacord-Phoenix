@@ -22,6 +22,7 @@ use crate::{
         media_viewer::AvatarViewer,
         mosaic::Mosaic,
         settings_page::SettingsPageFns,
+        text_selection::TextSelection,
         transport,
         voice_join::VoiceJoin,
     },
@@ -122,6 +123,11 @@ pub struct Targets {
     /// (`locate::ctrl_enter`), as RVAs; the layouts are offsets. Kept apart from
     /// [`Targets::report`] like `tweaks`.
     pub ctrl_enter: Found<CtrlEnter>,
+    /// Where a rich-text editor keeps its selection (`locate::text_selection`), offsets in its
+    /// state; ComposerSelect (P.88) reads the caret there. Kept apart from [`Targets::report`]
+    /// like `tweaks`.
+    #[serde(default = "text_selection_not_run")]
+    pub text_selection: Found<TextSelection>,
     /// GPUI's `TextSystem::resolve_font` RVA (`locate::resolve_font`); FontChanger (2.4.27)
     /// rewrites the family it is given. Kept apart from [`Targets::report`] like `tweaks`.
     pub resolve_font: Found<usize>,
@@ -180,6 +186,10 @@ pub struct Targets {
     pub settings_page: Found<SettingsPageFns>,
 }
 
+fn text_selection_not_run() -> Found<TextSelection> {
+    Err("not located by this locator code".to_owned())
+}
+
 fn settings_page_not_run() -> Found<SettingsPageFns> {
     Err("not located by this locator code".to_owned())
 }
@@ -193,6 +203,10 @@ fn stream_hd_not_run() -> Found<Patch> {
 }
 
 fn animate_not_run() -> Found<Patch> {
+    Err("not run on this cached result".into())
+}
+
+fn settings_fade_not_run() -> Found<[Patch; 3]> {
     Err("not run on this cached result".into())
 }
 
@@ -345,7 +359,12 @@ pub struct Tweaks {
     /// (`locate::animate::sticker_patch`).
     #[serde(default = "animate_not_run")]
     pub animate_stickers: Found<Patch>,
-    /// The `Svg` element builders, as RVAs: what draws Lunacord's icon buttons with the client's
+    /// BetterSettings `disableFade`: the layer host's open, close and sidebar fade branches
+    /// rewritten so the settings layers show and go at once (`locate::settings_fade`), in that
+    /// order.
+    #[serde(default = "settings_fade_not_run")]
+    pub settings_fade: Found<[Patch; 3]>,
+    /// The `Svg` element builders, as RVAs: what draws Lunacord Phoenix's icon buttons with the client's
     /// bundled icons (`locate::svg`). Not a patch; here so a miss is no failed build check.
     pub svg: Found<crate::locate::svg::SvgBuilders>,
 }
@@ -370,6 +389,7 @@ pub const TWEAK_NAMES: &[&str] = &[
     "animate_emoji",
     "animate_gifs",
     "animate_stickers",
+    "settings_fade",
     "svg",
 ];
 
@@ -395,6 +415,7 @@ impl Tweaks {
             animate_emoji: Err(why.to_owned()),
             animate_gifs: Err(why.to_owned()),
             animate_stickers: Err(why.to_owned()),
+            settings_fade: Err(why.to_owned()),
             svg: Err(why.to_owned()),
         }
     }
@@ -403,7 +424,7 @@ impl Tweaks {
     fn locate(ix: &Index<'_>, rva: impl Fn(usize) -> usize + Copy) -> Tweaks {
         use crate::locate::{
             animate, call_idle, composer, counts, forward, message_fade, onboarding, profile_roles,
-            reactions, relative_time, spotify, streamer_mode,
+            reactions, relative_time, settings_fade, spotify, streamer_mode,
         };
         Tweaks {
             spotify_auto_pause: spotify::auto_pause(ix).map(|p| Patch::of(p, rva)),
@@ -425,6 +446,7 @@ impl Tweaks {
             animate_emoji: animate::emoji_patch(ix).map(|p| Patch::of(p, rva)),
             animate_gifs: animate::gif_patch(ix).map(|p| Patch::of(p, rva)),
             animate_stickers: animate::sticker_patch(ix).map(|p| Patch::of(p, rva)),
+            settings_fade: settings_fade::fade_patches(ix).map(|p| p.map(|p| Patch::of(p, rva))),
             svg: crate::locate::svg::svg_builders(ix).map(|s| crate::locate::svg::SvgBuilders {
                 new: rva(s.new),
                 path: rva(s.path),
@@ -531,6 +553,25 @@ impl Tweaks {
             ("animate_gifs", patch(&self.animate_gifs)),
             ("animate_stickers", patch(&self.animate_stickers)),
             (
+                "settings_fade",
+                self.settings_fade
+                    .as_ref()
+                    .map(|all| {
+                        all.iter()
+                            .map(|p| {
+                                format!(
+                                    "{:#010x} {:02x?} -> {:02x?}",
+                                    p.site,
+                                    p.shipped(),
+                                    p.patched()
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    })
+                    .map_err(Clone::clone),
+            ),
+            (
                 "svg",
                 self.svg
                     .as_ref()
@@ -590,6 +631,7 @@ impl Targets {
                     gif_send: Err(not_x86()),
                     voice_join: Err(not_x86()),
                     ctrl_enter: Err(not_x86()),
+                    text_selection: Err(not_x86()),
                     resolve_font: Err(not_x86()),
                     pane_commands: Err(not_x86()),
                     user_menu: Err(not_x86()),
@@ -680,6 +722,7 @@ impl Targets {
                 div_id: rva(c.div_id),
                 ..c
             }),
+            text_selection: crate::locate::text_selection::text_selection(ix.image),
             resolve_font: crate::locate::resolve_font(ix).map(|f| rva(f.start)),
             pane_commands: crate::locate::chat::pane_commands(ix).map(|p| PaneCommands {
                 reply: rva(p.reply),

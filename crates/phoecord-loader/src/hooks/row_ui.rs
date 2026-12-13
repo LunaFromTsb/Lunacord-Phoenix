@@ -29,6 +29,7 @@ use super::element::{Builders, Child, Composed, Placement};
 use super::frames::{self, Frames};
 use super::header_name::{self, Image};
 use super::kit_draw::KitDraw;
+use super::message_body;
 use super::message_row::row_message;
 use super::style::{Hsla, Style};
 use super::view_wrap::{RenderCall, ViewHook, ViewHooks};
@@ -190,6 +191,8 @@ static CODE_LOGGED: AtomicU8 = AtomicU8::new(0);
 /// What was logged about MessageLogger's earlier versions: bit 0 above the text, bit 1 the text
 /// not found, bit 2 a refusal.
 static EDITS_LOGGED: AtomicU8 = AtomicU8::new(0);
+/// What was logged about the message's body (2.0.x, [`message_body`]), a bit per line.
+static BODY_LOGGED: AtomicU8 = AtomicU8::new(0);
 
 /// Where the client's image is, so the header's elements can be told by their vtables.
 pub fn set_image(base: usize, len: usize) {
@@ -208,6 +211,14 @@ fn header_log(bit: u8, line: impl FnOnce() -> String) {
 fn edits_log(bit: u8, line: impl FnOnce() -> String) {
     // Tests do not write to the user's log.
     if !cfg!(test) && EDITS_LOGGED.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
+        crate::log::Logger::from_env().log(&line());
+    }
+}
+
+/// Logs `line` once for `bit`, about the message's body.
+fn body_log(bit: u8, line: impl FnOnce() -> String) {
+    // Tests do not write to the user's log.
+    if !cfg!(test) && BODY_LOGGED.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
         crate::log::Logger::from_env().log(&line());
     }
 }
@@ -231,6 +242,8 @@ struct Inner {
     state: RowState,
     entities: HashMap<u64, u64>,
     order: VecDeque<u64>,
+    /// The window of the last row drawn: a click asks it for a frame (0 before any).
+    window: usize,
 }
 
 impl Shared {
@@ -243,6 +256,7 @@ impl Shared {
                 state: RowState::default(),
                 entities: HashMap::new(),
                 order: VecDeque::new(),
+                window: 0,
             }),
         })
     }
@@ -375,6 +389,75 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> RowUiHook<M, S> {
                 header_log(4, || format!("message rows: pronouns: not placed ({e:?})"));
                 false
             }
+        }
+    }
+
+    /// On 2.0.x the message's content is the row's body, which its own closures draw after the
+    /// row's render ([`message_body`]): there the red text goes into the body's own `Div`s and
+    /// the earlier versions above it. Asks the body for them when it is found in the row (the
+    /// earlier versions are then taken out of `plan`); else the row keeps both, as before. The
+    /// red wrapper around the row stays either way, for a body its closures do not draw (a
+    /// cached one).
+    fn ask_body(&self, id: u64, out: usize, plan: &mut row_ui::RowPlan) {
+        let text = plan
+            .around
+            .and_then(|a| a.text)
+            .and_then(|t| t.rgb())
+            .map(|rgb| Hsla::rgb(rgb, 1.0));
+        if text.is_none() && plan.edits.is_none() {
+            message_body::withdraw(id);
+            return;
+        }
+        let Some(layout) = message_body::layout() else {
+            body_log(8, || {
+                "message rows: body: no body hook (its closures are not wrapped); red text and earlier versions on the row as before"
+                    .into()
+            });
+            return;
+        };
+        let Some(&image) = IMAGE.get() else {
+            body_log(16, || {
+                "message rows: body: the client's image is not known; red text and earlier versions on the row as before"
+                    .into()
+            });
+            return;
+        };
+        let Some(found) = message_body::find_in_row(&self.memory, image, out, layout) else {
+            message_body::withdraw(id);
+            body_log(2, || {
+                "message rows: body: the message's body was not found in its row; red text and earlier versions as before"
+                    .into()
+            });
+            return;
+        };
+        let Some(key) = message_body::key(&self.memory, found.lowered, layout.len) else {
+            message_body::withdraw(id);
+            body_log(32, || {
+                "message rows: body: found in the row, but its value could not be read (or is empty); red text and earlier versions on the row as before"
+                    .into()
+            });
+            return;
+        };
+        let ask = message_body::Ask {
+            message: id,
+            text,
+            edits: plan.edits.take(),
+            content: plan.content.clone(),
+            indent: plan.indent,
+        };
+        let dropped = message_body::ask(key, ask);
+        body_log(1, || {
+            format!(
+                "message rows: body: found in the row (depth {}); red text and earlier versions go to the body's render",
+                found.depth
+            )
+        });
+        if dropped > 0 {
+            body_log(4, || {
+                format!(
+                    "message rows: body: {dropped} asked bodies were not drawn after their row (a cached body?)"
+                )
+            });
         }
     }
 
@@ -533,6 +616,9 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
             if let Some(entity) = frames::entity_of(&self.memory, call.cx) {
                 inner.note_entity(id, entity);
             }
+            if call.window != 0 {
+                inner.window = call.window;
+            }
             let Inner {
                 motions,
                 actions,
@@ -572,8 +658,10 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
             (plan, motions.moving(now))
         };
         if plan.is_empty() {
+            message_body::withdraw(id);
             return;
         }
+        self.ask_body(id, call.out, &mut plan);
         if let Some(edits) = plan.edits.take()
             && !self.place_edits(call.out, &edits, plan.content.as_deref())
         {
@@ -613,6 +701,16 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
     }
 }
 
+static NOTIFY_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FRAME_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Logs `line` the first time only.
+fn log_once(flag: &std::sync::atomic::AtomicBool, line: &str) {
+    if !flag.swap(true, Ordering::Relaxed) {
+        crate::log::Logger::from_env().log(line);
+    }
+}
+
 /// What a row's click does.
 pub struct RowClicks {
     shared: Arc<Shared>,
@@ -623,6 +721,8 @@ pub struct RowClicks {
     /// Opens AntiRickroll's window for a message (channel, message); called on the UI thread,
     /// so it must hand the work to another thread.
     rickroll: Box<dyn Fn(u64, u64) + Send + Sync>,
+    /// What asks the window for a frame after the notify, so a click shows at once.
+    frames: Option<Frames>,
 }
 
 impl RowClicks {
@@ -636,7 +736,19 @@ impl RowClicks {
             translate: Box::new(translate),
             dismiss: Box::new(dismiss),
             rickroll: Box::new(|_, _| {}),
+            frames: None,
         }
+    }
+
+    /// A click also asks the window for a frame, not only marks the view dirty.
+    pub fn with_frames(mut self, frames: Option<Frames>) -> RowClicks {
+        self.frames = frames;
+        self
+    }
+
+    /// The window of the last row drawn.
+    fn window(&self) -> usize {
+        self.shared.lock().window
     }
 
     /// Where the "Details" link under a rickroll goes (channel, message).
@@ -680,7 +792,26 @@ impl RowClicks {
             if let Some(entity) = self.press(key) {
                 // SAFETY: a click runs on the UI thread with the client's own app, outside a
                 // draw.
-                unsafe { frames::notify(app, entity) };
+                let notified = unsafe { frames::notify(app, entity) };
+                if !notified {
+                    log_once(&NOTIFY_LOGGED, "message rows: click: no notify function");
+                }
+                // A notify only marks the view dirty: on 2.0.x the window drew it at the next
+                // mouse move. Ask for the next frame too.
+                if let Some(frames) = self.frames {
+                    let window = self.window();
+                    // SAFETY: the client's own functions; a click runs on the UI thread, and
+                    // `window` is the one the row was drawn in.
+                    let pushed = unsafe {
+                        frames.request_entity(&crate::hooks::ProcessMemory, window, entity)
+                    };
+                    if let Err(e) = pushed {
+                        log_once(
+                            &FRAME_LOGGED,
+                            &format!("message rows: click: no frame ({e:?})"),
+                        );
+                    }
+                }
             }
         })
     }
@@ -1127,6 +1258,20 @@ mod tests {
         assert_eq!(clicks.press(key), None, "never drawn: nothing to notify");
         assert!(shared.lock().state.open_history_contains(ID));
         assert_eq!(clicks.press(usize::MAX), None);
+    }
+
+    #[test]
+    fn a_click_on_a_drawn_row_gives_its_entity_and_the_window_to_ask() {
+        let shared = Shared::new(false);
+        let clicks = RowClicks::new(shared.clone(), |_, _| (), |_| ());
+        let key = shared.lock().actions.key(&RowAction::History(ID));
+        {
+            let mut inner = shared.lock();
+            inner.note_entity(ID, 5 << 32 | 3);
+            inner.window = 0x1234;
+        }
+        assert_eq!(clicks.press(key), Some(5 << 32 | 3));
+        assert_eq!(clicks.window(), 0x1234);
     }
 
     /// P.8: the "Details" link under a rickroll opens AntiRickroll's window for that message.

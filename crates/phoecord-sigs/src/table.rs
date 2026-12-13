@@ -7,6 +7,7 @@
 
 use crate::{Found, index::Index, locate};
 
+pub mod body;
 pub mod elements;
 pub mod lists;
 pub mod menus;
@@ -88,12 +89,17 @@ pub const NAMES: &[&str] = &[
     "avatar_render_3",
     "avatar_render_4",
     "status_dot_metrics",
+    "status_bubble_render",
+    "status_bubble_render_2",
     "banner_render",
     "banner_render_2",
     "banner_render_3",
     "profile_roles_render",
     "composer_buttons_render",
     "server_tooltip_render",
+    "message_body_render",
+    "message_body_render_2",
+    "message_body_render_3",
     "reaction_add",
     "reaction_command_step",
     "reaction_command_step_twin",
@@ -203,6 +209,18 @@ pub fn locate(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Foun
     found.extend(volume::names(ix, rva));
     found.extend(pictures::names(ix, rva));
     found.extend(elements::names(ix, rva));
+    let body = body::message_body(ix, rva);
+    for (at, name) in body::RENDERS.into_iter().enumerate() {
+        found.push((
+            name.to_owned(),
+            body.as_ref().map_err(Clone::clone).and_then(|b| {
+                b.closures
+                    .get(at)
+                    .map(|c| c.rva)
+                    .ok_or_else(|| format!("{} body render closures", b.closures.len()))
+            }),
+        ));
+    }
     found
 }
 
@@ -255,6 +273,10 @@ pub const LAYOUT_NAMES: &[&str] = &[
     "modifier state",
     "avatar",
     "member nodes",
+    "message row",
+    "message row body",
+    "message body colors",
+    "pending delete",
 ];
 
 /// The struct layouts the loader's hooks read, decoded from the code of a build without a
@@ -309,6 +331,41 @@ pub struct Layouts {
     /// window and the app.
     #[serde(default = "not_decoded")]
     pub message_row: Found<MessageRowLayout>,
+    /// The message row's body on 2.0.x (`body::message_body`): the closures that render it during
+    /// layout, and how a row's view element keeps it (`hooks::message_body`).
+    #[serde(default = "not_decoded")]
+    pub message_body: Found<body::MessageBodyLayout>,
+    /// Sunbird's body builder (`locate::message::message_body`) as `hooks::body_tint` hooks it on
+    /// 2.0.x: the function `MessageRow::render` calls to build the message's body, where the
+    /// message keeps its id and where the config it is given keeps the body text's colours.
+    #[serde(default = "not_decoded")]
+    pub body_colors: Found<BodyColorsLayout>,
+    /// Sunbird's pending message actions (`locate::pending::pending_delete`) as
+    /// `hooks::pending_delete` hooks them: the record of your own message's delete and the
+    /// removal once the server confirms it, as RVAs.
+    #[serde(default = "not_decoded")]
+    pub pending_delete: Found<locate::pending::PendingDelete>,
+}
+
+/// The message body's builder as `hooks::body_tint` hooks it: `build` an RVA (its first argument
+/// is the message, the second the row's config), `message_id` the offset of the id in the
+/// message, `row_colors` the offset in the config of the body text's `0xRRGGBBAA` colours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct BodyColorsLayout {
+    pub build: usize,
+    pub message_id: usize,
+    pub row_colors: usize,
+}
+
+/// [`BodyColorsLayout`] from Sunbird's locators: the builder `MessageRow::render` calls.
+fn body_colors(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<BodyColorsLayout> {
+    let row = locate::message::message_row(ix)?;
+    let body = locate::message::message_body(ix, row.func)?;
+    Ok(BodyColorsLayout {
+        build: rva(body.func),
+        message_id: body.message_id,
+        row_colors: body.row_colors,
+    })
 }
 
 /// The message row's render as `hooks::message_row` wraps it where no table names one (2.0.x):
@@ -363,6 +420,9 @@ impl Layouts {
             avatar: Err(why.to_owned()),
             member_nodes: Err(why.to_owned()),
             message_row: Err(why.to_owned()),
+            message_body: Err(why.to_owned()),
+            body_colors: Err(why.to_owned()),
+            pending_delete: Err(why.to_owned()),
         }
     }
 
@@ -385,6 +445,15 @@ impl Layouts {
             avatar: elements::avatar_layout(ix),
             member_nodes: views::member_nodes(ix, rva),
             message_row: message_row(ix, rva),
+            message_body: body::message_body(ix, rva),
+            body_colors: body_colors(ix, rva),
+            pending_delete: locate::pending::pending_delete(ix).map(|p| {
+                locate::pending::PendingDelete {
+                    record: rva(p.record),
+                    remove: rva(p.remove),
+                    replay_remove: p.replay_remove.map(rva),
+                }
+            }),
         }
     }
 
@@ -477,6 +546,27 @@ impl Layouts {
             (
                 "message row",
                 self.message_row
+                    .as_ref()
+                    .map(|v| format!("{v:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "message row body",
+                self.message_body
+                    .as_ref()
+                    .map(|v| format!("{v:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "message body colors",
+                self.body_colors
+                    .as_ref()
+                    .map(|v| format!("{v:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "pending delete",
+                self.pending_delete
                     .as_ref()
                     .map(|v| format!("{v:x?}"))
                     .map_err(Clone::clone),

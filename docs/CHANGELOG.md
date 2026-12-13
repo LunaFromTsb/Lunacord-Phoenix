@@ -4,6 +4,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+- Synced PhoeCord upstream through `9a9c5a20`: MessageLogger body colours and deleted-message retention, BetterSettings, ComposerSelect, theme refresh and PinDMs fixes. Lunacord Phoenix branding, signing key, Discord invite and Windows-only release assets are retained.
+
 ## [1.0.6] - 2026-12-13
 
 ### Changed
@@ -14,6 +16,54 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Fixed
 
+- Shipped themes (Default, High Contrast, Light) now update themselves: when Lunacord Phoenix ships a new version and you have not edited the file, it is replaced on the next start (and the active theme too, if it was picked from it), so fixes like the High Contrast and Light colours arrive without deleting anything. A theme you edited is left as it is.
+- High Contrast and Light themes (Stable 2.0.101321): they only changed the chat and the member list properly; the server rail, channel list, title bar and chat header were a lighter grey (#141414) and the chat input, selected channel and menus kept the client's own colours. Both are now black (white for Light) on every main surface, and the chat input, hover and selected rows get their own shade. Confirmed on the client: `background-base-lower` is the chat and member list, `background-base-lowest` the rail, channel list, title bar and header; the input, menu and selected-row tokens are best guesses until checked live. Themes already in your themes folder are not rewritten: delete `high-contrast.toml` / `light.toml` there (or reinstall the theme) to get the new ones.
+- PinDMs (P.84): a collapsed category no longer leaves an empty gap the size of its DMs under its header in the DM list. The client gives every DM row the same height, so the hidden rows now go to the end of the list, below the last DM; the next category follows right under the header.
+
+### Fixed
+
+- ComposerSelect (P.88): the first Ctrl+Up in the message box crashed Discord (Stable 2.0.101321). The keys it sends are copies of your key-down, and it wrote what it took for "no typed character" into them; on this build that value is `u64::MAX`, so the client freed a string that was never there. The copies now keep the client's own value, read at start from the client's key-down destructor (a key-down laid out otherwise leaves the plugin off, `loader.log` says why), and a key-down whose character or key string does not check out is left to the client. This is also why Ctrl+Shift+Up/Down did nothing before.
+
+### Fixed
+
+- ComposerSelect (P.88): Ctrl+Shift+Up/Down did nothing on Stable 2.0.101321 and said nothing. Each place a press can stop now says why in `loader.log` (a few lines each: the key seen, no focus, the focused editor not a message box, the editor's state, text or selection not read, the caret already at the edge), with a line per press (first 20) telling where the caret went; a key-down that carries a typed character is no longer refused.
+
+### Added
+
+- ComposerSelect (P.88): Ctrl+Up and Ctrl+Down move the caret by paragraph in the message box without selecting (Ctrl+Up to the start of the paragraph, then the one before; Ctrl+Down to its end, then the next one's), as in Electron Discord. While QuickReply is on when Discord starts, Ctrl+Up/Down stay QuickReply's (`loader.log` says so).
+
+### Added
+
+- ComposerSelect (built-in plugin `composer_select`, off by default, P.88, Windows x64, needs a client restart): in the message box Ctrl+Shift+Up selects from the caret to the start of its paragraph, and to the start of the paragraph before on each further press; Ctrl+Shift+Down to the end, then the end of the next one. The other end of the selection stays, so the keys select everything above or below the caret as in Electron Discord and browsers. Setting `wholeText` goes straight to the start or the end of the whole message. The loader sends the editor's own selection keys through the key dispatch hook CtrlEnterSend uses (both plugins share it); a new structural locator, `composer select` in `phoecord sigs`, finds where the editor keeps its selection.
+
+### Fixed
+
+- ShowMeYourName: the username next to the nickname stays when you open a profile popout, search or scroll message history: the plugin now rewrites the member objects in REST answers (profile `guild_member`, `/guilds/{id}/members`, message history, search, pins) too, not only the gateway.
+- RadialStatus (P.85): in the profile popout the ring, the avatar's dark border and the picture are concentric again; the ring sat up and to the left of them.
+
+### Fixed
+
+- RadialStatus (P.85): on a profile, the small circles of the custom status's thought bubble no longer lie over the avatar's ring; the bubble itself stays.
+
+### Changed
+
+- RadialStatus (P.85) rings only avatars that show a status, as Gibbu's theme does: the voice channel list and message authors, which Discord draws without a status, no longer get rings that came and went.
+
+### Fixed
+
+- MessageLogger: a message it keeps (after a deletion, restored into a history page, put back, or sent in an update) never carries mentions, role mentions, `@everyone` or channel mentions, so it no longer makes the client ping or count a mention (live: a bot's deleted voice-log embeds pinged the owner on Stable 2.0.101321).
+- MessageLogger: the red tint of a kept deleted message no longer covers the client's hover toolbar (ID, link, reactions, pin, reply, more) or the "Translate" button; the tint is now the row's lowest layer, behind the message and everything floating on it (live on Stable 2.0.101321).
+- `/phoecord` commands that send their result themselves (petpet uploads the GIF as you) no longer leave "Lunacord Phoenix is thinking..." on screen until Ctrl+R: the proxy now deletes the interaction's placeholder (by the interaction id and the nonce) right after answering it, before any reply is shown.
+- MessageLogger: a slash command's "App is thinking..." placeholder (the `LOADING` flag) is never kept, so it no longer stays on screen in red after the answer; the answer replacing it is not logged as an edit.
+- MessageLogger: the settings list has "Deleted message style" (Overlay, the default, or Text), "Show edit history inline" and "Collapse deleted messages" (all read at client start, so a restart applies them); inline edits are off by default, as the list shows.
+- MessageLogger: a message you delete yourself comes back as it was (no "@silent" bell, its own flags, timestamp and author, no nonce), so it stays in its group instead of starting a second one with a header.
+- MessageLogger: when the client removes the pending copy of a message it has just sent (a GIF's send path) that is no longer taken for you deleting it: no duplicate "silent" message with its own header appears.
+- Settings: the switch row with a "↺" reset (e.g. "Ignore bots") is the client's own switch row, so its label has the same weight and its switch the same column as the other switches; the "↺" sits over the row just past the label.
+- RadialStatus (P.85): the ring no longer makes avatars bigger. As in Gibbu's theme it lies on the avatar's own edge and the picture is drawn a little smaller inside it (a 32 px avatar: 24 px picture, a 2 px gap, a 2 px ring), so rings in the lists no longer nearly touch.
+- RadialStatus (P.85) rings every avatar the client knows a status for: the ring takes the status the client gave that avatar (no lookup of the user), so the member list, the friends list and the DM list get theirs, offline users a grey ring and streamers a purple one. The ring looks like Gibbu's theme: 2 px wide, 2 px from the avatar (3 px on profiles), round and centred; it no longer turns oval in the profile popout.
+- QuestMaster: "Game quests at once" is capped at 4 and "Video quests at once" at 8 (defaults stay 1 and 3): the engine cuts whatever the config holds to 1..=4 and 1..=8, and the settings tab clamps what is typed and shows the limit in the label ("max 4", "макс. 8"). `SettingSpec` has optional `min`/`max` for number settings for this (additive).
+- Plugin settings: the big Reset button under every setting is gone. A setting's label row has a small "↺" at its right edge instead, shown only while the value differs from the default (or the file holds a bad one); it resets as before.
+- RadialStatus (P.85) rings the avatars of the DM list and the member list on Stable 2.0.101321: they hold no picture link, so the user is now found as an id among the avatar's own data that a known presence has, and every avatar's own status dot is hidden (before, only those of users with a ring). `loader.log`'s summary counts the users found this way and the dots beside avatars hidden.
 - RadialStatus (P.85): the ring sits on the avatar (it was at the top left of the avatar's parent, off the picture in a profile), stays put from frame to frame (a user's id is learned from avatars with a link, a status is kept 30 s), shows the status the client shows (do not disturb stays red with the phone online) and bots' too, and the status dots the profile header, the DM list and the member list draw beside an avatar are hidden (Windows). `loader.log` has the ring's geometry, what the status byte held, the first hidden dot and a summary every 10 s.
 - Lunacord Phoenix Portable: the proxy certificate is trusted once per PC and kept (no Windows prompt on every start, nothing removed on exit; a declined prompt now says to press "Yes" and start again), and the portable proxy and loader use their own pipe, so an installed Lunacord Phoenix running at the same time no longer blocks the loader IPC.
 - MessageLogger's `deleteStyle = "text"` now also draws a red tint over deleted rows. Phoenix and some themes set explicit colors on message text, which prevented the wrapper's red text color from reaching it.

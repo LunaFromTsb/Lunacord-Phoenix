@@ -340,7 +340,10 @@ fn own_deletions_are_kept_unless_ignore_self() {
     let (p, marks) = in_rows();
     let mut h = host();
     create(&p, &mut h, 90, 9, 1, "mine");
-    assert_eq!(delete(&p, &mut h, 90, 9).0, Verdict::Drop);
+    // No local delete was seen before: Phoenix removed it itself, so it comes back.
+    let (v, d) = delete(&p, &mut h, 90, 9);
+    assert_eq!(v, Verdict::Changed);
+    assert_eq!(d.str_at(&["t"]), Some("MESSAGE_CREATE"));
     assert!(marks.is_deleted(90));
     // Turning it on hides what is kept, as Sunbird re-checks each render.
     h.settings.insert("ignoreSelf".into(), Val::Bool(true));
@@ -354,8 +357,77 @@ fn own_deletions_are_kept_unless_ignore_self() {
     assert_eq!(delete(&p, &mut h, 92, 9).0, Verdict::Pass);
     h.settings.insert("ignoreSelf".into(), Val::Bool(false));
     create(&p, &mut h, 93, 9, 1, "x");
-    assert_eq!(delete(&p, &mut h, 93, 9).0, Verdict::Drop);
+    assert_eq!(delete(&p, &mut h, 93, 9).0, Verdict::Changed);
     assert!(marks.get(90).is_some(), "shown again");
+}
+
+/// Your own message deleted with no `DELETE` request seen (live on 2.0.101321: your deletions
+/// just disappeared): Phoenix removed it itself, so it is taken as one the client removed. Someone
+/// else's deletion is dropped for the client as before.
+#[test]
+fn an_own_deletion_without_its_request_is_taken_as_removed_by_the_client() {
+    let (p, marks) = in_rows();
+    let mut h = host();
+    create(&p, &mut h, 200, 9, 1, "older, mine");
+    create(&p, &mut h, 201, 9, 2, "theirs");
+    create(&p, &mut h, 202, 9, 1, "newest, mine");
+    let (v, d) = delete(&p, &mut h, 202, 9);
+    assert_eq!(
+        (v, d.str_at(&["t"])),
+        (Verdict::Changed, Some("MESSAGE_CREATE"))
+    );
+    assert!(h.logs.iter().any(|l| l.contains("no DELETE request seen")));
+    // Not the newest: kept for its history (the row cannot draw a message the client dropped).
+    assert_eq!(delete(&p, &mut h, 200, 9).0, Verdict::Drop);
+    assert!(h.logs.iter().any(|l| l.contains("200 is not the newest")));
+    assert_eq!(delete(&p, &mut h, 201, 9).0, Verdict::Drop);
+    assert!(marks.is_deleted(201));
+    // A local delete of a message PhoeCord never saw says so.
+    dispatch(
+        &p,
+        &mut h,
+        &format!(r#"{{"op":0,"t":"{LOCAL_DELETE_EVENT}","d":{{"id":"300","channel_id":"9"}}}}"#),
+    );
+    assert!(
+        h.logs
+            .iter()
+            .any(|l| l.contains("300, which PhoeCord never saw"))
+    );
+}
+
+/// A client that keeps your own deleted messages on screen (the loader's pending-delete hook):
+/// every own deletion, the newest or an older one, with or without its request seen, is kept in
+/// place like anyone's, never brought back as a new message.
+#[test]
+fn own_deletions_stay_in_place_where_the_client_keeps_them() {
+    let (p, marks) = in_rows();
+    marks.client_keeps_own();
+    let mut h = host();
+    create(&p, &mut h, 400, 9, 1, "older, mine");
+    create(&p, &mut h, 401, 9, 2, "theirs");
+    create(&p, &mut h, 402, 9, 1, "newest, mine");
+    dispatch(
+        &p,
+        &mut h,
+        &format!(r#"{{"op":0,"t":"{LOCAL_DELETE_EVENT}","d":{{"id":"400","channel_id":"9"}}}}"#),
+    );
+    for id in [400, 402] {
+        assert_eq!(delete(&p, &mut h, id, 9).0, Verdict::Drop, "{id}");
+        assert!(marks.is_deleted(id), "{id}");
+    }
+    assert!(
+        h.logs
+            .iter()
+            .any(|l| l.contains("kept on screen by the client"))
+    );
+    // The client is gone: your newest deletion comes back as a new message again.
+    marks.own_keeper_gone();
+    assert!(!marks.own_kept());
+    create(&p, &mut h, 403, 9, 1, "newest, mine");
+    assert_eq!(
+        delete(&p, &mut h, 403, 9).1.str_at(&["t"]),
+        Some("MESSAGE_CREATE")
+    );
 }
 
 #[test]
@@ -455,8 +527,10 @@ fn a_message_the_client_removed_itself_comes_back() {
         dispatch(
             &p,
             &mut h,
-            r#"{"op":0,"t":"MESSAGE_CREATE","d":{"id":"120","channel_id":"9","content":"hi <@3>","author":{"id":"1"},"mentions":[{"id":"3"}]}}"#,
+            r#"{"op":0,"t":"MESSAGE_CREATE","d":{"id":"120","channel_id":"9","content":"hi <@3>","nonce":"77","timestamp":"2026-12-13T10:00:00+00:00","author":{"id":"1"},"mentions":[{"id":"3"}]}}"#,
         );
+        // Sent a while ago (not a pending copy being swapped).
+        p.state.lock().unwrap().born.insert(120, now_ms() - 60_000);
         dispatch(
             &p,
             &mut h,
@@ -467,8 +541,15 @@ fn a_message_the_client_removed_itself_comes_back() {
         let (v, d) = delete(&p, &mut h, 120, 9);
         assert_eq!(v, Verdict::Changed);
         assert_eq!(d.str_at(&["t"]), Some("MESSAGE_CREATE"));
-        let flags = d.at(&["d", "flags"]).and_then(Val::as_i64).unwrap();
-        assert_ne!(flags & SUPPRESS_NOTIFICATIONS, 0);
+        // No "@silent" bell, no nonce, the original flags, timestamp and author.
+        let flags = d.at(&["d", "flags"]).and_then(Val::as_i64).unwrap_or(0);
+        assert_eq!(flags, 0);
+        assert!(d.at(&["d", "nonce"]).is_none());
+        assert_eq!(
+            d.str_at(&["d", "timestamp"]),
+            Some("2026-12-13T10:00:00+00:00")
+        );
+        assert_eq!(d.str_at(&["d", "author", "id"]), Some("1"));
         assert!(d.at(&["d", "mentions"]).unwrap().as_list().is_empty());
         assert!(d.at(&["d", "content"]).is_some());
     }
@@ -483,6 +564,63 @@ fn a_message_the_client_removed_itself_comes_back() {
         &format!(r#"{{"op":0,"t":"{LOCAL_DELETE_EVENT}","d":{{"id":"130","channel_id":"9"}}}}"#),
     );
     assert_eq!(delete(&p, &mut h, 130, 9).0, Verdict::Drop);
+}
+
+/// The client removing the copy of a message it has just sent (a GIF's send path) is not a
+/// deletion: nothing is kept, nothing comes back as a second message.
+#[test]
+fn a_pending_copy_the_client_swaps_is_not_a_deletion() {
+    for rows in [true, false] {
+        let (p, marks) = if rows { in_rows() } else { text_mode() };
+        let mut h = host();
+        dispatch(
+            &p,
+            &mut h,
+            r#"{"op":0,"t":"MESSAGE_CREATE","d":{"id":"140","channel_id":"9","content":"gif","nonce":"77","author":{"id":"1"}}}"#,
+        );
+        dispatch(
+            &p,
+            &mut h,
+            &format!(
+                r#"{{"op":0,"t":"{LOCAL_DELETE_EVENT}","d":{{"id":"140","channel_id":"9"}}}}"#
+            ),
+        );
+        let (v, d) = delete(&p, &mut h, 140, 9);
+        assert_eq!(v, Verdict::Pass);
+        assert_eq!(d.str_at(&["t"]), Some("MESSAGE_DELETE"));
+        assert!(marks.get(140).is_none());
+        assert!(h.logs.iter().any(|l| l.contains("pending copy swapped")));
+    }
+}
+
+/// A slash command's "App is thinking..." placeholder is replaced by the answer: its deletion is
+/// never kept, and the answer is not an edit of it.
+#[test]
+fn an_interactions_placeholder_is_never_kept() {
+    let (p, marks) = in_rows();
+    let mut h = host();
+    dispatch(
+        &p,
+        &mut h,
+        r#"{"op":0,"t":"MESSAGE_CREATE","d":{"id":"150","channel_id":"9","content":"","flags":128,"author":{"id":"5"}}}"#,
+    );
+    let (v, d) = delete(&p, &mut h, 150, 9);
+    assert_eq!(v, Verdict::Pass);
+    assert_eq!(d.str_at(&["t"]), Some("MESSAGE_DELETE"));
+    assert!(marks.get(150).is_none());
+    // The same placeholder updated into the answer: no edit history.
+    dispatch(
+        &p,
+        &mut h,
+        r#"{"op":0,"t":"MESSAGE_CREATE","d":{"id":"151","channel_id":"9","content":"","flags":128,"author":{"id":"5"}}}"#,
+    );
+    let (_, d, _) = dispatch(
+        &p,
+        &mut h,
+        r#"{"op":0,"t":"MESSAGE_UPDATE","d":{"id":"151","channel_id":"9","content":"pet!","flags":0,"author":{"id":"5"}}}"#,
+    );
+    assert_eq!(d.str_at(&["d", "content"]), Some("pet!"));
+    assert!(marks.get(151).is_none());
 }
 
 fn history(p: &MessageLogger, h: &mut TestHost, channel: u32, page: &str) -> (Verdict, Val) {
@@ -948,4 +1086,96 @@ fn a_server_message_known_from_history_keeps_its_server_when_deleted() {
     );
     assert_eq!(v, Verdict::Drop);
     assert!(h.logs.iter().any(|l| l.contains("dropped for the client")));
+}
+
+const PINGING: &str = r#"{"op":0,"t":"MESSAGE_CREATE","d":{"id":"140","channel_id":"9","content":"<@1> joined","timestamp":"2026-12-13T10:00:00+00:00","author":{"id":"2","bot":false},"mentions":[{"id":"1"}],"mention_roles":["5"],"mention_everyone":true,"mention_channels":[{"id":"9"}],"embeds":[{"description":"<@1>"}],"referenced_message":{"id":"139","channel_id":"9","content":"<@1>","author":{"id":"2"},"mentions":[{"id":"1"}]}}}"#;
+
+fn assert_inert(msg: &Val) {
+    assert!(msg.at(&["mentions"]).unwrap().as_list().is_empty());
+    assert!(msg.at(&["mention_roles"]).unwrap().as_list().is_empty());
+    assert_eq!(
+        msg.at(&["mention_everyone"]).and_then(Val::as_bool),
+        Some(false)
+    );
+    assert!(msg.at(&["mention_channels"]).is_none());
+    assert!(
+        msg.at(&["referenced_message", "mentions"])
+            .unwrap()
+            .as_list()
+            .is_empty()
+    );
+}
+
+/// A message kept after its deletion never pings: not as the update in the deletion's place, not
+/// in a bulk deletion's updates, not restored into a history page.
+#[test]
+fn a_kept_message_never_carries_a_mention() {
+    let (p, _) = text_mode();
+    let mut h = host();
+    dispatch(&p, &mut h, PINGING);
+    let (v, d) = delete(&p, &mut h, 140, 9);
+    assert_eq!(v, Verdict::Changed);
+    assert_eq!(d.str_at(&["t"]), Some("MESSAGE_UPDATE"));
+    assert_inert(d.at(&["d"]).unwrap());
+    assert!(d.at(&["d", "embeds"]).is_some());
+    // Restored into a history page.
+    h.query = Some("limit=50".into());
+    let (v, body) = history(
+        &p,
+        &mut h,
+        9,
+        r#"[{"id":"150","channel_id":"9","content":"new","author":{"id":"2"}}]"#,
+    );
+    assert_eq!(v, Verdict::Changed);
+    let ghost = body
+        .as_list()
+        .iter()
+        .find(|m| m.id_at(&["id"]) == Some(140))
+        .unwrap();
+    assert_inert(ghost);
+    // In a bulk deletion.
+    let (p, _) = text_mode();
+    let mut h = host();
+    dispatch(&p, &mut h, PINGING);
+    let (_, d, _) = dispatch(
+        &p,
+        &mut h,
+        r#"{"op":0,"t":"MESSAGE_DELETE_BULK","d":{"ids":["140"],"channel_id":"9"}}"#,
+    );
+    assert_inert(d.at(&["d"]).unwrap());
+}
+
+/// Where a row draws the marks, the history page and the put-back are still inert.
+#[test]
+fn a_restored_message_never_carries_a_mention_in_rows_either() {
+    let (p, _) = in_rows();
+    let mut h = host();
+    dispatch(&p, &mut h, PINGING);
+    assert_eq!(delete(&p, &mut h, 140, 9).0, Verdict::Drop);
+    h.query = Some("limit=50".into());
+    let (_, body) = history(
+        &p,
+        &mut h,
+        9,
+        r#"[{"id":"150","channel_id":"9","content":"new","author":{"id":"2"}}]"#,
+    );
+    let ghost = body
+        .as_list()
+        .iter()
+        .find(|m| m.id_at(&["id"]) == Some(140))
+        .unwrap();
+    assert_inert(ghost);
+    // The put-back of a message the client removed itself.
+    let (p, _) = in_rows();
+    let mut h = host();
+    dispatch(&p, &mut h, PINGING);
+    p.state.lock().unwrap().born.insert(140, now_ms() - 60_000);
+    dispatch(
+        &p,
+        &mut h,
+        &format!(r#"{{"op":0,"t":"{LOCAL_DELETE_EVENT}","d":{{"id":"140","channel_id":"9"}}}}"#),
+    );
+    let (_, d) = delete(&p, &mut h, 140, 9);
+    assert_eq!(d.str_at(&["t"]), Some("MESSAGE_CREATE"));
+    assert_inert(d.at(&["d"]).unwrap());
 }

@@ -2,8 +2,8 @@
 //! versions under them, as Sunbird's `message-logger` does.
 //!
 //! Ported from Sunbird's `message-logger` (github.com/sunbird-tools/plugins, `message-logger/`,
-//! by amaanq; EUPL-1.2, taken with the owner's leave; PhoeCord's LICENSE stays GPL-3.0) on top of
-//! PhoeCord's earlier MessageLogger (adapted from the v0 implementation and Vencord's, Copyright
+//! by amaanq; EUPL-1.2, taken with the owner's leave; Lunacord Phoenix's LICENSE stays GPL-3.0) on top of
+//! Lunacord Phoenix's earlier MessageLogger (adapted from the v0 implementation and Vencord's, Copyright
 //! (c) Vendicated and contributors, GPL-3.0-or-later).
 //!
 //! # What it does (Sunbird's behaviour)
@@ -42,7 +42,7 @@
 //! `keepEdits` (`show_edits`, true), `keepAttachments` (`logDeletedAttachments`, true),
 //! `ignoreBots` (`ignore_bots`, true), `ignoreSelf` (`ignore_self`, false: your own deletions and
 //! edits are kept), `ignoreUsers`, `ignoreChannels`, `ignoreGuilds` (ids separated by commas or
-//! spaces), `keepAcrossRestarts` (false), `daysToKeep` (30); PhoeCord's own `cache_size` (5000
+//! spaces), `keepAcrossRestarts` (false), `daysToKeep` (30); Lunacord Phoenix's own `cache_size` (5000
 //! messages remembered before an edit or deletion) and `write_log` (true). Ephemeral messages are
 //! never kept.
 
@@ -69,6 +69,9 @@ const MIN_CACHE: usize = 100;
 const SAVED_LIMIT: usize = 512;
 const SAVED_CHARS: usize = 1_000_000;
 const DAY_MS: u64 = 86_400_000;
+/// A message the client sent and removes this soon after Discord created it is the client
+/// swapping its pending copy (a GIF's send path), not the user deleting it.
+const SWAP_MS: u64 = 1500;
 /// The kv key of an account's saved history, and of the list of accounts that have one.
 const SAVED: &str = "history:";
 const SAVED_ACCOUNTS: &str = "history_accounts";
@@ -77,8 +80,8 @@ const SAVE_DELAY_MS: u64 = 2000;
 const SAVE_TAG: &str = "save";
 /// The flag of a message only you see.
 const EPHEMERAL: i64 = 1 << 6;
-/// `SUPPRESS_NOTIFICATIONS` ("@silent"): no sound, toast or ping for a message put back.
-const SUPPRESS_NOTIFICATIONS: i64 = 1 << 12;
+/// The flag of an interaction's "App is thinking..." placeholder: the answer replaces it.
+const LOADING: i64 = 1 << 7;
 /// Sunbird's "Remove Deleted Message" and "Clear Message Logs".
 pub const MENU_REMOVE_DELETED: &str = "remove_deleted_message";
 pub const MENU_CLEAR_LOGS: &str = "clear_message_logs";
@@ -312,6 +315,10 @@ pub struct Marks {
     /// How many UIs show the marks (the row hook in this process, or each loader subscribed to
     /// them over the proxy's pipe), so the messages' text need not.
     in_rows: AtomicUsize,
+    /// How many clients keep your own deleted message on screen themselves (a loader whose
+    /// pending-delete hook is in, Sunbird's `pending_delete`): there the deletion of your own
+    /// message is dropped like any other, never brought back as a new message.
+    keeps_own: AtomicUsize,
     /// The newest messages seen in each channel and not deleted since, for a client patch that
     /// must pick another message than a deleted one (`+:emoji:`, task 2.4.11).
     live: Mutex<HashMap<u64, BTreeSet<u64>>>,
@@ -351,6 +358,33 @@ impl Marks {
 
     fn in_rows(&self) -> bool {
         self.rows() > 0
+    }
+
+    /// Says that a client now keeps your own deleted messages on screen (its pending-delete hook
+    /// is in): their deletions are kept in place like anyone else's.
+    pub fn client_keeps_own(&self) {
+        self.keeps_own.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// A client that kept your own deleted messages is gone.
+    pub fn own_keeper_gone(&self) {
+        let mut now = self.keeps_own.load(Ordering::Acquire);
+        while now > 0 {
+            match self.keeps_own.compare_exchange_weak(
+                now,
+                now - 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => break,
+                Err(seen) => now = seen,
+            }
+        }
+    }
+
+    /// Whether a client keeps your own deleted messages on screen itself.
+    pub fn own_kept(&self) -> bool {
+        self.keeps_own.load(Ordering::Acquire) > 0
     }
 
     /// How many UIs show the marks now (for the proxy's log).
@@ -702,6 +736,21 @@ fn slim(msg: &Val) -> Val {
     copy
 }
 
+/// A message PhoeCord shows again (kept after a deletion, restored into a history page, put
+/// back, sent in an update) must never make the client notify or count a mention: the client
+/// pings from `mentions`, `mention_roles` and `mention_everyone`, so they go, here and in the
+/// message it replies to. The text keeps its `<@id>` pictures; no visible flag is added.
+fn inert(msg: &mut Val) {
+    for key in ["mentions", "mention_roles"] {
+        msg.set(key, Val::List(Vec::new()));
+    }
+    msg.set("mention_everyone", Val::Bool(false));
+    msg.remove("mention_channels");
+    if let Some(parent) = msg.get_mut("referenced_message") {
+        inert(parent);
+    }
+}
+
 /// `text` with Discord's markdown and token characters escaped (Sunbird's `escape`), for file
 /// names shown as they are.
 fn escape(text: &str) -> String {
@@ -819,6 +868,12 @@ struct State {
     /// Messages the client removed itself when you deleted them (the request left; Discord has
     /// not confirmed yet): the confirmation must bring them back, not update them.
     dropped: VecDeque<u64>,
+    /// When (Unix ms) a message that arrived with a `nonce` (one this client sent) was created,
+    /// to tell the client's own swap of a pending copy from a deletion.
+    born: BTreeMap<u64, u64>,
+    /// Removals the client made while it swapped a message it had just sent: not deletions, so
+    /// they are neither kept nor put back.
+    swapped: HashSet<u64>,
     /// The newest message id seen per channel.
     newest: BTreeMap<u64, u64>,
     /// Accounts whose saved history was read in this run.
@@ -874,7 +929,7 @@ impl MessageLogger {
                     env!("CARGO_PKG_VERSION"),
                     "Keeps deleted messages and edit history",
                 );
-                m.authors = vec!["Sunbird".into(), "Cheterin Group".into()];
+                m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("MessageLogger".into());
                 m.menu = vec![
                     MenuEntry::new(MENU_REMOVE_DELETED, "menu-remove-deleted").with_icon("Trash"),
@@ -1211,6 +1266,12 @@ impl MessageLogger {
     /// The message as the client should show it: as it is where the rows mark it, else with the
     /// history lines and "Deleted · time" written under its text.
     fn shown(&self, host: &dyn Host, s: &Settings, e: &Logged) -> Val {
+        let mut shown = self.shown_with_lines(host, s, e);
+        inert(&mut shown);
+        shown
+    }
+
+    fn shown_with_lines(&self, host: &dyn Host, s: &Settings, e: &Logged) -> Val {
         let mut shown = e.msg.clone();
         if self.marks.in_rows() {
             return shown;
@@ -1283,6 +1344,7 @@ impl MessageLogger {
         let flags = msg.get("flags").and_then(Val::as_i64).unwrap_or(0);
         let why = why
             .or((flags & EPHEMERAL != 0).then_some("an ephemeral message"))
+            .or((flags & LOADING != 0).then_some("an interaction's placeholder"))
             .or_else(|| Self::skip(host, s, &msg));
         if let Some(why) = why {
             host.log(&format!(
@@ -1335,13 +1397,26 @@ impl MessageLogger {
         let (Some(id), Some(new)) = (m.id_at(&["id"]), content_of(&m)) else {
             return Verdict::Pass;
         };
-        if m.get("flags").and_then(Val::as_i64).unwrap_or(0) & EPHEMERAL != 0 {
+        let flags_of = |v: &Val| v.get("flags").and_then(Val::as_i64).unwrap_or(0);
+        if flags_of(&m) & EPHEMERAL != 0 {
             return Verdict::Pass;
         }
         let Some(old) = st.known(id).cloned() else {
-            self.remember(s, st, &m);
+            if flags_of(&m) & LOADING == 0 {
+                self.remember(s, st, &m);
+            }
             return Verdict::Pass;
         };
+        // The answer replacing an "App is thinking..." placeholder is not an edit.
+        if flags_of(&old) & LOADING != 0 {
+            st.cache.pop(id);
+            st.logged.remove(&id);
+            self.marks.remove(id);
+            if flags_of(&m) & LOADING == 0 {
+                self.remember(s, st, &m);
+            }
+            return Verdict::Pass;
+        }
         // An update need not repeat everything: what it leaves out stays.
         let mut next = slim(&m);
         for key in ["timestamp", "attachments", "guild_id", "author"] {
@@ -1466,6 +1541,8 @@ impl MessageLogger {
             let msg = e.msg.clone();
             st.cache.put(id, msg.clone());
             if !self.marks.in_rows() {
+                let mut msg = msg;
+                inert(&mut msg);
                 host.emit_dispatch(local_frame("MESSAGE_UPDATE", msg));
             }
         }
@@ -1589,6 +1666,9 @@ impl MessageLogger {
         let Some(id) = payload.id_at(&["d", "id"]) else {
             return Verdict::Pass;
         };
+        if st.swapped.remove(&id) {
+            return Verdict::Pass;
+        }
         let channel = payload.id_at(&["d", "channel_id"]);
         let guild = payload.id_at(&["d", "guild_id"]);
         let dropped = {
@@ -1599,21 +1679,37 @@ impl MessageLogger {
         let Some(mut shown) = self.deleted(host, s, st, id, channel, guild) else {
             return Verdict::Pass;
         };
-        if dropped {
+        // Your own message whose `DELETE` request PhoeCord did not see go out (no local delete
+        // came before): Phoenix removed it all the same (live on 2.0.101321, 2026-12-13: your
+        // own deletions just disappeared), so it is brought back as one the client removed.
+        let own = !dropped
+            && host
+                .self_id()
+                .is_some_and(|me| shown.id_at(&["author", "id"]) == Some(me));
+        if own {
+            host.log(&format!(
+                "message_logger: your message {id} was deleted with no DELETE request seen by PhoeCord before (deleted elsewhere, or the request went around the proxy): taken as removed by the client"
+            ));
+        }
+        if (dropped || own) && self.marks.own_kept() {
+            // The client never took it off (the loader's pending-delete hook): it stays where
+            // it is, drawn red, like anyone else's deleted message.
+            host.log(&format!(
+                "message_logger: your message {id} was kept on screen by the client: its deletion is kept in place"
+            ));
+        } else if dropped || own {
             // The client removed the message itself: an update of a message it no longer has
             // shows nothing, so it comes back as a new one (Sunbird's `Restore`). Only the
             // channel's newest message comes back live (an older one would move the read state
-            // and look new; it comes back with the history), and quietly.
+            // and look new; it comes back with the history), with its own flags.
             let channel = shown.id_at(&["channel_id"]).unwrap_or(0);
             let newest = st.newest.get(&channel).copied().unwrap_or(0);
             if id >= newest {
-                let flags = shown.get("flags").and_then(Val::as_i64).unwrap_or(0);
-                shown.set("flags", Val::Int(flags | SUPPRESS_NOTIFICATIONS));
-                for key in ["mentions", "mention_roles"] {
-                    shown.set(key, Val::List(Vec::new()));
-                }
-                shown.set("mention_everyone", Val::Bool(false));
-                shown.set("nonce", Val::Null);
+                inert(&mut shown);
+                // The flags, the timestamp and the author stay as they were: an "@silent" flag
+                // would show the client's bell and a field Discord's own messages lack would
+                // start a new group with its own header. The local echo's nonce goes.
+                shown.remove("nonce");
                 rewrite(payload, "MESSAGE_CREATE", shown);
                 return Verdict::Changed;
             }
@@ -1820,6 +1916,14 @@ impl Plugin for MessageLogger {
                 "MESSAGE_CREATE" => {
                     if let Some(m) = payload.get("d") {
                         let m = m.clone();
+                        if let Some(id) = m.id_at(&["id"])
+                            && m.get("nonce").is_some_and(|n| !matches!(n, Val::Null))
+                        {
+                            st.born.insert(id, now_ms());
+                            while st.born.len() > 512 {
+                                st.born.pop_first();
+                            }
+                        }
                         self.remember(&s, st, &m);
                     }
                     Verdict::Pass
@@ -1828,6 +1932,22 @@ impl Plugin for MessageLogger {
                 LOCAL_DELETE_EVENT => {
                     let id = payload.id_at(&["d", "id"]);
                     let channel = payload.id_at(&["d", "channel_id"]);
+                    if let Some(id) = id
+                        && st
+                            .born
+                            .remove(&id)
+                            .is_some_and(|at| now_ms().saturating_sub(at) < SWAP_MS)
+                    {
+                        host.log(&format!(
+                            "message_logger: the client removed message {id} right after sending it (its pending copy swapped): not a deletion, not kept"
+                        ));
+                        st.cache.pop(id);
+                        if st.swapped.len() > 256 {
+                            st.swapped.clear();
+                        }
+                        st.swapped.insert(id);
+                        return Verdict::Pass;
+                    }
                     // A message of yours Phoenix drew from its cache: read it now, before
                     // Phoenix applies its own removal.
                     if let (Some(id), Some(channel)) = (id, channel)
@@ -1836,15 +1956,19 @@ impl Plugin for MessageLogger {
                     {
                         self.remember(&s, st, &found);
                     }
-                    if let Some(id) = id
-                        && st.known(id).is_some()
-                    {
-                        host.log(&format!(
-                            "message_logger: you deleted message {id}; the client removed it, so it comes back when the deletion arrives"
-                        ));
-                        st.dropped.push_back(id);
-                        while st.dropped.len() > 256 {
-                            st.dropped.pop_front();
+                    if let Some(id) = id {
+                        if st.known(id).is_some() {
+                            host.log(&format!(
+                                "message_logger: you deleted message {id}; the client removed it, so it comes back when the deletion arrives"
+                            ));
+                            st.dropped.push_back(id);
+                            while st.dropped.len() > 256 {
+                                st.dropped.pop_front();
+                            }
+                        } else {
+                            host.log(&format!(
+                                "message_logger: you deleted message {id}, which PhoeCord never saw (not in its cache nor in Phoenix's): it cannot be kept"
+                            ));
                         }
                     }
                     Verdict::Pass
