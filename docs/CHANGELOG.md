@@ -4,6 +4,12 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.0.6] - 2026-12-13
+
+### Changed
+
+- Windows releases now trust the fork owner's new release signing key. Existing installations must install this Windows setup manually once; later signed updates can install automatically.
+
 ## [1.0.5] - 2026-12-13
 
 ### Fixed
