@@ -377,7 +377,7 @@ mod tests {
         overlay.toast("t", "");
         overlay.set_features_off(2);
         let view = overlay.view(start, &en());
-        assert_eq!(titles(&view), ["Lunacord", "t"]);
+        assert_eq!(titles(&view), ["Lunacord Phoenix", "t"]);
         assert_eq!(view.cards[0].kind, CardKind::Notice);
         assert_eq!(
             view.cards[0].body,
@@ -386,7 +386,7 @@ mod tests {
         let notice = view.cards[0].id;
         // It does not expire.
         let view = overlay.view(start + secs(3600), &en());
-        assert_eq!(titles(&view), ["Lunacord"]);
+        assert_eq!(titles(&view), ["Lunacord Phoenix"]);
         assert_eq!(overlay.next_change(), None);
         assert!(overlay.dismiss(notice));
         // Reporting the same state again does not bring it back; a change does.

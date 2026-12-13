@@ -1171,7 +1171,7 @@ mod tests {
     #[test]
     fn the_proxy_list_becomes_the_same_page() {
         let p = ipc_page(&infos(), &Config::default(), "en", "");
-        assert_eq!(p.title, "Lunacord");
+        assert_eq!(p.title, "Lunacord Phoenix");
         assert_eq!(p.sections.len(), 2);
         let hello = row(&p, "hello_wasm");
         assert_eq!(hello.rights, ["Show notifications"]);
