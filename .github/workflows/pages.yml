@@ -1,6 +1,6 @@
 name: Website
 
-# Builds the Astro site in site/ and deploys it to GitHub Pages at https://phoecord.dev.
+# Builds the Astro site in site/ and deploys it to the repository's GitHub Pages URL.
 # The plugin list comes from docs/PLUGINS.md and catalog/plugins.json, the plugin pages' settings
 # from crates/phoecord-plugins (settings.rs and the .ftl labels), the download buttons from
 # the latest release, so the site rebuilds when any of them changes and once a day for new releases.

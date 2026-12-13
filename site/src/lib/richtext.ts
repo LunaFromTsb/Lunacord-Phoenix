@@ -4,13 +4,14 @@
 const escapeHtml = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-export function inline(text: string): string {
+export function inline(text: string, base = ""): string {
   return escapeHtml(text)
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+|\/[^)\s]*)\)/g, (_m, label: string, href: string) => {
       const external = href.startsWith("http");
-      return `<a href="${href}"${external ? ' rel="noopener"' : ""}>${label}</a>`;
+      const target = external ? href : `${base}${href}`;
+      return `<a href="${target}"${external ? ' rel="noopener"' : ""}>${label}</a>`;
     });
 }
 

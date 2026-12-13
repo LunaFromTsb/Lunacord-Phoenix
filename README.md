@@ -10,17 +10,17 @@
 </p>
 
 <p align="center">
-  <a href="https://phoecord.dev"><img src="https://img.shields.io/badge/website-phoecord.dev-ff4d1a?style=for-the-badge" alt="phoecord.dev" /></a>
+  <a href="https://lunafromtsb.github.io/Lunacord-Phoenix/"><img src="https://img.shields.io/badge/website-GitHub%20Pages-ff4d1a?style=for-the-badge" alt="Lunacord Phoenix website" /></a>
   <a href="https://discord.gg/dV3pVd2aDY"><img src="https://img.shields.io/badge/discord-join-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord server" /></a>
   <a href="https://github.com/LunaFromTsb/Lunacord-Phoenix/releases/latest"><img src="https://img.shields.io/github/v/release/LunaFromTsb/Lunacord-Phoenix?style=for-the-badge&color=ff8a1f&label=release" alt="Latest release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-3da639?style=for-the-badge" alt="GPL-3.0" /></a>
 </p>
 
 <p align="center">
-  <a href="https://phoecord.dev">Website</a> ·
-  <a href="https://phoecord.dev/download">Download</a> ·
+  <a href="https://lunafromtsb.github.io/Lunacord-Phoenix/">Website</a> ·
+  <a href="https://lunafromtsb.github.io/Lunacord-Phoenix/download/">Download</a> ·
   <a href="https://github.com/LunaFromTsb/Lunacord-Phoenix-portable">Portable</a> ·
-  <a href="https://phoecord.dev/plugins">Plugins</a> ·
+  <a href="https://lunafromtsb.github.io/Lunacord-Phoenix/plugins/">Plugins</a> ·
   <a href="https://discord.gg/dV3pVd2aDY">Discord</a> ·
   <a href="docs/README.md">Docs</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
@@ -44,7 +44,7 @@ Phoenix is a compiled Rust binary: there is no JavaScript to patch and no stable
 
 ## Install
 
-Grab the installer for your system from **[phoecord.dev/download](https://phoecord.dev/download)** or the [latest release](https://github.com/LunaFromTsb/Lunacord-Phoenix/releases/latest): `.exe` for Windows, `.dmg` for macOS (Apple Silicon only since 0.10.1; on an Intel Mac, build from source), `.deb` and `.rpm` for Linux (x86_64; other distributions use the `phoecord-*-linux-x86_64.tar.gz` archive: command line, loader included). Pick the Discord you use, press **Install Lunacord Phoenix**, and start Discord through Lunacord Phoenix. On Windows the setup installs to `%LOCALAPPDATA%\Lunacord Phoenix`, makes the **Discord Phoenix (Lunacord Phoenix)** shortcut (it runs `lunacord-phoenix launch --channel phoenix`), starts Lunacord Phoenix's proxy at sign-in and, if you leave the option on, opens Discord with Lunacord Phoenix at sign-in in place of Discord's own autostart (`lunacord-phoenix autostart discord on|off`). On Linux, install the package (`sudo apt install ./Lunacord Phoenix_<version>_amd64.deb` or `sudo dnf install ./Lunacord Phoenix_<version>_x86_64.rpm`), open **Lunacord Phoenix** from the app menu, press **Install Lunacord Phoenix**, and start Discord Phoenix with the **Discord Phoenix (Lunacord Phoenix)** entry (it makes the entry; with no Phoenix on the PC, **Install Discord Phoenix** or `lunacord-phoenix phoenix install` downloads it; the certificate needs NSS `certutil`, and Phoenix itself needs `libxkbcommon-x11`). `lunacord-phoenix uninstall` (or Installed apps on Windows) removes everything again.
+Grab the installer for your system from the [Lunacord Phoenix website](https://lunafromtsb.github.io/Lunacord-Phoenix/download/) or the [latest release](https://github.com/LunaFromTsb/Lunacord-Phoenix/releases/latest): `.exe` for Windows, `.dmg` for macOS (Apple Silicon only since 0.10.1; on an Intel Mac, build from source), `.deb` and `.rpm` for Linux (x86_64; other distributions use the `phoecord-*-linux-x86_64.tar.gz` archive: command line, loader included). Pick the Discord you use, press **Install Lunacord Phoenix**, and start Discord through Lunacord Phoenix. On Windows the setup installs to `%LOCALAPPDATA%\Lunacord Phoenix`, makes the **Discord Phoenix (Lunacord Phoenix)** shortcut (it runs `lunacord-phoenix launch --channel phoenix`), starts Lunacord Phoenix's proxy at sign-in and, if you leave the option on, opens Discord with Lunacord Phoenix at sign-in in place of Discord's own autostart (`lunacord-phoenix autostart discord on|off`). On Linux, install the package (`sudo apt install ./Lunacord Phoenix_<version>_amd64.deb` or `sudo dnf install ./Lunacord Phoenix_<version>_x86_64.rpm`), open **Lunacord Phoenix** from the app menu, press **Install Lunacord Phoenix**, and start Discord Phoenix with the **Discord Phoenix (Lunacord Phoenix)** entry (it makes the entry; with no Phoenix on the PC, **Install Discord Phoenix** or `lunacord-phoenix phoenix install` downloads it; the certificate needs NSS `certutil`, and Phoenix itself needs `libxkbcommon-x11`). `lunacord-phoenix uninstall` (or Installed apps on Windows) removes everything again.
 
 **Portable (planned):** [Lunacord Phoenix Portable](https://github.com/LunaFromTsb/Lunacord-Phoenix-portable) is Discord Phoenix with Lunacord Phoenix built in, in one folder: no installer, no admin rights, nothing left in AppData, and it updates Lunacord Phoenix and Phoenix by itself. Windows only; not released yet, see [its plan](https://github.com/LunaFromTsb/Lunacord-Phoenix-portable/blob/main/docs/PLAN.md).
 
@@ -65,7 +65,7 @@ Plugin names match Vencord's, so settings carry over 1:1 (the **Import from Venc
 | Discord builds | Latest Phoenix Stable or Canary, updated automatically, kept on the previous build until the new one passes the check | ✅ |
 | Everything else on screen | UI layer on Phoenix, see the plugin list | ⏳ Phase 2 |
 
-The full list with search: **[phoecord.dev/plugins](https://phoecord.dev/plugins)**. Every Vencord plugin is mapped one by one in [`docs/PLUGINS.md`](docs/PLUGINS.md). Languages: English and Russian.
+The full list with search: **[Lunacord Phoenix plugins](https://lunafromtsb.github.io/Lunacord-Phoenix/plugins/)**. Every Vencord plugin is mapped one by one in [`docs/PLUGINS.md`](docs/PLUGINS.md). Languages: English and Russian.
 
 ## Community
 
@@ -94,9 +94,9 @@ Lunacord Phoenix is built by a team, not by one person. [Nanda](https://github.c
 | [meeeooooowwwwwww](https://github.com/meeeooooowwwwwww) | Main developer | Channel and server lists, the chat input and theme plugins inside Phoenix. |
 | [jinjer](https://github.com/Jinjer07) | Main developer | User names and the themes picker inside Phoenix. |
 | [ctyzc](https://github.com/ctyzc) | Developer | The website and its redesign, plugin windows and menus inside Phoenix. |
-| Mark | Creative vision | Ideas and direction across Cheterin Group. |
+| Mark | Creative vision | Ideas and direction across LunaRBX. |
 
-The same list is on [phoecord.dev/credits](https://phoecord.dev/credits).
+The same list is on [the Lunacord Phoenix website](https://lunafromtsb.github.io/Lunacord-Phoenix/credits/).
 
 ## Contributors
 

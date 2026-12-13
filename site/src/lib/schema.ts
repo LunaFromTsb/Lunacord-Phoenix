@@ -3,8 +3,9 @@
 
 import { TEAM } from "./credits.ts";
 import { REPO } from "./release.ts";
+import { SITE_BASE } from "../i18n.ts";
 
-const SITE = "https://phoecord.dev";
+const SITE = `https://lunafromtsb.github.io${SITE_BASE}`;
 const DISCORD_INVITE = "https://discord.gg/dV3pVd2aDY";
 
 /** The GitHub profile of a member, if they have one. */

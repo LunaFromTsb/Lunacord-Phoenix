@@ -3,11 +3,12 @@
 
 export type Lang = "en" | "ru";
 
+export const SITE_BASE = "/Lunacord-Phoenix";
 export const DISCORD = "https://discord.gg/dV3pVd2aDY";
 
 const en = {
   htmlLang: "en",
-  prefix: "",
+  prefix: SITE_BASE,
   title: "Lunacord Phoenix: plugins for Discord's native client",
   description:
     "Lunacord Phoenix brings Vencord-style plugins to Discord's native Phoenix client and to today's Discord. Free, open source, GPL-3.0.",
@@ -161,7 +162,7 @@ const en = {
     thanks: "Thanks",
     thanksLead: "Lunacord Phoenix stands on other people's open-source work.",
     contact: "Contact",
-    contactLead: "Questions about Lunacord Phoenix, plugins or the project — write to Nanda.",
+    contactLead: "Questions about Lunacord Phoenix, plugins or the project? Contact us on Discord.",
     security: "A vulnerability or a leak? Report it privately, as SECURITY.md says.",
     open: "Open",
   },
@@ -169,7 +170,7 @@ const en = {
 
 const ru: typeof en = {
   htmlLang: "ru",
-  prefix: "/ru",
+  prefix: `${SITE_BASE}/ru`,
   title: "Lunacord Phoenix: плагины для нативного клиента Discord",
   description:
     "Lunacord Phoenix добавляет плагины в стиле Vencord в нативный клиент Discord Phoenix и в нынешний Discord. Бесплатно, открытый код, GPL-3.0.",
@@ -323,7 +324,7 @@ const ru: typeof en = {
     thanks: "Спасибо",
     thanksLead: "Lunacord Phoenix стоит на чужой открытой работе.",
     contact: "Связь",
-    contactLead: "По вопросам Lunacord Phoenix, плагинов и проекта — пишите Nanda.",
+    contactLead: "Есть вопросы о Lunacord Phoenix, плагинах или проекте? Напишите нам в Discord.",
     security: "Нашли уязвимость или утечку? Сообщите приватно, как описано в SECURITY.md.",
     open: "Открыть",
   },

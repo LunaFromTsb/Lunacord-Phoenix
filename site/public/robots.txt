@@ -1,4 +1,4 @@
 User-agent: *
-Allow: /
+Allow: /Lunacord-Phoenix/
 
-Sitemap: https://phoecord.dev/sitemap.xml
+Sitemap: https://lunafromtsb.github.io/Lunacord-Phoenix/sitemap.xml

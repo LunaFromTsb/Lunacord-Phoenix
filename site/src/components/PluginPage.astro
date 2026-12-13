@@ -1,5 +1,5 @@
 ---
-import { t, type Lang } from "../i18n";
+import { t, SITE_BASE, type Lang } from "../i18n";
 import { absoluteLinks, releaseOf, type Plugin } from "../lib/plugins";
 import { labelOf, settingsOf } from "../lib/settings";
 import { inline } from "../lib/richtext";
@@ -12,7 +12,7 @@ const p = s.page;
 const list = `${t(lang).prefix}/plugins`;
 const release = releaseOf(plugin.target);
 const filterLink = (key: string, value: string) => `${list}?${new URLSearchParams({ [key]: value })}`;
-const note = inline(absoluteLinks(plugin.note, `${REPO}/blob/main/docs`));
+const note = inline(absoluteLinks(plugin.note, `${REPO}/blob/main/docs`), SITE_BASE);
 // The catalogue filters by the four kinds of plugin; ♻️ and ⛔ rows have no type chip.
 const filterable = plugin.layer !== "na" && plugin.layer !== "replaced";
 const typeText = plugin.layer === "na" ? s.status.na : s.layer[plugin.layer];

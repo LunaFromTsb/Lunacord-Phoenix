@@ -21,8 +21,7 @@ export interface Member {
 const gh = (path: string) => `https://github.com/${path}`;
 
 export const GROUP_LINKS: Link[] = [
-  { label: "GitHub", href: "https://github.com/nanda070" },
-  { label: "ChetTeam", href: "https://github.com/orgs/ChetTeam" },
+  { label: "LunaRBX · GitHub", href: "https://github.com/LunaFromTsb/Lunacord-Phoenix" },
 ];
 
 /** The contact block's label for the person who answers mail: a founder, not the only developer. */
@@ -119,7 +118,7 @@ export const OTHERS: Text = {
   en: "And everyone else who has contributed to the project",
   ru: "И все остальные, кто внёс вклад в проект",
 };
-export const CONTRIBUTORS = "https://github.com/Nanda070/phoecord/graphs/contributors";
+export const CONTRIBUTORS = "https://github.com/LunaFromTsb/Lunacord-Phoenix/graphs/contributors";
 
 export const HELPED: Record<Lang, string[]> = {
   en: [

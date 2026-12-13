@@ -1,8 +1,9 @@
 import { defineConfig } from "astro/config";
 
-// Static site for https://phoecord.dev, deployed to GitHub Pages by .github/workflows/pages.yml.
+// Project site at https://lunafromtsb.github.io/Lunacord-Phoenix/.
 export default defineConfig({
-  site: "https://phoecord.dev",
+  site: "https://lunafromtsb.github.io",
+  base: "/Lunacord-Phoenix",
   trailingSlash: "ignore",
   build: { format: "directory" },
 });

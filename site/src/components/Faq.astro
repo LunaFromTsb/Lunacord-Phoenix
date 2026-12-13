@@ -1,5 +1,5 @@
 ---
-import { t, DISCORD, type Lang } from "../i18n";
+import { t, DISCORD, SITE_BASE, type Lang } from "../i18n";
 import { FAQ } from "../lib/faq";
 import { inline } from "../lib/richtext";
 
@@ -25,7 +25,7 @@ const cats = FAQ[lang];
       {c.items.map((it) => (
         <details class="faq-item" data-q={(it.q + " " + it.a).toLowerCase()}>
           <summary>{it.q}</summary>
-          <div class="faq-a" set:html={inline(it.a)} />
+          <div class="faq-a" set:html={inline(it.a, SITE_BASE)} />
         </details>
       ))}
     </section>
