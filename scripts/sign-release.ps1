@@ -5,7 +5,7 @@
 #
 # 1. Downloads every file of the draft release and checks each against its SHA256SUMS: every file is
 #    listed, every listed file is there, every hash matches.
-# 2. Signs SHA256SUMS with the owner's key and the trusted comment "lunacord-phoenix <version>", which
+# 2. Signs SHA256SUMS with the owner's key and the trusted comment "phoecord <version>", which
 #    installed copies require (crates/phoecord-installer/src/update.rs, `trusted_comment`).
 # 3. Verifies the signature with the public key committed in this tree, uploads SHA256SUMS.minisig
 #    and publishes the release. Installed copies only see published releases, and refuse one
@@ -14,7 +14,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$Tag,
     [string]$SecretKey = (Join-Path $env:USERPROFILE '.minisign\lunacord-phoenix-update.key'),
-    [string]$PublicKey = 'crates/phoecord-installer/update-key.pub'
+    [string]$PublicKey = 'crates/phoecord-installer/update-key.pub',
+    [string]$Repository = 'LunaFromTsb/Lunacord-Phoenix'
 )
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
@@ -37,18 +38,17 @@ if ((Get-Content $pub | Where-Object { $_.Trim() }).Count -lt 2) {
 }
 if (-not (Test-Path $SecretKey)) { throw "secret key not found: $SecretKey" }
 
-$info = gh release view $Tag --json 'isDraft,assets' | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0) { throw "no release $Tag" }
+$info = gh release view $Tag --repo $Repository --json 'isDraft,assets' | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw "Cannot read $Tag in $Repository. Run gh auth status and check that the active account can access this draft." }
 if (-not $info.isDraft) { throw "$Tag is already published; signing must happen before it is" }
 $names = @($info.assets | ForEach-Object { $_.name })
 if ($names -contains 'SHA256SUMS.minisig') { throw "$Tag already has SHA256SUMS.minisig" }
 if ($names -notcontains 'SHA256SUMS') { throw "$Tag has no SHA256SUMS" }
 
-$dir = Join-Path ([System.IO.Path]::GetTempPath()) "phoecord-sign-$Tag"
-if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+$dir = Join-Path ([System.IO.Path]::GetTempPath()) ("lunacord-phoenix-sign-$Tag-" + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $dir | Out-Null
 Write-Host "downloading $($names.Count) files of $Tag to $dir"
-gh release download $Tag --dir $dir
+gh release download $Tag --repo $Repository --dir $dir
 if ($LASTEXITCODE -ne 0) { throw 'download failed' }
 
 $sums = Join-Path $dir 'SHA256SUMS'
@@ -77,14 +77,14 @@ if ($LASTEXITCODE -ne 0) { throw 'minisign -S failed' }
 & $minisign -V -p $pub -m $sums -x $sig
 if ($LASTEXITCODE -ne 0) { throw "the signature does not verify with $pub (wrong secret key?)" }
 
-gh release upload $Tag $sig
+gh release upload $Tag $sig --repo $Repository
 if ($LASTEXITCODE -ne 0) { throw 'upload failed' }
-gh release edit $Tag --draft=false
+gh release edit $Tag --draft=false --repo $Repository
 if ($LASTEXITCODE -ne 0) { throw 'publishing failed; the signature is uploaded, publish the draft by hand' }
 Remove-Item -Recurse -Force $dir
 Write-Host "$Tag signed and published"
 # The site's download buttons come from the latest release at build time (pages.yml); rebuild it
 # now instead of waiting for the daily run. A failure here leaves the release published.
-gh workflow run pages.yml --ref main
+gh workflow run pages.yml --ref main --repo $Repository
 if ($LASTEXITCODE -ne 0) { Write-Warning 'could not start the site rebuild: run the Website workflow by hand' }
 else { Write-Host 'site rebuild started (Website workflow)' }
