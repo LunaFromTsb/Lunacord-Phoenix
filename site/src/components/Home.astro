@@ -2,6 +2,7 @@
 import { t, DISCORD, type Lang } from "../i18n";
 import { loadPlugins } from "../lib/plugins";
 import { getRelease } from "../lib/release";
+import { getDownloads } from "../lib/downloads";
 import PluginCard from "./PluginCard.astro";
 import Fig from "./Fig.astro";
 
@@ -12,6 +13,7 @@ const plugins = loadPlugins();
 const ready = plugins.filter((p) => p.status === "done" || p.status === "partial").length;
 const planned = plugins.filter((p) => p.status === "planned").length;
 const release = await getRelease();
+const downloads = await getDownloads();
 const HIGHLIGHTS = ["FakeNitro", "MessageLogger", "NoTrack", "SilentTyping", "ClearURLs", "PlatformIndicators"];
 const highlights = HIGHLIGHTS.map((n) => plugins.find((p) => p.name === n)).filter((p) => p !== undefined);
 ---
@@ -33,6 +35,10 @@ const highlights = HIGHLIGHTS.map((n) => plugins.find((p) => p.name === n)).filt
       <div class="ledger">
         <p><b>{ready}</b><span>{s.stats.ready}</span></p>
         <p><b>{planned}+</b><span>{s.stats.planned}</span></p>
+        <p title={s.stats.downloadsHint}>
+          <b data-download-count data-locale={lang}>{downloads === null ? "—" : downloads.toLocaleString(lang)}</b>
+          <span>{s.stats.downloads}</span>
+        </p>
         <p class="sys"><b>{s.stats.systems}</b>{release.tag && <span>{s.hero.version}: <a href={release.url}>{release.tag}</a></span>}</p>
       </div>
     </div>
@@ -63,6 +69,13 @@ const highlights = HIGHLIGHTS.map((n) => plugins.find((p) => p.name === n)).filt
 </div>
 
 <script>
+  import { getDownloads } from "../lib/downloads";
+  const counter = document.querySelector<HTMLElement>("[data-download-count]");
+  if (counter) {
+    void getDownloads().then((count) => {
+      if (count !== null) counter.textContent = count.toLocaleString(counter.dataset.locale || "en");
+    });
+  }
   // Obsidian's idea: name the visitor's system on the button. Without JS it stays "Download".
   const a = document.getElementById("hero-download");
   const ua = navigator.userAgent;

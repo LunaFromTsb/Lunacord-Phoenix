@@ -4,6 +4,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+- The homepage displays GitHub-recorded Windows installer downloads from the Downloads repository's JSON, refreshed about every 15 minutes. This includes repeat downloads and does not verify completed transfers or installations.
+
 - All workflows now use Windows runners only; Linux and macOS validation jobs have been removed.
 - Release key generation explicitly uses Ed25519, matching the updater verifier.
 
