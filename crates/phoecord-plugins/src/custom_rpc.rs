@@ -560,7 +560,7 @@ mod tests {
         );
         // Resent by /lunacord rpc and passing again: still one copy.
         let mut body = j(
-            r#"{"type":2,"channel_id":"9","data":{"name":"phoecord","options":[{"type":1,"name":"rpc"}]}}"#,
+            r#"{"type":2,"channel_id":"9","data":{"name":"lunacord","options":[{"type":1,"name":"rpc"}]}}"#,
         );
         p.on_event(
             &mut h,

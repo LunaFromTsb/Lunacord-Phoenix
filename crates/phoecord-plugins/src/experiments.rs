@@ -1075,10 +1075,9 @@ mod tests {
         open(&probe, &mut h);
         let m = &h.modals[0];
         assert!(matches!(&m.body[1], ModalItem::Alert(t) if t.contains("riskiest")));
-        assert!(
-            texts(m)
-                .contains(&"Staff flag: set by Lunacord (\"Act as Discord staff\").".to_string())
-        );
+        assert!(texts(m).contains(
+            &"Staff flag: set by Lunacord Phoenix (\"Act as Discord staff\").".to_string()
+        ));
     }
 
     #[test]

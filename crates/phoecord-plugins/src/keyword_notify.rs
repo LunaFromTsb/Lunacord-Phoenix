@@ -449,7 +449,7 @@ mod tests {
     #[test]
     fn notifies_once_per_match_in_watched_servers() {
         let p = KeywordNotify::new();
-        let mut h = host(&["phoecord\n# a comment", "/nix(os)?-rebuild/i"]);
+        let mut h = host(&["lunacord\n# a comment", "/nix(os)?-rebuild/i"]);
         send(
             &p,
             &mut h,
