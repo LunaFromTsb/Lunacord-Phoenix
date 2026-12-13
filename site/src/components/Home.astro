@@ -25,7 +25,7 @@ const highlights = HIGHLIGHTS.map((n) => plugins.find((p) => p.name === n)).filt
         <a
           class="btn btn-primary"
           id="hero-download"
-          href={release.assets.windows}
+          href={s.prefix + "/download"}
           data-windows={s.hero.downloadFor.windows}
         >{s.hero.download}</a>
         <a class="btn btn-ghost" href={s.prefix + "/about"}>{s.hero.about}</a>
