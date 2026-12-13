@@ -1251,7 +1251,7 @@ mod tests {
 
     /// A fake GitHub with release 0.6.0 carrying the Windows setup, SHA256SUMS and its signature.
     fn github(setup: &[u8], listed: Option<&[u8]>) -> FakeFetch {
-        let name = "PhoeCord_0.6.0_x64-setup.exe";
+        let name = "lunacord-phoenix-installer_0.6.0_x64-setup.exe";
         let list = serde_json::json!([
             release("v0.7.0-rc.1", false, true, &[name]),
             release("v0.6.0", false, false, &[name, SUMS, SUMS_SIG]),
@@ -1262,7 +1262,7 @@ mod tests {
         f.bodies
             .insert(format!("https://dl.test/v0.6.0/{name}"), setup.to_vec());
         let sums = format!(
-            "{}  {name}\n{}  PhoeCord_0.6.0_amd64.deb\n",
+            "{}  {name}\n{}  Lunacord_0.6.0_amd64.deb\n",
             sha256_hex(listed.unwrap_or(setup)),
             "0".repeat(64)
         );
@@ -1291,11 +1291,11 @@ mod tests {
     #[test]
     fn only_a_release_signed_with_the_compiled_key_is_downloaded() {
         let t = tempfile::tempdir().unwrap();
-        let setup_url = "https://dl.test/v0.6.0/PhoeCord_0.6.0_x64-setup.exe";
+        let setup_url = "https://dl.test/v0.6.0/lunacord-phoenix-installer_0.6.0_x64-setup.exe";
 
         // No signature file in the release.
         let mut f = github(b"setup", None);
-        let name = "PhoeCord_0.6.0_x64-setup.exe";
+        let name = "lunacord-phoenix-installer_0.6.0_x64-setup.exe";
         let list = serde_json::json!([release("v0.6.0", false, false, &[name, SUMS])]);
         f.bodies.insert(LIST.into(), list.to_string().into_bytes());
         let e = updater(t.path(), Kind::Nsis, &f)
@@ -1426,7 +1426,7 @@ mod tests {
 
     /// GitHub's pages without its API: release 0.6.0 signed with `key` under `comment`.
     fn pages_only(key: &TestKey, comment: &str) -> FakeFetch {
-        let name = "PhoeCord_0.6.0_x64-setup.exe";
+        let name = "lunacord-phoenix-installer_0.6.0_x64-setup.exe";
         let sums = format!("{}  {name}\n", sha256_hex(b"setup"));
         let sig = key.sign(sums.as_bytes(), comment);
         let mut f = FakeFetch::default();
@@ -1450,7 +1450,7 @@ mod tests {
         match u.check(1, true).unwrap() {
             Checked::Ready(p) => {
                 assert_eq!(p.version, "0.6.0");
-                assert_eq!(p.file, "PhoeCord_0.6.0_x64-setup.exe");
+                assert_eq!(p.file, "lunacord-phoenix-installer_0.6.0_x64-setup.exe");
                 assert_eq!(p.page, format!("{SITE}/releases/tag/v0.6.0"));
             }
             other => panic!("expected a download, got {other:?}"),
@@ -1607,13 +1607,15 @@ mod tests {
         let e = u.check(1_000, false).unwrap_err();
         assert_eq!(
             e.downcast_ref::<Refused>(),
-            Some(&Refused::Mismatch("PhoeCord_0.6.0_x64-setup.exe".into()))
+            Some(&Refused::Mismatch(
+                "lunacord-phoenix-installer_0.6.0_x64-setup.exe".into()
+            ))
         );
         assert!(u.ready().unwrap().is_none());
         assert!(
             !t.path()
                 .join(DIR)
-                .join("PhoeCord_0.6.0_x64-setup.exe")
+                .join("lunacord-phoenix-installer_0.6.0_x64-setup.exe")
                 .exists()
         );
         assert!(u.state().error.unwrap().contains("does not match"));
@@ -1647,7 +1649,7 @@ mod tests {
             "v0.6.0",
             false,
             false,
-            &["PhoeCord_0.6.0_x64-setup.exe"]
+            &["lunacord-phoenix-installer_0.6.0_x64-setup.exe"]
         )]);
         f.bodies.insert(LIST.into(), list.to_string().into_bytes());
         let e = updater(t.path(), Kind::Nsis, &f)
@@ -1819,7 +1821,9 @@ mod tests {
         let u = updater(t.path(), Kind::Nsis, &f);
         u.check(1, false).unwrap();
         std::fs::write(
-            t.path().join(DIR).join("PhoeCord_0.6.0_x64-setup.exe"),
+            t.path()
+                .join(DIR)
+                .join("lunacord-phoenix-installer_0.6.0_x64-setup.exe"),
             b"evil",
         )
         .unwrap();
@@ -1828,7 +1832,7 @@ mod tests {
         assert!(
             !t.path()
                 .join(DIR)
-                .join("PhoeCord_0.6.0_x64-setup.exe")
+                .join("lunacord-phoenix-installer_0.6.0_x64-setup.exe")
                 .exists()
         );
     }
@@ -1870,7 +1874,7 @@ mod tests {
         assert!(
             !t.path()
                 .join(DIR)
-                .join("PhoeCord_0.6.0_x64-setup.exe")
+                .join("lunacord-phoenix-installer_0.6.0_x64-setup.exe")
                 .exists()
         );
         assert_eq!(u.settle().unwrap(), Some(a), "still unshown");

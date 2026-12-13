@@ -192,7 +192,7 @@ mod tests {
         assert!(e.data_dir.join("ca.pem").is_file() && e.data_dir.join("ca.key").is_file());
         let unit =
             std::fs::read_to_string(e.config_home.join("systemd/user/phoecord.service")).unwrap();
-        assert!(unit.contains("phoecord\" run"));
+        assert!(unit.contains("lunacord-phoenix\" run"));
         assert_eq!(
             sys.calls(),
             vec![

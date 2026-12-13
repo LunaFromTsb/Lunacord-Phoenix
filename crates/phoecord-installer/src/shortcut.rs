@@ -727,7 +727,9 @@ mod tests {
         assert!(
             s.contains(r"'C:\Users\O''Neil\Start Menu\Discord Phoenix (Lunacord Phoenix).lnk'")
         );
-        assert!(s.contains(r"'C:\Discord\phoenix-2\Discord.exe', 'Lunacord.DiscordPhoenix')"));
+        assert!(
+            s.contains(r"'C:\Discord\phoenix-2\Discord.exe', 'LunacordPhoenix.DiscordPhoenix')")
+        );
         let none = brand_script(Path::new("a.lnk"), None, "X");
         assert!(none.ends_with("Brand('a.lnk', '', 'X')"), "{none}");
     }

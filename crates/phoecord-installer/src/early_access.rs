@@ -5,12 +5,12 @@
 //! folders, with its data in `Discord\phoenix`. That Phoenix resolves its static imports from
 //! System32 only, so a `version.dll` beside it is never loaded: Lunacord gets in only through
 //! `lunacord-phoenix launch --channel phoenix`, which starts the newest `phoenix-<version>` in place and
-//! injects the loader (the "Discord Phoenix (Lunacord)" shortcut runs exactly that). Nothing of
+//! injects the loader (the "Discord Phoenix (Lunacord Phoenix)" shortcut runs exactly that). Nothing of
 //! Lunacord's goes into Discord's folder.
 //!
 //! - [`adopt_phoecord_install`] moves Lunacord's own install (`%LOCALAPPDATA%\DiscordPhoenix\app`,
 //!   no longer discovered by default) into the config's `clients`, once.
-//! - [`ensure_shortcuts`] keeps the "Discord Phoenix (Lunacord)" shortcuts for the early-access
+//! - [`ensure_shortcuts`] keeps the "Discord Phoenix (Lunacord Phoenix)" shortcuts for the early-access
 //!   Phoenix (and, when both exist, a second one for Lunacord's own install).
 //! - [`remove_all`]: an earlier build (0.10.x, #532) placed `version.dll` and `phoecord-loader.txt`
 //!   into the `phoenix-*` folders; uninstall still sweeps them.
@@ -159,7 +159,7 @@ pub fn list_phoecord_install(app: &Path, clients: &mut Vec<PathBuf>) -> bool {
     true
 }
 
-/// The arguments of the "Discord Phoenix (Lunacord)" shortcut that starts Lunacord's own install
+/// The arguments of the "Discord Phoenix (Lunacord Phoenix)" shortcut that starts Lunacord's own install
 /// in `app` by its folder.
 #[must_use]
 pub fn install_shortcut_arguments(app: &Path) -> String {
@@ -177,7 +177,7 @@ pub fn install_shortcut_name() -> String {
     "Discord Phoenix (Lunacord, other install)".to_string()
 }
 
-/// Makes sure the "Discord Phoenix (Lunacord)" shortcuts exist (Start menu, and `desktop`'s) for
+/// Makes sure the "Discord Phoenix (Lunacord Phoenix)" shortcuts exist (Start menu, and `desktop`'s) for
 /// the early-access Phoenix: `lunacord-phoenix launch --channel phoenix`, which starts the newest
 /// `phoenix-x.y.z` in place and injects the loader. When Lunacord's own install is also there
 /// (`phoecord_install`), it gets a second shortcut with [`install_shortcut_name`] that starts it
@@ -307,7 +307,7 @@ pub fn repair_shortcut_icons(
     changed
 }
 
-/// The `.desktop` entries "Discord Phoenix (Lunacord)" on Linux, in `applications_dir`: the plain
+/// The `.desktop` entries "Discord Phoenix (Lunacord Phoenix)" on Linux, in `applications_dir`: the plain
 /// name starts the first Phoenix of `clients` through `lunacord-phoenix launch --channel phoenix` (Discord's
 /// early-access one first, as `launch` picks it), and when Lunacord's own install is also there,
 /// a second entry with [`install_shortcut_name`] starts it by its folder (`--client`). Each
@@ -465,7 +465,7 @@ mod tests {
         let desktop = t.path().join("Desktop");
         std::fs::create_dir_all(&desktop).unwrap();
         let start = crate::shortcut::path(&e, crate::Channel::Phoenix).unwrap();
-        let on_desktop = desktop.join("Discord Phoenix (Lunacord).lnk");
+        let on_desktop = desktop.join("Discord Phoenix (Lunacord Phoenix).lnk");
         // Early access alone: the plain name, `launch --channel phoenix`.
         let made = ensure_shortcuts(&e, &sys, Some(&desktop), None).unwrap();
         assert_eq!(made, vec![start.clone(), on_desktop.clone()]);
@@ -540,7 +540,7 @@ mod tests {
         let plain = crate::shortcut::path(&e, crate::Channel::Phoenix).unwrap();
         std::fs::create_dir_all(plain.parent().unwrap()).unwrap();
         std::fs::write(&plain, b"old").unwrap();
-        let on_desktop = desktop.join("Discord Phoenix (Lunacord).lnk");
+        let on_desktop = desktop.join("Discord Phoenix (Lunacord Phoenix).lnk");
         std::fs::write(&on_desktop, b"old").unwrap();
         let client = discover::Client {
             channel: crate::Channel::Phoenix,
@@ -556,7 +556,7 @@ mod tests {
         assert!(
             calls
                 .iter()
-                .all(|c| c.contains("Discord.exe Lunacord.DiscordPhoenix")),
+                .all(|c| c.contains("Discord.exe LunacordPhoenix.DiscordPhoenix")),
             "{calls:?}"
         );
         // The next start leaves them alone; a missing file is not made.
@@ -640,10 +640,13 @@ mod linux_tests {
         let made = linux_shortcuts(&e, &clients).unwrap();
         let file = e
             .applications_dir
-            .join("Discord Phoenix (Lunacord).desktop");
+            .join("Discord Phoenix (Lunacord Phoenix).desktop");
         assert_eq!(made, vec![file.clone()]);
         let text = std::fs::read_to_string(&file).unwrap();
-        assert!(text.contains("Name=Discord Phoenix (Lunacord)\n"), "{text}");
+        assert!(
+            text.contains("Name=Discord Phoenix (Lunacord Phoenix)\n"),
+            "{text}"
+        );
         assert!(
             text.contains("Exec=\"/usr/bin/lunacord-phoenix\" launch --channel phoenix\n"),
             "{text}"
