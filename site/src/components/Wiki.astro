@@ -2,7 +2,6 @@
 import { t, SITE_BASE, type Lang } from "../i18n";
 import { WIKI } from "../lib/wiki";
 import { inline } from "../lib/richtext";
-import { REPO } from "../lib/release";
 
 interface Props { lang: Lang }
 const { lang } = Astro.props;
@@ -70,6 +69,6 @@ const groups = WIKI[lang];
       </>
     ))}
 
-    <p class="wiki-foot">{p.editHint} <a href={REPO} rel="noopener">GitHub</a> · <a href="#top">{p.top}</a></p>
+    <p class="wiki-foot">{p.editHint} · <a href="#top">{p.top}</a></p>
   </article>
 </div>

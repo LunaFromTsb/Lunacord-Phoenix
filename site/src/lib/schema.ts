@@ -2,23 +2,13 @@
 // The people come from TEAM in credits.ts, the one list the credits page and README follow.
 
 import { TEAM } from "./credits.ts";
-import { REPO } from "./release.ts";
 import { SITE_BASE } from "../i18n.ts";
 
 const SITE = `https://lunafromtsb.github.io${SITE_BASE}`;
 const DISCORD_INVITE = "https://discord.gg/JCskCrHWRu";
 
-/** The GitHub profile of a member, if they have one. */
-export function githubOf(m: { links: { label: string; href: string }[] }): string | undefined {
-  return m.links.find((l) => l.label === "GitHub")?.href;
-}
-
 export function structuredData(version?: string | null) {
-  // Members without a public profile stay off the machine-readable list.
-  const people = TEAM.flatMap((m) => {
-    const url = githubOf(m);
-    return url ? [{ "@type": "Person", name: m.name, url, sameAs: [url] }] : [];
-  });
+  const people = TEAM.map((m) => ({ "@type": "Person", name: m.name }));
   const founder = people[0];
   const org = {
     "@type": "Organization",
@@ -26,7 +16,7 @@ export function structuredData(version?: string | null) {
     name: "Lunacord Phoenix",
     url: SITE,
     logo: `${SITE}/favicon.svg`,
-    sameAs: [REPO, DISCORD_INVITE],
+    sameAs: [DISCORD_INVITE],
     founder,
     member: people,
   };

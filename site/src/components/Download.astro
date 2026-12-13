@@ -1,6 +1,6 @@
 ---
 import { t, type Lang } from "../i18n";
-import { getRelease, getPortableRelease, PORTABLE_REPO, REPO } from "../lib/release";
+import { getRelease, getPortableRelease } from "../lib/release";
 
 interface Props { lang: Lang }
 const { lang } = Astro.props;
@@ -24,8 +24,8 @@ const pr = await getPortableRelease();
     </div>
   </div>
   <p class="dl-meta">
-    {r.tag && <>{s.release} <a href={r.url}>{r.tag}</a> · </>}
-    <a href={r.url}>{s.allFiles}</a> · {s.verify}
+    {r.tag && <>{s.release} <span class="link-label">{r.tag}</span> · </>}
+    <span class="link-label">{s.allFiles}</span> · {s.verify}
   </p>
 
   <section class="section portable" id="portable">
@@ -34,7 +34,7 @@ const pr = await getPortableRelease();
     {pr.zip
       ? <a class="btn btn-primary" href={pr.zip}>{s.portable.button}</a>
       : <span class="btn btn-ghost" aria-disabled="true">{s.portable.soon}</span>}
-    <p class="note"><a href={PORTABLE_REPO}>{s.portable.repo}</a></p>
+    <p class="note">{s.portable.repo}</p>
   </section>
 
   <section class="section">
@@ -48,8 +48,7 @@ const pr = await getPortableRelease();
     <div>
       <h2>{s.cliTitle}</h2>
       <p class="muted">{s.cliText}</p>
-      <pre class="code">{`git clone ${REPO}
-cd Lunacord-Phoenix
+      <pre class="code">{`cd Lunacord-Phoenix
 cargo run --release -- setup`}</pre>
     </div>
     <div>

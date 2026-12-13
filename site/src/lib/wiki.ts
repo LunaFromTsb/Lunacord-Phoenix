@@ -452,7 +452,7 @@ export const WIKI: Record<Lang, Group[]> = {
           id: "build",
           title: "Building from source",
           blocks: [
-            { code: "git clone https://github.com/LunaFromTsb/Lunacord-Phoenix && cd Lunacord-Phoenix\ncargo run                       # Rust 1.88+\nbash scripts/check.sh           # all checks\n# Windows: powershell -File scripts/check.ps1" },
+            { code: "cd Lunacord-Phoenix\ncargo run                       # Rust 1.88+\nbash scripts/check.sh           # all checks\n# Windows: powershell -File scripts/check.ps1" },
             { p: "**Intel Mac:** releases since 0.10.1 have no Intel build. Build it yourself with the commands above; the `x86_64-apple-darwin` target still compiles." },
             { p: "The website is an Astro project in `site/`: `npm ci`, `npm test`, `npm run build` there." },
           ],
@@ -895,7 +895,7 @@ export const WIKI: Record<Lang, Group[]> = {
           id: "build",
           title: "Сборка из исходников",
           blocks: [
-            { code: "git clone https://github.com/LunaFromTsb/Lunacord-Phoenix && cd Lunacord-Phoenix\ncargo run                       # Rust 1.88+\nbash scripts/check.sh           # все проверки\n# Windows: powershell -File scripts/check.ps1" },
+            { code: "cd Lunacord-Phoenix\ncargo run                       # Rust 1.88+\nbash scripts/check.sh           # все проверки\n# Windows: powershell -File scripts/check.ps1" },
             { p: "**Intel Mac:** в релизах с 0.10.1 нет сборки для Intel. Соберите сами командами выше; цель `x86_64-apple-darwin` по-прежнему компилируется." },
             { p: "Сайт это проект Astro в `site/`: там `npm ci`, `npm test`, `npm run build`." },
           ],

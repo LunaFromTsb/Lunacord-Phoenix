@@ -9,6 +9,7 @@ export function inline(text: string, base = ""): string {
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+|\/[^)\s]*)\)/g, (_m, label: string, href: string) => {
+      if (/^https?:\/\/(?:www\.)?github\.com\//i.test(href)) return `<span class="link-label">${label}</span>`;
       const external = href.startsWith("http");
       const target = external ? href : `${base}${href}`;
       return `<a href="${target}"${external ? ' rel="noopener"' : ""}>${label}</a>`;

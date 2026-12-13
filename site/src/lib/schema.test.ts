@@ -11,6 +11,6 @@ test("authorship is the team, not one person", () => {
   assert.equal(app.author["@id"], team["@id"]);
   assert.equal(app.softwareVersion, "1.2.3");
   assert.ok(app.contributor.length > 1);
-  for (const p of app.contributor) assert.match(p.url, /^https:\/\/github\.com\//);
-  assert.ok(app.contributor.length <= TEAM.length);
+  for (const p of app.contributor) assert.equal(p.url, undefined);
+  assert.equal(app.contributor.length, TEAM.length);
 });

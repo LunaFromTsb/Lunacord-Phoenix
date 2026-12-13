@@ -12,7 +12,10 @@ export function downloadCount(data: unknown): number | null {
 
 export async function getDownloads(): Promise<number | null> {
   try {
-    const response = await fetch(DOWNLOADS_URL, { cache: "no-store", signal: AbortSignal.timeout(5000) });
+    // raw.githubusercontent.com may serve a cached snapshot briefly; unique query avoids that
+    // edge so the visible number follows the latest counter sync instead of an old CDN copy.
+    const url = `${DOWNLOADS_URL}?_=${Date.now()}`;
+    const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(5000) });
     return response.ok ? downloadCount(await response.json()) : null;
   } catch {
     return null;

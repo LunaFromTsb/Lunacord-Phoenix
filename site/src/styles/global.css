@@ -17,6 +17,7 @@ body {
   text-rendering: optimizeLegibility;
 }
 a { color: var(--link); text-decoration: none; transition: color .16s var(--ease-out); }
+.link-label { color: var(--link); }
 a:hover { color: var(--flame-3); }
 img, svg { display: block; }
 code, pre, kbd { font-family: var(--mono); }
