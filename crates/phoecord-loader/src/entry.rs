@@ -3205,13 +3205,38 @@ fn watch_pins() {
             loop {
                 std::thread::sleep(crate::hooks::lists::read_every());
                 let mut store = phoecord_transport::host::KvStore::new(dir.clone());
-                shared_pins().refresh(
+                let read = shared_pins().refresh(
                     store.get(PLUGIN_ID, KV_CATEGORIES),
                     store.get(PLUGIN_ID, KV_PINNED),
                 );
+                note_pins_read(read);
                 shared_pins().refresh_dms(store.get(PLUGIN_ID, phoecord_plugins::pin_dms::KV_DMS));
             }
         });
+}
+
+/// Logs once each way a store read met a click applied in the loader: kept over a read the
+/// proxy had not written yet (expected after a header click), or given up after the hold.
+#[cfg(target_arch = "x86_64")]
+fn note_pins_read(read: phoecord_plugins::pin_dms::Refreshed) {
+    use phoecord_plugins::pin_dms::Refreshed;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static KEPT: AtomicBool = AtomicBool::new(false);
+    static EXPIRED: AtomicBool = AtomicBool::new(false);
+    let (flag, line) = match read {
+        Refreshed::KeptClick => (
+            &KEPT,
+            "pin_dms: a store read older than the click was skipped (the click stays)",
+        ),
+        Refreshed::ClickExpired => (
+            &EXPIRED,
+            "pin_dms: the store never showed the click within the hold; took the store's",
+        ),
+        Refreshed::Took | Refreshed::Nothing => return,
+    };
+    if !flag.swap(true, Ordering::Relaxed) {
+        Logger::from_env().log(line);
+    }
 }
 
 /// The DM list's order (2.3.19), for PinDMs when on at start. Returns whether it is installed.
@@ -3275,6 +3300,23 @@ fn install_list_order(
                 }
             }
         }
+        // The sync step: its `force` set once after a change of the categories, so the list
+        // takes the new order on the next layout (P.84). Without it the order waits for the
+        // client's next change of its DM data.
+        let mut sync = false;
+        if on.pin_dms {
+            match scan.dm_list_sync() {
+                // SAFETY: the target is the unique match of its structural locator, whose
+                // fifth argument it checked is the `force` byte handed to the sync.
+                Ok(found) => match unsafe {
+                    crate::hooks::lists::prepare_dm_sync(&mut set, base + found.rva as usize)
+                } {
+                    Ok(()) => (sync, placed_now) = (true, true),
+                    Err(e) => log.log(&format!("pin_dms: forced DM list sync off ({e})")),
+                },
+                Err(e) => log.log(&format!("pin_dms: forced DM list sync off ({e})")),
+            }
+        }
         if placed_now && let Err(e) = set.install_all() {
             log.log(&format!("lists: order not installed ({e})"));
             return false;
@@ -3284,9 +3326,15 @@ fn install_list_order(
         if !dm {
             return false;
         }
+        if sync {
+            crate::hooks::lists::set_sync_hooked();
+        }
         let mut names = Vec::new();
         if dm {
             names.push("DM list");
+        }
+        if sync {
+            names.push("DM list sync");
         }
         if dm {
             watch_pins();
@@ -3943,6 +3991,7 @@ fn install_view_wraps(
             log.log("radial status: off (the avatar's size byte was not decoded on this build)");
         }
         role_button_surface(&mut hooks, &scan, base, log);
+        crate::worker::role_dots_surface(&mut hooks, &scan, base, log);
         crate::worker::title_bar_surface(&mut hooks, &scan, base, log);
         if settings.is_ok() {
             crate::worker::account_surface(

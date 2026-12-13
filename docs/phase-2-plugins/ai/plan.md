@@ -238,17 +238,21 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 **Left:** everything. **Where:** pictures, GIFs, embeds, downloads, links. **From:** 3.2.2.
 
-### P.57. RoleColorEverywhere (owner: not assigned; 1.x)
+### P.57. RoleColorEverywhere (owner: matvee; 1.x)
 
-**Left:** everything. **Where:** rail, channel and member lists, roles, friends. **From:** 3.2.3.
+**Done:** the plugin with Vencord's settings; the names model (role colours by member and role, message authors, channel → server); `role_colors` (the lookup the three role-colour plugins share, CSS `color-mix` in OKLab); message text (`colorChatMessages`, through the message-row plan on Phoenix 2.0.101321, mixed into the palette's `text-default`).
 
-### P.58. BetterRoleDot (owner: not assigned; 1.x)
+**Left (no locator on 2.0.101321):** mentions, the member list's role-group headers, voice channel users, reactors, poll voters. A probe (2026-12-12, private notes) showed the member name builder and the list builder run, but the group-header builder was never seen running; the others are not views and no inner builder is found. An explicit @mention and a poll cannot be observed without posting from the account. The member list names already carry the role colour from the client. **From:** 3.2.3.
 
-**Left:** everything. **Where:** rail, channel and member lists, roles, friends. **From:** 3.2.3.
+### P.58. BetterRoleDot (owner: matvee; 1.x)
 
-### P.59. ColorSighted (owner: not assigned; 1.x)
+**Left:** a live check (2.5.1): the look of the dots row under a profile's roles and its click. Done: the plugin, both settings, the row of role-colour dots under the profile's roles (a click copies the colour); the roles builder's locator got a second route for Stable 2.0.101321 (the toggle's caller's caller, read statically and by a live probe: `(out, ProfileView, ..)` and the section kind on the stack, the user id at `+0x718`), which also puts P.1's shield on that build. Phoenix's own dot takes no click (no hook), and `bothStyles` has no effect on Phoenix (no role dot beside names). **Where:** roles of a profile. **From:** 3.2.3.
 
-**Left:** everything. **Where:** rail, channel and member lists, roles, friends. **From:** 3.2.3.
+### P.59. ColorSighted (owner: matvee; 1.x)
+
+**Done:** `color_sighted`, Vencord's port (status shapes only; Vencord has no settings): the avatar status mark's geometry function (`components/avatar_status.rs`, status in `r8`: 0 online, 1 idle, 2 do not disturb, 3 offline, 4 streaming) made to see every status as online by two patches (`locate::color_sighted`: `mov ebx, r8d` → `xor ebx, ebx`, `test r8b, r8b` → `xor r8d, r8d`), the colours (chosen elsewhere) kept; the member list, other avatars and the Accessibility preview change together; found from a live probe on Stable 2.0.101321; stand-in tests. **Left:** a live check (2.5.1); Vencord's mobile patch is left out (the phone mark is not drawn by that function).
+
+**Was left:** everything. **Where:** rail, channel and member lists, roles, friends. **From:** 3.2.3.
 
 ### P.60. JumpToTop (owner: ctyzc; 1.x)
 
@@ -328,9 +332,9 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 **Left:** everything. **Where:** search, settings, the rest. **From:** 3.2.6.
 
-### P.76. BetterSettings (owner: not assigned; 1.x)
+### P.76. BetterSettings (owner: Nanda, Claude session; from ctyzc, 2026-12-13; 1.x)
 
-**Left:** everything. **Where:** search, settings, the rest. **From:** 3.2.6.
+**Done:** `better_settings` with `disableFade` (the settings layers open and close with no fade; three branch patches found by `locate::settings_fade` and written by `hooks::tweaks`). **Left:** `organizeMenu` (the settings cog menu as submenus: its builder cannot be called from outside with layouts read only statically; needs a probe on Phoenix); a live check (2.5.1); `eagerLoad` has nothing to port. **Where:** search, settings, the rest. **From:** 3.2.6.
 
 ### P.77. FullSearchContext (owner: ctyzc; 1.x)
 
@@ -352,7 +356,7 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 **Left:** the icon or dots in the channel list while someone types (the data and `/lunacord typing` are done); needs a GPUI decoration on the channel row. **Where:** channel list. **From:** 2.4.27 (its source code needs a GPUI layer Lunacord Phoenix does not have, so it is written here).
 
-### P.81. MemberCount (owner: buslan; v1.0)
+### P.81. MemberCount (owner: Nanda, Claude session, port from Sunbird; v1.0)
 
 **Left:** the live run (2.5.1) of the counts under the server list's tooltip (done 2026-12-13, ported from Sunbird: `hooks/server_tooltip.rs` on the view wrap, the `server_tooltip` locator, `members.get` over the pipe); the member list's counters are not done. **Where:** server rail tooltip, member list. **From:** 2.4.27 (its source code needs a GPUI layer Lunacord Phoenix does not have, so it is written here).
 

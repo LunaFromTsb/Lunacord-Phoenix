@@ -439,10 +439,11 @@ pub fn element_id(n: usize) -> String {
 /// Whether `id` is the element id of one of Lunacord's entries ([`element_id`]) or of the
 /// server menu's Lunacord submenu ([`SUBMENU_ID`]).
 pub fn is_phoecord_id(id: &str) -> bool {
-    id == SUBMENU_ID
-        || id
-            .strip_prefix(ID_PREFIX)
+    let numbered = |prefix: &str| {
+        id.strip_prefix(prefix)
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    id == SUBMENU_ID || numbered(ID_PREFIX) || numbered(GROUP_ID_PREFIX)
 }
 
 /// The element id of the one record that holds Lunacord's entries in Discord 2.0.x's server menu
@@ -654,6 +655,145 @@ mod tests {
         assert_eq!(
             phoecord_entry(SUBMENU_ID.as_bytes(), &[inline_id("phoecord-0").unwrap()]),
             None
+        );
+    }
+
+    #[test]
+    fn labels_with_a_group_prefix_are_told_apart() {
+        assert_eq!(
+            group_of("Pin DMs › New category"),
+            Some(("Pin DMs", "New category"))
+        );
+        assert_eq!(
+            group_of("Закрепить ЛС › Работа"),
+            Some(("Закрепить ЛС", "Работа"))
+        );
+        assert_eq!(group_of("View Raw"), None);
+        assert_eq!(group_of("Pin DMs ›"), None, "nothing after the prefix");
+        assert_eq!(group_of(" › x"), None, "no group name");
+    }
+
+    #[test]
+    fn a_group_of_two_or_more_is_one_row_where_its_first_entry_was() {
+        let labels = [
+            "View Raw",
+            "Pin DMs › New category",
+            "Copy User URL",
+            "Pin DMs › Work",
+            "Pin DMs › Edit categories",
+            "Solo › Alone",
+        ];
+        assert_eq!(
+            rows(&labels),
+            vec![
+                Row::Entry(0),
+                Row::Submenu {
+                    group: "Pin DMs",
+                    entries: vec![1, 3, 4]
+                },
+                Row::Entry(2),
+                Row::Entry(5),
+            ]
+        );
+        assert_eq!(rows(&[]), vec![]);
+        assert_eq!(rows(&["a", "b"]), vec![Row::Entry(0), Row::Entry(1)]);
+    }
+
+    /// 2.0.101321's layouts, as `phoecord sigs` decodes them.
+    fn stable_submenu() -> phoecord_sigs::locate::menu::SubmenuItem {
+        phoecord_sigs::locate::menu::SubmenuItem {
+            size: 0x210,
+            action_tag: 2,
+            action_props: 0x20,
+            submenu: phoecord_sigs::locate::menu::SubmenuLayout {
+                tag: 1,
+                builder: 8,
+                kind: 0x18,
+                kind_value: 2,
+                props: 0x30,
+                props_size: 0x1e0,
+            },
+        }
+    }
+
+    #[test]
+    fn a_submenu_row_carries_the_entrys_props_moved_and_its_builder() {
+        let shape = SubmenuShape::new(&stable_submenu(), 0x210, Some(0x1e8)).unwrap();
+        // A plain Action: tag 2, its handler, the props from +0x20 with a recognisable pattern.
+        let mut action: Vec<u8> = (0..0x210).map(|i| (i * 3) as u8).collect();
+        action[..8].copy_from_slice(&2u64.to_le_bytes());
+        assert!(shape.is_action(&action));
+        let id = inline_id(&group_id(0)).unwrap();
+        let r = shape
+            .build(&action, (0x5000, 0x6000), (0x7000, 7), &id, Some(0x42))
+            .unwrap();
+        assert_eq!(r.len(), 0x210);
+        assert_eq!(word_at(&r, 0), 1, "Submenu tag");
+        assert_eq!(word_at(&r, 8), 0x5000, "builder Rc");
+        assert_eq!(word_at(&r, 0x10), 0x6000, "builder vtable");
+        assert_eq!(word_at(&r, 0x18), 2, "no click of the row itself");
+        assert!(r[0x20..0x30].iter().all(|b| *b == 0));
+        // The label, id and icon 0x10 further on than in the Action.
+        assert_eq!(word_at(&r, LABEL_PTR + 0x10), 0x7000);
+        assert_eq!(word_at(&r, LABEL_LEN + 0x10), 7);
+        assert_eq!(&r[ELEMENT_ID + 0x10..ELEMENT_ID + 0x20], &id);
+        assert_eq!(u16::from_le_bytes([r[0x1f8], r[0x1f9]]), 0x42);
+        // Everything else of the props is the Action's: the label's tag word, the tail.
+        assert_eq!(r[0x30..LABEL_PTR + 0x10], action[0x20..LABEL_PTR]);
+        assert_eq!(
+            r[ELEMENT_ID + 0x20..0x1f8],
+            action[ELEMENT_ID + 0x10..0x1e8]
+        );
+        assert_eq!(r[0x1fa..0x210], action[0x1ea..0x200]);
+        // Its id is PhoeCord's, so a menu holding it gets no second set of entries.
+        assert_eq!(shape.id_of(&r), Some("phoecord-g0"));
+        assert_eq!(
+            shape.id_of(&action),
+            None,
+            "an Action is read by its own shape"
+        );
+        assert!(is_phoecord_id(&group_id(3)));
+        assert!(!is_phoecord_id("phoecord-g"));
+        // A record that is no Action (a separator, a native submenu) makes no row.
+        let mut other = action.clone();
+        other[..8].copy_from_slice(&4u64.to_le_bytes());
+        assert!(shape.build(&other, (1, 2), (3, 4), &id, None).is_none());
+        assert!(
+            shape
+                .build(&action[..0x200], (1, 2), (3, 4), &id, None)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_submenu_layout_that_does_not_fit_the_records_is_refused() {
+        let item = stable_submenu();
+        assert!(SubmenuShape::new(&item, 0x210, None).is_ok());
+        assert!(
+            SubmenuShape::new(&item, 0x1f8, None).is_err(),
+            "another record size"
+        );
+        assert!(
+            SubmenuShape::new(&item, 0x210, Some(0x200)).is_err(),
+            "icon past the props"
+        );
+        let mut late = item;
+        late.action_props = 0xc0;
+        assert!(
+            SubmenuShape::new(&late, 0x210, None).is_err(),
+            "label before the props"
+        );
+        let mut long = item;
+        long.submenu.props = 0x40;
+        assert!(
+            SubmenuShape::new(&long, 0x210, None).is_err(),
+            "props past the record"
+        );
+        let mut tight = item;
+        tight.submenu.kind = 0x10;
+        assert!(
+            SubmenuShape::new(&tight, 0x210, None).is_err(),
+            "kind over the vtable"
         );
     }
 

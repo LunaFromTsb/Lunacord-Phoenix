@@ -437,6 +437,132 @@ unsafe fn set_opacity(style: *mut u8, opacity: f32) {
     }
 }
 
+/// The most children a `Div` is believed to have; more is a wrong reading.
+const MOST_CHILDREN: usize = 4096;
+/// No heap address is below this (the first 64 KiB are never mapped on Windows).
+const LOWEST_ADDRESS: usize = 0x1_0000;
+/// The words of a `Div` from its children's field on: the span the layout is looked for in.
+const CHILD_AREA_WORDS: usize = 10;
+/// How many elements [`Builders::probe_children`] pushes: more than any inline capacity fits in
+/// a `Div`.
+const PROBE_PUSHES: usize = 4;
+
+/// How the client keeps a `Div`'s children, found by [`Builders::probe_children`] from the
+/// client's own push on a `Div` of ours: a small inline form and a spilled one, as `SmallVec`
+/// has, or only the spilled one. All offsets are in words from [`CHILDREN`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChildrenLayout {
+    /// Spilled: where the element array's address and the count are.
+    pub ptr: usize,
+    pub len: usize,
+    /// Inline: the count's word, where the elements start, and how many fit.
+    pub inline: Option<Inline>,
+    /// Whether an element's fourth word is zero (as the returned `AnyElement`'s is).
+    pub tail_zero: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Inline {
+    pub len: usize,
+    pub data: usize,
+    pub cap: usize,
+}
+
+/// The children of a `Div` as read from memory.
+struct ChildList {
+    /// Where the elements are.
+    ptr: usize,
+    len: usize,
+    items: Vec<[u64; ANY_ELEMENT_WORDS]>,
+}
+
+impl ChildList {
+    fn last(&self) -> Option<[u64; ANY_ELEMENT_WORDS]> {
+        self.items.last().copied()
+    }
+}
+
+fn words_of(raw: &[u8]) -> Vec<u64> {
+    raw.chunks(8)
+        .map(|c| {
+            let mut bytes = [0u8; 8];
+            bytes[..c.len()].copy_from_slice(c);
+            u64::from_le_bytes(bytes)
+        })
+        .collect()
+}
+
+/// Reads the children of the `Div` at `div` as `layout` says: `Err` with what was seen unless
+/// they are readable and every child reads as an element (first three words set, the fourth zero
+/// when `layout` says it is). `base` turns vtables into RVAs in the message.
+fn children_of(
+    mem: &dyn Memory,
+    div: usize,
+    layout: &ChildrenLayout,
+    base: usize,
+) -> Result<ChildList, String> {
+    let at = div + CHILDREN;
+    let mut area = vec![0u8; 8 * CHILD_AREA_WORDS];
+    if !mem.read(at, &mut area) {
+        return Err("the children's field is not readable".into());
+    }
+    let area = words_of(&area);
+    let (ptr, len, form) = match layout.inline {
+        Some(inline) if area[inline.len] as usize <= inline.cap => {
+            (at + 8 * inline.data, area[inline.len] as usize, "inline")
+        }
+        _ => (area[layout.ptr] as usize, area[layout.len] as usize, "heap"),
+    };
+    if len == 0 {
+        return Ok(ChildList {
+            ptr,
+            len,
+            items: Vec::new(),
+        });
+    }
+    if len > MOST_CHILDREN || ptr < LOWEST_ADDRESS || !ptr.is_multiple_of(8) {
+        return Err(format!("{form}: count {len}, address {ptr:#x}"));
+    }
+    let mut raw = vec![0u8; len * 8 * ANY_ELEMENT_WORDS];
+    if !mem.read(ptr, &mut raw) {
+        return Err(format!(
+            "{form}: {len} children at {ptr:#x} are not readable"
+        ));
+    }
+    let all = words_of(&raw);
+    let items: Vec<[u64; ANY_ELEMENT_WORDS]> = (0..len)
+        .map(|n| std::array::from_fn(|k| all[n * ANY_ELEMENT_WORDS + k]))
+        .collect();
+    let mut why = Vec::new();
+    for (i, [a, d, v, z]) in items.iter().enumerate() {
+        let mut bad = Vec::new();
+        if *a == 0 {
+            bad.push("word 0 is 0");
+        }
+        if *d == 0 {
+            bad.push("word 1 is 0");
+        }
+        if *v == 0 {
+            bad.push("word 2 is 0");
+        }
+        if layout.tail_zero && *z != 0 {
+            bad.push("word 3 is not 0");
+        }
+        if !bad.is_empty() {
+            why.push(format!(
+                "child {i} [{a:#x} {d:#x} {v:#x} {z:#x}] (word 2 rva {:#x}): {}",
+                (*v as usize).wrapping_sub(base),
+                bad.join(", ")
+            ));
+        }
+    }
+    if why.is_empty() {
+        Ok(ChildList { ptr, len, items })
+    } else {
+        Err(format!("{form}: {len} children; {}", why.join("; ")))
+    }
+}
+
 /// Where [`Builders::overlay`] pins its children: pixels from the top (or, with `from_bottom`,
 /// the bottom) and the right (or, with `from_left`, the left) edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -910,6 +1036,34 @@ impl Builders {
         children: &[Child],
         at: Placement,
     ) -> Result<bool, ElementError> {
+        // SAFETY: forwarded.
+        unsafe { self.pin_children(div, children, at, false) }
+    }
+
+    /// As [`Builders::pin_into`], with the pinned `div` as wide as `div` (a card that fills the
+    /// stack's width, pinned from its left edge).
+    ///
+    /// # Safety
+    /// As [`Builders::push_into`].
+    pub unsafe fn pin_into_wide(
+        &self,
+        div: usize,
+        children: &[Child],
+        at: Placement,
+    ) -> Result<bool, ElementError> {
+        // SAFETY: forwarded.
+        unsafe { self.pin_children(div, children, at, true) }
+    }
+
+    /// # Safety
+    /// As [`Builders::push_into`].
+    unsafe fn pin_children(
+        &self,
+        div: usize,
+        children: &[Child],
+        at: Placement,
+        wide: bool,
+    ) -> Result<bool, ElementError> {
         let Some(styling) = self.styling else {
             return Ok(false);
         };
@@ -927,6 +1081,16 @@ impl Builders {
             (self.div)(address(&mut holder), location);
             if !styling.pin(address(&mut holder), at) {
                 return Ok(false);
+            }
+            if wide {
+                let wide = Style {
+                    width: Some(style::Length::Fraction(1.0)),
+                    ..Style::default()
+                };
+                let holder_style = (styling.style)(address(&mut holder)) as *mut u8;
+                if !self.layout || !style::write(holder_style, &wide) {
+                    return Ok(false);
+                }
             }
         }
         let mut made = Vec::with_capacity(children.len());
@@ -1385,6 +1549,178 @@ impl Builders {
                 (self.push_child)(list, address(&mut original));
             }
             (self.into_any)(out, address(&mut root));
+        }
+        Ok(true)
+    }
+
+    /// The layout fields of the style of the `Div` at `div`, as a line for the log; `None` when
+    /// it cannot be read or does not look like a style.
+    ///
+    /// # Safety
+    /// As [`Builders::push_into`].
+    pub unsafe fn describe_div(&self, mem: &dyn Memory, div: usize) -> Option<String> {
+        let styling = self.styling?;
+        // SAFETY: the caller's contract: `div` is a live `Div`.
+        let at = unsafe { (styling.style)(div) };
+        let mut bytes = vec![0u8; STYLE_SIZE];
+        (mem.read(at, &mut bytes) && style::looks_like_refinement(&bytes))
+            .then(|| style::describe(&bytes))
+    }
+
+    /// Finds how the client keeps a `Div`'s children, from its own push: a fresh `Div` of ours
+    /// gets four elements (one at a time) and its children's field is read after each, to see
+    /// where the count and the elements' address are, and whether the first ones are kept inline.
+    /// Run once, on the UI thread while the client draws; the `Div` is given up unused (what its
+    /// children point at is the frame's, and nothing drops it).
+    ///
+    /// # Safety
+    /// As [`Builders::push_into`].
+    pub unsafe fn probe_children(&self, mem: &dyn Memory) -> Result<ChildrenLayout, String> {
+        let location = (&raw const LOCATION) as usize;
+        let mut div = DivSlot([0; 0x90]);
+        let at = address(&mut div);
+        let read = || -> Result<Vec<u64>, String> {
+            let mut raw = vec![0u8; 8 * CHILD_AREA_WORDS];
+            if mem.read(at + CHILDREN, &mut raw) {
+                Ok(words_of(&raw))
+            } else {
+                Err("the probe's children are not readable".to_string())
+            }
+        };
+        let mut seen = Vec::new();
+        let mut made = Vec::new();
+        // SAFETY: forwarded from the caller's contract; each element is moved once, onto the
+        // children of the `Div` made here.
+        unsafe {
+            (self.div)(at, location);
+            for _ in 0..PROBE_PUSHES {
+                let mut element = self.make(Child::EmptyDiv).map_err(|e| format!("{e:?}"))?;
+                made.push(element.0.map(|w| w as u64));
+                (self.push_child)(at + CHILDREN, address(&mut element));
+                seen.push(read()?);
+            }
+        }
+        let dump = || {
+            seen.iter()
+                .map(|s| format!("{s:x?}"))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        };
+        let lens = |i: usize, from: usize| (from..PROBE_PUSHES).all(|k| seen[k][i] == k as u64 + 1);
+        let spilled_len = (0..CHILD_AREA_WORDS).find(|&i| lens(i, 2));
+        let spilled_ptr = (0..CHILD_AREA_WORDS).find(|&i| {
+            let p = seen[PROBE_PUSHES - 1][i] as usize;
+            if p < LOWEST_ADDRESS || !p.is_multiple_of(8) {
+                return false;
+            }
+            let mut raw = vec![0u8; 8 * ANY_ELEMENT_WORDS * PROBE_PUSHES];
+            let read = mem.read(p, &mut raw);
+            let all = words_of(&raw);
+            read && made.iter().enumerate().all(|(n, m)| {
+                (0..ANY_ELEMENT_WORDS).all(|k| all[n * ANY_ELEMENT_WORDS + k] == m[k])
+            })
+        });
+        let (Some(len), Some(ptr)) = (spilled_len, spilled_ptr) else {
+            return Err(format!(
+                "no spilled form found (count word {spilled_len:?}, address word {spilled_ptr:?}); words after each push: {}",
+                dump()
+            ));
+        };
+        let inline = (0..CHILD_AREA_WORDS).find_map(|data| {
+            let holds = |k: usize, n: usize| {
+                seen[k]
+                    .get(data + n * ANY_ELEMENT_WORDS..data + (n + 1) * ANY_ELEMENT_WORDS)
+                    .is_some_and(|w| w == made[n])
+            };
+            if !holds(0, 0) {
+                return None;
+            }
+            let len = (0..CHILD_AREA_WORDS).find(|&i| seen[0][i] == 1 && seen[1][i] == 2)?;
+            let cap = if holds(1, 1) { 2 } else { 1 };
+            Some(Inline { len, data, cap })
+        });
+        Ok(ChildrenLayout {
+            ptr,
+            len,
+            inline,
+            tail_zero: made[0][3] == 0,
+        })
+    }
+
+    /// What the children of the `Div` at `div` look like, for the log when
+    /// [`Builders::push_first`] gave up: the words of the children's field and around it, the
+    /// form read and why a child was refused.
+    pub fn explain_children(
+        &self,
+        mem: &dyn Memory,
+        div: usize,
+        layout: Option<&ChildrenLayout>,
+        base: usize,
+    ) -> String {
+        let mut raw = vec![0u8; 8 * 8];
+        let around = if mem.read(div + CHILDREN - 0x10, &mut raw) {
+            words_of(&raw)
+                .iter()
+                .map(|w| format!("{w:#x}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        } else {
+            "unreadable".into()
+        };
+        let read = match layout {
+            Some(layout) => match children_of(mem, div, layout, base) {
+                Ok(list) => format!("read as {} children", list.len),
+                Err(why) => why,
+            },
+            None => "no layout probed".into(),
+        };
+        format!("words at +0x30..+0x70: [{around}]; layout {layout:?}; {read}")
+    }
+
+    /// Puts `child` first among the children of the `Div` at `div`, which is not yet an element
+    /// (the Spotify card's room at the top of the user panel stack). The client's push only
+    /// appends, so the child is pushed and then moved to the front in the children's own
+    /// storage, which `layout` ([`Builders::probe_children`]) describes. All of it is checked
+    /// first, read-only (every child must read as an element), and `Ok(false)` leaves `div` as
+    /// it was when it does not look like that. An `Err` after the push cannot happen unless the
+    /// client's push did something else than append.
+    ///
+    /// # Safety
+    /// As [`Builders::push_into`].
+    pub unsafe fn push_first(
+        &self,
+        mem: &dyn Memory,
+        layout: &ChildrenLayout,
+        div: usize,
+        child: Child,
+    ) -> Result<bool, ElementError> {
+        if div == 0 || !div.is_multiple_of(8) || mem.word(div).is_none() {
+            return Err(ElementError::Unreadable);
+        }
+        let Ok(before) = children_of(mem, div, layout, 0) else {
+            return Ok(false);
+        };
+        // SAFETY: forwarded from the caller's contract; the push consumes the element made here.
+        let words = unsafe {
+            let mut element = self.make(child)?;
+            let words = element.0.map(|w| w as u64);
+            (self.push_child)(div + CHILDREN, address(&mut element));
+            words
+        };
+        let after = children_of(mem, div, layout, 0).map_err(|_| ElementError::NotAnElement)?;
+        if after.len != before.len + 1 || after.last() != Some(words) {
+            return Err(ElementError::NotAnElement);
+        }
+        let mut moved = vec![words];
+        moved.extend(&after.items[..before.len]);
+        // SAFETY: `after.ptr` holds `after.len` elements (read just now), owned by the `Div`; the
+        // same words, in a new order, are written back over them, so nothing is lost or doubled.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                moved.as_ptr().cast::<u8>(),
+                after.ptr as *mut u8,
+                moved.len() * 8 * ANY_ELEMENT_WORDS,
+            );
         }
         Ok(true)
     }
@@ -2138,6 +2474,61 @@ pub(crate) mod stand_in {
         note(Call::Push { children, child });
     }
 
+    /// As `push_child`, and the element is kept in the `Div`'s children as the client keeps it
+    /// (a spilled `SmallVec`: capacity, pointer, length), for what reads them back.
+    unsafe extern "C-unwind" fn push_child_stored(children: usize, child: usize) {
+        // SAFETY: the code under test passes the children of a `Div` it made in real memory (at
+        // least `CHILDREN + 24` bytes) and an `AnyElement` it owns.
+        unsafe {
+            let words = children as *mut u64;
+            if words.read() == 0 {
+                let heap = Box::leak(Box::new([[0u64; 4]; 64]));
+                words.write(64);
+                words.add(1).write(heap.as_mut_ptr() as u64);
+                words.add(2).write(0);
+            }
+            let len = words.add(2).read() as usize;
+            (words.add(1).read() as *mut [u64; 4])
+                .add(len)
+                .write(*(child as *const [u64; 4]));
+            words.add(2).write(len as u64 + 1);
+        }
+        // SAFETY: as above.
+        unsafe { push_child(children, child) };
+    }
+
+    /// As `push_child_stored`, in the form of a `SmallVec<[AnyElement; 2]>`: the count in the
+    /// first word and the elements right after it up to two, then the capacity, the address and
+    /// the count.
+    unsafe extern "C-unwind" fn push_child_smallvec(children: usize, child: usize) {
+        // SAFETY: as `push_child_stored`.
+        unsafe {
+            let words = children as *mut u64;
+            let element = *(child as *const [u64; 4]);
+            let first = words.read() as usize;
+            if first < 2 {
+                (words.add(1) as *mut [u64; 4]).add(first).write(element);
+                words.write(first as u64 + 1);
+            } else if first == 2 {
+                let heap = Box::leak(Box::new([[0u64; 4]; 8]));
+                heap[0] = (words.add(1) as *const [u64; 4]).read();
+                heap[1] = (words.add(1) as *const [u64; 4]).add(1).read();
+                heap[2] = element;
+                words.write(8);
+                words.add(1).write(heap.as_mut_ptr() as u64);
+                words.add(2).write(3);
+            } else {
+                let len = words.add(2).read() as usize;
+                (words.add(1).read() as *mut [u64; 4])
+                    .add(len)
+                    .write(element);
+                words.add(2).write(len as u64 + 1);
+            }
+        }
+        // SAFETY: as above.
+        unsafe { push_child(children, child) };
+    }
+
     unsafe extern "C-unwind" fn into_any(out: usize, div: usize) {
         // SAFETY: the code under test passes a slot of four words and a `Div` slot it filled.
         unsafe {
@@ -2179,6 +2570,18 @@ pub(crate) mod stand_in {
         inputs: Some(crate::hooks::input::stand_in::INPUTS),
         images: None,
         icons: None,
+    };
+
+    /// [`BUILDERS`] whose pushes are kept in the `Div`'s children.
+    pub const STORING: Builders = Builders {
+        push_child: push_child_stored,
+        ..BUILDERS
+    };
+
+    /// [`BUILDERS`] whose pushes are kept in the `Div`'s children like a `SmallVec`'s.
+    pub const SMALLVEC: Builders = Builders {
+        push_child: push_child_smallvec,
+        ..BUILDERS
     };
 
     /// The calls of one append onto the element `original`, checked; panics when they differ.
@@ -3353,5 +3756,144 @@ mod tests {
         let (result, _, _) = run([0x11, 0x22, 0x33, 0], false);
         assert_eq!(result, Err(ElementError::Unreadable));
         assert!(stand_in::take().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod push_first_tests {
+    use super::*;
+
+    struct Local;
+
+    impl Memory for Local {
+        fn read(&self, addr: usize, buf: &mut [u8]) -> bool {
+            if addr == 0 {
+                return false;
+            }
+            // SAFETY: only addresses of live stand-in `Div`s and their children are passed.
+            unsafe {
+                std::ptr::copy_nonoverlapping(addr as *const u8, buf.as_mut_ptr(), buf.len())
+            };
+            true
+        }
+    }
+
+    fn div() -> Box<[u64; 0x90 / 8]> {
+        let mut div = Box::new([0u64; 0x90 / 8]);
+        let location = [0u64; 4];
+        // SAFETY: the stand-in `div` fills the slot and reads the location's line.
+        unsafe { (stand_in::STORING.div)(div.as_mut_ptr() as usize, location.as_ptr() as usize) };
+        div
+    }
+
+    fn kept(div: &[u64; 0x90 / 8]) -> Vec<[u64; 4]> {
+        let (ptr, len) = (div[9] as *const [u64; 4], div[10] as usize);
+        // SAFETY: the stand-in push keeps `len` elements at `ptr`.
+        (0..len).map(|i| unsafe { ptr.add(i).read() }).collect()
+    }
+
+    #[test]
+    fn a_child_goes_first_and_the_others_keep_their_order() {
+        let mut div = div();
+        let at = div.as_mut_ptr() as usize;
+        // SAFETY: the stand-in builders over a stand-in `Div`.
+        unsafe {
+            let layout = stand_in::STORING.probe_children(&Local).unwrap();
+            assert_eq!(layout.inline, None);
+            for text in ["a", "b", "c"] {
+                stand_in::STORING.push_into(at, Child::Text(text)).unwrap();
+            }
+            let before = kept(&div);
+            assert_eq!(before.len(), 3);
+            assert_eq!(
+                stand_in::STORING.push_first(&Local, &layout, at, Child::Text("first")),
+                Ok(true)
+            );
+        }
+        let after = kept(&div);
+        assert_eq!(after.len(), 4);
+        assert_eq!(after[0], stand_in::text_element("first"));
+        assert_eq!(after[1], stand_in::text_element("a"));
+        assert_eq!(after[3], stand_in::text_element("c"));
+    }
+
+    #[test]
+    fn a_smallvec_is_found_by_its_push_and_goes_first_inline_and_spilled() {
+        // SAFETY: the stand-in builders over stand-in `Div`s.
+        unsafe {
+            let layout = stand_in::SMALLVEC.probe_children(&Local).unwrap();
+            assert_eq!(
+                layout.inline,
+                Some(Inline {
+                    len: 0,
+                    data: 1,
+                    cap: 2
+                })
+            );
+            assert_eq!((layout.len, layout.ptr), (2, 1));
+            for n in 0..4usize {
+                let mut div = div();
+                let at = div.as_mut_ptr() as usize;
+                let names = ["a", "b", "c", "d"];
+                for text in &names[..n] {
+                    stand_in::SMALLVEC.push_into(at, Child::Text(text)).unwrap();
+                }
+                assert_eq!(
+                    stand_in::SMALLVEC.push_first(&Local, &layout, at, Child::Text("first")),
+                    Ok(true),
+                    "{n} children"
+                );
+                let list = children_of(&Local, at, &layout, 0).unwrap();
+                let mut want = vec![stand_in::text_element("first")];
+                want.extend(names[..n].iter().map(|t| stand_in::text_element(t)));
+                assert_eq!(list.items, want, "{n} children");
+            }
+        }
+    }
+
+    #[test]
+    fn what_was_seen_is_said_when_the_children_are_not_as_expected() {
+        let mut div = div();
+        let at = div.as_mut_ptr() as usize;
+        // SAFETY: as above.
+        let layout = unsafe { stand_in::STORING.probe_children(&Local) }.unwrap();
+        // Two children whose third word is empty.
+        let heap = Box::leak(Box::new([[1u64, 2, 0, 0]; 2]));
+        div[8] = 4;
+        div[9] = heap.as_ptr() as u64;
+        div[10] = 2;
+        let said = stand_in::STORING.explain_children(&Local, at, Some(&layout), 0);
+        assert!(said.contains("child 0"), "{said}");
+        assert!(said.contains("word 2 is 0"), "{said}");
+        assert!(said.contains("words at +0x30..+0x70"), "{said}");
+        // SAFETY: as above.
+        let done = unsafe { stand_in::STORING.push_first(&Local, &layout, at, Child::Text("x")) };
+        assert_eq!(done, Ok(false));
+    }
+
+    #[test]
+    fn children_that_do_not_read_as_elements_are_left_alone() {
+        let mut div = div();
+        let at = div.as_mut_ptr() as usize;
+        div[8] = 7; // a capacity, with no pointer behind it
+        div[9] = 0;
+        div[10] = 2;
+        stand_in::take();
+        // SAFETY: as above.
+        let layout = unsafe { stand_in::STORING.probe_children(&Local) }.unwrap();
+        stand_in::take();
+        // SAFETY: as above.
+        let done = unsafe { stand_in::STORING.push_first(&Local, &layout, at, Child::Text("x")) };
+        assert_eq!(done, Ok(false));
+        assert!(stand_in::take().is_empty());
+        // A non-zero but wrong layout is not touched either.
+        let mut div = self::div();
+        let at = div.as_mut_ptr() as usize;
+        div[8] = 9;
+        div[9] = 0x1000;
+        div[10] = 1_000_000;
+        // SAFETY: as above.
+        let done = unsafe { stand_in::STORING.push_first(&Local, &layout, at, Child::Text("x")) };
+        assert_eq!(done, Ok(false));
     }
 }

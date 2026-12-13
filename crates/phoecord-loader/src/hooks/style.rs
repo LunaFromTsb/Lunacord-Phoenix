@@ -496,6 +496,53 @@ pub fn looks_like_refinement(bytes: &[u8]) -> bool {
     colour_ok && opacity_ok && font_ok && position_ok && overflow_ok
 }
 
+/// How an `Option<Length>` at `at` reads, for the log: `unset`, `auto`, `12px` or `0.5 of parent`.
+fn describe_length(bytes: &[u8], at: usize) -> String {
+    let (Some(tag), Some(value)) = (bytes.get(at..at + 4), bytes.get(at + 4..at + 8)) else {
+        return "?".into();
+    };
+    let tag = u32::from_le_bytes(tag.try_into().unwrap_or_default());
+    let value = f32::from_le_bytes(value.try_into().unwrap_or_default());
+    match tag {
+        PIXELS => format!("{value}px"),
+        FRACTION => format!("{value} of parent"),
+        AUTO => "auto".into(),
+        NO_LENGTH => "unset".into(),
+        other => format!("tag {other:#x}"),
+    }
+}
+
+/// The layout fields of the `StyleRefinement` read into `bytes`, as one line for the log
+/// (SpotifyControls: which element the card went above): position, display and direction,
+/// insets (top right bottom left), width, height, margins and grow.
+#[must_use]
+pub fn describe(bytes: &[u8]) -> String {
+    let byte = |at: usize| bytes.get(at).map_or("?".to_string(), |b| b.to_string());
+    let lengths = |fields: [usize; 4]| {
+        fields
+            .iter()
+            .map(|&at| describe_length(bytes, at))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let grow = match bytes.get(GROW..GROW + 8) {
+        Some(b) if b[..4] == SOME.to_le_bytes() => {
+            f32::from_le_bytes(b[4..8].try_into().unwrap_or_default()).to_string()
+        }
+        _ => "unset".into(),
+    };
+    format!(
+        "position {} (1 absolute, 2 unset), display {}, direction {}, inset [{}], width {}, height {}, margin [{}], grow {grow}",
+        byte(POSITION),
+        byte(DISPLAY),
+        byte(DIRECTION),
+        lengths(INSETS),
+        describe_length(bytes, WIDTH),
+        describe_length(bytes, HEIGHT),
+        lengths(MARGIN),
+    )
+}
+
 /// Whether the `StyleRefinement` read into `bytes` sets a text colour (`false` when it does not
 /// read as one).
 #[must_use]
@@ -591,6 +638,21 @@ mod tests {
         // SAFETY: `SIZE` zeroed bytes.
         unsafe { stand_in::unset(style.0.as_mut_ptr()) };
         style
+    }
+
+    #[test]
+    fn the_layout_of_a_style_is_described_for_the_log() {
+        let mut from = fresh();
+        from.0[POSITION] = ABSOLUTE;
+        for (at, px) in [(INSETS[2], 8.0f32), (INSETS[3], 8.0), (WIDTH, 359.0)] {
+            from.0[at..at + 4].copy_from_slice(&PIXELS.to_le_bytes());
+            from.0[at + 4..at + 8].copy_from_slice(&px.to_le_bytes());
+        }
+        let line = describe(&from.0);
+        assert!(line.contains("position 1"), "{line}");
+        assert!(line.contains("inset [unset unset 8px 8px]"), "{line}");
+        assert!(line.contains("width 359px"), "{line}");
+        assert!(line.contains("height unset"), "{line}");
     }
 
     #[test]

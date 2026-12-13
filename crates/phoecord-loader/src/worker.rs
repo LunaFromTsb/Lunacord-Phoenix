@@ -262,6 +262,7 @@ pub fn prepare_linux_views(
     avatar_surface(&mut hooks, scan, base, log);
     radial_status_surface(&mut hooks, scan, base, log);
     role_button_surface(&mut hooks, scan, base, log);
+    role_dots_surface(&mut hooks, scan, base, log);
     let skip = std::env::var(crate::hooks::skip::VAR).unwrap_or_default();
     if !skip.is_empty() {
         log.log(&format!("{}: leaving out {skip}", crate::hooks::skip::VAR));
@@ -1128,6 +1129,77 @@ pub fn role_button_surface(
     // builder only.
     unsafe {
         role_button::add(hooks, crate::hooks::ProcessMemory, builders, shared, out);
+    }
+}
+
+/// BetterRoleDot's dots under the client's own role pills (P.58): registered only when
+/// `better_role_dot` is on at start and the element, text, style and click functions are found;
+/// it hooks the profile's roles section builder (`profile_roles_render`) like
+/// [`role_button_surface`], whose button it stacks with. A click copies the role's colour.
+pub fn role_dots_surface(
+    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+) {
+    use crate::hooks::role_dots;
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    if !config.is_enabled(phoecord_plugins::better_role_dot::ID) {
+        return;
+    }
+    let options = role_dots::options(config.plugins.get(phoecord_plugins::better_role_dot::ID));
+    let found = (|| {
+        let builders = scan.element_builders().map_err(|e| e.to_string())?;
+        let text = scan.element_text().map_err(|e| e.to_string())?;
+        let styling = scan.element_styling().map_err(|e| e.to_string())?;
+        scan.element_layout().map_err(|e| e.to_string())?;
+        let clicks = scan.element_clicks().map_err(|e| e.to_string())?;
+        Ok::<_, String>((builders, text, styling, clicks))
+    })();
+    let (found, text, styling, clicks) = match found {
+        Ok(found) => found,
+        Err(e) => return log.log(&format!("role dots: off ({e})")),
+    };
+    // SAFETY: each address is the unique match of that function's locator in this image, and the
+    // style's layout was located in it.
+    let builders = unsafe {
+        crate::hooks::element::Builders::at(
+            base + found.rva as usize,
+            base + found.target.push_child_rva as usize,
+            base + found.target.into_any_rva as usize,
+        )
+        .with_text(base + text.rva as usize)
+        .with_styling(crate::hooks::element::Styling::at(
+            base + styling.rva as usize,
+            base + styling.target.interactivity_rva as usize,
+            base + styling.target.default_style_rva as usize,
+            base + styling.target.alloc_rva as usize,
+        ))
+        .with_layout()
+        .with_clicks(crate::hooks::click::Clicks::at(
+            base + clicks.target.interactivity_rva as usize,
+            base + clicks.target.alloc_rva as usize,
+        ))
+    };
+    let shared = role_dots::DotClicks::new(options, Box::new(crate::ui::clipboard::copy_text));
+    if !shared.route() {
+        return log.log("role dots: off, clicks not routed");
+    }
+    let out: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    log.log("role dots: on");
+    // SAFETY: the builders are the client's own, and `add` puts the hook on the roles section's
+    // builder only.
+    unsafe {
+        role_dots::add(
+            hooks,
+            crate::hooks::ProcessMemory,
+            builders,
+            shared,
+            phoecord_plugins::names::shared_names(),
+            out,
+        );
     }
 }
 
@@ -2114,6 +2186,7 @@ pub fn message_row_surface(
         && !timeouts
         && !marks.0
         && !marks.1
+        && !role_colors_on(&config)
     {
         return;
     }
@@ -2701,6 +2774,19 @@ pub fn dm_pin_surface(
     let headers = pin_headers_on();
     let mut builders = builders;
     if headers {
+        match scan.frame_requests() {
+            // SAFETY: each address is the unique match of that function's locator in this image.
+            Ok(found) => crate::hooks::lists::set_frames(unsafe {
+                crate::hooks::frames::Frames::at(
+                    base + found.rva as usize,
+                    base + found.target.notify_rva as usize,
+                    found.target.callbacks,
+                )
+            }),
+            Err(e) => log.log(&format!(
+                "pin_dms: header clicks without frame requests ({e})"
+            )),
+        }
         match scan.element_clicks() {
             Ok(clicks) => {
                 // SAFETY: each address is the unique match of that function's locator in this
@@ -3461,10 +3547,59 @@ pub fn call_timer_surface(
     hooks.add(crate::found::View::AccountPanel, hook);
 }
 
-/// The call time inside the user area's panel stack (Sunbird's way): inline hooks on the user
-/// panel render and on the wrapper its last call reaches, both found structurally. Without
-/// either, or when a hook is refused, the overlay of [`call_timer_surface`] stays the only place
-/// the time is drawn, and `loader.log` says why.
+/// The inline hooks on the user panel render and on the wrapper its last call reaches, both found
+/// structurally (Sunbird's way), installed once for what draws in the user area's panel stack:
+/// the call time ([`call_timer_surface`]) and the Spotify card ([`spotify_player_surface`]).
+/// `false`, with `loader.log` saying why, when they are not there; each surface then falls back
+/// or stays off.
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn user_stack_hooks(scan: &crate::hooks::found::Scan<'_>, base: usize, log: &Logger) -> bool {
+    use crate::hooks::user_stack;
+    use std::sync::atomic::{AtomicU8, Ordering};
+    // 0 not tried, 1 installed, 2 refused.
+    static STATE: AtomicU8 = AtomicU8::new(0);
+    match STATE.load(Ordering::Acquire) {
+        1 => return true,
+        2 => return false,
+        _ => {}
+    }
+    let ok = (|| {
+        if crate::hooks::skip::skipped("call_timer_stack") {
+            return false;
+        }
+        let found = scan.user_panel().map(|f| (f.rva, f.target.wrap_rva));
+        let (render, wrap) = match found {
+            Ok(found) => found,
+            Err(e) => {
+                log.log(&format!("panel stack: no hook ({e})"));
+                return false;
+            }
+        };
+        let Ok(mut set) = crate::hook::global().lock() else {
+            log.log("panel stack: no hook (hook set poisoned)");
+            return false;
+        };
+        // SAFETY: both addresses are the unique matches of their locators in this image.
+        let placed =
+            unsafe { user_stack::prepare(&mut set, base + render as usize, base + wrap as usize) }
+                .and_then(|()| set.install_all());
+        match placed {
+            Ok(()) => {
+                log.log("panel stack: hooked");
+                true
+            }
+            Err(e) => {
+                log.log(&format!("panel stack: no hook ({e})"));
+                false
+            }
+        }
+    })();
+    STATE.store(if ok { 1 } else { 2 }, Ordering::Release);
+    ok
+}
+
+/// The call time inside the user area's panel stack (Sunbird's way). Without the hooks, or when
+/// one is refused, the overlay of [`call_timer_surface`] stays the only place the time is drawn.
 #[cfg(all(windows, target_arch = "x86_64"))]
 fn user_stack_surface(
     scan: &crate::hooks::found::Scan<'_>,
@@ -3476,53 +3611,25 @@ fn user_stack_surface(
     log: &Logger,
 ) {
     use crate::hooks::user_stack;
-    if crate::hooks::skip::skipped("call_timer_stack") {
+    if !user_stack_hooks(scan, base, log) {
+        log.log("call timer: no panel stack hook, the overlay draws the time");
         return;
     }
-    let found = scan.user_panel().map(|f| (f.rva, f.target.wrap_rva));
-    let (render, wrap) = match found {
-        Ok(found) => found,
-        Err(e) => {
-            log.log(&format!(
-                "call timer: no panel stack hook ({e}), the overlay draws the time"
-            ));
-            return;
-        }
-    };
-    let Ok(mut set) = crate::hook::global().lock() else {
-        log.log("call timer: no panel stack hook (hook set poisoned), the overlay draws the time");
-        return;
-    };
-    let drawing = user_stack::Drawing::new(
+    user_stack::set_drawing(user_stack::Drawing::new(
         crate::hooks::ProcessMemory,
         builders,
         elapsed.clone(),
         format,
         out.clone(),
-    );
-    // SAFETY: both addresses are the unique matches of their locators in this image, and the
-    // builders are the client's own.
-    let placed = unsafe {
-        user_stack::prepare(
-            &mut set,
-            base + render as usize,
-            base + wrap as usize,
-            drawing,
-        )
-    }
-    .and_then(|()| set.install_all());
-    match placed {
-        Ok(()) => log.log("call timer: panel stack hooked"),
-        Err(e) => log.log(&format!(
-            "call timer: no panel stack hook ({e}), the overlay draws the time"
-        )),
-    }
+    ));
+    log.log("call timer: panel stack hooked");
 }
 
 /// The Spotify player's card on the account panel (2.3.17): registered only when
 /// `[plugins.spotify_controls]` is enabled at start and the functions it draws with are found.
 /// The cover and the frame functions are optional: without them the card has no picture and the
 /// bar moves only when the panel is drawn anyway.
+#[cfg(all(windows, target_arch = "x86_64"))]
 pub fn spotify_player_surface(
     hooks: &mut crate::hooks::view_wrap::ViewHooks,
     scan: &crate::hooks::found::Scan<'_>,
@@ -3535,8 +3642,6 @@ pub fn spotify_player_surface(
     if !crate::ui::spotify_player::wanted(&config) {
         return;
     }
-    // The quick toggles' card leaves room for the player, whether or not it can be drawn.
-    crate::hooks::account::reserve_for_player();
     let found = scan
         .element_builders()
         .and_then(|b| Ok((b, scan.element_text()?, scan.element_styling()?)))
@@ -3627,7 +3732,14 @@ pub fn spotify_player_surface(
             .map(|e| e.cfg().is_enabled(crate::ui::spotify_player::ID))
             .unwrap_or(true)
     };
-    // SAFETY: the functions are the client's own, and the hook goes on `PanelView`'s render only.
+    // The card goes in from the panel stack's wrapper hook (the stack holds the activity card, the
+    // voice panel and the account panel), `PanelView`'s render only asks for the next frame.
+    if !user_stack_hooks(scan, base, log) {
+        log.log("spotify player: off (no panel stack hook)");
+        return;
+    }
+    // SAFETY: the functions are the client's own, and the hook goes on `PanelView`'s render and
+    // the panel stack's wrapper only.
     let hook = unsafe {
         spotify_player::SpotifyPlayerHook::new(
             crate::hooks::ProcessMemory,
@@ -3651,8 +3763,35 @@ pub fn spotify_player_surface(
             },
             out,
         )
+        .with_base(base)
     };
+    let hook = std::sync::Arc::new(hook);
+    crate::hooks::user_stack::set_top(hook.clone());
     hooks.add(crate::found::View::AccountPanel, hook);
+}
+
+/// Everywhere else the card has no panel stack hook to ride on (the structural hooks are
+/// Windows x64's, 3.4.4): it stays off.
+#[cfg(not(all(windows, target_arch = "x86_64")))]
+pub fn spotify_player_surface(
+    _hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    _scan: &crate::hooks::found::Scan<'_>,
+    _base: usize,
+    log: &Logger,
+) {
+    let config = phoecord_transport::config::Config::load(
+        &phoecord_transport::config::Paths::resolve().config,
+    )
+    .unwrap_or_default();
+    if crate::ui::spotify_player::wanted(&config) {
+        log.log("spotify player: off (no panel stack hook on this platform)");
+    }
+}
+
+/// Whether RoleColorEverywhere's message text is on at start (`colorChatMessages`).
+pub fn role_colors_on(config: &phoecord_transport::config::Config) -> bool {
+    config.is_enabled("role_color_everywhere")
+        && plugin_flag(config, "role_color_everywhere", "colorChatMessages", false)
 }
 
 /// Whether the header marks are on at start: (UserVoiceShow's speaker, MessageLatency's clock).
@@ -3784,6 +3923,7 @@ pub fn row_ui_surface(
             row_ui::Plugins {
                 voice: crate::worker::header_marks_on(config).0,
                 latency: crate::worker::header_marks_on(config).1,
+                role_colors: role_colors_on(config),
             },
             shared,
         );

@@ -11,6 +11,14 @@
 //! from that slice by index, so the rows follow it. An exit stub in module assembly, with its own
 //! unwind info, carries the 16-byte return, which a Rust function cannot declare.
 //!
+//! The client hands the list its rows (their order) only in a forced sync, which it runs when
+//! its DM data changes (static, Stable 2.0.101321; a frame, a row's notify, the ids model's
+//! notify (#786, live) or a width change do not). A new order made between two such changes (a
+//! header click) showed only at the next one, 5 to 25 s later. So an entry stub on the sync step
+//! ([`crate::hooks::found::DmListSync`]) sets its `force` byte once after a change of the
+//! categories ([`force_next_sync`]): the list syncs on the next layout, asks for the ids, and
+//! takes the new order.
+//!
 //! # The pin, or the categories
 //!
 //! On the view-render wrap of `DmRowView` ([`crate::found::View::DmRow`]): a pinned DM's row gets
@@ -47,7 +55,7 @@ use crate::ui::lists::{
 };
 use phoecord_plugins::pin_dms::{MENU_COLLAPSE, MENU_EDIT, MENU_EXPAND, Pins};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 /// Whether the DM rows draw PinDMs' sections (set by [`add`] with `categoryHeaders` on): the
 /// list hook then moves a collapsed category's hidden rows to the end of the list.
@@ -59,6 +67,16 @@ pub const DM_HEADER_KEYS: usize = crate::hooks::click::ROUTED_KEYS + (11 << 20);
 /// The entity whose render drew a pinned DM's row last, 0 before the first: what a header click
 /// asks to draw again.
 static DM_ROW: AtomicU64 = AtomicU64::new(0);
+/// The window the last pinned DM row was drawn in, 0 before the first.
+static DM_WINDOW: AtomicUsize = AtomicUsize::new(0);
+/// What asks the DM list's window for a frame after a header click ([`set_frames`]).
+static FRAMES: std::sync::OnceLock<crate::hooks::frames::Frames> = std::sync::OnceLock::new();
+
+/// A header click also asks the window for a frame: a notify only marks the rows dirty, and on
+/// 2.0.x the window drew them at the next mouse move (as message rows' clicks, #752).
+pub fn set_frames(frames: crate::hooks::frames::Frames) {
+    let _ = FRAMES.set(frames);
+}
 
 /// The entities of the pinned DM rows drawn so far (a few dozen at most): what a change of the
 /// categories asks to draw again, since a row is only rendered when something marks it dirty.
@@ -105,9 +123,80 @@ fn remember_row(entity: u64) {
     }
 }
 
+/// Whether the DM list's next sync is to be forced ([`force_next_sync`]): read by the sync
+/// step's entry stub (`phoecord_dm_sync_entry`), which sets the step's `force` byte and clears
+/// this only on a call that syncs (the list shown and idle, see [`PHOECORD_DM_SYNC_WAITED`]).
+///
+/// The client keeps the DM list's rows (their order) from its last forced sync, and forces one
+/// only when its DM data changes (a new message, a read state): a frame, a row's notify, the
+/// notify of the ids' model (#786, live: the list asked 23.6 s later) or a width change do not.
+/// So a new order PinDMs hands the ids function waited for the next such change, 5 to 25 s.
+/// The sections' framework calls the step each time it lays the list out, with `force` 0 and an
+/// unchanged layout key it returns at once; with `force` set it syncs as after a data change.
+pub static PHOECORD_DM_SYNC_PENDING: AtomicU8 = AtomicU8::new(0);
+/// How many syncs the stub forced, bumped by the stub itself.
+pub static PHOECORD_DM_SYNC_FORCED: AtomicU64 = AtomicU64::new(0);
+/// How many step calls the stub let pass with a sync pending: calls whose `visible` byte is 0
+/// or whose third argument's first word is not 0. The step does not sync on those; with
+/// `force` set it only resets the list's state (and the next calls sync unforced, which does
+/// not hand the virtual list its rows). Forcing such a call used up the one force of #790: an
+/// opened category (a click inside a DM row) kept its DMs at the end of the list (live,
+/// 2026-12-13).
+pub static PHOECORD_DM_SYNC_WAITED: AtomicU64 = AtomicU64::new(0);
+/// Whether the sync step's stub is in ([`set_sync_hooked`]).
+static SYNC_HOOKED: AtomicBool = AtomicBool::new(false);
+
+/// When the last change of the categories was handed to the client ([`repaint_if_changed`]), in
+/// [`started`] milliseconds; 0 when the list has asked for its ids since.
+static CHANGED_AT_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Marks the sync step's stub as placed: from then on a change of the categories forces a sync.
+pub fn set_sync_hooked() {
+    SYNC_HOOKED.store(true, Ordering::Release);
+}
+
+/// Asks the stub to force the DM list's next sync. `false` when the stub is not in.
+pub fn force_next_sync() -> bool {
+    if !SYNC_HOOKED.load(Ordering::Acquire) {
+        return false;
+    }
+    PHOECORD_DM_SYNC_PENDING.store(1, Ordering::Release);
+    true
+}
+
+/// How many changes of the categories log their lines ([`log_change`]).
+const CHANGES_LOGGED: u32 = 20;
+/// How many changes logged so far.
+static CHANGES: AtomicU32 = AtomicU32::new(0);
+
+/// Logs a line of a change of the categories, for the first [`CHANGES_LOGGED`] changes.
+fn log_change(line: &str) {
+    if CHANGES.load(Ordering::Relaxed) <= CHANGES_LOGGED {
+        crate::log::Logger::from_env().log(line);
+    }
+}
+
+/// The DM list asked for its ids: logs how long after a change of the categories it did, with
+/// the stub's counts (first [`CHANGES_LOGGED`] changes).
+pub fn note_asked() {
+    let at = CHANGED_AT_MS.swap(0, Ordering::AcqRel);
+    if at == 0 {
+        return;
+    }
+    let ms = (started().elapsed().as_millis() as u64).saturating_sub(at);
+    let forced = PHOECORD_DM_SYNC_FORCED.load(Ordering::Acquire);
+    let waited = PHOECORD_DM_SYNC_WAITED.load(Ordering::Acquire);
+    let pending = PHOECORD_DM_SYNC_PENDING.load(Ordering::Acquire) != 0;
+    log_change(&format!(
+        "pin_dms: the DM list asked for its ids {ms} ms after the categories changed \
+         ({forced} syncs forced, {waited} calls waited, force still pending: {pending})"
+    ));
+}
+
 /// Marks the DM rows dirty when PinDMs' categories changed since the last time (a dialog's Save
 /// is applied by the plugin on its own thread, after the click): without it the list shows the
-/// old names until something else repaints it. `true` when it asked.
+/// old names until something else repaints it. Also forces the DM list's next sync
+/// ([`force_next_sync`]), so it takes the new order on the next frame. `true` when it asked.
 ///
 /// # Safety
 /// On the client's UI thread with its own `app`, outside a draw.
@@ -116,12 +205,27 @@ pub unsafe fn repaint_if_changed(app: usize) -> bool {
     if REPAINTED.swap(version, Ordering::AcqRel) == version {
         return false;
     }
-    // Taken: a row that is still pinned when it draws again registers itself again.
+    CHANGED_AT_MS.store(
+        (started().elapsed().as_millis() as u64).max(1),
+        Ordering::Release,
+    );
+    CHANGES.fetch_add(1, Ordering::Relaxed);
+    let forced = force_next_sync();
+    // Taken: a row that draws again registers itself again.
     let rows: Vec<u64> = std::mem::take(&mut *DM_ROWS.lock().unwrap_or_else(|e| e.into_inner()));
+    let count = rows.len();
     for entity in rows {
         // SAFETY: the caller's contract; ids the client gave Lunacord's renders.
         unsafe { crate::hooks::frames::notify(app, entity) };
     }
+    let what = if forced {
+        "the DM list's next sync forced"
+    } else {
+        "no forced sync (dm_list_sync not hooked)"
+    };
+    log_change(&format!(
+        "pin_dms: categories changed (version {version}): {what}, {count} DM rows marked dirty"
+    ));
     true
 }
 
@@ -196,6 +300,9 @@ impl<M: Memory + Send + Sync + 'static> DmPinHook<M> {
             DM_ROW.store(entity, Ordering::Release);
             remember_row(entity);
         }
+        if call.window != 0 {
+            DM_WINDOW.store(call.window, Ordering::Release);
+        }
         if row.header.is_none() && !row.hidden {
             return;
         }
@@ -243,6 +350,13 @@ impl<M: Memory + Send + Sync + 'static> DmPinHook<M> {
 
 impl<M: Memory + Send + Sync + 'static> ViewHook for DmPinHook<M> {
     fn after(&self, call: &RenderCall) {
+        if self.headers && self.on.pin_dms {
+            // Every DM row, pinned or not: after a change of the categories a row may have to
+            // show another DM than the one it drew last.
+            if let Some(entity) = crate::hooks::frames::entity_of(&self.memory, call.cx) {
+                remember_row(entity);
+            }
+        }
         let pinned = self.pins.pinned();
         let Some(channel) = pinned_row(&self.memory, call.state, &pinned) else {
             return;
@@ -308,6 +422,32 @@ pub fn header_action(pins: &Pins, key: usize) -> Option<(&'static str, u64)> {
     }
 }
 
+/// Asks the DM rows' window for the next frame, drawing the row of `entity` again: the rows a
+/// click marked dirty are drawn at once, not at the next mouse move. Logs once how it went.
+fn ask_frame(entity: u64) {
+    static LOGGED: AtomicBool = AtomicBool::new(false);
+    let window = DM_WINDOW.load(Ordering::Acquire);
+    let line = match FRAMES.get() {
+        None => "pin_dms: header click: no frame requests located (redraw waits for input)".into(),
+        Some(_) if window == 0 || entity == 0 => {
+            "pin_dms: header click: no DM row drawn yet".into()
+        }
+        Some(frames) => {
+            // SAFETY: the client's own functions; a click handler runs on its UI thread outside
+            // a draw, and `window` is the one the DM rows were drawn in.
+            let asked =
+                unsafe { frames.request_entity(&crate::hooks::ProcessMemory, window, entity) };
+            match asked {
+                Ok(()) => "pin_dms: header click: next frame asked".into(),
+                Err(e) => format!("pin_dms: header click: no frame ({e:?})"),
+            }
+        }
+    };
+    if !LOGGED.swap(true, Ordering::Relaxed) {
+        crate::log::Logger::from_env().log(&line);
+    }
+}
+
 /// Routes the headers' clicks: each is applied to `pins` at once (collapse, open) and handed to
 /// `send(entry, channel)`, which delivers it to the plugin as that user-menu entry of that
 /// channel (on a thread of its own: never the UI thread); then the DM rows are drawn again.
@@ -320,7 +460,10 @@ pub fn route_headers(
         let Some((entry, channel)) = header_action(&pins, key) else {
             return;
         };
-        pins.click_now(entry, 0, None, Some(channel));
+        let changed = pins.click_now(entry, 0, None, Some(channel));
+        log_change(&format!(
+            "pin_dms: header click: {entry} (DM {channel}), pins changed: {changed}"
+        ));
         expect_change();
         send(entry, channel);
         if entry == MENU_EDIT {
@@ -330,22 +473,21 @@ pub fn route_headers(
             // window the client passed it.
             unsafe { crate::hooks::modal::watch(window) };
         }
-        // SAFETY: as below, a click handler on the UI thread with the client's app.
-        if unsafe { repaint_if_changed(app) } {
-            return;
-        }
         let entity = DM_ROW.load(Ordering::Acquire);
-        if entity != 0 {
+        // SAFETY: as below, a click handler on the UI thread with the client's app.
+        if !unsafe { repaint_if_changed(app) } && entity != 0 {
             // SAFETY: a click handler runs on the client's UI thread with its own app, outside a
             // draw; the id is one the client gave a render.
             unsafe { crate::hooks::frames::notify(app, entity) };
         }
+        ask_frame(entity);
     })
 }
 
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub use install::{
-    early_dm, early_install, early_status, enable, prepare_dm_order, same_as_placed, settle,
+    early_dm, early_install, early_status, enable, prepare_dm_order, prepare_dm_sync,
+    same_as_placed, settle,
 };
 
 #[cfg(all(windows, target_arch = "x86_64"))]
@@ -536,6 +678,62 @@ mod install {
         Ok(())
     }
 
+    /// Prepares the stub on the DM list section's sync step at `target`
+    /// ([`crate::hooks::found::DmListSync`]): it sets the step's `force` byte when
+    /// [`super::force_next_sync`] asked, else jumps on untouched.
+    ///
+    /// # Safety
+    /// `target` must be the entry of that function, located structurally (its fifth argument is
+    /// the `force` byte it hands the sync), with enough relocatable bytes at its start.
+    pub unsafe fn prepare_dm_sync(set: &mut HookSet, target: usize) -> Result<(), HookError> {
+        // SAFETY: forwarded from the caller's contract; the stub changes nothing but the fifth
+        // argument's byte, then jumps to the original with every register as it came.
+        let hook = unsafe { set.add(target as *const (), phoecord_dm_sync_entry as *const ()) }?;
+        SYNC_ORIGINAL.store(hook.original() as usize, Ordering::Release);
+        Ok(())
+    }
+
+    /// The relocated sync step.
+    static SYNC_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+
+    // `phoecord_dm_sync_entry`: when a forced sync is pending and the step is about to sync
+    // (its `visible` byte, `r9b`, set and the first word at its third argument, `[r8]`, 0: the
+    // step's own test, read in the same order, so `r8` is only read where the step reads it),
+    // takes it and sets the step's fifth argument (Win64: entry `rsp + 0x28`, a byte the callee
+    // owns) to 1, counting it. Otherwise it leaves the force pending and counts the wait. Then it
+    // jumps to the original with every register and the stack as they came (flags aside). It
+    // never moves `rsp` and calls nothing: a leaf for the unwinder (return address at `[rsp]`).
+    std::arch::global_asm!(
+        ".pushsection .text",
+        ".p2align 4",
+        ".globl phoecord_dm_sync_entry",
+        "phoecord_dm_sync_entry:",
+        "cmp byte ptr [rip + {pending}], 0",
+        "je 2f",
+        "test r9b, r9b",
+        "je 3f",
+        "cmp qword ptr [r8], 0",
+        "jne 3f",
+        "mov byte ptr [rip + {pending}], 0",
+        "mov byte ptr [rsp + 0x28], 1",
+        "lock inc qword ptr [rip + {forced}]",
+        "jmp 2f",
+        "3:",
+        "lock inc qword ptr [rip + {waited}]",
+        "2:",
+        "jmp qword ptr [rip + {original}]",
+        ".popsection",
+        pending = sym super::PHOECORD_DM_SYNC_PENDING,
+        forced = sym super::PHOECORD_DM_SYNC_FORCED,
+        waited = sym super::PHOECORD_DM_SYNC_WAITED,
+        original = sym SYNC_ORIGINAL,
+    );
+
+    // SAFETY: defined by the module assembly above; only its address is used, as a detour.
+    unsafe extern "C" {
+        fn phoecord_dm_sync_entry();
+    }
+
     // `phoecord_dm_ids_exit`: calls the original with the registers it was entered with, then
     // lets [`on_dm_ids`] replace the returned `(rax, rdx)` pair. Written as module assembly, not
     // a naked function, so it carries its own unwind info (`.seh_*`): a panic or exception that
@@ -588,6 +786,7 @@ mod install {
             let cache = cache.get_or_insert_with(DmCache::default);
             let pinned = pins.pinned();
             let sections = super::SECTIONS.load(Ordering::Acquire);
+            super::note_asked();
             let reorder = |ids: &[u64]| {
                 // Which pinned DMs the list holds: a category's header goes above the first.
                 pins.note_listed(ids);
@@ -647,6 +846,49 @@ mod install {
         // SAFETY: defined by the module assembly above; only its address is used.
         unsafe extern "C" {
             fn phoecord_test_pair();
+        }
+
+        extern "C" fn sync_test_original(_: usize, _: usize, _: usize, _: u8, force: u8) -> u8 {
+            force
+        }
+
+        /// P.84: the sync step's stub sets the fifth argument once when asked, else passes it.
+        #[test]
+        fn the_sync_stub_forces_only_a_call_that_syncs() {
+            use super::super::{
+                PHOECORD_DM_SYNC_FORCED as FORCED, PHOECORD_DM_SYNC_PENDING as PENDING,
+                PHOECORD_DM_SYNC_WAITED as WAITED,
+            };
+            SYNC_ORIGINAL.store(sync_test_original as *const () as usize, Ordering::Release);
+            // SAFETY: the stub jumps to `sync_test_original`, which has this signature; the stub
+            // itself reads `[r8]` only when `r9b` is set and writes the fifth argument's byte.
+            let stub: extern "C" fn(usize, usize, usize, u8, u8) -> u8 =
+                unsafe { std::mem::transmute(phoecord_dm_sync_entry as *const ()) };
+            let idle = 0u64;
+            let busy = 1u64;
+            let at = |w: &u64| w as *const u64 as usize;
+            assert_eq!(
+                stub(1, 2, at(&idle), 1, 0),
+                0,
+                "nothing pending: passed through"
+            );
+            let (forced, waited) = (
+                FORCED.load(Ordering::Acquire),
+                WAITED.load(Ordering::Acquire),
+            );
+            PENDING.store(1, Ordering::Release);
+            assert_eq!(stub(1, 2, 0, 0, 0), 0, "hidden: waits, `r8` not read");
+            assert_eq!(stub(1, 2, at(&busy), 1, 0), 0, "busy: waits");
+            assert_eq!(PENDING.load(Ordering::Acquire), 1, "still pending");
+            assert_eq!(stub(1, 2, at(&idle), 1, 0), 1, "shown and idle: forced");
+            assert_eq!(stub(1, 2, at(&idle), 1, 0), 0, "once");
+            assert_eq!(
+                stub(1, 2, at(&idle), 1, 1),
+                1,
+                "the client's own force stays"
+            );
+            assert_eq!(FORCED.load(Ordering::Acquire), forced + 1);
+            assert_eq!(WAITED.load(Ordering::Acquire), waited + 2);
         }
 
         /// 2.4.25: the exit stub has unwind info, and passes the original's `(rax, rdx)` through
@@ -782,6 +1024,15 @@ mod tests {
             })
             .collect();
         (out[WORDS..].try_into().unwrap(), glyphs)
+    }
+
+    #[test]
+    fn a_change_forces_the_next_sync_only_once_the_stub_is_in() {
+        assert!(!force_next_sync(), "no stub: nothing asked");
+        set_sync_hooked();
+        assert!(force_next_sync());
+        assert_eq!(PHOECORD_DM_SYNC_PENDING.swap(0, Ordering::AcqRel), 1);
+        SYNC_HOOKED.store(false, Ordering::Release);
     }
 
     #[test]

@@ -23,6 +23,9 @@ pub const USERS: usize = 20_000;
 /// The most (server, user) memberships kept.
 pub const MEMBERS: usize = 40_000;
 
+/// The most message authors kept.
+pub const AUTHORS: usize = 5_000;
+
 /// The dispatches [`Names::observe`] reads.
 pub const EVENTS: &[&str] = &[
     "READY",
@@ -38,6 +41,10 @@ pub const EVENTS: &[&str] = &[
     "GUILD_MEMBER_REMOVE",
     "GUILD_MEMBERS_CHUNK",
     "GUILD_MEMBER_LIST_UPDATE",
+    "CHANNEL_CREATE",
+    "CHANNEL_UPDATE",
+    "THREAD_CREATE",
+    "THREAD_UPDATE",
     "MESSAGE_CREATE",
     "MESSAGE_UPDATE",
     "TYPING_START",
@@ -109,7 +116,13 @@ struct State {
     /// Each user's avatar hash, for the typing line's avatars (TypingTweaks, 2.3.15).
     avatars: Bounded<u64, String>,
     members: Bounded<(u64, u64), Member>,
+    /// Who wrote each message seen (id to server and author), for the message colouring
+    /// (RoleColorEverywhere, P.57).
+    authors: Bounded<u64, (Option<u64>, u64)>,
     servers: HashMap<u64, Server>,
+    /// The server of each channel seen in a server's object or a channel dispatch, to place the
+    /// messages of a REST history (P.57).
+    channels: HashMap<u64, u64>,
     /// The signed-in user (`READY`'s `user`): a server the REST list calls `owner: true` is theirs.
     me: Option<u64>,
     /// The nicknames ShowMeYourName wrote into the traffic, by [`ours`]: not the users' own.
@@ -122,7 +135,9 @@ impl Default for State {
             users: Bounded::new(USERS),
             avatars: Bounded::new(USERS),
             members: Bounded::new(MEMBERS),
+            authors: Bounded::new(AUTHORS),
             servers: HashMap::new(),
+            channels: HashMap::new(),
             me: None,
             ours: Bounded::new(USERS),
         }
@@ -210,6 +225,13 @@ impl State {
         if owner.is_none() && g.get("roles").is_none() {
             return;
         }
+        for key in ["channels", "threads"] {
+            for c in g.get(key).map(Val::as_list).unwrap_or(&[]) {
+                if let Some(channel) = c.id_at(&["id"]) {
+                    self.channels.insert(channel, id);
+                }
+            }
+        }
         let server = self.servers.entry(id).or_default();
         server.owner = owner.or(server.owner);
         if let Some(roles) = g.get("roles") {
@@ -261,6 +283,11 @@ impl State {
                     self.forget_server(id);
                 }
             }
+            "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "THREAD_CREATE" | "THREAD_UPDATE" => {
+                if let (Some(channel), Some(guild)) = (d.id_at(&["id"]), d.id_at(&["guild_id"])) {
+                    self.channels.insert(channel, guild);
+                }
+            }
             "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" => {
                 if let (Some(guild), Some(role)) = (d.id_at(&["guild_id"]), d.get("role")) {
                     self.role(guild, role);
@@ -283,6 +310,10 @@ impl State {
             "MESSAGE_CREATE" | "MESSAGE_UPDATE" => {
                 if let Some(u) = d.get("author") {
                     self.user(u);
+                    if let (Some(message), Some(author)) = (d.id_at(&["id"]), u.id_at(&["id"])) {
+                        self.authors
+                            .insert(message, (d.id_at(&["guild_id"]), author));
+                    }
                 }
                 // A mention in a server carries the member too.
                 let guild = d.id_at(&["guild_id"]);
@@ -378,6 +409,47 @@ impl Names {
             .map(|(_, _, color)| color)
     }
 
+    /// The colour of role `role` on server `guild`, as `0xRRGGBB`; `None` for a role with no
+    /// colour of its own or one never seen (P.57: the member list's role headers).
+    pub fn role_color_of(&self, guild: u64, role: u64) -> Option<u32> {
+        let state = self.lock();
+        let color = state.servers.get(&guild)?.roles.get(&role)?.color;
+        (color != 0).then_some(color)
+    }
+
+    /// The server and author of message `message`, as `MESSAGE_CREATE` or `MESSAGE_UPDATE` said
+    /// (the server is `None` in a DM); `None` for a message never seen.
+    pub fn author_of(&self, message: u64) -> Option<(Option<u64>, u64)> {
+        self.lock().authors.get(&message).copied()
+    }
+
+    /// The colours of all of `user`'s roles on `guild` that have one, as `(role id, 0xRRGGBB)`,
+    /// highest role first (BetterRoleDot, P.58); empty when none has a colour or their roles are
+    /// not known.
+    pub fn role_colors(&self, guild: u64, user: u64) -> Vec<(u64, u32)> {
+        let state = self.lock();
+        let (Some(roles), Some(server)) = (
+            state
+                .members
+                .get(&(guild, user))
+                .and_then(|m| m.roles.as_ref()),
+            state.servers.get(&guild),
+        ) else {
+            return Vec::new();
+        };
+        let mut found: Vec<(i64, u64, u32)> = roles
+            .iter()
+            .filter_map(|id| server.roles.get(id).map(|r| (r.position, *id, r.color)))
+            .filter(|&(_, _, color)| color != 0)
+            .collect();
+        // Highest position first; equal positions: the lower id is higher, as Discord sorts.
+        found.sort_by_key(|&(position, id, _)| (std::cmp::Reverse(position), id));
+        found
+            .into_iter()
+            .map(|(_, id, color)| (id, color))
+            .collect()
+    }
+
     /// Keeps `nick` as one ShowMeYourName wrote into the traffic, so it is never read back as a
     /// user's own nickname.
     pub(crate) fn mark_ours(&self, nick: &str) {
@@ -423,10 +495,14 @@ impl Names {
         }
     }
 
-    /// Whether [`Names::observe_rest`] reads this REST answer: a server (`GET /guilds/{id}`) or the
-    /// signed-in user's servers (`GET /users/@me/guilds`).
+    /// Whether [`Names::observe_rest`] reads this REST answer: a server (`GET /guilds/{id}`), the
+    /// signed-in user's servers (`GET /users/@me/guilds`) or a channel's message history
+    /// (`GET /channels/{id}/messages`, for the authors).
     pub fn reads_rest(method: &str, route: &str) -> bool {
-        method == "GET" && (guild_route(route).is_some() || is_my_guilds(route))
+        method == "GET"
+            && (guild_route(route).is_some()
+                || is_my_guilds(route)
+                || history_channel(route).is_some())
     }
 
     /// Reads a REST answer for [`Names::reads_rest`]: the last resort for a server whose owner the
@@ -439,6 +515,13 @@ impl Names {
         if let Some(id) = guild_route(route) {
             if let Some(owner) = body.id_at(&["owner_id"]) {
                 state.owner_only(id, owner);
+            }
+        } else if let Some(channel) = history_channel(route) {
+            let guild = state.channels.get(&channel).copied();
+            for m in body.as_list() {
+                if let (Some(id), Some(author)) = (m.id_at(&["id"]), m.id_at(&["author", "id"])) {
+                    state.authors.insert(id, (guild, author));
+                }
             }
         } else if is_my_guilds(route) {
             for g in body.as_list() {
@@ -464,6 +547,17 @@ fn guild_route(route: &str) -> Option<u64> {
         .strip_prefix("/guilds/")?
         .parse()
         .ok()
+}
+
+/// `/channels/{id}/messages` (a query is already cut off): the channel's id.
+fn history_channel(route: &str) -> Option<u64> {
+    let path = route.split('?').next()?.trim_matches('/');
+    let mut parts = path.split('/');
+    if parts.next()? != "channels" {
+        return None;
+    }
+    let id = parts.next()?.parse().ok()?;
+    (parts.next()? == "messages" && parts.next().is_none()).then_some(id)
 }
 
 fn is_my_guilds(route: &str) -> bool {
@@ -514,6 +608,45 @@ mod tests {
                  "members":[{{"user":{{"id":"{BOB}","username":"bob","global_name":null}},
                               "nick":"Bobby","roles":["301","302","303"]}}]}}]}}"#
         ))
+    }
+
+    #[test]
+    fn a_history_gives_the_authors_on_the_channels_server() {
+        let names = Names::default();
+        names.observe(
+            "GUILD_CREATE",
+            &j(&format!(
+                r#"{{"id":"{G}","roles":[],"channels":[{{"id":"777"}}]}}"#
+            )),
+        );
+        names.observe(
+            "CHANNEL_CREATE",
+            &j(&format!(r#"{{"id":"778","guild_id":"{G}"}}"#)),
+        );
+        assert!(Names::reads_rest("GET", "/channels/777/messages?limit=50"));
+        assert!(!Names::reads_rest("GET", "/channels/777/messages/5"));
+        assert!(!Names::reads_rest("POST", "/channels/777/messages"));
+        let body = j(&format!(r#"[{{"id":"900","author":{{"id":"{BOB}"}}}}]"#));
+        names.observe_rest("GET", "/channels/777/messages?limit=50", &body);
+        names.observe_rest("GET", "/channels/778/messages", &body);
+        assert_eq!(names.author_of(900), Some((Some(G), BOB)));
+        // A channel never seen (a DM): no server.
+        let dm = j(&format!(r#"[{{"id":"901","author":{{"id":"{BOB}"}}}}]"#));
+        names.observe_rest("GET", "/channels/5/messages", &dm);
+        assert_eq!(names.author_of(901), Some((None, BOB)));
+    }
+
+    #[test]
+    fn every_coloured_role_comes_highest_first() {
+        let names = Names::default();
+        names.observe("READY", &ready());
+        // 303 has no colour; 302 (blue) is above 301 (red).
+        assert_eq!(
+            names.role_colors(G, BOB),
+            vec![(302, 0x0000ff), (301, 0xff0000)]
+        );
+        assert!(names.role_colors(G, ALICE).is_empty(), "roles not known");
+        assert!(names.role_colors(G + 1, BOB).is_empty(), "server not known");
     }
 
     #[test]

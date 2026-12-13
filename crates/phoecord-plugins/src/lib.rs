@@ -14,6 +14,7 @@ pub mod anonymise_file_names;
 pub mod anti_rickroll;
 pub mod better_activities;
 pub mod better_gif_alt_text;
+pub mod better_role_dot;
 pub mod better_search;
 pub mod better_sessions;
 pub mod better_settings;
@@ -25,6 +26,7 @@ pub mod call_timer;
 pub mod character_counter;
 pub mod clear_urls;
 pub mod client_theme;
+pub mod color_sighted;
 pub mod commands;
 pub mod composer_select;
 pub mod copy_emoji_markdown;
@@ -118,6 +120,8 @@ pub mod reveal_all_spoilers;
 pub mod reverse_image_search;
 pub mod review_db;
 pub mod rmcord;
+pub mod role_color_everywhere;
+pub mod role_colors;
 pub mod send_and_forget;
 pub mod send_timestamps;
 pub mod server_list_indicators;
@@ -324,6 +328,16 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "view_icons",
         "ru",
         include_str!("../i18n/ru/view_icons.ftl"),
+    ),
+    (
+        "better_role_dot",
+        "en",
+        include_str!("../i18n/en/better_role_dot.ftl"),
+    ),
+    (
+        "better_role_dot",
+        "ru",
+        include_str!("../i18n/ru/better_role_dot.ftl"),
     ),
     (
         "copy_user_urls",
@@ -716,6 +730,16 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "quick_reply",
         "ru",
         include_str!("../i18n/ru/quick_reply.ftl"),
+    ),
+    (
+        "role_color_everywhere",
+        "en",
+        include_str!("../i18n/en/role_color_everywhere.ftl"),
+    ),
+    (
+        "role_color_everywhere",
+        "ru",
+        include_str!("../i18n/ru/role_color_everywhere.ftl"),
     ),
     (
         "typing_tweaks",
@@ -1196,6 +1220,9 @@ pub fn register_strings(strings: &phoecord_i18n::PluginStrings) {
 /// - `user_voice_show`: who is in which voice channel (the voice rows).
 /// - `server_list_indicators`: the unread and mention counts of the server list.
 /// - `force_owner_crown`: feeds the names model (its crown is drawn by the loader).
+/// - `role_color_everywhere`: feeds the names model and keeps its settings (the role colours the
+///   loader draws, P.57).
+/// - `better_role_dot`: feeds the names model (the role colours of the dots under a profile's roles, P.58).
 /// - `reply_timestamp`: when a replied-to message was sent (the reply row).
 /// - `shiki_codeblocks`: the code blocks of each message (the highlight).
 /// - `show_timeout_duration`: each member's timeout end (the timeout line).
@@ -1239,6 +1266,8 @@ pub const OBSERVER_PLUGINS: &[&str] = &[
     "user_voice_show",
     "server_list_indicators",
     "force_owner_crown",
+    "role_color_everywhere",
+    "better_role_dot",
     "show_me_your_name",
     "reply_timestamp",
     "shiki_codeblocks",
@@ -1469,10 +1498,12 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(no_accidental_calls::NoAccidentalCalls::new()),
         Box::new(send_and_forget::SendAndForget::new()),
         Box::new(no_onboarding_delay::NoOnboardingDelay::new()),
+        Box::new(color_sighted::ColorSighted::new()),
         Box::new(dont_round_my_timestamps::DontRoundMyTimestamps::new()),
         Box::new(better_activities::BetterActivities::new()),
         Box::new(oneko::Oneko::new()),
         Box::new(always_expand_roles::AlwaysExpandRoles::new()),
+        Box::new(better_role_dot::BetterRoleDot::new()),
         Box::new(no_f1::NoF1::new()),
         Box::new(disable_call_idle::DisableCallIdle::new()),
         Box::new(streamer_mode_on_stream::StreamerModeOnStream::new()),
@@ -1516,6 +1547,7 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
             show_me_your_name::ShowMeYourName::new()
         }),
         Box::new(force_owner_crown::ForceOwnerCrown::new()),
+        Box::new(role_color_everywhere::RoleColorEverywhere::new()),
         Box::new(call_timer::CallTimer::with_call(call_timer::shared_call())),
         Box::new(character_counter::CharacterCounter::new()),
         Box::new(spotify_controls::SpotifyControls::with_player(
