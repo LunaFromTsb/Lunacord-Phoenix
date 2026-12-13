@@ -1,4 +1,4 @@
-# UnsuppressEmbeds: ответы `/phoecord unsuppress`.
+# UnsuppressEmbeds: ответы `/lunacord unsuppress`.
 unsuppress_embeds-shown = Встраивания снова показаны.
 unsuppress_embeds-hidden = Встраивания скрыты.
 unsuppress_embeds-not-found = Сообщение в этом канале не найдено.

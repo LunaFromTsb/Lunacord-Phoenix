@@ -304,7 +304,7 @@ Function PageLeaveReinstall
       ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""
       ReadRegStr $R1 SHCTX "${UNINSTKEY}" "UninstallString"
       ; Lunacord Phoenix: /UPDATE tells our uninstaller this is the first half of an upgrade, so it
-      ; keeps what `lunacord-phoenix setup` did (CA, autostart, loader copies).
+      ; keeps what `phoecord setup` did (CA, autostart, loader copies).
       ExecWait '$R1 /P /UPDATE _?=$4' $0
     ${EndIf}
 
@@ -506,7 +506,7 @@ SectionEnd
 !macroend
 
 ; Lunacord Phoenix: stop Lunacord Phoenix's proxies before files are replaced: a running lunacord-phoenix.exe is locked
-; (ruling Q7). `lunacord-phoenix stop` stops the proxies of this install; a lunacord-phoenix.exe older than 0.6
+; (ruling Q7). `phoecord stop` stops the proxies of this install; a lunacord-phoenix.exe older than 0.6
 ; has no `stop`, so whatever still runs under that name is ended after it.
 !macro LunacordStopProxies
   ${If} ${FileExists} "$INSTDIR\lunacord-phoenix.exe"
@@ -522,14 +522,16 @@ SectionEnd
   ${EndIf}
 !macroend
 
-; Lunacord Phoenix: `/LAUNCHCLIENT` runs `lunacord-phoenix resume-launch`, which reads the arguments the launch
+; Lunacord Phoenix: `/LAUNCHCLIENT` runs `phoecord resume-launch`, which reads the arguments the launch
 ; kept in `<data>\updates\relaunch.json` (task 2.4.5, owner 2026-12-11).
 !macro LunacordResumeLaunch
   ClearErrors
   ${GetOptions} $CMDLINE "/LAUNCHCLIENT" $R0
   ${IfNot} ${Errors}
   ${AndIf} ${FileExists} "$INSTDIR\lunacord-phoenix.exe"
-    Exec '"$INSTDIR\lunacord-phoenix.exe" resume-launch'
+    ; Hidden: lunacord-phoenix.exe is a console program and a plain `Exec` opens a console window that
+    ; the user then sees through the whole start (owner, 2026-12-13).
+    ExecShell "open" '$INSTDIR\lunacord-phoenix.exe' 'resume-launch' SW_HIDE
   ${EndIf}
 !macroend
 
@@ -651,16 +653,16 @@ Function .onInstSuccess
   run_done:
 
   ; Lunacord Phoenix: `/LAUNCHPROXY` (the automatic update, when the proxy starts at login) starts
-  ; `lunacord-phoenix run` again, as the login entry would.
+  ; `phoecord run` again, as the login entry would.
   ClearErrors
   ${GetOptions} $CMDLINE "/LAUNCHPROXY" $R0
   IfErrors proxy_done 0
-    Exec '"$INSTDIR\lunacord-phoenix.exe" run'
+    ExecShell "open" '$INSTDIR\lunacord-phoenix.exe' 'run' SW_HIDE
     ; The client's launch below finds this proxy instead of starting its own.
     Sleep 1500
   proxy_done:
 
-  ; Lunacord Phoenix: `/LAUNCHCLIENT` (an update `lunacord-phoenix launch` handed over to) starts Discord the way
+  ; Lunacord Phoenix: `/LAUNCHCLIENT` (an update `phoecord launch` handed over to) starts Discord the way
   ; that click asked, through the new lunacord-phoenix.exe.
   !insertmacro LunacordResumeLaunch
 FunctionEnd
@@ -684,7 +686,7 @@ FunctionEnd
 Section Uninstall
   !insertmacro CheckIfAppIsRunning
 
-  ; Lunacord Phoenix: undo what `lunacord-phoenix setup` and the window did (CA trust, autostart, shortcuts, the
+  ; Lunacord Phoenix: undo what `phoecord setup` and the window did (CA trust, autostart, shortcuts, the
   ; loader copies in Discord's folders) before the program files go (ruling Q6). Skipped when
   ; this uninstall is the first half of an upgrade (`/UPDATE`, from the reinstall page).
   ClearErrors

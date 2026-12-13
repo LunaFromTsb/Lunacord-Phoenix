@@ -1,4 +1,4 @@
-# UnsuppressEmbeds: answers of `/phoecord unsuppress`.
+# UnsuppressEmbeds: answers of `/lunacord unsuppress`.
 unsuppress_embeds-shown = Embeds are shown again.
 unsuppress_embeds-hidden = Embeds are hidden.
 unsuppress_embeds-not-found = Message not found in that channel.

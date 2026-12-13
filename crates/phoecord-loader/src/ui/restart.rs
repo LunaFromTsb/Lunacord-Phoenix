@@ -107,7 +107,7 @@ mod tests {
     #[test]
     fn a_plugin_of_traffic_alone_applies_at_once() {
         // The tester's case on 0.9.2: FakeDeafen is switched live (its fake state is the
-        // `/phoecord fakedeafen` command's), so it must not ask for a restart.
+        // `/lunacord fakedeafen` command's), so it must not ask for a restart.
         for id in ["fake_deafen", "clear_urls", "no_track"] {
             assert!(!needs_restart(id), "{id}");
         }

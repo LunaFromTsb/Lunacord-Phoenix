@@ -1,4 +1,4 @@
-# ViewRaw: ответы `/phoecord viewraw`.
+# ViewRaw: ответы `/lunacord viewraw`.
 view_raw-title-message = Исходные данные сообщения
 view_raw-title-channel = Исходные данные канала
 view_raw-title-guild = Исходные данные сервера

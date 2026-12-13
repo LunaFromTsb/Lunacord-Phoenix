@@ -1,4 +1,4 @@
-# BetterSessions: the new-session notification and the `/phoecord sessions` answer.
+# BetterSessions: the new-session notification and the `/lunacord sessions` answer.
 new-session = New session:
 sessions-none = Discord returned no sessions.
 sessions-header = { $count } sessions

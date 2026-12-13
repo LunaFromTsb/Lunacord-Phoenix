@@ -97,6 +97,9 @@ jobs:
       - name: Build the loader (version.dll, libphoecord_loader.so)
         if: matrix.windows || runner.os == 'Linux'
         run: cargo build --release --locked -p phoecord-loader
+      - name: Build the settings window (lunacord-phoenix-installer.exe, in the portable zip)
+        if: matrix.windows
+        run: cargo build --release --locked -p phoecord-installer-gui
       - name: Archive
         shell: bash
         env:
@@ -161,8 +164,8 @@ jobs:
           cat SHA256SUMS
           sha256sum -c SHA256SUMS
           # Lunacord Phoenix Portable's launcher needs this asset, covered by the owner's signature of SHA256SUMS.
-          grep -Eq '^[0-9a-f]{64} [ *]phoecord-.*-windows-x86_64\.zip$' SHA256SUMS \
-            || { echo "::error::no phoecord-*-windows-x86_64.zip in SHA256SUMS"; exit 1; }
+          grep -Eq '^[0-9a-f]{64} [ *]lunacord-phoenix-.*-windows-x86_64\.zip$' SHA256SUMS \
+            || { echo "::error::no lunacord-phoenix-*-windows-x86_64.zip in SHA256SUMS"; exit 1; }
       - uses: actions/upload-artifact@v7
         with:
           name: release-files
@@ -210,7 +213,7 @@ jobs:
           - **Debian, Ubuntu, Mint:** `Lunacord_<version>_amd64.deb` (`sudo apt install ./Lunacord_<version>_amd64.deb`).
           - **Fedora, openSUSE:** `Lunacord_<version>_x86_64.rpm` (`sudo dnf install ./Lunacord_<version>_x86_64.rpm`).
           - `phoecord-*` archives: the command-line tool, for advanced users and other Linux distributions. Most people want the installer above.
-          - `phoecord-<version>-windows-x86_64.zip`: for Lunacord Phoenix Portable's launcher, not for people.
+          - `lunacord-phoenix-<version>-windows-x86_64.zip`: for Lunacord Phoenix Portable's launcher, not for people.
 
           ## Updating
 

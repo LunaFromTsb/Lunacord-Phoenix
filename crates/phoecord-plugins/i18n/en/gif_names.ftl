@@ -1,5 +1,5 @@
-# GifNames: answers of `/phoecord gifname`.
-gif_names-none = No GIFs named yet. Use `/phoecord gifname action:save name:jolly url:https://...`.
+# GifNames: answers of `/lunacord gifname`.
+gif_names-none = No GIFs named yet. Use `/lunacord gifname action:save name:jolly url:https://...`.
 gif_names-missing = No GIF named :{ $name }:.
 gif_names-saved = Saved :{ $name }:.
 gif_names-replaced = Replaced :{ $name }:.

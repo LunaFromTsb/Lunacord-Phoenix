@@ -3,7 +3,7 @@
 //! Three moments, never in the middle of a session:
 //!
 //! 1. **Check** ([`Updater::check`], at most once a day, in the background of the installer window
-//!    and of `lunacord-phoenix run`): read the release list, take the newest release that is not a draft,
+//!    and of `phoecord run`): read the release list, take the newest release that is not a draft,
 //!    not marked prerelease and has no `-` in its tag; if it is newer than this build, download the
 //!    installer that matches how Lunacord Phoenix was installed ([`Kind`]), the release's `SHA256SUMS` and
 //!    its minisign signature `SHA256SUMS.minisig`; the signature must verify with the public key
@@ -12,9 +12,9 @@
 //!    is the one listed. A build without a key, a missing or bad signature, a missing asset, a
 //!    missing sums file, a file that is not listed in it or any mismatch is refused.
 //! 2. **Apply** ([`Updater::ready`] then [`plan`], at the next start of the window or of
-//!    `lunacord-phoenix run`): the downloaded file is hashed again, then handed to the OS's own installer
+//!    `phoecord run`): the downloaded file is hashed again, then handed to the OS's own installer
 //!    (Windows: the NSIS setup, silent; macOS: the `.app` is replaced from the `.dmg`; Linux: `dpkg`
-//!    or `rpm` through `pkexec`, from the window only, since `lunacord-phoenix run` has nobody to ask for the
+//!    or `rpm` through `pkexec`, from the window only, since `phoecord run` has nobody to ask for the
 //!    password).
 //! 3. **Tell** ([`Updater::settle`], at every start): once the running build is the pending
 //!    version, the update is recorded as applied, its file removed, and the window shows it once.
@@ -43,7 +43,7 @@ pub fn releases_url() -> String {
     let repo = env!("CARGO_PKG_REPOSITORY").trim_end_matches('/');
     let path = repo
         .strip_prefix("https://github.com/")
-        .unwrap_or("LunaFromTsb/Lunacord-Phoenix");
+        .unwrap_or("nanda070/phoecord");
     format!("https://api.github.com/repos/{path}/releases?per_page=20")
 }
 
@@ -59,7 +59,7 @@ pub fn site_url() -> Option<String> {
     Some(if repo.starts_with("https://github.com/") {
         repo.to_string()
     } else {
-        "https://github.com/LunaFromTsb/Lunacord-Phoenix".to_string()
+        "https://github.com/lunafromtsb/lunacord-phoenix".to_string()
     })
 }
 
@@ -290,7 +290,7 @@ impl Fetch for HttpFetch {
     }
 }
 
-/// The network for the check `lunacord-phoenix launch` makes before the client starts: looking for a
+/// The network for the check `phoecord launch` makes before the client starts: looking for a
 /// release (the list, `SHA256SUMS` and its signature) shares one short budget, so a slow or dead
 /// network cannot hold Discord's start; the installer itself gets [`LaunchFetch::DOWNLOAD`].
 pub struct LaunchFetch {
@@ -378,7 +378,7 @@ pub struct State {
     /// The last update that was installed; `shown` once the window told the user.
     #[serde(default)]
     pub applied: Option<Applied>,
-    /// Why the last check or install failed, for the window and `lunacord-phoenix upgrade`.
+    /// Why the last check or install failed, for the window and `phoecord upgrade`.
     #[serde(default)]
     pub error: Option<String>,
     /// The pending version Discord's "ready, installs at the next start" toast was shown for
@@ -398,13 +398,13 @@ pub struct Pending {
     pub sha256: String,
     pub page: String,
     /// Starts that tried to install it. After [`MAX_ATTEMPTS`] it is no longer tried on its own,
-    /// so a setup that keeps failing cannot keep the window from opening; `lunacord-phoenix upgrade`
+    /// so a setup that keeps failing cannot keep the window from opening; `phoecord upgrade`
     /// resets it.
     #[serde(default)]
     pub attempts: u32,
 }
 
-/// How often one downloaded update is tried before it waits for `lunacord-phoenix upgrade`.
+/// How often one downloaded update is tried before it waits for `phoecord upgrade`.
 pub const MAX_ATTEMPTS: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -556,7 +556,7 @@ impl<'a> Updater<'a> {
         let r = self.check_now(&mut s);
         s.error = match &r {
             Err(e) => Some(format!("{e:#}")),
-            // "did not install after N tries" stays until `lunacord-phoenix upgrade` resets the tries.
+            // "did not install after N tries" stays until `phoecord upgrade` resets the tries.
             Ok(_)
                 if s.pending
                     .as_ref()
@@ -722,7 +722,7 @@ impl<'a> Updater<'a> {
             return Ok(None);
         };
         if !self.is_newer(&p.version) || p.attempts >= MAX_ATTEMPTS {
-            return Ok(None); // settled by [`Self::settle`], or waiting for `lunacord-phoenix upgrade`
+            return Ok(None); // settled by [`Self::settle`], or waiting for `phoecord upgrade`
         }
         if self.file_ok(&p) {
             let path = self.dir.join(&p.file);
@@ -764,7 +764,7 @@ impl<'a> Updater<'a> {
             p.attempts += 1;
             if p.attempts >= MAX_ATTEMPTS {
                 s.error = Some(format!(
-                    "Lunacord Phoenix {} did not install after {} tries; run `lunacord-phoenix upgrade` to try again, or install it by hand",
+                    "Lunacord Phoenix {} did not install after {} tries; run `phoecord upgrade` to try again, or install it by hand",
                     p.version, p.attempts
                 ));
             }
@@ -781,7 +781,7 @@ impl<'a> Updater<'a> {
         self.save(&s)
     }
 
-    /// Keep why an install did not go through, for the window and `lunacord-phoenix upgrade`.
+    /// Keep why an install did not go through, for the window and `phoecord upgrade`.
     pub fn record_error(&self, why: &str) -> Result<()> {
         let mut s = self.state();
         s.error = Some(why.to_string());
@@ -789,7 +789,7 @@ impl<'a> Updater<'a> {
     }
 }
 
-/// Who applies the update: the installer window, `lunacord-phoenix run` (autostart), or `lunacord-phoenix launch`
+/// Who applies the update: the installer window, `phoecord run` (autostart), or `phoecord launch`
 /// (the "Discord Phoenix (Lunacord Phoenix)" shortcut) before it starts the client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Who {
@@ -816,12 +816,12 @@ pub enum Action {
 }
 
 /// The NSIS switches Lunacord Phoenix's template understands (`assets/installer/nsis/installer.nsi`):
-/// `/S` silent, `/R` start the window afterwards, `/LAUNCHPROXY` start `lunacord-phoenix run` afterwards
+/// `/S` silent, `/R` start the window afterwards, `/LAUNCHPROXY` start `phoecord run` afterwards
 /// (no flag of its own may start with `P`, `R` or `S`: NSIS `GetOptions` matches prefixes).
 pub const NSIS_SILENT: &str = "/S";
 pub const NSIS_RELAUNCH: &str = "/R";
 pub const NSIS_RUN_PROXY: &str = "/LAUNCHPROXY";
-/// Start `lunacord-phoenix resume-launch` afterwards (and after a failed install too): the launch that
+/// Start `phoecord resume-launch` afterwards (and after a failed install too): the launch that
 /// handed over to the setup, with the arguments [`save_relaunch`] kept.
 pub const NSIS_RUN_CLIENT: &str = "/LAUNCHCLIENT";
 
@@ -834,7 +834,7 @@ pub fn nsis_install_dir(window: &Path) -> Option<String> {
 
 /// How to install `file` from `who`. `window` is the installer window binary; `autostart` says
 /// whether the proxy starts at login (so it is started again after the update). `None`: this
-/// install cannot be updated from here (Linux packages from `lunacord-phoenix run`: no one to type the
+/// install cannot be updated from here (Linux packages from `phoecord run`: no one to type the
 /// password), the window does it.
 pub fn plan(
     kind: &Kind,
@@ -855,7 +855,7 @@ pub fn plan(
             .collect(),
     };
     Some(match (kind, who) {
-        // The setup stops Lunacord Phoenix's proxies (`lunacord-phoenix stop`) and the window before it copies
+        // The setup stops Lunacord Phoenix's proxies (`phoecord stop`) and the window before it copies
         // anything (ruling Q7): the files of a running program are locked on Windows.
         (Kind::Nsis, Who::Window) if autostart => {
             vec![spawn(&[NSIS_SILENT, NSIS_RELAUNCH, NSIS_RUN_PROXY])]
@@ -879,7 +879,7 @@ pub fn plan(
                 program: window.to_path_buf(),
             },
         ],
-        // `lunacord-phoenix run` is the LaunchAgent with KeepAlive: it exits after this and launchd
+        // `phoecord run` is the LaunchAgent with KeepAlive: it exits after this and launchd
         // starts the new binary.
         (Kind::MacApp { app }, Who::Proxy) => vec![Action::ReplaceApp {
             dmg: file.to_path_buf(),
@@ -919,8 +919,12 @@ pub fn execute(actions: &[Action], restart_proxy: &dyn Fn() -> Result<()>) -> Re
     for a in actions {
         match a {
             Action::Spawn { program, args } => {
+                // The setup must not inherit the "this is the copy without a window" mark of a
+                // `phoecord launch` that started it: what it starts has to decide for itself
+                // (`phoecord-cli`'s `detach`).
                 Command::new(program)
                     .args(args)
+                    .env_remove("PHOECORD_DETACHED")
                     .spawn()
                     .with_context(|| format!("starting {}", program.display()))?;
                 exit = true;
@@ -1021,11 +1025,11 @@ pub fn now() -> u64 {
         .unwrap_or_default()
 }
 
-/// How often a running `lunacord-phoenix run` looks again (owner, 2026-12-12: every hour, like
+/// How often a running `phoecord run` looks again (owner, 2026-12-12: every hour, like
 /// [`CHECK_EVERY`]): a found download is installed if no Discord runs.
 pub const RECHECK_EVERY: u64 = CHECK_EVERY;
 
-/// Whether `lunacord-phoenix launch` looks for a release before it starts the client (owner,
+/// Whether `phoecord launch` looks for a release before it starts the client (owner,
 /// 2026-12-12): automatic updates on, nothing downloaded yet (a download is installed by
 /// [`apply_at_launch`] without a lookup), and the last check at least [`CHECK_EVERY`] ago or
 /// never. `now` and `State::last_check` are Unix seconds.
@@ -1041,7 +1045,7 @@ pub const RELAUNCH_FILE: &str = "relaunch.json";
 /// A [`RELAUNCH_FILE`] older than this is not followed: that click is long forgotten.
 pub const RELAUNCH_MAX_AGE: u64 = 15 * 60;
 
-/// What [`save_relaunch`] keeps: the arguments of `lunacord-phoenix launch` (after the program) and the
+/// What [`save_relaunch`] keeps: the arguments of `phoecord launch` (after the program) and the
 /// environment that picked its client.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Relaunch {
@@ -1071,7 +1075,7 @@ pub fn take_relaunch(data_dir: &Path, now: u64) -> Option<Relaunch> {
     (now.saturating_sub(r.at) <= RELAUNCH_MAX_AGE).then_some(r)
 }
 
-/// Why `lunacord-phoenix launch` does not install the downloaded update before it starts the client.
+/// Why `phoecord launch` does not install the downloaded update before it starts the client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LaunchSkip {
     /// `[update] auto = false`.
@@ -1083,7 +1087,7 @@ pub enum LaunchSkip {
     ClientRunning,
 }
 
-/// Whether `lunacord-phoenix launch` installs the update before it starts the client (owner,
+/// Whether `phoecord launch` installs the update before it starts the client (owner,
 /// 2026-12-11): only with automatic updates on, a verified download, and no Discord running.
 pub fn apply_at_launch(auto: bool, ready: bool, client_running: bool) -> Result<(), LaunchSkip> {
     if !auto {
@@ -1097,7 +1101,7 @@ pub fn apply_at_launch(auto: bool, ready: bool, client_running: bool) -> Result<
     }
 }
 
-/// Whether a running `lunacord-phoenix run` may install a download now: nobody uses it. `loaders` is the
+/// Whether a running `phoecord run` may install a download now: nobody uses it. `loaders` is the
 /// loader IPC connections it serves (one per Phoenix through Lunacord Phoenix), `client_running` whether
 /// any Discord client runs (an Electron client through the proxy has no loader).
 pub fn proxy_may_apply(auto: bool, loaders: usize, client_running: bool) -> bool {
@@ -1245,7 +1249,7 @@ mod tests {
 
     /// A fake GitHub with release 0.6.0 carrying the Windows setup, SHA256SUMS and its signature.
     fn github(setup: &[u8], listed: Option<&[u8]>) -> FakeFetch {
-        let name = "lunacord-phoenix-installer_0.6.0_x64-setup.exe";
+        let name = "PhoeCord_0.6.0_x64-setup.exe";
         let list = serde_json::json!([
             release("v0.7.0-rc.1", false, true, &[name]),
             release("v0.6.0", false, false, &[name, SUMS, SUMS_SIG]),
@@ -1256,7 +1260,7 @@ mod tests {
         f.bodies
             .insert(format!("https://dl.test/v0.6.0/{name}"), setup.to_vec());
         let sums = format!(
-            "{}  {name}\n{}  Lunacord_0.6.0_amd64.deb\n",
+            "{}  {name}\n{}  PhoeCord_0.6.0_amd64.deb\n",
             sha256_hex(listed.unwrap_or(setup)),
             "0".repeat(64)
         );
@@ -1285,11 +1289,11 @@ mod tests {
     #[test]
     fn only_a_release_signed_with_the_compiled_key_is_downloaded() {
         let t = tempfile::tempdir().unwrap();
-        let setup_url = "https://dl.test/v0.6.0/lunacord-phoenix-installer_0.6.0_x64-setup.exe";
+        let setup_url = "https://dl.test/v0.6.0/PhoeCord_0.6.0_x64-setup.exe";
 
         // No signature file in the release.
         let mut f = github(b"setup", None);
-        let name = "lunacord-phoenix-installer_0.6.0_x64-setup.exe";
+        let name = "PhoeCord_0.6.0_x64-setup.exe";
         let list = serde_json::json!([release("v0.6.0", false, false, &[name, SUMS])]);
         f.bodies.insert(LIST.into(), list.to_string().into_bytes());
         let e = updater(t.path(), Kind::Nsis, &f)
@@ -1420,7 +1424,7 @@ mod tests {
 
     /// GitHub's pages without its API: release 0.6.0 signed with `key` under `comment`.
     fn pages_only(key: &TestKey, comment: &str) -> FakeFetch {
-        let name = "lunacord-phoenix-installer_0.6.0_x64-setup.exe";
+        let name = "PhoeCord_0.6.0_x64-setup.exe";
         let sums = format!("{}  {name}\n", sha256_hex(b"setup"));
         let sig = key.sign(sums.as_bytes(), comment);
         let mut f = FakeFetch::default();
@@ -1444,7 +1448,7 @@ mod tests {
         match u.check(1, true).unwrap() {
             Checked::Ready(p) => {
                 assert_eq!(p.version, "0.6.0");
-                assert_eq!(p.file, "lunacord-phoenix-installer_0.6.0_x64-setup.exe");
+                assert_eq!(p.file, "PhoeCord_0.6.0_x64-setup.exe");
                 assert_eq!(p.page, format!("{SITE}/releases/tag/v0.6.0"));
             }
             other => panic!("expected a download, got {other:?}"),
@@ -1601,13 +1605,13 @@ mod tests {
         let e = u.check(1_000, false).unwrap_err();
         assert_eq!(
             e.downcast_ref::<Refused>(),
-            Some(&Refused::Mismatch("lunacord-phoenix-installer_0.6.0_x64-setup.exe".into()))
+            Some(&Refused::Mismatch("PhoeCord_0.6.0_x64-setup.exe".into()))
         );
         assert!(u.ready().unwrap().is_none());
         assert!(
             !t.path()
                 .join(DIR)
-                .join("lunacord-phoenix-installer_0.6.0_x64-setup.exe")
+                .join("PhoeCord_0.6.0_x64-setup.exe")
                 .exists()
         );
         assert!(u.state().error.unwrap().contains("does not match"));
@@ -1641,7 +1645,7 @@ mod tests {
             "v0.6.0",
             false,
             false,
-            &["lunacord-phoenix-installer_0.6.0_x64-setup.exe"]
+            &["PhoeCord_0.6.0_x64-setup.exe"]
         )]);
         f.bodies.insert(LIST.into(), list.to_string().into_bytes());
         let e = updater(t.path(), Kind::Nsis, &f)
@@ -1813,7 +1817,7 @@ mod tests {
         let u = updater(t.path(), Kind::Nsis, &f);
         u.check(1, false).unwrap();
         std::fs::write(
-            t.path().join(DIR).join("lunacord-phoenix-installer_0.6.0_x64-setup.exe"),
+            t.path().join(DIR).join("PhoeCord_0.6.0_x64-setup.exe"),
             b"evil",
         )
         .unwrap();
@@ -1822,7 +1826,7 @@ mod tests {
         assert!(
             !t.path()
                 .join(DIR)
-                .join("lunacord-phoenix-installer_0.6.0_x64-setup.exe")
+                .join("PhoeCord_0.6.0_x64-setup.exe")
                 .exists()
         );
     }
@@ -1838,8 +1842,8 @@ mod tests {
             u.begin_apply().unwrap(); // ...and the setup did not install it
         }
         assert!(u.ready().unwrap().is_none(), "the window must open");
-        assert!(u.state().error.unwrap().contains("lunacord-phoenix upgrade"));
-        // `lunacord-phoenix upgrade` (a forced check) gives it its tries back, without a new download.
+        assert!(u.state().error.unwrap().contains("phoecord upgrade"));
+        // `phoecord upgrade` (a forced check) gives it its tries back, without a new download.
         assert!(matches!(u.check(2, true).unwrap(), Checked::Ready(_)));
         assert!(u.ready().unwrap().is_some());
     }
@@ -1864,7 +1868,7 @@ mod tests {
         assert!(
             !t.path()
                 .join(DIR)
-                .join("lunacord-phoenix-installer_0.6.0_x64-setup.exe")
+                .join("PhoeCord_0.6.0_x64-setup.exe")
                 .exists()
         );
         assert_eq!(u.settle().unwrap(), Some(a), "still unshown");
@@ -1948,7 +1952,9 @@ mod tests {
                 "{switch}"
             );
         }
-        assert!(nsi.contains("lunacord-phoenix.exe\" resume-launch"));
+        // The console programs are started hidden (a plain `Exec` opens a visible console).
+        assert!(nsi.contains("lunacord-phoenix.exe' 'resume-launch' SW_HIDE"));
+        assert!(nsi.contains("lunacord-phoenix.exe' 'run' SW_HIDE"));
         assert!(nsi.contains("Function .onInstFailed"));
     }
 
@@ -2052,7 +2058,7 @@ mod tests {
         if std::env::var_os("PHOECORD_UPDATE_URL").is_none() {
             assert_eq!(
                 releases_url(),
-                "https://api.github.com/repos/LunaFromTsb/Lunacord-Phoenix/releases?per_page=20"
+                "https://api.github.com/repos/lunafromtsb/lunacord-phoenix/releases?per_page=20"
             );
         }
         assert!(is_loopback_http("http://127.0.0.1:8080/x"));

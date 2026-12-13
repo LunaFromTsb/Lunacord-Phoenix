@@ -1,4 +1,4 @@
-# SpoilerMode: `/phoecord spoiler` and its notification.
+# SpoilerMode: `/lunacord spoiler` and its notification.
 spoiler_mode-title = SpoilerMode
 spoiler_mode-too-long = Сообщение слишком длинное для спойлера, оно отправлено как есть.
 spoiler_mode-on = Режим спойлера **включён**: всё, что вы отправляете, уходит под спойлером.

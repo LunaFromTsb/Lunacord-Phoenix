@@ -1,4 +1,4 @@
-# SilentDelete: answers of `/phoecord silentdelete` and `/phoecord silentpurge`.
+# SilentDelete: answers of `/lunacord silentdelete` and `/lunacord silentpurge`.
 silent_delete-started = Silent delete started.
 silent_delete-purge-started = Silent purge of { $count } message(s) started.
 silent_delete-purged = Successfully silently deleted { $count } message(s).

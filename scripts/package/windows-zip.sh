@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
 # Builds lunacord-phoenix-<tag>-windows-x86_64.zip: the Windows binaries without an installer.
-# Used by release.yml and the Lunacord Phoenix Portable launcher.
+# Used by release.yml (windows runner) and by Lunacord Phoenix Portable's launcher, which unpacks the zip
+# into its `app\` folder and matches the asset name `^lunacord-phoenix-.*-windows-x86_64\.zip$`.
 #
 # Usage: scripts/package/windows-zip.sh <tag> <out-dir> [<release-dir>]
 #   <tag>          the release tag, e.g. v1.0.3 (a dev build uses dev-<sha>)
 #   <out-dir>      where the .zip is written
-#   <release-dir>  where lunacord-phoenix.exe and phoecord_loader.dll are (default: target/release)
+#   <release-dir>  where lunacord-phoenix.exe, lunacord-phoenix-installer.exe and phoecord_loader.dll are (default: target/release)
 #
 # The zip has NO top-level folder (unpack it straight into the target folder) and the same layout
 # as an installed Lunacord Phoenix, so `lunacord-phoenix.exe` finds the loader the same way (`loader::default_source`):
 #   lunacord-phoenix.exe
-#   loader\version.dll     the loader, built as phoecord_loader.dll; never beside the executable,
+#   lunacord-phoenix-installer.exe the settings window; beside lunacord-phoenix.exe it finds it and, with a
+#                          portable.txt next to or above it, runs on the portable folders only
+#   loader\version.dll     the loader, built as phoecord_loader.dll; never beside lunacord-phoenix.exe,
 #                          where the DLL search order would load it into Lunacord Phoenix's own programs
 #   LICENSE, NOTICE, TERMS.md, TERMS.ru.md, LICENSES\...
-# The window (lunacord-phoenix-installer.exe) is not in it.
 set -euo pipefail
 
 tag=${1:?usage: windows-zip.sh <tag> <out-dir> [<release-dir>]}
@@ -31,6 +33,7 @@ done
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 cp "$rel/lunacord-phoenix.exe" "$stage/"
+cp "$rel/lunacord-phoenix-installer.exe" "$stage/"
 mkdir "$stage/loader"
 cp "$rel/phoecord_loader.dll" "$stage/loader/version.dll"
 for f in LICENSE NOTICE TERMS.md TERMS.ru.md; do
@@ -55,11 +58,11 @@ with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
 PY
 fi
 
-# The launcher needs these two at fixed places; fail the release build if they are not there.
+# The launcher needs these three at fixed places; fail the release build if they are not there.
 "$py" - "$out/$name" <<'PY'
 import sys, zipfile
 names = zipfile.ZipFile(sys.argv[1]).namelist()
-for need in ("lunacord-phoenix.exe", "loader/version.dll"):
+for need in ("lunacord-phoenix.exe", "lunacord-phoenix-installer.exe", "loader/version.dll"):
     if need not in names:
         sys.exit(f"::error::{need} is not in {sys.argv[1]}")
 if "version.dll" in names:

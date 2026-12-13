@@ -1,4 +1,4 @@
-# ViewRaw: answers of `/phoecord viewraw` (titles are Vencord's modal titles).
+# ViewRaw: answers of `/lunacord viewraw` (titles are Vencord's modal titles).
 view_raw-title-message = Raw Message Data
 view_raw-title-channel = Raw Channel Data
 view_raw-title-guild = Raw Guild Data

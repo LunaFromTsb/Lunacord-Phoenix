@@ -51,7 +51,7 @@ Closed 26.11.2026; the tasks still open then moved to Phase 2 (2.1.10, 2.2.11, 2
 - `fake_nitro` (emoji; stickers and stream quality separately)
 - `message_logger` (cache, deleted and edited, `lunacord-phoenix log`)
 - New: `clear_urls`, strip tracking parameters from outgoing messages
-- New: Lunacord Phoenix slash commands (`/phoecord plugins`, `/phoecord toggle`), a local reply to `POST /interactions`
+- New: Lunacord Phoenix slash commands (`/lunacord plugins`, `/lunacord toggle`), a local reply to `POST /interactions`
 - `lunacord-phoenix import-vencord` via the `vencord` field in manifests
 - Vencord parity, network parts: every 🌐 plugin and the data part of every 🌐 + 🎨 plugin in [`docs/PLUGINS.md`](PLUGINS.md), including the owner's userplugins (tasks 1.2.10–1.2.19)
 
@@ -150,8 +150,8 @@ The goal is full Vencord parity on Phoenix, visual plugins and panels included: 
 | 4 | ClearURLs | Network | ✅ native (1.2.7); WASM build is 1.3.8 |
 | 5 | SilentTyping | Network | ✅ |
 | 6 | ShowHiddenChannels | Network + UI | ⛔ removed (owner's ruling, 2026-11-26) |
-| 7 | Translate | Network + UI | ✅ network (`/phoecord translate`, auto-translate; Phoenix in-process 2.4.1), ✅ UI data, ✅ translation, "Dismiss" and hover button on the row (2.4.9, not checked live), ✅ chat bar button (2.4.11) and window (2.4.10, in 0.9.0) |
-| 8 | PlatformIndicators | Network + UI | ✅ data (`/phoecord platforms`; Phoenix in-process 2.4.1; for the UI, 2.4.9), ✅ pills on the profile and member list (2.4.9, not checked live) |
+| 7 | Translate | Network + UI | ✅ network (`/lunacord translate`, auto-translate; Phoenix in-process 2.4.1), ✅ UI data, ✅ translation, "Dismiss" and hover button on the row (2.4.9, not checked live), ✅ chat bar button (2.4.11) and window (2.4.10, in 0.9.0) |
+| 8 | PlatformIndicators | Network + UI | ✅ data (`/lunacord platforms`; Phoenix in-process 2.4.1; for the UI, 2.4.9), ✅ pills on the profile and member list (2.4.9, not checked live) |
 | 9 | PermissionsViewer | UI | ✅ data, ✅ chips on the profile (2.4.9, not checked live), ✅ popout and modal (2.4.10, in 0.9.0); the button beside the roles was 2.4.16, now P.1 of [`docs/phase-2-plugins/`](phase-2-plugins/README.md) (ken) |
 | 10 | ViewIcons | UI | ✅ data, ✅ picture buttons on the profile (2.4.9, not checked live), ✅ image window (2.4.10, in 0.9.0); ✅ a click on the client's own avatar (2.4.16); the banner and group DM icons are P.1 of [`docs/phase-2-plugins/`](phase-2-plugins/README.md) (ken; the banner click in PR #505) |
 

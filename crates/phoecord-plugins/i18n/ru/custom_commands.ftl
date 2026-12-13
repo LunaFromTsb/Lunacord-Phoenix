@@ -1,5 +1,5 @@
-# CustomCommands: ответы `/phoecord tags` и `/phoecord tag`.
-custom_commands-none = Тегов пока нет. Создайте первый: `/phoecord tags action:create`.
+# CustomCommands: ответы `/lunacord tags` и `/lunacord tag`.
+custom_commands-none = Тегов пока нет. Создайте первый: `/lunacord tags action:create`.
 custom_commands-missing = Тега с именем **{ $name }** не существует!
 custom_commands-deleted = Тег **{ $name }** удалён!
 custom_commands-created = Тег **{ $name }** создан.

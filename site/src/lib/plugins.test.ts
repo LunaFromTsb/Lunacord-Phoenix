@@ -11,7 +11,7 @@ const md = `# Plugins
 |:---|:---|:---|:---|:---|
 | ClearURLs | Strip tracking parameters | 🌐 Network | v1.0 | done |
 | ConsoleJanitor | Silence console noise | ⛔ N/A | — | web console only |
-| FakeDeafen | Look deafened | 🌐 Network | v1.0 | done: data — \`/phoecord fakedeafen [on\\|off]\` |
+| FakeDeafen | Look deafened | 🌐 Network | v1.0 | done: data — \`/lunacord fakedeafen [on\\|off]\` |
 | BetterGifPicker | Server folders | 🎨 UI | v1.0 | 2 |
 | Detector | Flag members | 🌐 + 🎨 | — | partial: data |
 
@@ -65,7 +65,7 @@ test("escaped pipes stay inside a cell", () => {
 
 test("keeps the note, the release and a slug", () => {
   const by = Object.fromEntries(parsePluginsMd(md).map((x) => [x.name, x]));
-  assert.equal(by.FakeDeafen.note, "done: data — `/phoecord fakedeafen [on|off]`");
+  assert.equal(by.FakeDeafen.note, "done: data — `/lunacord fakedeafen [on|off]`");
   assert.equal(by.Settings.note, "settings tab");
   assert.equal(releaseOf(by.ClearURLs.target), "v1.0");
   assert.equal(releaseOf(by.BetterGifPicker.target), "v1.0");

@@ -171,6 +171,10 @@ pub struct App {
     /// Lunacord's own updates: the latest note and the last error (`crate::update`).
     pub update_note: Option<crate::update::Note>,
     pub update_error: Option<String>,
+    /// The "Check for updates" button's state (`crate::update::check_now`).
+    pub update_check: crate::update::CheckState,
+    /// What the window offers (portable mode hides what would write to the PC).
+    pub actions: crate::portable_ui::Actions,
     /// Phoenix Stable and Canary and their downloads (`crate::discord_build`).
     pub discord: crate::discord_build::State,
     pub dialog: Option<Dialog>,
@@ -225,6 +229,7 @@ impl App {
             .filter(|m| chain.uses_gateway(&m.id))
             .map(|m| m.id.clone())
             .collect();
+        let actions = crate::portable_ui::Actions::new(mode.portable());
         let (backend, rx) = Backend::start(mode, cc.egui_ctx.clone());
         let mut app = App {
             backend,
@@ -262,6 +267,8 @@ impl App {
             ),
             update_note: None,
             update_error: None,
+            update_check: crate::update::CheckState::Idle,
+            actions,
             discord: crate::discord_build::State::default(),
             dialog: None,
             closing: None,
@@ -428,6 +435,23 @@ impl App {
     fn handle(&mut self, ctx: &egui::Context, m: Msg) {
         match m {
             Msg::Update(n) => self.update_noted(ctx, n),
+            Msg::UpdateChecked(st) => {
+                // No toast: the answer is on the button's line in Settings.
+                match &st {
+                    crate::update::CheckState::Available(v) => {
+                        self.update_note = Some(crate::update::Note::Ready(v.clone()));
+                        self.update_error = None;
+                    }
+                    crate::update::CheckState::Manual { version, page } => {
+                        self.update_note = Some(crate::update::Note::Manual {
+                            version: version.clone(),
+                            page: page.clone(),
+                        });
+                    }
+                    _ => {}
+                }
+                self.update_check = st;
+            }
             Msg::DiscordBuild(e) => {
                 let now = ctx.input(|i| i.time);
                 if let Some(v) = self.discord.handle(e, now) {

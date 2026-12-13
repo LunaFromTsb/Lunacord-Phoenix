@@ -1,4 +1,4 @@
-# BetterSessions: уведомление о новом сеансе и ответ `/phoecord sessions`.
+# BetterSessions: уведомление о новом сеансе и ответ `/lunacord sessions`.
 new-session = Новый сеанс:
 sessions-none = Discord не вернул ни одного сеанса.
 sessions-header = Сеансов: { $count }

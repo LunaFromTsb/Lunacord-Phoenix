@@ -1,5 +1,5 @@
-# GifNames: ответы `/phoecord gifname`.
-gif_names-none = Имён для GIF пока нет. Используйте `/phoecord gifname action:save name:jolly url:https://...`.
+# GifNames: ответы `/lunacord gifname`.
+gif_names-none = Имён для GIF пока нет. Используйте `/lunacord gifname action:save name:jolly url:https://...`.
 gif_names-missing = GIF с именем :{ $name }: нет.
 gif_names-saved = Сохранено :{ $name }:.
 gif_names-replaced = Заменено :{ $name }:.

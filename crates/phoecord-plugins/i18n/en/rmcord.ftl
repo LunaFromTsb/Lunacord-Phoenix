@@ -1,4 +1,4 @@
-# rmcord: answers of `/phoecord rmcord` and the progress lines of the script.
+# rmcord: answers of `/lunacord rmcord` and the progress lines of the script.
 rmcord-warning = Warning: automating actions on a user account can break Discord's Terms of Service. Your account can be rate limited, suspended or banned, and deleted messages are gone for good. You use this at your own risk; the authors have no affiliation with Discord and accept no liability.
 rmcord-help =
     **rmcord**: delete your own messages in bulk. Pick the control with `action`:
@@ -8,8 +8,8 @@ rmcord-help =
     Messages go one by one: a search page every 10 s, a delete every 0.6 s, slower after Discord rate limits.
 rmcord-not-signed-in = Not signed in yet: wait for the gateway to connect, then try again.
 rmcord-no-channels = Give at least one channel id in `channels`.
-rmcord-already-running = A deletion is already running. Stop it first with `/phoecord rmcord stop`.
-rmcord-started = Started deleting your messages in { $count } channel(s). Follow it with `/phoecord rmcord status`.
+rmcord-already-running = A deletion is already running. Stop it first with `/lunacord rmcord stop`.
+rmcord-started = Started deleting your messages in { $count } channel(s). Follow it with `/lunacord rmcord status`.
 rmcord-schedule-failed = Could not set the timer: { $error }
 rmcord-need-at = Give `at` (YYYY-MM-DDTHH:MM, your local time).
 rmcord-schedule-past = That time is already past.
@@ -85,7 +85,7 @@ rmcord-report-filtered = { $count } skipped by your filters.
 
 # The title bar's button (#541)
 rmcord-title-button = 🗑 rmcord
-rmcord-title-idle = Open a channel and click this button again to delete your messages there, or right-click a channel: Delete My Messages. `/phoecord rmcord` has the filters and the schedule.
+rmcord-title-idle = Open a channel and click this button again to delete your messages there, or right-click a channel: Delete My Messages. `/lunacord rmcord` has the filters and the schedule.
 rmcord-title-running = 🗑 rmcord: deleting (pause / stop)
 rmcord-title-paused = 🗑 rmcord: paused (resume / stop)
 menu-rmcord-running = Delete My Messages: pause / stop

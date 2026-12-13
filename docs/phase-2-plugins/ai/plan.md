@@ -60,7 +60,7 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 ### P.14. VoiceMessages (owner: meeeooooowwwwwww; v1.0)
 
-**Left:** recording in the client (`/phoecord voicemessage` is done). **Where:** chat input. **From:** PLUGINS.md.
+**Left:** recording in the client (`/lunacord voicemessage` is done). **Where:** chat input. **From:** PLUGINS.md.
 
 ### P.15. BlurNSFW (owner: jinjer; v1.0)
 
@@ -78,11 +78,11 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 ### P.18. FollowUser (owner: ctyzc; v1.0)
 
-**Left:** the user menu entry and the header icon (the data and `/phoecord follow` are done). **Where:** menu, header. **From:** PLUGINS.md.
+**Left:** the user menu entry and the header icon (the data and `/lunacord follow` are done). **Where:** menu, header. **From:** PLUGINS.md.
 
 ### P.19. PauseInvitesForever (owner: ctyzc; v1.0)
 
-**Left:** the link in the invite dialog (the data and `/phoecord pauseinvites` are done). **Where:** invite dialog. **From:** PLUGINS.md.
+**Left:** the link in the invite dialog (the data and `/lunacord pauseinvites` are done). **Where:** invite dialog. **From:** PLUGINS.md.
 
 ### P.20. BetterRoleContext (owner: ctyzc; v1.0)
 
@@ -94,7 +94,7 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 **Archived (owner's ruling, 2026-12-13); nothing is left to do.** What follows is the old text.
 
-**Left:** the settings page and the preview (the RPC and `/phoecord rpc` are done). **Where:** settings. **From:** PLUGINS.md.
+**Left:** the settings page and the preview (the RPC and `/lunacord rpc` are done). **Where:** settings. **From:** PLUGINS.md.
 
 ### P.22. Experiments (owner: ctyzc; v1.0)
 
@@ -102,7 +102,7 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 ### P.23. BetterSessions (owner: ctyzc; v1.0)
 
-**Left:** the names, badge and icons in the sessions list (alerts and `/phoecord sessions` are done). **Where:** settings. **From:** PLUGINS.md.
+**Left:** the names, badge and icons in the sessions list (alerts and `/lunacord sessions` are done). **Where:** settings. **From:** PLUGINS.md.
 
 ### P.24. VcNarrator (owner: buslan; v1.0)
 
@@ -348,7 +348,7 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 ### P.80. TypingIndicator (owner: buslan; v1.0)
 
-**Left:** the icon or dots in the channel list while someone types (the data and `/phoecord typing` are done); needs a GPUI decoration on the channel row. **Where:** channel list. **From:** 2.4.27 (its source code needs a GPUI layer Lunacord Phoenix does not have, so it is written here).
+**Left:** the icon or dots in the channel list while someone types (the data and `/lunacord typing` are done); needs a GPUI decoration on the channel row. **Where:** channel list. **From:** 2.4.27 (its source code needs a GPUI layer Lunacord Phoenix does not have, so it is written here).
 
 ### P.81. MemberCount (owner: buslan; v1.0)
 

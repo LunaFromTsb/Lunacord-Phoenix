@@ -1,4 +1,4 @@
-# Translate: answers of `/phoecord translate` and `/phoecord autotranslate`.
+# Translate: answers of `/lunacord translate` and `/lunacord autotranslate`.
 translate-result = { $text }
     -# Translated from { $language }
 translate-auto-on = Auto-translate is **on**: your messages are translated before they are sent.
@@ -26,4 +26,4 @@ window-auto-off = Auto-translate is off.
 window-hint = Leave a field empty to keep its language. Type a code like de or a name like German; auto detects the language of the source.
 window-save = Save
 window-close = Close
-window-not-here = The Translate window needs Lunacord Phoenix inside Phoenix; use the settings tab or /phoecord translate instead.
+window-not-here = The Translate window needs Lunacord Phoenix inside Phoenix; use the settings tab or /lunacord translate instead.

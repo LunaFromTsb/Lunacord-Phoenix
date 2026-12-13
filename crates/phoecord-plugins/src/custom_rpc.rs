@@ -17,7 +17,7 @@
 //! is an asset name of the app or a link), `buttonOneText`, `buttonOneURL`, `buttonTwoText`,
 //! `buttonTwoURL`, `partySize`, `partyMaxSize`.
 //!
-//! The settings are on Lunacord's settings tab (2.4.2, every key above). The preview (P.21):
+//! The settings are on Lunacord Phoenix's settings tab (2.4.2, every key above). The preview (P.21):
 //! the client's settings page is not located, so the preview Vencord draws under its settings is
 //! a window of its own, opened by a "Rich Presence" button under Home in the server list
 //! (`MenuKind::ServerList`, entry [`BUTTON`]). It shows the activity the settings build now: the
@@ -75,7 +75,7 @@ impl CustomRpc {
                     env!("CARGO_PKG_VERSION"),
                     "Add a fully custom Rich Presence to your profile",
                 );
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("CustomRPC".into());
                 m.menu = vec![
                     MenuEntry::new(BUTTON, "server-list-rpc-preview")
@@ -89,7 +89,7 @@ impl CustomRpc {
         }
     }
 
-    /// `/lunacord rpc`.
+    /// `/lunacord rpc`. Archived: no longer registered as a slash command.
     pub fn command(&self) -> Box<dyn Subcommand> {
         kept_answer(
             PLUGIN_ID,
@@ -560,7 +560,7 @@ mod tests {
         );
         // Resent by /lunacord rpc and passing again: still one copy.
         let mut body = j(
-            r#"{"type":2,"channel_id":"9","data":{"name":"lunacord","options":[{"type":1,"name":"rpc"}]}}"#,
+            r#"{"type":2,"channel_id":"9","data":{"name":"phoecord","options":[{"type":1,"name":"rpc"}]}}"#,
         );
         p.on_event(
             &mut h,

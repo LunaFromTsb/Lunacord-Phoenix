@@ -1,4 +1,4 @@
-# KeywordNotify: the notification and `/phoecord keywords`.
+# KeywordNotify: the notification and `/lunacord keywords`.
 keyword_notify-plugin-title = KeywordNotify
 keyword_notify-invalid = Ключевых слов с ошибкой в регулярном выражении: { $count }; они пропущены.
 keyword_notify-title = «{ $text }» в { $place }

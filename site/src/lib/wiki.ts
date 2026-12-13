@@ -184,7 +184,7 @@ export const WIKI: Record<Lang, Group[]> = {
             { ul: [
               "A **Gateway plugin** takes effect when Discord reconnects: press Ctrl+R in Discord.",
               "Plugin settings live in `config.toml` (section `[plugins.<id>]`) and in the window's Settings; the file is reloaded on change, and a mistake is reported as `config not reloaded` in the log.",
-              "Many plugins answer in chat to a `/phoecord ...` command with a local message only you see.",
+              "Many plugins answer in chat to a `/lunacord ...` command with a local message only you see.",
               "A plugin's entry in a message's right-click menu is drawn only where it fits (Silent Delete on your own messages, image entries on messages with an image, and so on). Plugin buttons in the chat bar and under Home in the server list are icons; hover one for its name.",
               "Browse everything, with status and layer, on the [Plugins](/plugins) page.",
             ] },
@@ -633,7 +633,7 @@ export const WIKI: Record<Lang, Group[]> = {
             { ul: [
               "**Плагин Gateway** вступает в силу при переподключении Discord: нажмите Ctrl+R в Discord.",
               "Настройки плагинов лежат в `config.toml` (раздел `[plugins.<id>]`) и в настройках окна; файл перечитывается при изменении, а ошибка отмечается в логе как `config not reloaded`.",
-              "Многие плагины отвечают в чате на команду `/phoecord ...` локальным сообщением, видимым только вам.",
+              "Многие плагины отвечают в чате на команду `/lunacord ...` локальным сообщением, видимым только вам.",
               "Пункт плагина в меню сообщения рисуется только там, где он подходит (Silent Delete у ваших сообщений, пункты про картинки у сообщений с картинкой и так далее). Кнопки плагинов в поле ввода и под Home в списке серверов это иконки; наведите на неё, чтобы увидеть название.",
               "Все плагины со статусом и слоем есть на странице [Плагины](/ru/plugins).",
             ] },

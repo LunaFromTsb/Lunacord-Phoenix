@@ -1,4 +1,4 @@
-# KeywordNotify: the notification and `/phoecord keywords`.
+# KeywordNotify: the notification and `/lunacord keywords`.
 keyword_notify-plugin-title = KeywordNotify
 keyword_notify-invalid = { $count } keyword(s) are not valid regular expressions and are skipped.
 keyword_notify-title = "{ $text }" in { $place }

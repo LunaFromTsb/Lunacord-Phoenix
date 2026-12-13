@@ -1,4 +1,4 @@
-# petpet: ответы `/phoecord petpet`.
+# petpet: ответы `/lunacord petpet`.
 petpet-no-image = Картинка не указана!
 petpet-delay = Задержка должна быть не меньше 20.
 petpet-resolution = Разрешение должно быть числом от 1 до 512.
