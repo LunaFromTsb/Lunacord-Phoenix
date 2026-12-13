@@ -68,6 +68,7 @@ jobs:
     if: github.event_name != 'pull_request'
     needs: build
     runs-on: windows-latest
+    timeout-minutes: 125
     permissions:
       pages: write
       id-token: write
@@ -78,5 +79,5 @@ jobs:
       - id: deployment
         uses: actions/deploy-pages@v5
         with:
-          # Pages has recently needed more than ten minutes to sync this site.
-          timeout: 1800000
+          # Allow two hours for Pages to sync, plus job time for setup and cleanup.
+          timeout: 7200000
