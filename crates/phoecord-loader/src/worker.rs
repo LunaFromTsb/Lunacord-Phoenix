@@ -3937,7 +3937,7 @@ fn message_body_surface(
     log: &Logger,
     builders: crate::hooks::element::Builders,
 ) {
-    use crate::hooks::{abi::Memory, message_body};
+    use crate::hooks::message_body;
     let Some(layouts) = crate::structural::layouts() else {
         return;
     };
@@ -3954,10 +3954,13 @@ fn message_body_surface(
     // a wrapper only.
     let div_style = builders.styling.and_then(|styling| {
         let mut code = [0u8; 40];
-        crate::hooks::ProcessMemory
-            .read(styling.style as usize, &mut code)
-            .then(|| message_body::DivStyle::decode(&code))
-            .flatten()
+        crate::hooks::abi::Memory::read(
+            &crate::hooks::ProcessMemory,
+            styling.style as usize,
+            &mut code,
+        )
+        .then(|| message_body::DivStyle::decode(&code))
+        .flatten()
     });
     message_body::configure(layout);
     log.log(&format!(
