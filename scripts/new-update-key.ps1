@@ -39,9 +39,14 @@ if (Test-Path $pendingPublic) { throw "pending public key already exists: $pendi
 if ($Rotate) {
     Write-Host 'Replacing the release key. Rebuild Windows before signing; existing installs need a manual reinstall.'
 }
-& $minisign -G -p $pendingPublic -s $SecretKey
+& $minisign -G -E -p $pendingPublic -s $SecretKey
 if ($LASTEXITCODE -ne 0) { throw 'minisign -G failed; the committed public key was preserved' }
 if ((Get-Content $pendingPublic | Where-Object { $_.Trim() }).Count -lt 2) { throw 'minisign did not produce a public key' }
+$keyLine = @(Get-Content $pendingPublic | Where-Object { $_.Trim() -and -not $_.StartsWith('untrusted comment:') })[0]
+$keyBytes = [Convert]::FromBase64String($keyLine)
+if ($keyBytes.Length -ne 42 -or $keyBytes[0] -ne 69 -or $keyBytes[1] -ne 100) {
+    throw 'Generated public key is not Ed25519; committed public key was preserved'
+}
 Copy-Item -LiteralPath $pendingPublic -Destination $pub -Force
 Remove-Item -LiteralPath $pendingPublic
 

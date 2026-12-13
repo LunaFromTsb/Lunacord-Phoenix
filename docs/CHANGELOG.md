@@ -4,6 +4,9 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+- All workflows now use Windows runners only; Linux and macOS validation jobs have been removed.
+- Release key generation explicitly uses Ed25519, matching the updater verifier.
+
 - Synced PhoeCord upstream through `9a9c5a20`: MessageLogger body colours and deleted-message retention, BetterSettings, ComposerSelect, theme refresh and PinDMs fixes. Lunacord Phoenix branding, signing key, Discord invite and Windows-only release assets are retained.
 
 ## [1.0.6] - 2026-12-13

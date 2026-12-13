@@ -22,6 +22,10 @@ env:
   CARGO_TERM_COLOR: always
   PACKAGER_VERSION: "0.11.8"
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   package:
     name: installers (${{ matrix.os }})
@@ -57,9 +61,6 @@ jobs:
           if grep -E '(^|[ \/])version\.dll$' listing.txt | grep -v loader; then
             echo "::error::version.dll next to the binaries"; exit 1
           fi
-      - name: Name the files
-        shell: bash
-        run: bash scripts/package/name-files.sh target/packages
       - name: SHA256SUMS
         shell: bash
         working-directory: target/packages

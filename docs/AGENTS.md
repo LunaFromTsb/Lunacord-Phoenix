@@ -54,4 +54,4 @@ A large document starts with a line `Checked against code: <sha>, <date>.` Whoev
 bash scripts/check.sh            # Windows: powershell -File scripts/check.ps1
 ```
 
-It runs, in order and stopping at the first failure: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `python scripts/gen_decisions.py --check`, `python scripts/check_i18n.py`. CI runs the same on Linux, Windows and macOS. Put the result in the PR's "Checks" section or link the green CI run.
+It runs, in order and stopping at the first failure: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `python scripts/gen_decisions.py --check`, `python scripts/check_i18n.py`. CI runs the same on Windows only. Put the result in the PR's "Checks" section or link the green CI run.

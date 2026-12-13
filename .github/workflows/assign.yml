@@ -23,10 +23,14 @@ permissions:
   pull-requests: write
   issues: write
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   assign:
     name: assign Nanda070
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     # A fork's own run cannot write; the sweep assigns its pull request instead.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     steps:
