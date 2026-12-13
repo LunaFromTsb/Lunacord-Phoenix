@@ -16,6 +16,7 @@ on:
       - "crates/phoecord-plugins/src/settings.rs"
       - "crates/phoecord-plugins/i18n/**"
       - ".github/workflows/pages.yml"
+      - "scripts/deploy-pages*"
   pull_request:
     paths:
       - "site/**"
@@ -24,6 +25,7 @@ on:
       - "crates/phoecord-plugins/src/settings.rs"
       - "crates/phoecord-plugins/i18n/**"
       - ".github/workflows/pages.yml"
+      - "scripts/deploy-pages*"
   # Daily, so the download buttons pick up a newly published release. (A `release` trigger
   # would run on the tag, which the github-pages environment does not allow to deploy.)
   schedule:
@@ -70,14 +72,21 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 125
     permissions:
+      contents: read
+      actions: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - id: deployment
-        uses: actions/deploy-pages@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          # Allow two hours for Pages to sync, plus job time for setup and cleanup.
-          timeout: 7200000
+          node-version: 24
+      - run: node --test scripts/deploy-pages.test.cjs
+      - id: deployment
+        uses: actions/github-script@v8
+        with:
+          script: |
+            await require('./scripts/deploy-pages.cjs')({ github, context, core });

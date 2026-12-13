@@ -4,6 +4,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+- Website deployment now polls GitHub Pages for up to two hours using its API, bypassing the deploy action's ten-minute client limit. GitHub deployment failures are retried at most three times within that deadline; invalid content fails immediately.
+
 - The homepage displays GitHub-recorded Windows installer downloads from the Downloads repository's JSON, refreshed about every 15 minutes. This includes repeat downloads and does not verify completed transfers or installations.
 
 - All workflows now use Windows runners only; Linux and macOS validation jobs have been removed.
