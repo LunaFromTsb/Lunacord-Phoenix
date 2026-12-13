@@ -10,7 +10,7 @@ use crate::system::{Env, Os, System};
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
-pub const RUN_KEY_NAME: &str = "Lunacord";
+pub const RUN_KEY_NAME: &str = "Lunacord Phoenix";
 pub const LAUNCH_AGENT_LABEL: &str = "dev.phoecord.proxy";
 pub const SYSTEMD_UNIT: &str = "phoecord.service";
 

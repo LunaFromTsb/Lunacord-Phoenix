@@ -515,7 +515,7 @@ mod tests {
         let app = t.path().join("Local/DiscordPhoenix/app");
         let both = ensure_shortcuts(&e, &sys, Some(&desktop), Some(&app)).unwrap();
         assert_eq!(both.len(), 4, "{both:?}");
-        let other = desktop.join("Discord Phoenix (Lunacord, other install).lnk");
+        let other = desktop.join("Discord Phoenix (Lunacord Phoenix, other install).lnk");
         assert!(both.contains(&other) && other.exists());
         assert!(
             sys.calls()
