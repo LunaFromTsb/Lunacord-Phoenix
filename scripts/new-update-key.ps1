@@ -5,11 +5,11 @@
 #
 # Writes the public key to crates/phoecord-installer/update-key.pub (commit it) and the secret key,
 # encrypted with the password minisign asks for, to -SecretKey (default
-# %USERPROFILE%\.minisign\phoecord-update.key). Back the secret key and its password up offline: a
+# %USERPROFILE%\.minisign\lunacord-phoenix-update.key). Back the secret key and its password up offline: a
 # lost key means installed copies cannot be updated automatically until they are reinstalled by hand.
 # Needs minisign (winget install jedisct1.minisign).
 param(
-    [string]$SecretKey = (Join-Path $env:USERPROFILE '.minisign\phoecord-update.key'),
+    [string]$SecretKey = (Join-Path $env:USERPROFILE '.minisign\lunacord-phoenix-update.key'),
     [switch]$Rotate
 )
 $ErrorActionPreference = 'Stop'

@@ -13,7 +13,7 @@
 # Needs gh (signed in) and minisign. minisign asks for the key's password.
 param(
     [Parameter(Mandatory = $true)][string]$Tag,
-    [string]$SecretKey = (Join-Path $env:USERPROFILE '.minisign\phoecord-update.key'),
+    [string]$SecretKey = (Join-Path $env:USERPROFILE '.minisign\lunacord-phoenix-update.key'),
     [string]$PublicKey = 'crates/phoecord-installer/update-key.pub'
 )
 $ErrorActionPreference = 'Stop'
