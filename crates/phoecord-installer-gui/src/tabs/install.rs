@@ -1034,7 +1034,7 @@ impl App {
 }
 
 /// Lunacord's FAQ, the "I never had Discord Phoenix" answer (the `using` section).
-const PHOENIX_FAQ: &str = "https://phoecord.dev/faq#using";
+const PHOENIX_FAQ: &str = "https://lunafromtsb.github.io/Lunacord-Phoenix/faq/#using";
 
 /// Where discovery looks on this OS, for the "nothing found" screen.
 fn looked_in() -> Vec<String> {

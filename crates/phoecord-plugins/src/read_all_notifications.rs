@@ -438,35 +438,20 @@ fn one_request(host: &mut dyn Host, reads: &Shared<Reads>) -> Step {
         .clamp(1, BATCH) as usize;
     let unread = reads.lock().unread();
     if unread.is_empty() {
-        return "Nothing unread (as far as Lunacord has seen since it started).".into();
+        return Step::Nothing;
     }
-    let batch = &unread[..unread.len().min(max)];
-    let mut states = Vec::with_capacity(batch.len());
-    for (ch, last) in batch {
-        let mut s = Val::map();
-        s.set("channel_id", Val::Str(ch.to_string()));
-        s.set("message_id", Val::Str(last.to_string()));
-        s.set("read_state_type", Val::Int(0));
-        states.push(s);
-    }
-    let mut body = Val::map();
-    body.set("read_states", Val::List(states));
-    match host.rest("POST", "/read-states/ack-bulk", Some(&body)) {
-        Ok(r) if (200..300).contains(&r.status) => {
-            let mut st = reads.lock();
-            for (ch, last) in batch {
-                if let Some(c) = st.chans.get_mut(ch) {
-                    c.read = Some(*last);
-                }
-            }
-            let left = unread.len() - batch.len();
-            if left == 0 {
-                format!("Marked {} channels as read.", batch.len())
-            } else {
-                format!(
-                    "Marked {} channels as read, {left} more are unread: run `/lunacord readall` again.",
-                    batch.len()
-                )
+    let mut batch: Vec<Unread> = unread[..unread.len().min(max)].to_vec();
+    let mut answer = host.rest("POST", "/read-states/ack-bulk", Some(&ack_body(&batch)));
+    // Discord may refuse a channel you cannot see; those are the guessed ones. Try again without.
+    if let Ok(r) = &answer
+        && (400..500).contains(&r.status)
+        && r.status != 429
+        && batch.iter().any(|u| !u.known)
+    {
+        let mut st = reads.lock();
+        for u in batch.iter().filter(|u| !u.known) {
+            if let Some(c) = st.chans.get_mut(&u.channel) {
+                c.refused = true;
             }
         }
         drop(st);

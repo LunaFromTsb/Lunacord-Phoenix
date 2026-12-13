@@ -204,7 +204,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "MessageLogger: how do I get red text, and where is the edit history?",
-          a: "Open PhoeCord's **Plugins** page, MessageLogger's settings. **Deleted message style** is `overlay` by default (the message stays in place under a dim red tint, as in Vencord); choose `text` for red text. **Show edit history inline** (off by default) puts earlier versions of an edited message above its text, muted; **Collapse deleted messages** folds deleted ones. These are read when the client starts, so restart Discord after changing them. Your own deleted messages stay too, and a kept message never pings you.",
+          a: "Open Lunacord Phoenix's **Plugins** page, MessageLogger's settings. **Deleted message style** is `overlay` by default (the message stays in place under a dim red tint, as in Vencord); choose `text` for red text. **Show edit history inline** (off by default) puts earlier versions of an edited message above its text, muted; **Collapse deleted messages** folds deleted ones. These are read when the client starts, so restart Discord after changing them. Your own deleted messages stay too, and a kept message never pings you.",
         },
         {
           q: "How do PinDMs categories work?",
@@ -212,11 +212,11 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Do themes update themselves?",
-          a: "The shipped themes (Default, High Contrast, Light) do, since 1.0.5: when PhoeCord ships a newer version and you have not edited the file, it is replaced on the next start. A theme you edited is left as it is; delete `high-contrast.toml` or `light.toml` in your themes folder to get the new one.",
+          a: "The shipped themes (Default, High Contrast, Light) do, since 1.0.5: when Lunacord Phoenix ships a newer version and you have not edited the file, it is replaced on the next start. A theme you edited is left as it is; delete `high-contrast.toml` or `light.toml` in your themes folder to get the new one.",
         },
         {
-          q: "Does PhoeCord work in Discord Phoenix on macOS?",
-          a: "Not yet. Phoenix is not supported on macOS: you get the network plugins (on Discord's Electron client, through the proxy), but not PhoeCord's on-screen parts. Phoenix on Windows and on Linux (Stable) is supported.",
+          q: "Which operating system does Lunacord Phoenix support?",
+          a: "Lunacord Phoenix supports Discord Phoenix on Windows 10 and 11 (x64).",
         },
         {
           q: "Why does a plugin's entry show only on some messages?",
@@ -514,7 +514,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "MessageLogger: как получить красный текст и где история правок?",
-          a: "Откройте страницу **Plugins** в настройках PhoeCord, настройки MessageLogger. **Deleted message style** по умолчанию `overlay` (сообщение остаётся на месте под тусклой красной заливкой, как у Vencord); выберите `text`, чтобы текст был красным. **Show edit history inline** (по умолчанию выключено) показывает прежние версии изменённого сообщения над его текстом, приглушённо; **Collapse deleted messages** сворачивает удалённые. Эти настройки читаются при старте клиента, так что после изменения перезапустите Discord. Ваши удалённые сообщения тоже остаются, а сохранённое сообщение никогда не пингует.",
+          a: "Откройте страницу **Plugins** в настройках Lunacord Phoenix, настройки MessageLogger. **Deleted message style** по умолчанию `overlay` (сообщение остаётся на месте под тусклой красной заливкой, как у Vencord); выберите `text`, чтобы текст был красным. **Show edit history inline** (по умолчанию выключено) показывает прежние версии изменённого сообщения над его текстом, приглушённо; **Collapse deleted messages** сворачивает удалённые. Эти настройки читаются при старте клиента, так что после изменения перезапустите Discord. Ваши удалённые сообщения тоже остаются, а сохранённое сообщение никогда не пингует.",
         },
         {
           q: "Как работают категории PinDMs?",
@@ -525,8 +525,8 @@ export const FAQ: Bi<Category[]> = {
           a: "Встроенные темы (Default, High Contrast, Light) с 1.0.5 да: если вышла новая версия и вы не правили файл, он заменяется при следующем запуске. Отредактированная вами тема остаётся как есть; чтобы получить новую, удалите `high-contrast.toml` или `light.toml` в папке тем.",
         },
         {
-          q: "Работает ли PhoeCord в Discord Phoenix на macOS?",
-          a: "Пока нет. Phoenix на macOS не поддерживается: работают сетевые плагины (в Electron-клиенте Discord, через прокси), но не экранные части PhoeCord. Phoenix на Windows и на Linux (Stable) поддерживается.",
+          q: "Какая операционная система поддерживается?",
+          a: "Lunacord Phoenix поддерживает Discord Phoenix только в Windows 10 и 11 (x64).",
         },
         {
           q: "Почему пункт плагина есть не у каждого сообщения?",

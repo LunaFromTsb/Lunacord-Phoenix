@@ -92,7 +92,7 @@ export const WIKI: Record<Lang, Group[]> = {
                 ],
               },
             },
-            { note: "Status: 1.0.3 (released 13 December 2026). Current installers and releases target Windows 10 and 11 (x64) only. The network layer runs on today's Discord with 60+ plugins, WASM plugins load without a restart, and releases install and update themselves on Windows. On Discord Phoenix **Stable 2.0.101321** (the default, also Discord's early-access Phoenix) on Windows Lunacord Phoenix finds every hook from the client's own code and draws inside it: its settings section, themes, menu entries, chat bar buttons, toasts, plugin windows and many on-screen plugins; **Canary 2.0.101441** is supported with most hooks found. A newer Canary may start gate-only until it is supported. CharacterCounter (off by default) works on Windows Stable only." },
+            { note: "Status: 1.0.6 (released 13 December 2026). Current installers and releases target Windows 10 and 11 (x64) only. The network layer runs on today's Discord with 60+ plugins, WASM plugins load without a restart, and releases install and update themselves on Windows. On Discord Phoenix **Stable 2.0.101321** (the default, also Discord's early-access Phoenix) on Windows Lunacord Phoenix finds every hook from the client's own code and draws inside it: its settings section, themes, menu entries, chat bar buttons, toasts, plugin windows and many on-screen plugins; **Canary 2.0.101441** is supported with most hooks found. A newer Canary may start gate-only until it is supported. CharacterCounter (off by default) works on Windows Stable only." },
           ],
         },
         {
@@ -217,7 +217,7 @@ export const WIKI: Record<Lang, Group[]> = {
                 rows: [
                   ["MessageLogger", "Looks like Vencord's. A deleted message stays in place under a dim red tint (setting `deleteStyle`: `overlay`, the default, or `text` for red text). Your own deleted messages stay too. Edit history sits under the name when `inlineEdits` is on (off by default); `collapseDeleted` folds deleted messages. Kept messages never ping you."],
                   ["PinDMs", "All its menu lines are in one **Pin DMs ›** submenu of a DM's menu (up to 15 categories, plus New category and Edit categories). A collapsed category leaves no gap, and opening it shows its DMs at once."],
-                  ["QuestMaster", "Has its own window: a button in the title bar, a page in PhoeCord's settings, or `/phoecord quests open`. Pick quests, set how many run at once (games up to 4, videos up to 8), press START. Quests it cannot do are skipped."],
+                  ["QuestMaster", "Has its own window: a button in the title bar, a page in Lunacord Phoenix's settings, or `/lunacord quests open`. Pick quests, set how many run at once (games up to 4, videos up to 8), press START. Quests it cannot do are skipped."],
                   ["SpotifyControls", "A player above the voice panel: cover, title and artists, five buttons (shuffle, previous, play or pause, next, repeat) and the progress bar. It covers nothing and follows the sidebar's width."],
                   ["ReadAllNotificationsButton", "One click marks every unread server channel, thread, DM and group DM as read, and the badges clear at once."],
                   ["CallTimer", "Shows how long you have been in a call, on the \"Voice Connected\" line. Works with several accounts signed in."],
@@ -277,7 +277,7 @@ export const WIKI: Record<Lang, Group[]> = {
               "Colours: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`/`rgba()`, `hsl()`/`hsla()`.",
               "A bad entry is skipped and reported; the rest of the theme loads.",
               "Built-in themes: `default`, `light` and `high-contrast` (every text colour at least 7:1). Since 1.0.5 High Contrast (black) and Light (white) cover the whole window.",
-              "Shipped themes update themselves: when a new PhoeCord ships a newer version of one and you have not edited the file, it is replaced on the next start. A theme you edited is left as it is (to get the new one, delete your copy or copy your changes into a new theme).",
+              "Shipped themes update themselves: when Lunacord Phoenix ships a newer version of one and you have not edited the file, it is replaced on the next start. A theme you edited is left as it is (to get the new one, delete your copy or copy your changes into a new theme).",
               "Fields every built-in sets: `background`, `background.secondary`, `background.tertiary`, `background.floating`, `text`, `text.muted`, `text.link`, `brand`, and the status dots `online`, `idle`, `dnd`, `offline`.",
             ] },
             { note: "Status: on Phoenix (in-process) a theme now repaints the client's live palette by Phoenix's real token names, and editing `theme.toml` or picking a theme on Lunacord Phoenix's Themes page applies it without a restart." },
@@ -481,7 +481,6 @@ export const WIKI: Record<Lang, Group[]> = {
           title: "Building from source",
           blocks: [
             { code: "cd Lunacord-Phoenix\ncargo run                       # Rust 1.88+\nbash scripts/check.sh           # all checks\n# Windows: powershell -File scripts/check.ps1" },
-            { p: "**Intel Mac:** releases since 0.10.1 have no Intel build. Build it yourself with the commands above; the `x86_64-apple-darwin` target still compiles." },
             { p: "The website is an Astro project in `site/`: `npm ci`, `npm test`, `npm run build` there." },
           ],
         },
@@ -563,7 +562,7 @@ export const WIKI: Record<Lang, Group[]> = {
                 ],
               },
             },
-            { note: "Статус: 1.0.3 (вышла 13 декабря 2026). Текущие установщики и релизы предназначены только для Windows 10 и 11 (x64). Сетевой слой работает на нынешнем Discord с 60+ плагинами, WASM-плагины загружаются без перезапуска, релизы ставятся и обновляются в Windows. В Discord Phoenix **Stable 2.0.101321** (по умолчанию, в том числе Phoenix раннего доступа от Discord) на Windows Lunacord Phoenix находит все хуки по коду самого клиента и рисует внутри него: свой раздел настроек, темы, пункты меню, кнопки в поле ввода, уведомления, окна плагинов и много экранных плагинов; **Canary 2.0.101441** поддерживается, большинство хуков находится. Более новый Canary может запускаться только с обходом, пока его не поддержат. CharacterCounter (по умолчанию выключен) работает только в Windows Stable." },
+            { note: "Статус: 1.0.6 (вышла 13 декабря 2026). Текущие установщики и релизы предназначены только для Windows 10 и 11 (x64). Сетевой слой работает на нынешнем Discord с 60+ плагинами, WASM-плагины загружаются без перезапуска, релизы ставятся и обновляются в Windows. В Discord Phoenix **Stable 2.0.101321** (по умолчанию, в том числе Phoenix раннего доступа от Discord) на Windows Lunacord Phoenix находит все хуки по коду самого клиента и рисует внутри него: свой раздел настроек, темы, пункты меню, кнопки в поле ввода, уведомления, окна плагинов и много экранных плагинов; **Canary 2.0.101441** поддерживается, большинство хуков находится. Более новый Canary может запускаться только с обходом, пока его не поддержат. CharacterCounter (по умолчанию выключен) работает только в Windows Stable." },
           ],
         },
         {
@@ -688,7 +687,7 @@ export const WIKI: Record<Lang, Group[]> = {
                 rows: [
                   ["MessageLogger", "Выглядит как у Vencord. Удалённое сообщение остаётся на месте под тусклой красной заливкой (настройка `deleteStyle`: `overlay` по умолчанию или `text` для красного текста). Ваши удалённые сообщения тоже остаются. История правок под именем, если включено `inlineEdits` (по умолчанию выключено); `collapseDeleted` сворачивает удалённые. Сохранённые сообщения никогда не пингуют."],
                   ["PinDMs", "Все его пункты собраны в одно подменю **Pin DMs ›** в меню ЛС (до 15 категорий, плюс New category и Edit categories). Свёрнутая категория не оставляет пустоты, а при раскрытии её ЛС видны сразу."],
-                  ["QuestMaster", "Своё окно: кнопка в заголовке окна, страница в настройках PhoeCord или `/phoecord quests open`. Выберите квесты, задайте, сколько идёт одновременно (игры до 4, видео до 8) и нажмите START. Квесты, которые он не умеет, пропускаются."],
+                  ["QuestMaster", "Своё окно: кнопка в заголовке окна, страница в настройках Lunacord Phoenix или `/lunacord quests open`. Выберите квесты, задайте, сколько идёт одновременно (игры до 4, видео до 8) и нажмите START. Квесты, которые он не умеет, пропускаются."],
                   ["SpotifyControls", "Плеер над голосовой панелью: обложка, название и исполнители, пять кнопок (перемешать, назад, пауза или пуск, вперёд, повтор) и полоса прогресса. Ничего не закрывает и следует за шириной боковой панели."],
                   ["ReadAllNotificationsButton", "Один клик отмечает прочитанными все непрочитанные каналы серверов, ветки, ЛС и групповые ЛС, значки пропадают сразу."],
                   ["CallTimer", "Показывает, сколько вы в звонке, на строке «Voice Connected». Работает, когда выполнен вход в несколько аккаунтов."],
@@ -952,7 +951,6 @@ export const WIKI: Record<Lang, Group[]> = {
           title: "Сборка из исходников",
           blocks: [
             { code: "cd Lunacord-Phoenix\ncargo run                       # Rust 1.88+\nbash scripts/check.sh           # все проверки\n# Windows: powershell -File scripts/check.ps1" },
-            { p: "**Intel Mac:** в релизах с 0.10.1 нет сборки для Intel. Соберите сами командами выше; цель `x86_64-apple-darwin` по-прежнему компилируется." },
             { p: "Сайт это проект Astro в `site/`: там `npm ci`, `npm test`, `npm run build`." },
           ],
         },

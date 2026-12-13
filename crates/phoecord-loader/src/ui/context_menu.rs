@@ -9,7 +9,7 @@
 //! channel and the message the menu is for.
 //!
 //! So the hook (`hooks::context_menu`, Windows) appends, right after the native "Copy Message
-//! Link" entry, one record per plugin entry: a copy of that native record with Lunacord's label,
+//! Link" entry, one record per plugin entry: a copy of that native record with Lunacord Phoenix's label,
 //! element id and handler ([`build_record`]). This module has the layout and the pure steps, tested
 //! on plain bytes.
 
@@ -202,7 +202,7 @@ pub const HIDDEN_WHEN_DELETED: &[&str] = &[
 ];
 
 /// The user menu's entries drawn in the normal colour, by the element ids of the client's own
-/// records. Lunacord's entries copy one of these where the menu has it: a copy of the anchor
+/// records. Lunacord Phoenix's entries copy one of these where the menu has it: a copy of the anchor
 /// ("Block") is drawn red.
 pub const PLAIN_USER_ENTRIES: &[&str] = &["close-dm", "message-user", "user-profile"];
 
@@ -215,7 +215,7 @@ pub fn record_id(record: &[u8]) -> Option<&str> {
     RecordShape::ITEM.id_of(record)
 }
 
-/// Where one menu's entry records keep what Lunacord writes.
+/// Where one menu's entry records keep what Lunacord Phoenix writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecordShape {
     /// The record's size (what the menu's push helper copies).
@@ -228,7 +228,7 @@ pub struct RecordShape {
     pub label_len: usize,
     /// The inline element id: a length byte, then the bytes.
     pub element_id: usize,
-    /// Whether Lunacord's label is written as a whole `SharedString` in its `&'static str` form
+    /// Whether Lunacord Phoenix's label is written as a whole `SharedString` in its `&'static str` form
     /// ([`STATIC_FORM`] in the word before the pointer), whatever form the template's has. The
     /// 2.0.x server menu's labels are inline ("Mark As Read": its length in that first byte and
     /// the text after it), so writing only the pointer and length over one would be read back as
@@ -378,7 +378,7 @@ impl RecordShape {
     }
 }
 
-/// Writes the icon `id` (a `u16`, the client's no-icon value for none) at `field` of Lunacord's
+/// Writes the icon `id` (a `u16`, the client's no-icon value for none) at `field` of Lunacord Phoenix's
 /// `record`, so it shows its own icon, not the one of the native entry it was copied from
 /// (issue #497). `false` when the field is not inside the record.
 pub fn write_icon(record: &mut [u8], field: usize, id: u16) -> bool {
@@ -410,11 +410,11 @@ pub fn known_label_form(shape: &RecordShape, record: &[u8]) -> bool {
 pub const SERVER_ANCHOR_ID: &str = "mark-guild-read";
 /// The user menu's second anchor, the "Add Note" entry: the friends list pushes only its first
 /// section (`user-profile`, `message-user`, `note`) through the helper and copies the rest in,
-/// so its anchor push never comes (Linux 2.0.101321, 3.4.4); Lunacord's entries go at the end of
+/// so its anchor push never comes (Linux 2.0.101321, 3.4.4); Lunacord Phoenix's entries go at the end of
 /// that section, before its separator.
 pub const USER_SECTION_ANCHOR_ID: &str = "note";
 
-/// Whether `id` (the element id a menu's id dispatcher was handed) is the one of Lunacord's
+/// Whether `id` (the element id a menu's id dispatcher was handed) is the one of Lunacord Phoenix's
 /// entries in `ids`; its index there.
 pub fn phoecord_entry(id: &[u8], ids: &[[u8; 16]]) -> Option<usize> {
     ids.iter().position(|inline| {
@@ -428,16 +428,16 @@ pub fn hidden_when_deleted(record: &[u8]) -> bool {
     record_id(record).is_some_and(|id| HIDDEN_WHEN_DELETED.contains(&id))
 }
 
-/// What every element id of Lunacord's menu entries starts with.
+/// What every element id of Lunacord Phoenix's menu entries starts with.
 pub const ID_PREFIX: &str = "phoecord-";
 
-/// The element id of Lunacord's `n`-th menu entry (unique next to the native ones).
+/// The element id of Lunacord Phoenix's `n`-th menu entry (unique next to the native ones).
 pub fn element_id(n: usize) -> String {
     format!("{ID_PREFIX}{n}")
 }
 
-/// Whether `id` is the element id of one of Lunacord's entries ([`element_id`]) or of the
-/// server menu's Lunacord submenu ([`SUBMENU_ID`]).
+/// Whether `id` is the element id of one of Lunacord Phoenix's entries ([`element_id`]), of the server
+/// menu's Lunacord Phoenix submenu ([`SUBMENU_ID`]) or of one of its submenu rows ([`group_id`]).
 pub fn is_phoecord_id(id: &str) -> bool {
     let numbered = |prefix: &str| {
         id.strip_prefix(prefix)
@@ -446,18 +446,221 @@ pub fn is_phoecord_id(id: &str) -> bool {
     id == SUBMENU_ID || numbered(ID_PREFIX) || numbered(GROUP_ID_PREFIX)
 }
 
-/// The element id of the one record that holds Lunacord's entries in Discord 2.0.x's server menu
+/// The element id of the one record that holds Lunacord Phoenix's entries in Discord 2.0.x's server menu
 /// (task 2.4.33): a submenu, like the menu's own "Notification Settings".
 pub const SUBMENU_ID: &str = "phoecord-menu";
 /// Its label (the project's name, the same in every language).
-pub const SUBMENU_LABEL: &str = "Lunacord";
+pub const SUBMENU_LABEL: &str = "Lunacord Phoenix";
 
-/// Whether the id a submenu builder was handed (`id_len` bytes) is Lunacord's submenu.
+/// Whether the id a submenu builder was handed (`id_len` bytes) is Lunacord Phoenix's submenu.
 pub fn is_submenu_id(id: &[u8]) -> bool {
     id == SUBMENU_ID.as_bytes()
 }
 
-/// Lunacord's record: `template` (the native record just appended) with Lunacord's handler
+/// What separates a group's name from an entry's own text in a label ("Pin DMs › New category").
+pub const GROUP_SEPARATOR: &str = " › ";
+
+/// A label's group and its own text ("Pin DMs › Work" is `("Pin DMs", "Work")`); `None` for a
+/// label of no group, or with an empty side.
+pub fn group_of(label: &str) -> Option<(&str, &str)> {
+    let (group, rest) = label.split_once(GROUP_SEPARATOR)?;
+    let (group, rest) = (group.trim(), rest.trim());
+    (!group.is_empty() && !rest.is_empty()).then_some((group, rest))
+}
+
+/// What a group needs to go into a submenu of its own: at least this many entries in one menu
+/// (one alone keeps its full label in the menu).
+pub const SUBMENU_MIN: usize = 2;
+/// The most entries one of Lunacord Phoenix's submenus shows: Phoenix's menus do not scroll, so a longer
+/// one would run off the window as the flat entries did (PinDMs offers 17 at most).
+pub const SUBMENU_MAX: usize = 20;
+
+/// What the element id of one of Lunacord Phoenix's submenu rows starts with (then its index).
+pub const GROUP_ID_PREFIX: &str = "phoecord-g";
+
+/// The element id of Lunacord Phoenix's `n`-th submenu row in the 0x210-record menus.
+pub fn group_id(n: usize) -> String {
+    format!("{GROUP_ID_PREFIX}{n}")
+}
+
+/// The entries of one menu build, in order, as rows: an entry of no group (or of a group with
+/// fewer than [`SUBMENU_MIN`] entries) is a row of its own; the entries of a larger group are one
+/// row, a submenu, where the group's first entry was. Each item is the index of an entry in
+/// `labels`; a submenu row's are the group's, in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Row<'a> {
+    Entry(usize),
+    Submenu { group: &'a str, entries: Vec<usize> },
+}
+
+/// [`Row`]s of the entries labelled `labels`, in order.
+pub fn rows<'a>(labels: &[&'a str]) -> Vec<Row<'a>> {
+    let groups: Vec<Option<&str>> = labels.iter().map(|l| group_of(l).map(|g| g.0)).collect();
+    let count = |g: &str| groups.iter().filter(|x| **x == Some(g)).count();
+    let mut rows: Vec<Row<'a>> = Vec::new();
+    for (i, group) in groups.iter().enumerate() {
+        match group {
+            Some(g) if count(g) >= SUBMENU_MIN => {
+                let open = rows
+                    .iter_mut()
+                    .find(|r| matches!(r, Row::Submenu { group, .. } if group == g));
+                match open {
+                    Some(Row::Submenu { entries, .. }) => entries.push(i),
+                    _ => rows.push(Row::Submenu {
+                        group: g,
+                        entries: vec![i],
+                    }),
+                }
+            }
+            _ => rows.push(Row::Entry(i)),
+        }
+    }
+    rows
+}
+
+/// `MenuItem::Submenu` beside `MenuItem::Action` in one 0x210 menu record
+/// (`phoecord_sigs::locate::menu::SubmenuItem`, found from the code), with the Action's label,
+/// element id and icon offsets: how Lunacord Phoenix turns a copy of a plain entry into a row that opens a
+/// submenu of its own (Vencord's "Pin DMs ›").
+///
+/// 2.0.101321: Action tag 2 with its props at `+0x20`; Submenu tag 1, its builder's
+/// `Rc<dyn Fn() -> Vec<MenuItem>>` at `+0x8`/`+0x10`, the kind word 2 (no click of the row itself)
+/// at `+0x18`, its props at `+0x30`: the same props 0x10 bytes further on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SubmenuShape {
+    pub size: usize,
+    pub action_tag: u64,
+    pub action_props: usize,
+    pub tag: u64,
+    pub builder: usize,
+    pub kind: usize,
+    pub kind_value: u64,
+    pub props: usize,
+    pub props_size: usize,
+    /// The icon `u16` in an Action record, when entries get their own (issue #497).
+    pub icon: Option<usize>,
+}
+
+impl SubmenuShape {
+    /// The shape for records of `item_size` bytes (the hook's [`RecordShape::ITEM`] sized so), when
+    /// the decoded layout is of that size and the Action's label, element id and icon lie inside
+    /// its props; why not, else.
+    pub fn new(
+        item: &phoecord_sigs::locate::menu::SubmenuItem,
+        item_size: usize,
+        icon: Option<usize>,
+    ) -> Result<SubmenuShape, String> {
+        let s = item.submenu;
+        if item.size != item_size {
+            return Err(format!(
+                "the decoded record is {:#x} bytes, the hook's {item_size:#x}",
+                item.size
+            ));
+        }
+        let props = item.action_props..item.action_props.saturating_add(s.props_size);
+        let inside = |at: usize, len: usize| {
+            props.start <= at && at.checked_add(len).is_some_and(|end| end <= props.end)
+        };
+        if !inside(LABEL_PTR - 8, 0x18) || !inside(ELEMENT_ID, 16) {
+            return Err(format!(
+                "the label ({LABEL_PTR:#x}) or element id ({ELEMENT_ID:#x}) is outside the Action's props {props:#x?}"
+            ));
+        }
+        if icon.is_some_and(|f| !inside(f, 2)) {
+            return Err(format!(
+                "the icon field {icon:#x?} is outside the Action's props {props:#x?}"
+            ));
+        }
+        let fits = s
+            .props
+            .checked_add(s.props_size)
+            .is_some_and(|e| e <= item_size)
+            && props.end <= item_size
+            && s.builder + 16 <= s.kind
+            && s.kind + 8 <= s.props
+            && s.builder >= 8;
+        if !fits {
+            return Err(format!(
+                "the Submenu's words do not fit a {item_size:#x}-byte record: {s:x?}"
+            ));
+        }
+        Ok(SubmenuShape {
+            size: item_size,
+            action_tag: item.action_tag,
+            action_props: item.action_props,
+            tag: s.tag,
+            builder: s.builder,
+            kind: s.kind,
+            kind_value: s.kind_value,
+            props: s.props,
+            props_size: s.props_size,
+            icon,
+        })
+    }
+
+    /// Whether `record` is an Action ([`SubmenuShape::action_tag`] in its first word): the only
+    /// kind of record a submenu row is made from.
+    #[must_use]
+    pub fn is_action(&self, record: &[u8]) -> bool {
+        record
+            .get(..8)
+            .and_then(|w| w.try_into().ok())
+            .is_some_and(|w| u64::from_le_bytes(w) == self.action_tag)
+    }
+
+    /// The inline element id of `record` when it is a Submenu of this shape (its tag in the first
+    /// word): where a row Lunacord Phoenix made keeps its [`group_id`].
+    #[must_use]
+    pub fn id_of<'a>(&self, record: &'a [u8]) -> Option<&'a str> {
+        let tag = u64::from_le_bytes(record.get(..8)?.try_into().ok()?);
+        if tag != self.tag {
+            return None;
+        }
+        let at = ELEMENT_ID - self.action_props + self.props;
+        let len = *record.get(at)? as usize;
+        if len == 0 || len > ID_MAX {
+            return None;
+        }
+        std::str::from_utf8(record.get(at + 1..=at + len)?).ok()
+    }
+
+    /// A Submenu record: `template`'s props (an Action's, a plain entry Lunacord Phoenix copies) moved to
+    /// the Submenu's place with Lunacord Phoenix's label, element id and icon, the builder `(rc, vtable)`
+    /// and the kind word; every other byte zero. `None` when `template` is no Action of this
+    /// size.
+    #[must_use]
+    pub fn build(
+        &self,
+        template: &[u8],
+        builder: (usize, usize),
+        label: (usize, usize),
+        id: &[u8; 16],
+        icon: Option<u16>,
+    ) -> Option<Vec<u8>> {
+        if template.len() < self.size || !self.is_action(template) {
+            return None;
+        }
+        let mut r = vec![0u8; self.size];
+        r[self.props..self.props + self.props_size]
+            .copy_from_slice(&template[self.action_props..self.action_props + self.props_size]);
+        // An offset of the Action's props, in the Submenu's.
+        let moved = |at: usize| at - self.action_props + self.props;
+        let put = |r: &mut [u8], at: usize, v: u64| r[at..at + 8].copy_from_slice(&v.to_le_bytes());
+        put(&mut r, moved(LABEL_PTR), label.0 as u64);
+        put(&mut r, moved(LABEL_LEN), label.1 as u64);
+        r[moved(ELEMENT_ID)..moved(ELEMENT_ID) + 16].copy_from_slice(id);
+        if let (Some(field), Some(icon)) = (self.icon, icon) {
+            write_icon(&mut r, moved(field), icon);
+        }
+        put(&mut r, 0, self.tag);
+        put(&mut r, self.builder, builder.0 as u64);
+        put(&mut r, self.builder + 8, builder.1 as u64);
+        put(&mut r, self.kind, self.kind_value);
+        Some(r)
+    }
+}
+
+/// Lunacord Phoenix's record: `template` (the native record just appended) with Lunacord Phoenix's handler
 /// (`rc`, `vtable`), label (`label_ptr`, `label_len`: a string that lives as long as the process)
 /// and element id. Everything else of the native record is kept as it is.
 pub fn build_record(
@@ -621,7 +824,7 @@ mod tests {
         assert_eq!(parent[0x477], 1);
         assert_eq!(parent[0x47b], 0);
         assert_eq!(shape.id_of(&parent), Some(SUBMENU_ID));
-        // Its id counts as Lunacord's, so a copy pass of the menu does not append it again.
+        // Its id counts as Lunacord Phoenix's, so a copy pass of the menu does not append it again.
         assert!(is_phoecord_id(SUBMENU_ID));
         assert!(is_submenu_id(b"phoecord-menu"));
         assert!(!is_submenu_id(b"guild-notifications"));
@@ -745,7 +948,7 @@ mod tests {
             action[ELEMENT_ID + 0x10..0x1e8]
         );
         assert_eq!(r[0x1fa..0x210], action[0x1ea..0x200]);
-        // Its id is PhoeCord's, so a menu holding it gets no second set of entries.
+        // Its id is Lunacord Phoenix's, so a menu holding it gets no second set of entries.
         assert_eq!(shape.id_of(&r), Some("phoecord-g0"));
         assert_eq!(
             shape.id_of(&action),

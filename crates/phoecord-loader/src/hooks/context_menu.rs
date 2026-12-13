@@ -298,7 +298,7 @@ const LOG_GROUP_EMPTY: u32 = 1 << 21;
 /// How often the entry list is asked for again (plugins turned on or off, a language change).
 const REFRESH: Duration = Duration::from_secs(3);
 /// More than this many Lunacord entries in one menu is a mistake; the rest are left out.
-const MAX_SHOWN: usize = 32;
+const MAX_SHOWN: usize = 64;
 /// How many different helper copies the hook can detour.
 pub const MAX_HELPERS: usize = 4;
 

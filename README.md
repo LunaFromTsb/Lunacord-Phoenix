@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://lunafromtsb.github.io/Lunacord-Phoenix/"><img src="https://img.shields.io/badge/website-GitHub%20Pages-ff4d1a?style=for-the-badge" alt="Lunacord Phoenix website" /></a>
-  <a href="https://discord.gg/dV3pVd2aDY"><img src="https://img.shields.io/badge/discord-join-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord server" /></a>
+  <a href="https://discord.gg/JCskCrHWRu"><img src="https://img.shields.io/badge/discord-join-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord server" /></a>
   <a href="https://github.com/LunaFromTsb/Lunacord-Phoenix/releases/latest"><img src="https://img.shields.io/github/v/release/LunaFromTsb/Lunacord-Phoenix?style=for-the-badge&color=ff8a1f&label=release" alt="Latest release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-3da639?style=for-the-badge" alt="GPL-3.0" /></a>
 </p>
@@ -21,7 +21,7 @@
   <a href="https://lunafromtsb.github.io/Lunacord-Phoenix/download/">Download</a> ·
   <a href="https://github.com/LunaFromTsb/Lunacord-Phoenix-portable">Portable</a> ·
   <a href="https://lunafromtsb.github.io/Lunacord-Phoenix/plugins/">Plugins</a> ·
-  <a href="https://discord.gg/dV3pVd2aDY">Discord</a> ·
+  <a href="https://discord.gg/JCskCrHWRu">Discord</a> ·
   <a href="docs/README.md">Docs</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
   <a href="TERMS.md">Terms</a> ·
@@ -63,7 +63,7 @@ Plugin names match Vencord's, so settings carry over 1:1 (the **Import from Venc
 | `VoiceChatDoubleClick` · `CtrlEnterSend` · `MemberCount` · `ViewIcons` copy and save | New in 1.0.3: join a voice channel on a double click, Ctrl+Enter sends, member counts in a server's tooltip, copy and save from the avatar viewer; plugin entries show in a message's menu only where they fit, plugin buttons are icons | ✅ |
 | `MessageLogger` (Vencord's look) · `QuestMaster` window · `RadialStatus` · `ComposerSelect` · `ColorSighted` · `RoleColorEverywhere` · `BetterRoleDot` · `BetterSettings` | New in 1.0.4 and 1.0.5: deleted messages stay in place under a red tint with the edit history under the name; QuestMaster's own window; a status ring round avatars; Ctrl+Shift+Up/Down select by paragraph in the message box; every status mark in the round online shape; role colours in message text and a row of role colour dots in a profile; settings that open without the fade | ✅ |
 | `SpotifyControls` · `PinDMs` · `CallTimer` · `ReadAllNotificationsButton` | Redone in 1.0.5: a Spotify player with shuffle and repeat above the voice panel; PinDMs' menu in one "Pin DMs ›" submenu and categories that open at once; CallTimer with several accounts; one click marks every channel, thread and DM as read | ✅ |
-| Themes | Default, High Contrast and Light update themselves with PhoeCord (a theme you edited is kept) and cover the whole window | ✅ |
+| Themes | Default, High Contrast and Light update themselves with Lunacord Phoenix (a theme you edited is kept) and cover the whole window | ✅ |
 | Settings pages | Plugin switches and settings with Vencord's filters, "Manage plugin UI elements", Themes, Experiments, Sessions | ✅ |
 | Discord builds | Latest Phoenix Stable or Canary, updated automatically, kept on the previous build until the new one passes the check | ✅ |
 | Everything else on screen | UI layer on Phoenix, see the plugin list | ⏳ Phase 2 |
@@ -72,12 +72,12 @@ The full list with search: **[Lunacord Phoenix plugins](https://lunafromtsb.gith
 
 ## Community
 
-Questions, themes, plugin ideas and release news: **[discord.gg/dV3pVd2aDY](https://discord.gg/dV3pVd2aDY)**. Bugs and feature requests go to [Issues](https://github.com/LunaFromTsb/Lunacord-Phoenix/issues); vulnerabilities and leaks privately, see [`SECURITY.md`](SECURITY.md).
+Questions, themes, plugin ideas and release news: **[discord.gg/JCskCrHWRu](https://discord.gg/JCskCrHWRu)**. Bugs and feature requests go to [Issues](https://github.com/LunaFromTsb/Lunacord-Phoenix/issues); vulnerabilities and leaks privately, see [`SECURITY.md`](SECURITY.md).
 
 ## Build
 
 ```bash
-git clone https://github.com/LunaFromTsb/Lunacord-Phoenix && cd phoecord
+git clone https://github.com/LunaFromTsb/Lunacord-Phoenix && cd Lunacord-Phoenix
 cargo run                       # Rust 1.88+
 bash scripts/check.sh           # all checks (Windows: powershell -File scripts/check.ps1)
 ```
