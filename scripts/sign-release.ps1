@@ -52,6 +52,18 @@ gh release download $Tag --repo $Repository --dir $dir
 if ($LASTEXITCODE -ne 0) { throw 'download failed' }
 
 $sums = Join-Path $dir 'SHA256SUMS'
+# Use .NET directly: Get-FileHash is unavailable in some PowerShell installations.
+function Get-ReleaseSha256([string]$Path) {
+    $stream = [System.IO.File]::OpenRead($Path)
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        return ([System.BitConverter]::ToString($sha256.ComputeHash($stream))).Replace('-', '').ToLowerInvariant()
+    }
+    finally {
+        $sha256.Dispose()
+        $stream.Dispose()
+    }
+}
 $listed = @{}
 foreach ($line in Get-Content $sums) {
     if (-not $line.Trim()) { continue }
@@ -62,7 +74,7 @@ $bad = @()
 foreach ($n in $names) {
     if ($n -eq 'SHA256SUMS') { continue }
     if (-not $listed.ContainsKey($n)) { $bad += "$n is not listed"; continue }
-    $h = (Get-FileHash (Join-Path $dir $n) -Algorithm SHA256).Hash.ToLower()
+    $h = Get-ReleaseSha256 (Join-Path $dir $n)
     if ($h -ne $listed[$n]) { $bad += "$n does not match" }
 }
 foreach ($n in $listed.Keys) {
