@@ -4,10 +4,13 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.0.5] - 2026-12-13
+
 ### Fixed
 
 - RadialStatus (P.85): the ring sits on the avatar (it was at the top left of the avatar's parent, off the picture in a profile), stays put from frame to frame (a user's id is learned from avatars with a link, a status is kept 30 s), shows the status the client shows (do not disturb stays red with the phone online) and bots' too, and the status dots the profile header, the DM list and the member list draw beside an avatar are hidden (Windows). `loader.log` has the ring's geometry, what the status byte held, the first hidden dot and a summary every 10 s.
 - Lunacord Phoenix Portable: the proxy certificate is trusted once per PC and kept (no Windows prompt on every start, nothing removed on exit; a declined prompt now says to press "Yes" and start again), and the portable proxy and loader use their own pipe, so an installed Lunacord Phoenix running at the same time no longer blocks the loader IPC.
+- MessageLogger's `deleteStyle = "text"` now also draws a red tint over deleted rows. Phoenix and some themes set explicit colors on message text, which prevented the wrapper's red text color from reaching it.
 ### Changed
 
 - MessageLogger on the message row looks like Vencord's: a deleted message keeps its avatar, name and text in place under a dim red tint (Vencord's 15%) that is drawn over the whole row, so it also shows while the row is hovered; no "Deleted · 12:34" line is drawn under it. The red overlay is now the default `deleteStyle` (`text`, red text, is still there and draws no line either). Earlier versions of an edited message go above its text, muted, as "old text (edited)" (where the text is not found in the row they go first under it), and everything Lunacord Phoenix draws under a message starts in the message's text column, not at the row's left edge (72 px on Phoenix 2.0.x). Removed attachments read "Removed a.png". Settings keys are unchanged.

@@ -5,7 +5,8 @@
 //!
 //! What it shows follows Vencord's MessageLogger and Translate (GPL-3.0-or-later, by Vendicated
 //! and contributors): `deleteStyle` (a red overlay over the whole message, Vencord's
-//! `hsl(0 85% 61% / 15%)`, the default here; or red text), with no line of its own under a
+//! `hsl(0 85% 61% / 15%)`, the default here; or red text and a tint for Phoenix/theme text
+//! styles), with no line of its own under a
 //! deleted message; `inlineEdits` (earlier versions above the message's text, muted, each with
 //! "(edited)" as Vencord's `messagelogger-edited`; otherwise behind a "History" button),
 //! `collapseDeleted` (a deleted message folded into one line until shown), attachments an edit
@@ -64,7 +65,7 @@ pub const KEYS: &[&str] = &[
 /// Vencord's own default is `text`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DeleteStyle {
-    /// The message's text in red.
+    /// The message's text in red, with a tint for explicitly coloured client text.
     Text,
     /// A red tint over the whole message, its text in its own colour.
     #[default]
@@ -420,10 +421,13 @@ fn logged(
             let tint = ctx
                 .motions
                 .progress(Key::new("ml-tint", id, 0), TINT, ctx.now);
+            // Phoenix and some themes set a colour on each text element, which can override
+            // `text_color` inherited from this wrapper. The final tint makes the red visible
+            // regardless of those per-element styles.
             out.around = Some(match s.delete_style {
                 DeleteStyle::Text => Around {
                     text: Some(DELETED_RED),
-                    wash: None,
+                    wash: Some((DELETED_RED, mix(0.0, WASH, tint))),
                 },
                 DeleteStyle::Overlay => Around {
                     text: None,
@@ -860,9 +864,9 @@ mod tests {
         assert!(texts(&plan).is_empty(), "{:?}", texts(&plan));
     }
 
-    /// The text style: the text in red, and no line either.
+    /// The text style: red text with a row tint for Phoenix/theme text colours.
     #[test]
-    fn the_text_style_reddens_the_text_without_a_line() {
+    fn the_text_style_reddens_the_text_and_row_without_a_line() {
         let mut f = Fixture::new(false);
         let mark = deleted();
         let s = RowSettings {
@@ -874,7 +878,7 @@ mod tests {
             plan.around,
             Some(Around {
                 text: Some(DELETED_RED),
-                wash: None
+                wash: Some((DELETED_RED, WASH))
             })
         );
         assert!(texts(&plan).is_empty());
