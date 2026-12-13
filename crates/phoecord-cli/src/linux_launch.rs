@@ -280,7 +280,11 @@ mod tests {
             &[],
         )
         .unwrap();
-        let c = command(&s, Some("/x.so"), Some(Path::new("/usr/bin/lunacord-phoenix")));
+        let c = command(
+            &s,
+            Some("/x.so"),
+            Some(Path::new("/usr/bin/lunacord-phoenix")),
+        );
         let envs: HashMap<String, Option<String>> = c
             .get_envs()
             .filter_map(|(k, v)| {
@@ -291,7 +295,10 @@ mod tests {
             })
             .collect();
         assert_eq!(envs["LD_PRELOAD"].as_deref(), Some("/a/l.so:/x.so"));
-        assert_eq!(envs[ENV_LAUNCHER].as_deref(), Some("/usr/bin/lunacord-phoenix"));
+        assert_eq!(
+            envs[ENV_LAUNCHER].as_deref(),
+            Some("/usr/bin/lunacord-phoenix")
+        );
         assert_eq!(envs[ENV_GATE_ONLY], None, "removed: no gate-only on Linux");
         assert_eq!(
             c.get_current_dir(),

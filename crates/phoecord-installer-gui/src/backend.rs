@@ -139,9 +139,11 @@ fn demo_clients() -> Vec<Client> {
         exe: PathBuf::from(root).join("Discord"),
         version: Some(version.into()),
     };
-    vec![
-        c(Channel::Phoenix, "0.1.0.2208", "/demo/DiscordPhoenix/app"),
-    ]
+    vec![c(
+        Channel::Phoenix,
+        "0.1.0.2208",
+        "/demo/DiscordPhoenix/app",
+    )]
 }
 
 /// Simulated trust store and services for `--dry-run`: the trusted fingerprint lives in a file in

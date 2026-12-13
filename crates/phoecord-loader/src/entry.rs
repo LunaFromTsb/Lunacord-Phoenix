@@ -3230,7 +3230,8 @@ fn restart_key(log: &Logger) {
         .map(std::path::PathBuf::from)
         .is_some_and(|p| p.is_file());
     if !launched {
-        return log.log("shortcuts: Ctrl+R stays the client's (not started by lunacord-phoenix launch)");
+        return log
+            .log("shortcuts: Ctrl+R stays the client's (not started by lunacord-phoenix launch)");
     }
     crate::hooks::shortcut::on_restart(|| {
         let log = Logger::from_env();

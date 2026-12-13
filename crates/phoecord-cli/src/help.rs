@@ -248,8 +248,14 @@ mod tests {
             v(&["lunacord-phoenix", "--lang", "ru", "--help"]),
             Some("ru".into())
         );
-        assert_eq!(v(&["lunacord-phoenix", "plugins", "--lang=ru"]), Some("ru".into()));
-        assert_eq!(v(&["lunacord-phoenix", "launch", "--", "--lang", "ru"]), None);
+        assert_eq!(
+            v(&["lunacord-phoenix", "plugins", "--lang=ru"]),
+            Some("ru".into())
+        );
+        assert_eq!(
+            v(&["lunacord-phoenix", "launch", "--", "--lang", "ru"]),
+            None
+        );
         assert_eq!(v(&["lunacord-phoenix"]), None);
     }
 }

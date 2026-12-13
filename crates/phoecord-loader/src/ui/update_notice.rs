@@ -351,7 +351,9 @@ mod tests {
             );
             assert!(title.contains("0.10.3"), "{lang}: {title}");
             assert!(
-                body.contains("https://github.com/LunaFromTsb/Lunacord-Phoenix/releases/tag/v0.10.3"),
+                body.contains(
+                    "https://github.com/LunaFromTsb/Lunacord-Phoenix/releases/tag/v0.10.3"
+                ),
                 "{lang}: {body}"
             );
             let (title, body) = words(

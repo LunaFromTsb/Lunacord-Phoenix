@@ -19,7 +19,9 @@ pub struct NoDiscord;
 
 impl std::fmt::Display for NoDiscord {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("no Discord found; pass the command: lunacord-phoenix launch -- <path to Discord>")
+        f.write_str(
+            "no Discord found; pass the command: lunacord-phoenix launch -- <path to Discord>",
+        )
     }
 }
 

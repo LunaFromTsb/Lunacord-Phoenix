@@ -530,7 +530,9 @@ mod tests {
         e.proxy_exe = "/opt/phoecord/phoecord".into();
         let sys = FakeSystem::default();
         install_with(&e, &sys, Some(Channel::Stable)).unwrap();
-        let f = e.applications_dir.join("Discord (Lunacord Phoenix).desktop");
+        let f = e
+            .applications_dir
+            .join("Discord (Lunacord Phoenix).desktop");
         let text = std::fs::read_to_string(&f).unwrap();
         assert!(text.contains("Name=Discord (Lunacord Phoenix)"), "{text}");
         assert!(
@@ -542,7 +544,10 @@ mod tests {
 
     #[test]
     fn exec_words_are_quoted_for_a_desktop_file() {
-        assert_eq!(exec_word("/usr/bin/lunacord-phoenix"), "\"/usr/bin/lunacord-phoenix\"");
+        assert_eq!(
+            exec_word("/usr/bin/lunacord-phoenix"),
+            "\"/usr/bin/lunacord-phoenix\""
+        );
         assert_eq!(exec_word("/home/a b/50%"), "\"/home/a b/50%%\"");
         assert_eq!(exec_word("a\"b$c`d"), "\"a\\\\\"b\\\\$c\\\\`d\"");
         assert_eq!(exec_word("a\\b"), "\"a\\\\\\\\b\"");
@@ -609,7 +614,11 @@ mod tests {
         // The custom one is on; the default one is not, and no plain shortcut was made.
         assert_eq!(is_set_up(&e, &listed, &b), Some(true));
         assert_eq!(is_set_up(&e, &listed, &a), Some(false));
-        assert!(!e.start_menu.join("Discord Phoenix (Lunacord Phoenix).lnk").exists());
+        assert!(
+            !e.start_menu
+                .join("Discord Phoenix (Lunacord Phoenix).lnk")
+                .exists()
+        );
         assert!(
             sys.calls().iter().any(
                 |c| c.contains("--client") && c.contains("D:/Games/Discord/phoenix-2.0.101304")
@@ -715,7 +724,9 @@ mod tests {
         );
         assert!(s.starts_with("Add-Type -TypeDefinition @'\n"), "{s}");
         assert!(s.contains("\n'@; [PcLnk]::Brand("), "{s}");
-        assert!(s.contains(r"'C:\Users\O''Neil\Start Menu\Discord Phoenix (Lunacord Phoenix).lnk'"));
+        assert!(
+            s.contains(r"'C:\Users\O''Neil\Start Menu\Discord Phoenix (Lunacord Phoenix).lnk'")
+        );
         assert!(s.contains(r"'C:\Discord\phoenix-2\Discord.exe', 'Lunacord.DiscordPhoenix')"));
         let none = brand_script(Path::new("a.lnk"), None, "X");
         assert!(none.ends_with("Brand('a.lnk', '', 'X')"), "{none}");

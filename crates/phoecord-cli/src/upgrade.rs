@@ -159,7 +159,10 @@ fn apply_while_idle(paths: &Paths, u: &Updater<'_>) {
     ) else {
         return;
     };
-    tracing::info!("installing Lunacord Phoenix {}: no Discord is running", p.version);
+    tracing::info!(
+        "installing Lunacord Phoenix {}: no Discord is running",
+        p.version
+    );
     let restart = || stop_all().map(|_| ());
     let _ = u.begin_apply();
     match update::execute(&actions, &restart) {

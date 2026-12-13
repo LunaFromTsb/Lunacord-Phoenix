@@ -67,7 +67,8 @@ impl Env {
             os: Os::current(),
             data_dir: phoecord_proxy::config::Paths::resolve().data,
             config_home: dirs::config_dir().unwrap_or_else(|| home.join(".config")),
-            proxy_exe: std::env::current_exe().context("cannot find the lunacord-phoenix binary")?,
+            proxy_exe: std::env::current_exe()
+                .context("cannot find the lunacord-phoenix binary")?,
             start_menu: dirs::data_dir()
                 .unwrap_or_else(|| home.join("AppData/Roaming"))
                 .join("Microsoft/Windows/Start Menu/Programs"),
@@ -488,7 +489,12 @@ pub mod fake {
         );
         let ps = " 7 /home/u/bin/lunacord-phoenix run\n 8 /home/u/bin/lunacord-phoenix plugins\n 9 /usr/bin/lunacord-phoenix run\n";
         assert_eq!(
-            select_proxy_pids(ps, &[PathBuf::from("/home/u/bin/lunacord-phoenix")], Os::Linux, 1),
+            select_proxy_pids(
+                ps,
+                &[PathBuf::from("/home/u/bin/lunacord-phoenix")],
+                Os::Linux,
+                1
+            ),
             vec![7]
         );
     }

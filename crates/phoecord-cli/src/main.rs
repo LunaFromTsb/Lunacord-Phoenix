@@ -2392,7 +2392,16 @@ mod tests {
         );
         assert_eq!(parsed(&["lunacord-phoenix", "launch"]).unwrap(), None);
         assert!(parsed(&["lunacord-phoenix", "launch", "--transport", "fast"]).is_err());
-        assert!(parsed(&["lunacord-phoenix", "launch", "--transport", "proxy", "C:\\x.exe"]).is_err());
+        assert!(
+            parsed(&[
+                "lunacord-phoenix",
+                "launch",
+                "--transport",
+                "proxy",
+                "C:\\x.exe"
+            ])
+            .is_err()
+        );
     }
 
     #[test]

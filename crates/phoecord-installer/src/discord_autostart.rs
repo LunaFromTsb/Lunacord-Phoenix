@@ -579,7 +579,10 @@ mod tests {
         .unwrap();
         assert!(matches!(r.discord_autostart, Some(Outcome::Enabled { .. })));
         assert!(seen.contains(&(Phase::DiscordAutostart, PhaseState::Done)));
-        assert_eq!(names(&sys), ["Lunacord Phoenix", "Lunacord Phoenix Discord", "Steam"]);
+        assert_eq!(
+            names(&sys),
+            ["Lunacord Phoenix", "Lunacord Phoenix Discord", "Steam"]
+        );
         crate::uninstall::uninstall_all(&e, &sys).unwrap();
         let mut now = sys.run_values.borrow().clone();
         let mut want = before;

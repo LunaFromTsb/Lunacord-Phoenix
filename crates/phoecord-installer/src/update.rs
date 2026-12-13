@@ -461,7 +461,9 @@ impl std::fmt::Display for Refused {
         match self {
             Refused::NoKey => write!(f, "this build has no update signing key"),
             Refused::NoSignature => write!(f, "the release has no {SUMS_SIG}"),
-            Refused::BadSignature => write!(f, "{SUMS_SIG} does not verify with Lunacord Phoenix's key"),
+            Refused::BadSignature => {
+                write!(f, "{SUMS_SIG} does not verify with Lunacord Phoenix's key")
+            }
             Refused::WrongRelease(c) => {
                 write!(f, "{SUMS_SIG} was made for another release ({c:?})")
             }
