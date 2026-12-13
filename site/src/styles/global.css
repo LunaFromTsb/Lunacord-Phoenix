@@ -118,6 +118,7 @@ h1, h2, h3 { font-family: var(--font); font-weight: 600; letter-spacing: -.02em;
 .ledger p { display: flex; flex-direction: column; margin: 0; }
 .ledger b { font: 600 32.2px/1.1 var(--font); letter-spacing: -.02em; }
 .ledger span { color: var(--muted); font-size: 15.5px; }
+.ledger .release-version { color: var(--link); }
 .ledger .sys b { padding-top: 6px; font: 500 17.2px/1.5 var(--font); letter-spacing: 0; }
 .divider { height: 1px; margin: 0; border: 0; background: var(--line); }
 

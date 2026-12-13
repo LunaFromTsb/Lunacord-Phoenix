@@ -39,7 +39,7 @@ const highlights = HIGHLIGHTS.map((n) => plugins.find((p) => p.name === n)).filt
           <b data-download-count data-locale={lang}>{downloads === null ? "—" : downloads.toLocaleString(lang)}</b>
           <span>{s.stats.downloads}</span>
         </p>
-        <p class="sys"><b>{s.stats.systems}</b>{release.tag && <span>{s.hero.version}: <a href={release.url}>{release.tag}</a></span>}</p>
+        <p class="sys"><b>{s.stats.systems}</b>{release.tag && <span>{s.hero.version}: <span class="release-version">{release.tag}</span></span>}</p>
       </div>
     </div>
     <Fig lang={lang} />
