@@ -161,7 +161,7 @@ impl PhoeCordPage {
     /// The i18n key of the page's name, in the sidebar and as the page's heading.
     pub fn title_key(self) -> &'static str {
         match self {
-            PhoeCordPage::Main => "phoenix-sidebar-phoecord",
+            PhoeCordPage::Main => "phoenix-sidebar-lunacord-phoenix",
             PhoeCordPage::Plugins => "phoenix-sidebar-plugins",
             PhoeCordPage::Themes => "phoenix-sidebar-themes",
             PhoeCordPage::Backup => "phoenix-sidebar-backup",
