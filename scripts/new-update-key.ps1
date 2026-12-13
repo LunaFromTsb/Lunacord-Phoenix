@@ -9,7 +9,8 @@
 # lost key means installed copies cannot be updated automatically until they are reinstalled by hand.
 # Needs minisign (winget install jedisct1.minisign).
 param(
-    [string]$SecretKey = (Join-Path $env:USERPROFILE '.minisign\phoecord-update.key')
+    [string]$SecretKey = (Join-Path $env:USERPROFILE '.minisign\phoecord-update.key'),
+    [switch]$Rotate
 )
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
@@ -27,14 +28,22 @@ if (Test-Path $SecretKey) {
     throw "$SecretKey already exists; refusing to replace a release key"
 }
 $pub = 'crates/phoecord-installer/update-key.pub'
-if ((Get-Content $pub | Where-Object { $_.Trim() }).Count -gt 1) {
+if ((Get-Content $pub | Where-Object { $_.Trim() }).Count -gt 1 -and -not $Rotate) {
     throw "$pub already holds a key; replacing it cuts every installed copy off automatic updates"
 }
 
 New-Item -ItemType Directory -Force (Split-Path $SecretKey) | Out-Null
-# -f: overwrite the placeholder public key file; minisign asks for the password twice.
-& $minisign -G -f -p $pub -s $SecretKey
-if ($LASTEXITCODE -ne 0) { throw 'minisign -G failed' }
+# Generate to a temporary public file so a cancelled prompt preserves the old public key.
+$pendingPublic = Join-Path (Split-Path $SecretKey) 'lunacord-update-pending.pub'
+if (Test-Path $pendingPublic) { throw "pending public key already exists: $pendingPublic" }
+if ($Rotate) {
+    Write-Host 'Replacing the release key. Rebuild Windows before signing; existing installs need a manual reinstall.'
+}
+& $minisign -G -p $pendingPublic -s $SecretKey
+if ($LASTEXITCODE -ne 0) { throw 'minisign -G failed; the committed public key was preserved' }
+if ((Get-Content $pendingPublic | Where-Object { $_.Trim() }).Count -lt 2) { throw 'minisign did not produce a public key' }
+Copy-Item -LiteralPath $pendingPublic -Destination $pub -Force
+Remove-Item -LiteralPath $pendingPublic
 
 Write-Host ""
 Write-Host "public key: $pub (commit it)"
