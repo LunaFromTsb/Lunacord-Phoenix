@@ -615,7 +615,9 @@ unsafe fn archive_scrim(
             let color = if deleted { 0xF23F43 } else { 0xDBDEE1 };
             let mut heading = Vec::new();
             let author = archive::author(row);
-            if let Some(user_id) = row["message"]["author"]["id"].as_str()
+            if let Some(user_id) = row["author_id"]
+                .as_str()
+                .or_else(|| row["message"]["author"]["id"].as_str())
                 && let Some(profile_id) = archive::register_profile(user_id)
                 && let Some(label) = intern(&author)
             {
@@ -666,11 +668,25 @@ unsafe fn archive_scrim(
                 for url in attachments.iter().filter_map(serde_json::Value::as_str) {
                     let path = url.split('?').next().unwrap_or(url).to_lowercase();
                     let attachment = row["message"]["attachments"].as_array().and_then(|items| {
-                        items.iter().find(|item| item["url"].as_str() == Some(url))
+                        items.iter().find(|item| {
+                            item["url"].as_str() == Some(url)
+                                || item["proxy_url"].as_str() == Some(url)
+                        })
                     });
+                    let display_url = attachment
+                        .and_then(|item| item["url"].as_str())
+                        .or_else(|| attachment.and_then(|item| item["proxy_url"].as_str()))
+                        .unwrap_or(url);
+                    let file_name = attachment.and_then(|item| item["filename"].as_str());
                     if [".png", ".jpg", ".jpeg", ".gif", ".webp"]
                         .iter()
                         .any(|ext| path.ends_with(ext))
+                        || file_name.is_some_and(|name| {
+                            let name = name.to_lowercase();
+                            [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif"]
+                                .iter()
+                                .any(|ext| name.ends_with(ext))
+                        })
                         || attachment
                             .and_then(|item| item["content_type"].as_str())
                             .is_some_and(|mime| mime.starts_with("image/"))
@@ -683,15 +699,39 @@ unsafe fn archive_scrim(
                             .and_then(|item| item["height"].as_u64())
                             .unwrap_or(240)
                             .max(1);
-                        let url = archive::full_resolution_url(url);
+                        let url = archive::full_resolution_url(display_url);
                         let image_key = archive::register_image(&url, width as u32, height as u32);
                         let (preview_width, preview_height) =
                             archive::image_dimensions(width as u32, height as u32, 320);
-                        let Some(preview) =
-                            archive_image(builders, &url, preview_width, preview_height, image_key)
-                        else {
-                            continue;
-                        };
+                        let preview =
+                            archive_image(builders, &url, preview_width, preview_height, image_key);
+                        let link = archive::register_link(&url).and_then(|id| {
+                            let label = intern("Open image in browser")?;
+                            block(
+                                builders,
+                                Style {
+                                    pointer: true,
+                                    text_color: Some(Hsla::rgb(0x00A8FC, 1.0)),
+                                    ..text_style(12.0, 0x00A8FC)
+                                },
+                                Some(Click {
+                                    id: intern(&format!(
+                                        "lunacord-archive-image-link-{image_key}"
+                                    ))?,
+                                    key: KEYS + archive::LINK_CLICK_OFFSET + id,
+                                }),
+                                &[Child::Text(label)],
+                            )
+                        });
+                        let mut preview_contents = preview.into_iter().collect::<Vec<_>>();
+                        if preview_contents.is_empty() {
+                            preview_contents.extend(text(
+                                builders,
+                                "Image preview unavailable. Open the original image:",
+                                text_style(13.0, 0xDBDEE1),
+                            ));
+                        }
+                        preview_contents.extend(link);
                         content.extend(block(
                             builders,
                             Style {
@@ -705,11 +745,10 @@ unsafe fn archive_scrim(
                                 ..column(0.0)
                             },
                             None,
-                            &[preview],
+                            &preview_contents,
                         ));
                     } else {
-                        let name = attachment
-                            .and_then(|item| item["filename"].as_str())
+                        let name = file_name
                             .unwrap_or_else(|| path.rsplit('/').next().unwrap_or("Attachment"));
                         let size = attachment
                             .and_then(|item| item["size"].as_u64())
@@ -722,6 +761,23 @@ unsafe fn archive_scrim(
                             &format!("File{size}"),
                             text_style(11.0, 0xB5BAC1),
                         ));
+                        if let Some(id) = archive::register_link(display_url)
+                            && let Some(label) = intern("Open or download file")
+                        {
+                            card.extend(block(
+                                builders,
+                                Style {
+                                    pointer: true,
+                                    text_color: Some(Hsla::rgb(0x00A8FC, 1.0)),
+                                    ..text_style(12.0, 0x00A8FC)
+                                },
+                                Some(Click {
+                                    id: intern(&format!("lunacord-archive-file-link-{row_index}"))?,
+                                    key: KEYS + archive::LINK_CLICK_OFFSET + id,
+                                }),
+                                &[Child::Text(label)],
+                            ));
+                        }
                         content.extend(block(
                             builders,
                             Style {
@@ -765,26 +821,50 @@ unsafe fn archive_scrim(
                         let image_key = archive::register_image(&url, width, height);
                         let (preview_width, preview_height) =
                             archive::image_dimensions(width, height, 320);
-                        let Some(preview) =
+                        if let Some(preview) =
                             archive_image(builders, &url, preview_width, preview_height, image_key)
-                        else {
-                            continue;
-                        };
-                        card.extend(block(
-                            builders,
-                            Style {
-                                background: Some(Hsla::rgb(0xF23F43, 0.12)),
-                                border: Some(Border {
-                                    width: 2.0,
-                                    color: Hsla::rgb(0xF23F43, 1.0),
+                        {
+                            card.extend(block(
+                                builders,
+                                Style {
+                                    background: Some(Hsla::rgb(0xF23F43, 0.12)),
+                                    border: Some(Border {
+                                        width: 2.0,
+                                        color: Hsla::rgb(0xF23F43, 1.0),
+                                    }),
+                                    padding: Some(Edges::all(3.0)),
+                                    radius: Some(10.0),
+                                    ..column(0.0)
+                                },
+                                None,
+                                &[preview],
+                            ));
+                        } else {
+                            card.extend(text(
+                                builders,
+                                "Image preview unavailable.",
+                                text_style(13.0, 0xDBDEE1),
+                            ));
+                        }
+                        if let Some(id) = archive::register_link(&url)
+                            && let Some(label) = intern("Open image in browser")
+                        {
+                            card.extend(block(
+                                builders,
+                                Style {
+                                    pointer: true,
+                                    text_color: Some(Hsla::rgb(0x00A8FC, 1.0)),
+                                    ..text_style(12.0, 0x00A8FC)
+                                },
+                                Some(Click {
+                                    id: intern(&format!(
+                                        "lunacord-archive-embed-link-{image_key}"
+                                    ))?,
+                                    key: KEYS + archive::LINK_CLICK_OFFSET + id,
                                 }),
-                                padding: Some(Edges::all(3.0)),
-                                radius: Some(10.0),
-                                ..column(0.0)
-                            },
-                            None,
-                            &[preview],
-                        ));
+                                &[Child::Text(label)],
+                            ));
+                        }
                     }
                     if !card.is_empty() {
                         content.extend(block(
@@ -837,6 +917,8 @@ unsafe fn archive_scrim(
         let scrolling = Block {
             style: Style {
                 grow: Some(1.0),
+                height: Some(Length::Fraction(1.0)),
+                min_height: Some(Length::Px(0.0)),
                 ..body_style()
             },
             id: Some("lunacord-message-archive-scroll"),
@@ -1587,7 +1669,7 @@ pub fn route<C: ModalClient>(surface: Surface<C>) -> bool {
             .filter(|id| *id != 0)
             && let Some(user_id) = crate::ui::message_archive::profile_for_click(id)
         {
-            crate::shell::open_url(&format!("https://discord.com/users/{user_id}"));
+            crate::shell::open_discord_profile(&user_id);
             redraw_if_wanted(app);
             return;
         }

@@ -4,6 +4,18 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.1.6] - 2026-12-14
+
+### Fixed
+
+- Removed the unused Lunacord title-bar menu and positioned Message Logs beside the existing controls.
+- Message Logs now saves author IDs and full message metadata so profile links and image previews can work.
+- Added browser fallbacks for attachments that the client cannot preview and restored wheel scrolling in the archive.
+
+### Notes
+
+- This release targets Windows 10/11 x64 only.
+
 ## [1.1.5] - 2026-12-14
 
 ### Fixed

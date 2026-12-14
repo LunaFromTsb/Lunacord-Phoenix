@@ -255,7 +255,6 @@ pub fn prepare_linux_views(
     #[cfg(target_os = "linux")]
     {
         account_surface(&mut hooks, scan, structural_settings_page(), base, log);
-        toolbox_surface(&mut hooks, scan, structural_settings_page(), base, log);
     }
     call_timer_surface(&mut hooks, scan, base, log);
     gif_provider_surface(&mut hooks, scan, base, log);

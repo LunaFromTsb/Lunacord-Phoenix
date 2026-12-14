@@ -1950,9 +1950,13 @@ fn serde_json_line(kind: &str, msg: &Val, was: Option<&str>) -> String {
                 .str_at(&["author", "global_name"])
                 .or_else(|| msg.str_at(&["author", "username"]))),
         ),
+        (V::Str("author_id".into()), s(msg.str_at(&["author", "id"]))),
         (V::Str("content".into()), s(content_of(msg).as_deref())),
         (V::Str("was".into()), s(was)),
         (V::Str("attachments".into()), V::List(attachments)),
+        // Keep the event payload so the local archive can show image/file metadata and link
+        // author names to profiles after the message itself disappears from Discord.
+        (V::Str("message".into()), msg.clone()),
     ]);
     line.to_json().to_string()
 }

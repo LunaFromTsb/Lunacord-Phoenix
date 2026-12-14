@@ -136,9 +136,11 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for LogsButtonHook<M> {
         }
         let at = Placement {
             top: 4.0,
-            right: 280.0,
+            // The neighboring native title bar controls are anchored near x=210 and x=247.
+            // Sit this 32 px control one equal gap before them.
+            right: 172.0,
             from_bottom: false,
-            from_left: false,
+            from_left: true,
         };
         let kit = KitDraw {
             builders: &self.builders,

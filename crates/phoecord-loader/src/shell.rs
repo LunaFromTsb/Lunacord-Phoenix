@@ -77,6 +77,19 @@ pub fn open_url(url: &str) -> bool {
     may_open(url) && shell_open(url)
 }
 
+/// Opens an archived author's profile in Discord when its URI handler is registered, then falls
+/// back to the web profile. IDs from the archive are accepted only as decimal Discord snowflakes.
+pub fn open_discord_profile(user_id: &str) -> bool {
+    if user_id.is_empty() || !user_id.bytes().all(|byte| byte.is_ascii_digit()) {
+        return false;
+    }
+    #[cfg(windows)]
+    if shell_open(&format!("discord://-/users/{user_id}")) {
+        return true;
+    }
+    open_url(&format!("https://discord.com/users/{user_id}"))
+}
+
 /// Hands `url` to the shell; `false` when it failed.
 fn shell_open(url: &str) -> bool {
     #[cfg(windows)]
