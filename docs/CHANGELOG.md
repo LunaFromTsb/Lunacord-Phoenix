@@ -4,6 +4,21 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.1.7] - 2026-12-14
+
+### Fixed
+
+- Fixed Message Logs click routes overlapping other plugin routes.
+- User clicks show a Lunacord profile card inside the app instead of an external Discord link.
+- Aligned the paper icon with Inbox and Help.
+- Added file-type filters, hover-revealed copy fields, and failed-image states.
+- Image preview downloads now offer a Windows Save As dialog.
+
+### Notes
+
+- Windows 10/11 x64 only.
+
+
 ## [1.1.6] - 2026-12-14
 
 ### Fixed
@@ -936,7 +951,7 @@ The end of stage 2.1 and most of stage 2.2 on Desktop Phoenix: plugin entries in
 - 2.3.11: plugin entries in Phoenix's user, channel and server menus too. A `[[menu]]` entry with `kind = "user"`, `"channel"` or `"server"` (`MenuEntry::in_menu` in Rust) shows in that menu and its click arrives as `ui:user_menu_action` (user, server and channel ids), `ui:channel_menu_action` or `ui:server_menu_action` (Plugin API v1, additive; ruling 2026-11-27). ViewRaw's "View Raw" is now also in the user and channel menus (checked live on Phoenix 0.1.0.2208). Each menu needs two signatures for the build (`<menu>_menu_push`, `<menu>_menu_after_anchor`). The loader IPC's `menu.items` and `menu_action` carry the menu kind (older payloads mean the message menu).
 - A full `READY` on Desktop Phoenix: the proxy empties the guild versions Phoenix sends in `IDENTIFY`, so the gateway sends every guild with its channels, roles and emojis instead of `data_mode: "partial"` and plugins can read them again (`[phoenix] full_ready`, on by default; owner's ruling, 2026-11-26). The proxy log says how many cached versions were dropped and how many guilds still arrived partial.
 - 2.3.6: plugins see the user's own message deletes before Discord confirms them: a `PHOECORD_LOCAL_DELETE` dispatch (`{id, channel_id, guild_id}` like `MESSAGE_DELETE`; `guild_id` when the channel's server is known) fires when the client's `DELETE /channels/{c}/messages/{m}` leaves, on every client, through the proxy and in-process on Phoenix. It is not sent when a plugin answered or dropped that request itself.
-- The website, https://lunacord.dev (English and Russian): what Lunacord Phoenix is, downloads for every system from the latest release, and the full plugin list with search, built from `docs/PLUGINS.md`. The README links to it and to the community Discord server, https://discord.gg/dV3pVd2aDY.
+- The website, https://lunacord.dev (English and Russian): what Lunacord Phoenix is, downloads for every system from the latest release, and the full plugin list with search, built from `docs/PLUGINS.md`. The README links to it and to the community Discord server, https://discord.gg/shMmM2uS86.
 - Website: `/faq` and `/wiki` (English and Russian): answers to the common questions, and a full guide (install, use, how it works, security, troubleshooting, plugin development, releases). Their text is `site/src/lib/faq.ts` and `site/src/lib/wiki.ts`.
 - Release announcements: publishing a release posts a short update (what changed, download links) to the community Discord through `.github/workflows/discord-release.yml` and `scripts/notify_release.py`; the rule is in `docs/GOVERNANCE.md`, "Releases".
 - 2.2.10: `lunacord-phoenix signatures list` also shows the compiled-in tables, with each build's source: built in, or replaced by a hot-fix file.

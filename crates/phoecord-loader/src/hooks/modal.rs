@@ -582,6 +582,34 @@ unsafe fn archive_scrim(
                 input.field_key,
             ));
         }
+        parts.extend(button_block(builders, view.seq, 7, &view.buttons[7]));
+        if snapshot.filters_open {
+            let mut filters = Vec::new();
+            filters.extend(text(
+                builders,
+                "Includes File Type:",
+                text_style(13.0, 0xDBDEE1),
+            ));
+            for index in 8..14 {
+                let mut button = view.buttons[index].clone();
+                if index - 8 == snapshot.file_type {
+                    button.tone = ButtonTone::Primary;
+                }
+                filters.extend(button_block(builders, view.seq, index, &button));
+            }
+            parts.extend(block(
+                builders,
+                Style {
+                    flex: Some(Direction::Row),
+                    wrap: true,
+                    gap: Some(6.0),
+                    shrink: Some(0.0),
+                    ..Style::default()
+                },
+                None,
+                &filters,
+            ));
+        }
         let mut messages = Vec::new();
         if let Some(error) = &snapshot.error {
             messages.extend(text(builders, error, text_style(14.0, ALERT_TEXT)));
@@ -656,6 +684,33 @@ unsafe fn archive_scrim(
             ));
             if let Some(message) = row["content"].as_str().filter(|text| !text.is_empty()) {
                 content.extend(archive_text(builders, message, color, row_index));
+                // Native fields support drag selection and Ctrl+C; changes here are deliberately
+                // never written to the saved archive. Keep the normal linked rendering above.
+                if let Some(input) = inputs.as_mut() {
+                    if let Some(field) = builders.text_input(
+                        mem,
+                        &mut *input.fields,
+                        input.at,
+                        100_000 + row_index,
+                        message,
+                        "Select text to copy",
+                        |_| {},
+                    ) {
+                        content.extend(
+                            builders
+                                .block(&Block {
+                                    hover: crate::hooks::element::Hover::Lift {
+                                        group: intern(&format!("lunacord-copy-{row_index}"))?,
+                                        until: 0.0,
+                                    },
+                                    children: &[field],
+                                    ..Block::default()
+                                })
+                                .ok()
+                                .map(|built| built.element),
+                        );
+                    }
+                }
             }
             if let Some(was) = row["was"].as_str() {
                 content.extend(text(
@@ -1294,6 +1349,19 @@ unsafe fn archive_image(
     height: u32,
     image_id: usize,
 ) -> Option<Child> {
+    match crate::ui::message_archive::preview_status(url) {
+        Some(true) => {}
+        Some(false) => {
+            return unsafe {
+                text(
+                    builders,
+                    "Preview unavailable (the image may have expired).",
+                    text_style(13.0, 0xB5BAC1),
+                )
+            };
+        }
+        None => return unsafe { text(builders, "Loading image...", text_style(13.0, 0xB5BAC1)) },
+    }
     let room = 380.0f32;
     let (mut w, mut h) = (width.max(1) as f32, height.max(1) as f32);
     let scale = (room / w).min(280.0 / h).min(1.0);
@@ -1302,7 +1370,7 @@ unsafe fn archive_image(
     // SAFETY: forwarded from the caller's contract.
     let picture = unsafe { builders.image(url, w, h)? };
     let click = Click {
-        id: "lunacord-archive-image-preview",
+        id: intern(&format!("lunacord-archive-image-preview-{image_id}"))?,
         key: KEYS + crate::ui::message_archive::IMAGE_CLICK_OFFSET + image_id,
     };
     // SAFETY: this wraps the newly built image in a clickable element owned by the current frame.
@@ -1655,35 +1723,32 @@ impl<M: Memory + Send + Sync + 'static> Redraw for FrameRedraw<M> {
 
 /// Routes the modals' clicks to `surface`.
 pub fn route<C: ModalClient>(surface: Surface<C>) -> bool {
-    crate::hooks::click::route(KEYS, move |key, app| {
-        if let Some(id) = key
-            .checked_sub(crate::ui::message_archive::LINK_CLICK_OFFSET)
-            .filter(|id| *id != 0)
-            && let Some(url) = crate::ui::message_archive::link_for_click(id)
-        {
+    use crate::ui::message_archive as archive;
+    use phoecord_transport::modal::ModalSink;
+    let close_archive = || {
+        crate::ui::modal::SharedSink.close(archive::OWNER, archive::ID);
+    };
+    crate::hooks::click::route(KEYS + archive::LINK_CLICK_OFFSET, move |id, app| {
+        if let Some(url) = archive::link_for_click(id) {
+            close_archive();
             crate::shell::open_url(&url);
-            return;
-        }
-        if let Some(id) = key
-            .checked_sub(crate::ui::message_archive::PROFILE_CLICK_OFFSET)
-            .filter(|id| *id != 0)
-            && let Some(user_id) = crate::ui::message_archive::profile_for_click(id)
-        {
-            crate::shell::open_discord_profile(&user_id);
             redraw_if_wanted(app);
-            return;
         }
-        if let Some(id) = key
-            .checked_sub(crate::ui::message_archive::IMAGE_CLICK_OFFSET)
-            .filter(|id| *id != 0)
-            && let Some(target) = crate::ui::message_archive::image_for_click(id)
-        {
-            crate::ui::message_archive::open_image(target);
+    });
+    crate::hooks::click::route(KEYS + archive::PROFILE_CLICK_OFFSET, move |id, app| {
+        if let Some(user_id) = archive::profile_for_click(id) {
+            close_archive();
+            archive::open_profile(&user_id);
             redraw_if_wanted(app);
-            return;
         }
-        surface.click(key, app);
-    })
+    });
+    crate::hooks::click::route(KEYS + archive::IMAGE_CLICK_OFFSET, move |id, app| {
+        if let Some(target) = archive::image_for_click(id) {
+            archive::open_image(target);
+            redraw_if_wanted(app);
+        }
+    });
+    crate::hooks::click::route(KEYS, move |key, app| surface.click(key, app))
 }
 
 /// Whether Escape is down in a window of this process that has the focus.

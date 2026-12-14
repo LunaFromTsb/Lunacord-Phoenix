@@ -1,5 +1,5 @@
 //! MessageLogger's persistent archive, displayed by the client's existing modal surface.
-use crate::ui::modal::Outgoing;
+use crate::ui::modal::{Outgoing, SharedSink};
 use phoecord_core::{ButtonTone, Modal, ModalButton};
 use phoecord_transport::modal::ModalSink;
 use serde_json::Value;
@@ -14,11 +14,11 @@ pub const TITLE: &str = "Lunacord Phoenix — Message Logs";
 pub const TABS: [&str; 3] = ["Deleted", "Edited", "Ghost Pinged"];
 /// Image preview clicks share the modal route, above the regular modal sequence range and below
 /// the title bar toolbox route.
-pub const IMAGE_CLICK_OFFSET: usize = 7 << 20;
+pub const IMAGE_CLICK_OFFSET: usize = 64 << 20;
 /// Archived author clicks open that user's Discord profile.
-pub const PROFILE_CLICK_OFFSET: usize = 6 << 20;
+pub const PROFILE_CLICK_OFFSET: usize = 65 << 20;
 /// URLs in saved message text share the modal's routed click base.
-pub const LINK_CLICK_OFFSET: usize = 5 << 20;
+pub const LINK_CLICK_OFFSET: usize = 66 << 20;
 /// Building client elements for thousands of archived messages on every keystroke/render can
 /// freeze Discord. Keep the UI tree bounded; the archive on disk remains complete.
 const VISIBLE_LIMIT: usize = 100;
@@ -29,6 +29,8 @@ struct Archive {
     tab: usize,
     oldest: bool,
     page: usize,
+    filters_open: bool,
+    file_type: usize,
     cached: Option<(usize, usize, bool, usize, String, Vec<Value>)>,
     busy: bool,
     checked: Option<Instant>,
@@ -44,6 +46,8 @@ fn state() -> &'static Mutex<Archive> {
             tab: 0,
             oldest: false,
             page: 0,
+            filters_open: false,
+            file_type: 0,
             cached: None,
             busy: false,
             checked: None,
@@ -147,6 +151,91 @@ pub fn profile_for_click(id: usize) -> Option<String> {
         .cloned()
 }
 
+/// Shows the archived user inside Phoenix, without delegating to Windows URI handlers.
+pub fn open_profile(user_id: &str) {
+    let user_id = user_id.to_owned();
+    let saved = {
+        let archive = state().lock().unwrap_or_else(|e| e.into_inner());
+        archive
+            .rows
+            .iter()
+            .rev()
+            .find(|row| {
+                row["message"]["author"]["id"].as_str() == Some(user_id.as_str())
+                    || row["author_id"].as_str() == Some(user_id.as_str())
+            })
+            .map(|row| row["message"]["author"].clone())
+            .unwrap_or(Value::Null)
+    };
+    SharedSink.close(OWNER, ID);
+    show_profile(&saved, None);
+    let opened_seq = crate::ui::modal::with_shared(|modals| modals.top().map(|top| top.seq));
+    let _ = std::thread::Builder::new()
+        .name("lunacord-archive-profile".into())
+        .spawn(move || {
+            let Some(user) = user_id.parse::<u64>().ok() else {
+                return;
+            };
+            let Ok(pipe) = crate::pipe::current_pipe_name() else {
+                return;
+            };
+            if let Ok(crate::ipc::Msg::ProfileData {
+                body: Some(body), ..
+            }) = crate::pipe::request(&pipe, &crate::ipc::Msg::ProfileGet { id: 1, user })
+                && let Ok(profile) = serde_json::from_str::<Value>(&body)
+            {
+                let user = if profile["user"].is_object() {
+                    &profile["user"]
+                } else {
+                    &saved
+                };
+                if crate::ui::modal::with_shared(|modals| modals.top().map(|top| top.seq))
+                    == opened_seq
+                {
+                    show_profile(user, Some(&profile));
+                }
+            }
+        });
+}
+
+fn show_profile(user: &Value, profile: Option<&Value>) {
+    let name = user["global_name"]
+        .as_str()
+        .or_else(|| user["username"].as_str())
+        .unwrap_or("User profile");
+    let mut modal = Modal::new("archive_profile", name);
+    if let (Some(id), Some(hash)) = (user["id"].as_str(), user["avatar"].as_str()) {
+        modal = modal.image(
+            format!("https://cdn.discordapp.com/avatars/{id}/{hash}.png?size=256"),
+            128,
+            128,
+        );
+    }
+    if let Some(username) = user["username"].as_str() {
+        modal = modal.text(username);
+    }
+    if let Some(profile) = profile {
+        for key in ["pronouns", "bio"] {
+            if let Some(text) = profile["user_profile"][key]
+                .as_str()
+                .or_else(|| user[key].as_str())
+                .filter(|text| !text.is_empty())
+            {
+                modal = modal.text(text);
+            }
+        }
+        if let Some(friends) = profile["mutual_friends"].as_array() {
+            modal = modal.text(format!("{} mutual friends", friends.len()));
+        }
+        if let Some(guilds) = profile["mutual_guilds"].as_array() {
+            modal = modal.text(format!("{} mutual servers", guilds.len()));
+        }
+    } else {
+        modal = modal.text("Saved profile details; fetching current information.");
+    }
+    let _ = SharedSink.open(OWNER, modal.button(ModalButton::new("close", "Close")));
+}
+
 /// Registers a full-resolution image target and returns its stable click id.
 pub fn register_image(url: &str, width: u32, height: u32) -> usize {
     let (width, height) = image_dimensions(width, height, 640);
@@ -164,6 +253,37 @@ pub fn register_image(url: &str, width: u32, height: u32) -> usize {
     links.by_target.insert(target.clone(), id);
     links.by_id.insert(id, target);
     id
+}
+
+/// Check previews off the UI thread so failed/expired requests show a useful state.
+pub fn preview_status(url: &str) -> Option<bool> {
+    static STATUS: OnceLock<Mutex<HashMap<String, Option<bool>>>> = OnceLock::new();
+    let statuses = STATUS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut status = statuses.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(status) = status.get(url) {
+        return *status;
+    }
+    status.insert(url.to_owned(), None);
+    let url = url.to_owned();
+    let _ = std::thread::Builder::new()
+        .name("lunacord-image-check".into())
+        .spawn(move || {
+            let agent: ureq::Agent = ureq::Agent::config_builder()
+                .timeout_global(Some(Duration::from_secs(10)))
+                .proxy(None)
+                .build()
+                .into();
+            let ready = match agent.head(&url).call() {
+                Ok(_) => true,
+                Err(ureq::Error::StatusCode(405)) => true,
+                Err(_) => false,
+            };
+            statuses
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(url, Some(ready));
+        });
+    None
 }
 
 /// Small Discord emoji previews are often only 48 px; keep their shape but render a useful
@@ -225,9 +345,11 @@ pub fn open_image(target: ImageTarget) {
     *image_preview_url()
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = Some(target.url.clone());
+    SharedSink.close(OWNER, ID);
     let modal = Modal::new("message_archive_image", "Image Preview")
         .image(target.url, width, height)
-        .button(ModalButton::new("image-browser", "Open in Browser"))
+        .button(ModalButton::new("image-browser", "Open in Browser").keep_open())
+        .button(ModalButton::new("image-download", "Download").keep_open())
         .button(ModalButton::new("close", "Close"));
     if let Err(error) = crate::ui::modal::SharedSink.open(OWNER, modal) {
         crate::log::Logger::from_env().log(&format!("message archive: image preview: {error}"));
@@ -248,7 +370,14 @@ pub fn open() {
         .button(ModalButton::new("sort", "Sort Oldest First").keep_open())
         .button(ModalButton::new("close", "Close").tone(ButtonTone::Corner))
         .button(ModalButton::new("newer", "Load newer 100").keep_open())
-        .button(ModalButton::new("older", "Load older 100").keep_open());
+        .button(ModalButton::new("older", "Load older 100").keep_open())
+        .button(ModalButton::new("filters", "Filters").keep_open())
+        .button(ModalButton::new("type-0", "Any").keep_open())
+        .button(ModalButton::new("type-1", "Image").keep_open())
+        .button(ModalButton::new("type-2", "Video").keep_open())
+        .button(ModalButton::new("type-3", "Audio").keep_open())
+        .button(ModalButton::new("type-4", "Document").keep_open())
+        .button(ModalButton::new("type-5", "Other file").keep_open());
     if let Err(error) = crate::ui::modal::SharedSink.open(OWNER, modal) {
         crate::log::Logger::from_env().log(&format!("message archive: {error}"));
     }
@@ -259,18 +388,39 @@ pub fn open() {
 pub fn consume(event: &Outgoing) -> bool {
     match event {
         Outgoing::Action { plugin, action, .. } if plugin == OWNER => {
-            if action == "image-browser" {
+            if matches!(action.as_str(), "image-browser" | "image-download") {
                 if let Some(url) = image_preview_url()
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .as_deref()
                 {
-                    crate::shell::open_url(url);
+                    if action == "image-download" {
+                        let name = crate::download::file_name(
+                            url.split('?')
+                                .next()
+                                .unwrap_or(url)
+                                .rsplit('/')
+                                .next()
+                                .unwrap_or("image.png"),
+                        );
+                        #[cfg(windows)]
+                        crate::download::save_as(url, &name);
+                        #[cfg(not(windows))]
+                        crate::download::start(url, &name);
+                    } else {
+                        crate::shell::open_url(url);
+                    }
                 }
                 return true;
             }
             let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
             match action.as_str() {
+                "filters" => archive.filters_open = !archive.filters_open,
+                action if action.starts_with("type-") => {
+                    archive.file_type = action[5..].parse::<usize>().unwrap_or(0).min(5);
+                    archive.page = 0;
+                    archive.cached = None;
+                }
                 "deleted" => archive.tab = 0,
                 "edited" => archive.tab = 1,
                 "ghost" => archive.tab = 2,
@@ -357,6 +507,8 @@ fn read_tail(path: &std::path::Path, mut offset: u64) -> Result<(u64, Vec<Value>
 }
 
 pub struct Snapshot {
+    pub filters_open: bool,
+    pub file_type: usize,
     pub rows: Vec<Value>,
     pub first: usize,
     pub total: usize,
@@ -370,7 +522,11 @@ pub struct Snapshot {
 pub fn snapshot(filter: &str) -> Snapshot {
     refresh();
     let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
-    let filter = filter.trim().to_lowercase();
+    let filter = format!(
+        "type:{} {}",
+        archive.file_type,
+        filter.trim().to_lowercase()
+    );
     let cache_is_current = archive.cached.as_ref().is_some_and(
         |(count, tab, oldest, cached_page, cached_filter, _)| {
             *count == archive.rows.len()
@@ -412,6 +568,8 @@ pub fn snapshot(filter: &str) -> Snapshot {
         archive.page * VISIBLE_LIMIT + 1
     };
     Snapshot {
+        filters_open: archive.filters_open,
+        file_type: archive.file_type,
         first,
         total,
         can_newer: archive.page > 0,
@@ -462,6 +620,19 @@ fn select(rows: &[Value], tab: usize, oldest: bool, filter: &str, page: usize) -
 }
 
 fn matches_filter(row: &Value, needle: &str) -> bool {
+    let (kind, needle) = needle
+        .strip_prefix("type:")
+        .map(|rest| rest.split_once(' ').unwrap_or((rest, "")))
+        .map_or((0, needle), |(kind, text)| {
+            (kind.parse::<usize>().unwrap_or(0), text)
+        });
+    if kind != 0 && !has_file_type(row, kind) {
+        return false;
+    }
+    if needle.is_empty() {
+        return true;
+    }
+
     let contains =
         |value: Option<&str>| value.is_some_and(|value| value.to_lowercase().contains(needle));
     ["author", "content", "was", "time", "channel", "guild", "id"]
@@ -470,6 +641,59 @@ fn matches_filter(row: &Value, needle: &str) -> bool {
         || row["attachments"]
             .as_array()
             .is_some_and(|items| items.iter().any(|item| contains(item.as_str())))
+}
+
+pub fn has_file_type(row: &Value, kind: usize) -> bool {
+    fn classify(name: &str, mime: &str) -> usize {
+        let name = name.split('?').next().unwrap_or(name).to_lowercase();
+        let ext = name.rsplit('.').next().unwrap_or("");
+        if mime.starts_with("image/")
+            || matches!(
+                ext,
+                "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif" | "bmp"
+            )
+        {
+            1
+        } else if mime.starts_with("video/") || matches!(ext, "mp4" | "webm" | "mov" | "mkv") {
+            2
+        } else if mime.starts_with("audio/")
+            || matches!(ext, "mp3" | "wav" | "ogg" | "flac" | "m4a")
+        {
+            3
+        } else if matches!(
+            ext,
+            "pdf" | "txt" | "doc" | "docx" | "csv" | "xlsx" | "json"
+        ) {
+            4
+        } else {
+            5
+        }
+    }
+    row["message"]["attachments"]
+        .as_array()
+        .is_some_and(|items| {
+            items.iter().any(|item| {
+                classify(
+                    item["filename"]
+                        .as_str()
+                        .or_else(|| item["url"].as_str())
+                        .unwrap_or(""),
+                    item["content_type"].as_str().unwrap_or(""),
+                ) == kind
+            })
+        })
+        || row["attachments"].as_array().is_some_and(|items| {
+            items
+                .iter()
+                .any(|item| classify(item.as_str().unwrap_or(""), "") == kind)
+        })
+        || row["message"]["embeds"].as_array().is_some_and(|items| {
+            items.iter().any(|item| match kind {
+                1 => item["image"].is_object() || item["thumbnail"].is_object(),
+                2 => item["video"].is_object(),
+                _ => false,
+            })
+        })
 }
 
 pub fn author(row: &Value) -> String {
@@ -510,6 +734,19 @@ mod tests {
         assert_eq!(select(&rows, 2, true, "", 0).len(), 1);
         assert_eq!(select(&rows, 0, true, "NEW", 0).len(), 1);
         assert_eq!(rows.len(), 3);
+    }
+    #[test]
+    fn file_type_filters_combine_with_text_and_tabs() {
+        let rows = vec![
+            serde_json::json!({"kind":"deleted","content":"holiday", "message":{"attachments":[{"filename":"photo.bin", "content_type":"image/jpeg"}]}}),
+            serde_json::json!({"kind":"deleted","content":"holiday", "attachments":["https://cdn.discordapp.com/a.mp4?ex=1"]}),
+            serde_json::json!({"kind":"edited","content":"holiday", "message":{"embeds":[{"image":{"url":"https://example.com/image"}}]}}),
+        ];
+        assert_eq!(select(&rows, 0, false, "type:1 holiday", 0).len(), 1);
+        assert_eq!(select(&rows, 0, false, "type:2 holiday", 0).len(), 1);
+        assert!(select(&rows, 0, false, "type:1 missing", 0).is_empty());
+        assert_eq!(select(&rows, 1, false, "type:1 holiday", 0).len(), 1);
+        assert_eq!(select(&rows, 0, false, "type:0 ", 0).len(), 2);
     }
     #[test]
     fn incomplete_entries_are_retried_without_duplicates() {

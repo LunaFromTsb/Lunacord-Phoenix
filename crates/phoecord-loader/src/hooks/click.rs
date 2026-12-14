@@ -409,6 +409,18 @@ mod tests {
         let mut bases = vec![
             ("profile", crate::hooks::profile::PROFILE_KEYS),
             ("modal", crate::hooks::modal::KEYS),
+            (
+                "archive images",
+                crate::hooks::modal::KEYS + crate::ui::message_archive::IMAGE_CLICK_OFFSET,
+            ),
+            (
+                "archive profiles",
+                crate::hooks::modal::KEYS + crate::ui::message_archive::PROFILE_CLICK_OFFSET,
+            ),
+            (
+                "archive links",
+                crate::hooks::modal::KEYS + crate::ui::message_archive::LINK_CLICK_OFFSET,
+            ),
             ("avatar", crate::hooks::avatar::AVATAR_KEYS),
             ("message click", crate::hooks::message_click::ROW_CLICK_KEYS),
             ("spotify", crate::hooks::spotify_player::SPOTIFY_KEYS),

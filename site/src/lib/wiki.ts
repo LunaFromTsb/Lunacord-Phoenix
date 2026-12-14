@@ -8,7 +8,7 @@ export interface Section { id: string; title: string; blocks: Block[] }
 export interface Group { title: string; sections: Section[] }
 
 const REPO = "https://github.com/LunaFromTsb/Lunacord-Phoenix";
-const DC = "https://discord.gg/JCskCrHWRu";
+const DC = "https://discord.gg/shMmM2uS86";
 const DOCS = REPO + "/blob/main/docs";
 
 const cmdTable = (lang: Lang) => ({

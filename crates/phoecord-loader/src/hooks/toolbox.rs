@@ -56,7 +56,7 @@ const GAP: f32 = 12.0;
 /// The click keys of the toolbox's button: a base of their own (`4 << 20` is the avatars').
 pub const TOOLBOX_KEYS: usize = crate::hooks::click::ROUTED_KEYS + (10 << 20);
 /// The always-visible Message Logs control has its own route so it does not depend on settings.
-pub const LOGS_KEYS: usize = crate::hooks::click::ROUTED_KEYS + (11 << 20);
+pub const LOGS_KEYS: usize = crate::hooks::click::ROUTED_KEYS + (80 << 20);
 /// The button's key (less [`TOOLBOX_KEYS`]).
 const KEY_BUTTON: usize = 0;
 
@@ -135,12 +135,11 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for LogsButtonHook<M> {
             CHROME.store(entity, Ordering::Release);
         }
         let at = Placement {
-            top: 4.0,
-            // The neighboring native title bar controls are anchored near x=210 and x=247.
-            // Sit this 32 px control one equal gap before them.
-            right: 172.0,
+            top: 0.0,
+            // Anchor beside Inbox from the right edge so resizing preserves the spacing.
+            right: 194.0,
             from_bottom: false,
-            from_left: true,
+            from_left: false,
         };
         let kit = KitDraw {
             builders: &self.builders,
@@ -480,7 +479,7 @@ mod tests {
         let log: LogFn = Arc::new(move |line: &str| sink.lock().unwrap().push(line.into()));
         let wanted = Toolbox {
             plugins: vec!["a".into()],
-            top: 4.0,
+            top: 0.0,
             side,
         };
         // SAFETY: the functions are the stand-ins; nothing is registered in a client.

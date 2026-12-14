@@ -5,7 +5,7 @@ import { TEAM } from "./credits.ts";
 import { SITE_BASE } from "../i18n.ts";
 
 const SITE = `https://lunafromtsb.github.io${SITE_BASE}`;
-const DISCORD_INVITE = "https://discord.gg/JCskCrHWRu";
+const DISCORD_INVITE = "https://discord.gg/shMmM2uS86";
 
 export function structuredData(version?: string | null) {
   const people = TEAM.map((m) => ({ "@type": "Person", name: m.name }));

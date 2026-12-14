@@ -19,7 +19,7 @@ use std::path::Path;
 pub const SOURCE_URL: &str = env!("CARGO_PKG_REPOSITORY");
 
 /// The community Discord (the README's invite), from the page's banner.
-pub const COMMUNITY_URL: &str = "https://discord.gg/dV3pVd2aDY";
+pub const COMMUNITY_URL: &str = "https://discord.gg/shMmM2uS86";
 
 /// The languages Lunacord has strings for, each named in itself.
 pub const LANGUAGES: &[(&str, &str)] = &[("en", "English"), ("ru", "Русский")];

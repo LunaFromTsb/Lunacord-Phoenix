@@ -4,7 +4,7 @@
 export type Lang = "en" | "ru";
 
 export const SITE_BASE = "/Lunacord-Phoenix";
-export const DISCORD = "https://discord.gg/JCskCrHWRu";
+export const DISCORD = "https://discord.gg/shMmM2uS86";
 
 const en = {
   htmlLang: "en",

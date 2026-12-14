@@ -124,6 +124,39 @@ fn fetch_to(url: &str, mut file: File) -> Result<(), String> {
     file.flush().map_err(|e| e.to_string())
 }
 
+/// Ask where to save, download to a temporary file, and replace the selected destination only
+/// after the full request succeeds. The dialog and network request run outside the UI thread.
+#[cfg(windows)]
+pub fn save_as(url: &str, name: &str) {
+    let url = url.to_owned();
+    let name = file_name(name);
+    let _ = std::thread::Builder::new().name("lunacord-save-image".into()).spawn(move || {
+        use phoecord_transport::modal::ModalSink;
+        let extension = name.rsplit_once('.').map_or("png", |(_, ext)| ext);
+        let Some(destination) = crate::ui::file_dialog::save(
+            "Save image", ("Images and files", "*.*"), &name, extension,
+        ) else { return; };
+        let result = (|| -> Result<(), String> {
+            if !allowed(&url) || upstream_set(&Paths::resolve().config) {
+                return Err("This source cannot be downloaded directly. Use Open in Browser to save it.".into());
+            }
+            let (temporary, file) = claim(&std::env::temp_dir(), "lunacord-image-download.tmp")
+                .ok_or("Cannot create a temporary download file")?;
+            let downloaded = fetch_to(&url, file);
+            let result = downloaded.and_then(|()| std::fs::copy(&temporary, &destination).map(|_| ()).map_err(|e| e.to_string()));
+            let _ = std::fs::remove_file(&temporary);
+            result
+        })();
+        if let Err(error) = result {
+            let _ = crate::ui::modal::SharedSink.open(
+                crate::ui::message_archive::OWNER,
+                phoecord_core::Modal::new("image_download_error", "Image download failed")
+                    .text(error).button(phoecord_core::ModalButton::new("close", "Close")),
+            );
+        }
+    });
+}
+
 /// Starts saving `url` as `name` in the Downloads folder; the path it will have, or `None` when
 /// the link is refused, an upstream proxy is set or no name could be claimed.
 pub fn start(url: &str, name: &str) -> Option<String> {

@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://lunafromtsb.github.io/Lunacord-Phoenix/"><img src="https://img.shields.io/badge/website-GitHub%20Pages-ff4d1a?style=for-the-badge" alt="Lunacord Phoenix website" /></a>
-  <a href="https://discord.gg/JCskCrHWRu"><img src="https://img.shields.io/badge/discord-join-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord server" /></a>
+  <a href="https://discord.gg/shMmM2uS86"><img src="https://img.shields.io/badge/discord-join-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord server" /></a>
   <a href="https://github.com/LunaFromTsb/Lunacord-Phoenix/releases/latest"><img src="https://img.shields.io/github/v/release/LunaFromTsb/Lunacord-Phoenix?style=for-the-badge&color=ff8a1f&label=release" alt="Latest release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-3da639?style=for-the-badge" alt="GPL-3.0" /></a>
 </p>
@@ -21,7 +21,7 @@
   <a href="https://lunafromtsb.github.io/Lunacord-Phoenix/download/">Download</a> ·
   <a href="https://github.com/LunaFromTsb/Lunacord-Phoenix-portable">Portable</a> ·
   <a href="https://lunafromtsb.github.io/Lunacord-Phoenix/plugins/">Plugins</a> ·
-  <a href="https://discord.gg/JCskCrHWRu">Discord</a> ·
+  <a href="https://discord.gg/shMmM2uS86">Discord</a> ·
   <a href="docs/README.md">Docs</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
@@ -67,7 +67,7 @@ The full list with search: **[Lunacord Phoenix plugins](https://lunafromtsb.gith
 
 ## Community
 
-Questions, themes, plugin ideas and release news: **[discord.gg/JCskCrHWRu](https://discord.gg/JCskCrHWRu)**. Bugs and feature requests go to [Issues](https://github.com/LunaFromTsb/Lunacord-Phoenix/issues); vulnerabilities and leaks privately, see [`SECURITY.md`](SECURITY.md).
+Questions, themes, plugin ideas and release news: **[discord.gg/shMmM2uS86](https://discord.gg/shMmM2uS86)**. Bugs and feature requests go to [Issues](https://github.com/LunaFromTsb/Lunacord-Phoenix/issues); vulnerabilities and leaks privately, see [`SECURITY.md`](SECURITY.md).
 
 ## Build
 
