@@ -37,13 +37,13 @@ export const TEAM: Member[] = [
     links: [],
   },
   {
-    name: "Placeholder",
+    name: "Arbaz",
     role: { en: "Logo designer", ru: "Дизайнер логотипа" },
     area: {
       en: "The logo designer for Lunacord Phoenix.",
       ru: "Дизайнер логотипа Lunacord Phoenix.",
     },
-    handle: "placeholderusername",
+    handle: "man3400",
     links: [],
   },
 ];

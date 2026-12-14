@@ -4,6 +4,15 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.1.8] - 2026-12-14
+
+### Fixed
+
+- Image Preview now opens above Message Logs; Close, Escape, and outside dismissal return to the existing archive.
+- Closing and reopening Message Logs retains its search field, tab, filters, sort order, page, and native scroll element state during the current app session.
+- Windows 10/11 x64 only.
+
+
 ## [1.1.7] - 2026-12-14
 
 ### Fixed

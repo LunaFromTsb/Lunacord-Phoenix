@@ -64,6 +64,9 @@ pub trait ModalClient: Send + Sync + 'static {
         typed: &mut Vec<(String, String)>,
     ) -> Result<(), String>;
     /// Asks for the root view to be rendered again after this frame.
+    fn draw_idle(&self, _: &RenderCall) -> Result<(), String> {
+        Ok(())
+    }
     fn keep_drawing(&self, call: &RenderCall);
     /// Asks the same from outside a render (after a click): `app` is the client's `&mut App`.
     fn redraw(&self, app: usize);
@@ -168,6 +171,7 @@ impl<C: ModalClient> ViewHook for ModalHook<C> {
             (self.surface.deliver)(said);
         }
         let Some(view) = view else {
+            let _ = self.surface.client.draw_idle(call);
             return;
         };
         let mut typed = Vec::new();
@@ -1643,32 +1647,11 @@ impl<M: Memory + Send + Sync + 'static, R: Redraw> ModalClient for WrapClient<M,
         view: &ModalView,
         typed: &mut Vec<(String, String)>,
     ) -> Result<(), String> {
-        let mut fields = self.fields.lock().unwrap_or_else(PoisonError::into_inner);
-        let at = self
-            .memory
-            .word(call.cx)
-            .map(|app| input::Draw {
-                app,
-                window: call.window,
-            })
-            .filter(|_| self.builders.inputs.is_some());
-        let inputs = at.map(|at| InputDraw {
-            at,
-            fields: &mut fields,
-            typed,
-        });
-        // SAFETY: the contract of `new`: `call` is the root view's render that just returned.
-        let cover = unsafe { scrim(&self.builders, &self.memory, view, inputs) }
-            .ok_or("the modal could not be built")?;
-        // SAFETY: as above; the cover is used here only.
-        match unsafe {
-            self.builders
-                .cover(&self.memory, call.out + APP_CONTENT, &[cover])
-        } {
-            Ok(true) => Ok(()),
-            Ok(false) => Err("no style functions, or an unexpected fresh div".into()),
-            Err(e) => Err(format!("{e:?}")),
-        }
+        self.draw_layers(call, Some(view), typed)
+    }
+
+    fn draw_idle(&self, call: &RenderCall) -> Result<(), String> {
+        self.draw_layers(call, None, &mut Vec::new())
     }
 
     fn keep_drawing(&self, call: &RenderCall) {
@@ -1681,6 +1664,105 @@ impl<M: Memory + Send + Sync + 'static, R: Redraw> ModalClient for WrapClient<M,
 
     fn entity(&self, call: &RenderCall) -> Option<u64> {
         crate::hooks::frames::entity_of(&self.memory, call.cx)
+    }
+}
+
+impl<M: Memory + Send + Sync + 'static, R: Redraw> WrapClient<M, R> {
+    fn draw_layers(
+        &self,
+        call: &RenderCall,
+        view: Option<&ModalView>,
+        typed: &mut Vec<(String, String)>,
+    ) -> Result<(), String> {
+        let archive = crate::ui::modal::with_shared(|modals| modals.retained_archive());
+        if archive.is_none() && view.is_none() {
+            return Ok(());
+        }
+        let mut fields = self.fields.lock().unwrap_or_else(PoisonError::into_inner);
+        let at = self
+            .memory
+            .word(call.cx)
+            .map(|app| input::Draw {
+                app,
+                window: call.window,
+            })
+            .filter(|_| self.builders.inputs.is_some());
+        let mut children = Vec::new();
+        if let Some(archive) = &archive {
+            let mut ignored = Vec::new();
+            let active = view.is_some_and(|view| view.seq == archive.seq);
+            let inputs = at.map(|at| InputDraw {
+                at,
+                fields: &mut fields,
+                typed: if active { &mut *typed } else { &mut ignored },
+            });
+            // SAFETY: these are the current client's builders on the root render thread.
+            let archive_child = unsafe { scrim(&self.builders, &self.memory, archive, inputs) }
+                .ok_or("archive could not be built")?;
+            // Preserve the same element path and viewport while hidden, outside the hit area.
+            let hidden =
+                !view.is_some_and(|view| view.seq == archive.seq || view.title == "Image Preview");
+            let host = Block {
+                id: Some("lunacord-retained-archive"),
+                style: Style {
+                    width: Some(Length::Fraction(1.0)),
+                    height: Some(Length::Fraction(1.0)),
+                    inset: Some([
+                        Some(0.0),
+                        None,
+                        None,
+                        Some(if hidden { -30000.0 } else { 0.0 }),
+                    ]),
+                    ..column(0.0)
+                },
+                children: &[archive_child],
+                ..Block::default()
+            };
+            // SAFETY: the archive child is moved into this parent exactly once.
+            children.push(
+                unsafe { self.builders.block(&host) }
+                    .map_err(|e| format!("{e:?}"))?
+                    .element,
+            );
+        }
+        if let Some(view) = view.filter(|view| {
+            archive
+                .as_ref()
+                .is_none_or(|archive| archive.seq != view.seq)
+        }) {
+            let inputs = at.map(|at| InputDraw {
+                at,
+                fields: &mut fields,
+                typed,
+            });
+            // SAFETY: the top modal is built with the same client's builders in this render.
+            let child = unsafe { scrim(&self.builders, &self.memory, view, inputs) }
+                .ok_or("modal could not be built")?;
+            let layer = Block {
+                style: Style {
+                    width: Some(Length::Fraction(1.0)),
+                    height: Some(Length::Fraction(1.0)),
+                    inset: Some([Some(0.0), Some(0.0), Some(0.0), Some(0.0)]),
+                    ..column(0.0)
+                },
+                children: &[child],
+                ..Block::default()
+            };
+            // SAFETY: the top modal is consumed once by its full-window layer.
+            children.push(
+                unsafe { self.builders.block(&layer) }
+                    .map_err(|e| format!("{e:?}"))?
+                    .element,
+            );
+        }
+        // SAFETY: the current root render returned this content element; each child is consumed once.
+        match unsafe {
+            self.builders
+                .cover(&self.memory, call.out + APP_CONTENT, &children)
+        } {
+            Ok(true) => Ok(()),
+            other => Err(format!("modal layers: {other:?}")),
+        }
     }
 }
 

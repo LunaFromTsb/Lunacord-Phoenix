@@ -114,6 +114,7 @@ pub struct ModalView {
 #[derive(Default)]
 pub struct Modals {
     open: Vec<Open>,
+    parked_archive: Option<Open>,
     out: Vec<Outgoing>,
     next_seq: u64,
     next_field: usize,
@@ -137,6 +138,18 @@ impl Modals {
     /// [`Modal::check`], or too many are open.
     pub fn open(&mut self, plugin: &str, modal: Modal) -> Result<(), String> {
         modal.check().map_err(|e| e.to_string())?;
+        if plugin == crate::ui::message_archive::OWNER && modal.id == crate::ui::message_archive::ID
+        {
+            if self.find(plugin, &modal.id).is_some() {
+                return Ok(());
+            }
+            if let Some(saved) = self.parked_archive.take() {
+                self.open.push(saved);
+                self.version += 1;
+                return Ok(());
+            }
+        }
+
         if let Some(at) = self.find(plugin, &modal.id) {
             self.finish(at, Some(CloseReason::Replaced));
         }
@@ -250,7 +263,23 @@ impl Modals {
 
     /// The top modal as it is drawn, or `None` when none is open.
     pub fn top(&self) -> Option<ModalView> {
-        let top = self.open.last()?;
+        Self::view(self.open.last()?)
+    }
+
+    /// Keep the archive's element tree and its native scroll state alive while hidden.
+    pub fn retained_archive(&self) -> Option<ModalView> {
+        let archive = self
+            .open
+            .iter()
+            .find(|open| {
+                open.plugin == crate::ui::message_archive::OWNER
+                    && open.modal.id == crate::ui::message_archive::ID
+            })
+            .or(self.parked_archive.as_ref())?;
+        Self::view(archive)
+    }
+
+    fn view(top: &Open) -> Option<ModalView> {
         let drawn = |item: &ModalItem| DrawnItem {
             typed: match item {
                 ModalItem::Field { id, .. } => top.typed.get(id).cloned().unwrap_or_default(),
@@ -324,7 +353,8 @@ impl Modals {
                 self.finish_quiet(at, reason);
             }
             None => {
-                self.open.remove(at);
+                let open = self.open.remove(at);
+                self.park_archive(open);
                 self.version += 1;
             }
         }
@@ -335,11 +365,20 @@ impl Modals {
     fn finish_quiet(&mut self, at: usize, reason: CloseReason) {
         let open = self.open.remove(at);
         self.out.push(Outgoing::Closed {
-            plugin: open.plugin,
-            modal: open.modal.id,
+            plugin: open.plugin.clone(),
+            modal: open.modal.id.clone(),
             reason,
         });
+        self.park_archive(open);
         self.version += 1;
+    }
+
+    fn park_archive(&mut self, open: Open) {
+        if open.plugin == crate::ui::message_archive::OWNER
+            && open.modal.id == crate::ui::message_archive::ID
+        {
+            self.parked_archive = Some(open);
+        }
     }
 }
 
@@ -448,6 +487,50 @@ mod tests {
                 Outgoing::Closed { reason, .. } => format!("closed {}", reason.name()),
             })
             .collect()
+    }
+
+    #[test]
+    fn archive_preview_close_restores_same_view_and_filter_state() {
+        use crate::ui::message_archive::{ID, OWNER};
+        let mut modals = Modals::new();
+        modals
+            .open(OWNER, Modal::new(ID, "Logs").field("filter", "Filter"))
+            .unwrap();
+        let original = modals.top().unwrap();
+        modals.typed(original.seq, "filter", "saved search");
+        let expected = modals.top().unwrap();
+        modals
+            .open(
+                OWNER,
+                Modal::new("message_archive_image", "Image Preview")
+                    .button(ModalButton::new("close", "Close")),
+            )
+            .unwrap();
+        let preview = modals.top().unwrap();
+        assert_eq!(modals.retained_archive(), Some(expected.clone()));
+        assert!(modals.click(click_key(preview.seq, Slot::Button(0))));
+        assert_eq!(modals.top(), Some(expected.clone()));
+        assert!(modals.dismiss_top(CloseReason::Escape));
+        assert!(modals.top().is_none());
+        assert_eq!(modals.retained_archive(), Some(expected.clone()));
+        modals
+            .open(OWNER, Modal::new(ID, "Logs").field("filter", "Filter"))
+            .unwrap();
+        assert_eq!(modals.top(), Some(expected));
+    }
+
+    #[test]
+    fn archive_outside_dismiss_and_explicit_close_preserve_identity() {
+        use crate::ui::message_archive::{ID, OWNER};
+        let mut modals = Modals::new();
+        modals.open(OWNER, Modal::new(ID, "Logs")).unwrap();
+        let original = modals.top().unwrap();
+        modals.click(click_key(original.seq, Slot::Outside));
+        modals.open(OWNER, Modal::new(ID, "Logs")).unwrap();
+        assert_eq!(modals.top(), Some(original.clone()));
+        modals.close(OWNER, ID);
+        modals.open(OWNER, Modal::new(ID, "Logs")).unwrap();
+        assert_eq!(modals.top(), Some(original));
     }
 
     #[test]

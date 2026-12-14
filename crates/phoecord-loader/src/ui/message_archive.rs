@@ -345,7 +345,6 @@ pub fn open_image(target: ImageTarget) {
     *image_preview_url()
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = Some(target.url.clone());
-    SharedSink.close(OWNER, ID);
     let modal = Modal::new("message_archive_image", "Image Preview")
         .image(target.url, width, height)
         .button(ModalButton::new("image-browser", "Open in Browser").keep_open())
