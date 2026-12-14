@@ -4,6 +4,19 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-12-14
+
+### Fixed
+
+- Restored the original flame logo in the Lunacord Phoenix app and installer while keeping the Discord Phoenix client logo separate.
+- Reduced MessageLogger viewer lag by caching filtered results and limiting rendered entries to 100 at a time.
+- Replaced the broken toolbar glyph with a clear Logs button and shifted its default position slightly.
+- Added red tint and outlines to logged image and file attachments, and red outlines to deleted-message media.
+
+### Notes
+
+- This release targets Windows 10/11 x64 only.
+
 ## [1.1.2] - 2026-12-14
 
 ### Added

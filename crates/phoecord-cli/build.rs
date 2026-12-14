@@ -1,8 +1,8 @@
 //! Embeds the app icon and version info in `lunacord-phoenix.exe` (the proxy that autostart and the
-//! shortcuts run), so Task Manager and Explorer show the Lunacord icon for it too. The icon file is
-//! shared with the installer window. Other targets need nothing.
+//! shortcuts run), so Task Manager and Explorer show the Discord Phoenix logo there too. The
+//! installer GUI keeps the original flame icon. Other targets need nothing.
 
-const ICON: &str = "../phoecord-installer-gui/assets/icon/icon.ico";
+const ICON: &str = "../phoecord-installer-gui/assets/icon/phoenix-icon.ico";
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");

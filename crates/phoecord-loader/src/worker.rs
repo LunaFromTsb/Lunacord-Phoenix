@@ -4724,7 +4724,7 @@ pub fn toolbox_surface(
     let wanted = crate::ui::toolbox::wanted(&config).unwrap_or(crate::ui::toolbox::Toolbox {
         plugins: Vec::new(),
         top: 0.0,
-        side: crate::ui::toolbox::Side::Right(210.0),
+        side: crate::ui::toolbox::Side::Right(230.0),
     });
     let found = scan
         .element_builders()

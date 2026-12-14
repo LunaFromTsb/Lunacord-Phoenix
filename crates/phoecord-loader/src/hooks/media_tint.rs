@@ -1,6 +1,6 @@
 //! MessageLogger's red over a deleted message's media (Vencord parity, asked for by Luna): the
 //! pictures, GIFs, video posters, stickers and emoji a deleted message draws with the client's
-//! image element get a translucent red layer over them, in both `deleteStyle`s, as its text is red
+//! image element get a translucent red layer and outline over them, in both `deleteStyle`s, as its text is red
 //! (or its row washed red). Vencord greys them (`filter: grayscale(1)`); PhoeCord has no filter on
 //! a picture, so the owner chose a red layer, as over the row.
 //!
@@ -29,7 +29,7 @@ use super::element::{
     STYLE_WIDTH,
 };
 use super::header_name::{self, Image};
-use super::style::{self, Hsla, Length, Style};
+use super::style::{self, Border, Hsla, Length, Style};
 use std::collections::HashSet;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -128,6 +128,10 @@ pub fn layer_style() -> Style {
     Style {
         inset: Some([Some(0.0); 4]),
         background: Some(Hsla::rgb(RED, ALPHA)),
+        border: Some(Border {
+            width: 2.0,
+            color: Hsla::rgb(RED, 1.0),
+        }),
         radius: Some(CORNERS),
         ..Style::default()
     }
@@ -141,7 +145,9 @@ fn length(tag: u32, value: f32) -> Result<Option<Length>, ()> {
         NO_LENGTH => Ok(None),
         AUTO => Ok(Some(Length::Auto)),
         PIXELS if value.is_finite() && value >= 0.0 => Ok(Some(Length::Px(value))),
-        RELATIVE if value == 1.0 => Ok(Some(Length::Fraction(1.0))),
+        RELATIVE if value.is_finite() && (0.0..=1.0).contains(&value) => {
+            Ok(Some(Length::Fraction(value)))
+        }
         _ => Err(()),
     }
 }
@@ -448,7 +454,10 @@ mod tests {
         );
         // Half of the parent would be half of the wrapper: left alone.
         set(&mut bytes, STYLE_HEIGHT, RELATIVE, 0.5);
-        assert_eq!(wrapper_style(&bytes), None);
+        assert_eq!(
+            wrapper_style(&bytes).unwrap().height,
+            Some(Length::Fraction(0.5))
+        );
         set(&mut bytes, STYLE_HEIGHT, PIXELS, f32::NAN);
         assert_eq!(wrapper_style(&bytes), None);
         // Placed absolutely: left alone.
@@ -565,5 +574,12 @@ mod tests {
         assert_eq!(s.inset, Some([Some(0.0); 4]));
         assert_eq!(s.radius, Some(CORNERS));
         assert_eq!(s.background, Some(Hsla::rgb(0xF2_3F43, ALPHA)));
+        assert_eq!(
+            s.border,
+            Some(Border {
+                width: 2.0,
+                color: Hsla::rgb(0xF2_3F43, 1.0),
+            })
+        );
     }
 }

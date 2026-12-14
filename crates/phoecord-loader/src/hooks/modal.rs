@@ -593,6 +593,13 @@ unsafe fn archive_scrim(
                 text_style(14.0, 0xB5BAC1),
             ));
         }
+        if snapshot.limited {
+            messages.extend(text(
+                builders,
+                "Showing 100 matches to keep the log view responsive. Filter to narrow results; the full archive remains saved.",
+                text_style(12.0, 0x949BA4),
+            ));
+        }
         for row in &snapshot.rows {
             let deleted = row["kind"] == "deleted";
             let color = if deleted { 0xF23F43 } else { 0xDBDEE1 };
@@ -631,14 +638,13 @@ unsafe fn archive_scrim(
             if let Some(attachments) = row["attachments"].as_array() {
                 for url in attachments.iter().filter_map(serde_json::Value::as_str) {
                     let path = url.split('?').next().unwrap_or(url).to_lowercase();
+                    let attachment = row["message"]["attachments"].as_array().and_then(|items| {
+                        items.iter().find(|item| item["url"].as_str() == Some(url))
+                    });
                     if [".png", ".jpg", ".jpeg", ".gif", ".webp"]
                         .iter()
                         .any(|ext| path.ends_with(ext))
                     {
-                        let attachment =
-                            row["message"]["attachments"].as_array().and_then(|items| {
-                                items.iter().find(|item| item["url"].as_str() == Some(url))
-                            });
                         let width = attachment
                             .and_then(|item| item["width"].as_u64())
                             .unwrap_or(320)
@@ -648,14 +654,59 @@ unsafe fn archive_scrim(
                             .unwrap_or(240)
                             .max(1);
                         let scale = (380.0 / width as f32).min(320.0 / height as f32).min(1.0);
-                        content.extend(image(
+                        let Some(preview) = image(
                             builders,
                             url,
                             (width as f32 * scale).max(1.0) as u32,
                             (height as f32 * scale).max(1.0) as u32,
+                        ) else {
+                            continue;
+                        };
+                        content.extend(block(
+                            builders,
+                            Style {
+                                background: Some(Hsla::rgb(0xF23F43, 0.12)),
+                                border: Some(Border {
+                                    width: 2.0,
+                                    color: Hsla::rgb(0xF23F43, 1.0),
+                                }),
+                                padding: Some(Edges::all(3.0)),
+                                radius: Some(10.0),
+                                ..column(0.0)
+                            },
+                            None,
+                            &[preview],
                         ));
                     } else {
-                        content.extend(text(builders, url, text_style(13.0, color)));
+                        let name = attachment
+                            .and_then(|item| item["filename"].as_str())
+                            .unwrap_or_else(|| path.rsplit('/').next().unwrap_or("Attachment"));
+                        let size = attachment
+                            .and_then(|item| item["size"].as_u64())
+                            .map(|size| format!(" · {:.1} MB", size as f64 / 1_048_576.0))
+                            .unwrap_or_default();
+                        let mut card = Vec::new();
+                        card.extend(text(builders, name, text_style(14.0, 0xF2F3F5)));
+                        card.extend(text(
+                            builders,
+                            &format!("File{size}"),
+                            text_style(11.0, 0xB5BAC1),
+                        ));
+                        content.extend(block(
+                            builders,
+                            Style {
+                                background: Some(Hsla::rgb(0xF23F43, 0.12)),
+                                border: Some(Border {
+                                    width: 1.5,
+                                    color: Hsla::rgb(0xF23F43, 1.0),
+                                }),
+                                padding: Some(Edges::all(10.0)),
+                                radius: Some(8.0),
+                                ..column(4.0)
+                            },
+                            None,
+                            &card,
+                        ));
                     }
                 }
             }
@@ -671,7 +722,24 @@ unsafe fn archive_scrim(
                         .as_str()
                         .or_else(|| embed["thumbnail"]["url"].as_str())
                     {
-                        card.extend(image(builders, url, 280, 200));
+                        let Some(preview) = image(builders, url, 280, 200) else {
+                            continue;
+                        };
+                        card.extend(block(
+                            builders,
+                            Style {
+                                background: Some(Hsla::rgb(0xF23F43, 0.12)),
+                                border: Some(Border {
+                                    width: 2.0,
+                                    color: Hsla::rgb(0xF23F43, 1.0),
+                                }),
+                                padding: Some(Edges::all(3.0)),
+                                radius: Some(10.0),
+                                ..column(0.0)
+                            },
+                            None,
+                            &[preview],
+                        ));
                     }
                     if !card.is_empty() {
                         content.extend(block(

@@ -23,6 +23,7 @@ publishing.
 
 ## Artwork
 
-`python scripts/package/make_art.py` creates the Windows icon and NSIS artwork from
-`crates/phoecord-installer-gui/assets/icon/lunacord-phoenix.png`. Commit those generated files;
-packaging reads the generated assets directly.
+`python scripts/package/make_art.py` creates `phoenix-icon.ico` from
+`crates/phoecord-installer-gui/assets/icon/lunacord-phoenix.png` for the Discord Phoenix client.
+The installer GUI keeps the original flame icon in `icon.ico` and uses the matching flame artwork
+for its NSIS pages.

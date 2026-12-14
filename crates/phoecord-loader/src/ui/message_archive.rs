@@ -11,12 +11,16 @@ pub const OWNER: &str = "lunacord_message_archive";
 pub const ID: &str = "message_archive";
 pub const TITLE: &str = "Lunacord Phoenix — Message Logs";
 pub const TABS: [&str; 3] = ["Deleted", "Edited", "Ghost Pinged"];
+/// Building client elements for thousands of archived messages on every keystroke/render can
+/// freeze Discord. Keep the UI tree bounded; the archive on disk remains complete.
+const VISIBLE_LIMIT: usize = 100;
 
 struct Archive {
     rows: Vec<Value>,
     offset: u64,
     tab: usize,
     oldest: bool,
+    cached: Option<(usize, usize, bool, String, Vec<Value>)>,
     busy: bool,
     checked: Option<Instant>,
     error: Option<String>,
@@ -30,6 +34,7 @@ fn state() -> &'static Mutex<Archive> {
             offset: 0,
             tab: 0,
             oldest: false,
+            cached: None,
             busy: false,
             checked: None,
             error: None,
@@ -139,6 +144,7 @@ fn read_tail(path: &std::path::Path, mut offset: u64) -> Result<(u64, Vec<Value>
 
 pub struct Snapshot {
     pub rows: Vec<Value>,
+    pub limited: bool,
     pub tab: usize,
     pub sort_label: &'static str,
     pub error: Option<String>,
@@ -146,9 +152,36 @@ pub struct Snapshot {
 
 pub fn snapshot(filter: &str) -> Snapshot {
     refresh();
-    let archive = state().lock().unwrap_or_else(|e| e.into_inner());
+    let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
+    let filter = filter.trim().to_lowercase();
+    let cache_is_current =
+        archive
+            .cached
+            .as_ref()
+            .is_some_and(|(count, tab, oldest, cached_filter, _)| {
+                *count == archive.rows.len()
+                    && *tab == archive.tab
+                    && *oldest == archive.oldest
+                    && *cached_filter == filter
+            });
+    if !cache_is_current {
+        let rows = select(&archive.rows, archive.tab, archive.oldest, &filter);
+        archive.cached = Some((
+            archive.rows.len(),
+            archive.tab,
+            archive.oldest,
+            filter.clone(),
+            rows,
+        ));
+    }
+    let rows = archive
+        .cached
+        .as_ref()
+        .map(|cache| cache.4.clone())
+        .unwrap_or_default();
     Snapshot {
-        rows: select(&archive.rows, archive.tab, archive.oldest, filter),
+        limited: rows.len() == VISIBLE_LIMIT,
+        rows,
         tab: archive.tab,
         sort_label: if archive.oldest {
             "Sort Newest First"
@@ -160,24 +193,34 @@ pub fn snapshot(filter: &str) -> Snapshot {
 }
 
 fn select(rows: &[Value], tab: usize, oldest: bool, filter: &str) -> Vec<Value> {
-    let filter = filter.to_lowercase();
-    let mut rows: Vec<_> = rows
+    let filter = filter.trim().to_lowercase();
+    let iter: Box<dyn Iterator<Item = &Value>> = if oldest {
+        Box::new(rows.iter())
+    } else {
+        Box::new(rows.iter().rev())
+    };
+    iter.filter(|row| {
+        let selected = match tab {
+            0 => row["kind"] == "deleted",
+            1 => row["kind"] == "edited",
+            _ => row["ghost_pinged"].as_bool() == Some(true),
+        };
+        selected && (filter.is_empty() || matches_filter(row, &filter))
+    })
+    .take(VISIBLE_LIMIT)
+    .cloned()
+    .collect()
+}
+
+fn matches_filter(row: &Value, needle: &str) -> bool {
+    let contains =
+        |value: Option<&str>| value.is_some_and(|value| value.to_lowercase().contains(needle));
+    ["author", "content", "was", "time", "channel", "guild", "id"]
         .iter()
-        .filter(|row| {
-            let selected = match tab {
-                0 => row["kind"] == "deleted",
-                1 => row["kind"] == "edited",
-                _ => row["ghost_pinged"].as_bool() == Some(true),
-            };
-            selected && (filter.is_empty() || row.to_string().to_lowercase().contains(&filter))
-        })
-        .cloned()
-        .collect();
-    rows.sort_by(|a, b| a["time"].as_str().cmp(&b["time"].as_str()));
-    if !oldest {
-        rows.reverse();
-    }
-    rows
+        .any(|key| contains(row[key].as_str()))
+        || row["attachments"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| contains(item.as_str())))
 }
 
 pub fn author(row: &Value) -> String {
