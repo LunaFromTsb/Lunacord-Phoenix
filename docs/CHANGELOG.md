@@ -4,6 +4,24 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-14
+
+### Added
+
+- Open Logs in the Discord Phoenix title bar opens a persistent MessageLogger archive with Deleted, Edited and Ghost Pinged tabs, filtering and a full-width oldest/newest sort toggle.
+- Logged messages are appended to a local file independently of the on-screen cache's retention settings. The viewer has no clear-log buttons.
+
+### Fixed
+
+- Quick self-deletions are retained when Discord confirms the deletion instead of being mistaken for pending-message swaps.
+- Deleted rows receive a foreground red tint that also covers deferred image previews.
+- Attachment-only message updates retain their removed attachments and save their history.
+
+### Notes
+
+- Message text and attachment links are saved locally; remote attachment previews depend on the links remaining available.
+- This release is for Windows 10/11 x64 only.
+
 ## [1.0.9] - 2026-12-14
 
 GIF provider buttons in the GIF picker, download and PictureInPicture buttons on the chat's players, ReadAll's double click, a switch for the desktop shortcut, and MessageLogger fixes.
