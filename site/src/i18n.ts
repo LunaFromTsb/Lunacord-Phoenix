@@ -154,7 +154,7 @@ const en = {
   creditsPage: {
     group: "LunaRBX",
     title: "Credits",
-    lead: "Lunacord Phoenix is a solo project by LunaRBX — a not well known game and software developer behind bots, Roblox games, and open-source tools.",
+    lead: "Lunacord Phoenix is a solo project by LunaRBX, an independent game and software developer known for creating bots, Roblox experiences, and open-source tools.",
     team: "Team",
     helped: "Also helped",
     thanks: "Thanks",
