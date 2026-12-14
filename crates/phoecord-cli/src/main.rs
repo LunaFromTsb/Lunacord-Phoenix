@@ -4,6 +4,7 @@
 
 mod catalog;
 mod check;
+mod client_watch;
 mod detach;
 mod dev;
 mod early_access;
@@ -539,7 +540,7 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
         Cmd::Stop => upgrade::stop(l10n),
         Cmd::Upgrade => upgrade::run(&paths, l10n),
         Cmd::Trust => {
-            let ca = ca::Authority::load_or_create(&paths.data)?;
+            let ca = ca::Authority::load_or_create(&ca_dir(&paths)?)?;
             trust::install(&ca.ca_pem_path)
         }
         Cmd::Untrust => trust::uninstall(),
@@ -566,7 +567,7 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
         Cmd::Paths => {
             for (key, p) in [
                 ("cli-paths-config", paths.config.clone()),
-                ("cli-paths-ca", paths.data.join("ca.pem")),
+                ("cli-paths-ca", ca_dir_shown(&paths).join("ca.pem")),
                 ("cli-paths-plugins", paths.data.join("plugins")),
             ] {
                 println!("{}", paths_line(&l10n.t(key), &p.display().to_string()));
@@ -647,6 +648,41 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
 }
 
 /// The warning for `run` and `launch` when the CA they load is not in the OS trust stores.
+/// The folder of the proxy CA (`ca.pem` + `ca.key`): the data folder, or in portable mode the
+/// PC's one PhoeCord CA (the installed PhoeCord's, else the shared portable one, made once).
+pub(crate) fn ca_dir(paths: &Paths) -> Result<std::path::PathBuf> {
+    if phoecord_core::portable::current().is_none() {
+        return Ok(paths.data.clone());
+    }
+    let c = portable_ca::choose(&portable_ca::RealStore, &portable_ca::Places::system())
+        .context("finding the PhoeCord certificate of this PC")?;
+    match c.source {
+        portable_ca::Source::Installed => {
+            tracing::info!("portable: using the installed PhoeCord's certificate")
+        }
+        portable_ca::Source::Shared => {
+            tracing::info!("portable: using the shared portable certificate of this PC")
+        }
+        portable_ca::Source::SharedNew => tracing::info!(
+            "portable: created the shared portable certificate of this PC in {}",
+            c.dir.display()
+        ),
+    }
+    Ok(c.dir)
+}
+
+/// [`ca_dir`] for display only: creates nothing (the shared folder when the PC has no CA yet).
+fn ca_dir_shown(paths: &Paths) -> std::path::PathBuf {
+    if phoecord_core::portable::current().is_none() {
+        return paths.data.clone();
+    }
+    let places = portable_ca::Places::system();
+    portable_ca::find(&portable_ca::RealStore, &places)
+        .map(|c| c.dir)
+        .or(places.shared)
+        .unwrap_or_else(|| paths.data.clone())
+}
+
 fn ca_warning(ca_pem: &std::path::Path, l10n: &Localizer) -> Option<String> {
     phoecord_installer::ca::is_untrusted(&phoecord_installer::system::RealSystem, ca_pem).then(
         || {
@@ -904,7 +940,9 @@ async fn run(
         }
     }
     let paths_data = paths.data.clone();
-    let proxy = Proxy::new(paths, cfg, chain(), false)?;
+    // Portable: the PC's one PhoeCord CA, never one of this folder's own.
+    let ca_dir = ca_dir(&paths)?;
+    let proxy = Proxy::with_ca_dir(paths, cfg, chain(), false, &ca_dir)?;
     timing::step("proxy: plugin chain built");
     proxy.publish_dev_token()?;
     proxy.shared.set_language_flag(lang_flag);
@@ -913,7 +951,7 @@ async fn run(
     // writes the clipboard, saves files and plays videos for them (on Windows; elsewhere the
     // text is shown as a notification).
     phoecord_loader::shell::register_outside();
-    if !ca_known_trusted && let Some(w) = ca_warning(&proxy.paths.data.join("ca.pem"), l10n) {
+    if !ca_known_trusted && let Some(w) = ca_warning(&proxy.ca.ca_pem_path, l10n) {
         eprintln!("{w}");
     }
     timing::step("proxy: token, strings, CA warning");
@@ -966,18 +1004,35 @@ async fn run(
     }
 
     if let Some(ClientStart::Injected(s)) = &client_start {
-        // Portable: this launch owns the proxy, so the CA is trusted now (once per PC, kept; no
-        // prompt when it is trusted already).
+        // Portable: this launch owns the proxy, so the PC's one CA is trusted now (once per PC,
+        // kept; no prompt when it is trusted already). Then the CA an older portable PhoeCord made
+        // in this folder leaves Trusted Root (that one only, by thumbprint).
         if portable {
             let added = portable_ca::ensure_trusted(
                 portable,
                 &portable_ca::RealStore,
                 &proxy.paths.data,
-                &proxy.paths.data.join("ca.pem"),
+                &proxy.ca.ca_pem_path,
             )
             .context("trusting the proxy certificate")?;
             if added {
                 tracing::info!("portable: the proxy certificate is trusted now and stays trusted");
+            }
+            match portable_ca::retire_legacy(
+                portable,
+                &portable_ca::RealStore,
+                &proxy.paths.data,
+                &proxy.ca.ca_pem_path,
+                &portable_ca::Places::system(),
+            ) {
+                Ok(portable_ca::Legacy::None) => {}
+                Ok(portable_ca::Legacy::Removed) => tracing::info!(
+                    "portable: removed this folder's old certificate from Windows (the PC's one stays)"
+                ),
+                Ok(portable_ca::Legacy::Deleted) => {
+                    tracing::info!("portable: deleted this folder's old, untrusted certificate")
+                }
+                Err(e) => tracing::warn!("portable: {e:#}; trying again on the next start"),
             }
         }
         let mut _dir_guard = begin_phoenix_dir(portable, &proxy.paths);
@@ -1011,9 +1066,18 @@ async fn run(
                 Err(e) => tracing::warn!("cannot follow Discord Phoenix: {e:#}"),
             },
         }
+        // The process we started handed over to another Discord of the same folder: serve while
+        // any process of that folder runs, then end like a normal exit (cleanup included).
+        let dir = s.exe.parent().map(std::path::Path::to_path_buf);
         tokio::select! {
             r = server => r??,
             _ = interrupted() => {}
+            () = watch_dir(dir) => {
+                tracing::info!("no Discord of the launched folder is left; stopping");
+                if let Some(g) = _dir_guard.take() {
+                    end_phoenix_dir(g);
+                }
+            }
         }
         return Ok(());
     }
@@ -1027,6 +1091,10 @@ async fn run(
             )
         );
         let started = Instant::now();
+        let dir = std::path::Path::new(cmd.get_program())
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .map(std::path::Path::to_path_buf);
         let mut child = tokio::process::Command::from(cmd)
             .spawn()
             .with_context(|| l10n.t("cli-err-start-discord"))?;
@@ -1042,6 +1110,9 @@ async fn run(
                     tokio::select! {
                         r = server => r??,
                         _ = interrupted() => {}
+                        () = watch_dir(dir) => {
+                            tracing::info!("no Discord of the launched folder is left; stopping");
+                        }
                     }
                 } else {
                     tracing::info!("{}", tf(l10n, "cli-client-exited", &[("status", &status)]));
@@ -1056,6 +1127,15 @@ async fn run(
         _ = interrupted() => {}
     }
     Ok(())
+}
+
+/// Resolves when no process of the launched client folder is left (see [`client_watch`]); never
+/// when the folder is unknown or the process list cannot be read.
+async fn watch_dir(dir: Option<std::path::PathBuf>) {
+    match dir {
+        Some(d) => client_watch::gone(d).await,
+        None => std::future::pending::<()>().await,
+    }
 }
 
 /// `--after-exit`: returns once the client that asked for the restart is gone. One that is
@@ -1161,7 +1241,9 @@ fn reuse_proxy(start: ClientStart, listen: &str, version: &str, l10n: &Localizer
         ClientStart::Injected(s) | ClientStart::InProcess(s) => start_injected(&s, l10n).map(drop),
     }
 }
-/// How `launch` starts the client.
+/// How `launch` starts the client. On macOS every start is a `Command` until the loader goes in
+/// (P.89).
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 enum ClientStart {
     /// A plain process (Electron clients, an explicit command, Phoenix without the loader).
     Command(std::process::Command),
@@ -1370,7 +1452,7 @@ fn build_env(build: Option<&str>, data: Option<&Path>) -> Vec<(String, String)> 
 }
 
 /// The start of the Phoenix in `client`: gate-only, or the transport [`phoenix::choose`] picks.
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
 fn phoenix_start(
     l: &Launch,
     asked: Option<bool>,
@@ -1445,6 +1527,58 @@ fn phoenix_start(
             }
         },
     )
+}
+
+/// The start of the Phoenix in `client` on macOS (P.93): proxy-only, as Linux starts it without
+/// its loader. Discord's Phoenix is started in place through LaunchServices with the proxy in its
+/// environment (`launch::client_command`). The loader (PhoeCord's on-screen layer, P.89) is not
+/// put in yet, so the plugins that work on traffic run and the ones that draw in the client do
+/// not, and there is no gate-only start: Discord's own access screen shows for an account that
+/// has no access, with or without PhoeCord (seen on Stable 2.0.101321). With PhoeCord's CA not
+/// trusted in the keychain every connection would fail: then nothing starts.
+#[cfg(target_os = "macos")]
+fn phoenix_start(
+    l: &Launch,
+    asked: Option<bool>,
+    cfg: &Config,
+    client: &phoecord_installer::discover::Client,
+    listen: &str,
+    paths: &Paths,
+    l10n: &Localizer,
+) -> Result<ClientStart> {
+    use phoecord_proxy::config::GateOnly;
+    if l.transport.unwrap_or(cfg.phoenix.transport) == PhoenixTransport::InProcess {
+        anyhow::bail!(l10n.t("cli-err-in-process-windows-only"));
+    }
+    let gate_only = asked == Some(true)
+        || phoecord_loader::choice::gate_only_from_env()
+        || cfg.phoenix.gate_only == GateOnly::On;
+    if gate_only {
+        println!("{}", l10n.t("cli-phoenix-mac-no-gate"));
+    }
+    let also = if l.also_inject.is_empty() {
+        &cfg.phoenix.also_inject
+    } else {
+        &l.also_inject
+    };
+    if !also.is_empty() {
+        println!("{}", l10n.t("cli-phoenix-mac-no-inject"));
+    }
+    // No CA yet: the proxy would make one now, and macOS would not trust it either.
+    let ca_pem = paths.data.join("ca.pem");
+    if !ca_pem.is_file()
+        || phoecord_installer::ca::is_untrusted(&phoecord_installer::system::RealSystem, &ca_pem)
+    {
+        anyhow::bail!(tf(
+            l10n,
+            "cli-err-phoenix-mac-ca-untrusted",
+            &[("path", &ca_pem.display().to_string())],
+        ));
+    }
+    println!("{}", l10n.t("cli-phoenix-mac-proxy"));
+    Ok(ClientStart::Command(
+        phoecord_installer::launch::client_command(client, listen),
+    ))
 }
 
 /// The start of the Phoenix in `client` on Linux (3.4.3): the loader preloaded with the transport
@@ -1605,7 +1739,7 @@ fn restore_moved_data(client: &phoecord_installer::discover::Client, l10n: &Loca
 /// else, when `--gate-only`, a gate-only start before this one (Phoenix's own restart passes
 /// [`phoecord_loader::choice::ENV_GATE_ONLY`] on), `[phoenix] gate_only = "on"`, or `"auto"` on a
 /// build no signature table names. `None`: a full start. `--full` and `"off"` never go gate-only.
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
 fn gate_only_start(
     l: &Launch,
     asked: Option<bool>,
@@ -1688,7 +1822,7 @@ fn apply_staged_build(data: &Path, app: &Path, l10n: &Localizer) -> bool {
 }
 
 /// The line `launch` prints about Phoenix's transport.
-#[cfg_attr(target_os = "linux", allow(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code))]
 fn choice_line(l10n: &Localizer, c: &phoecord_installer::phoenix::Choice) -> String {
     use phoecord_installer::phoenix::Why;
     let why = match &c.why {
@@ -1721,7 +1855,7 @@ fn choice_line(l10n: &Localizer, c: &phoecord_installer::phoenix::Choice) -> Str
 }
 
 /// Why `--transport in-process` cannot run here, in words.
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
 fn unavailable_line(l10n: &Localizer, e: &phoecord_installer::phoenix::Unavailable) -> String {
     use phoecord_installer::phoenix::Why;
     match &e.0 {
@@ -1779,7 +1913,7 @@ fn ask_terms(l10n: &Localizer, lang: &str, flag: bool) -> Result<()> {
         let mut answer = String::new();
         std::io::stdin().read_line(&mut answer)?;
         let a = answer.trim().to_lowercase();
-        if !(a == "yes" || (lang == "ru" && a == "да")) {
+        if !(a == "yes" || (lang == "ru" && a == "да") || (lang == "pl" && a == "tak")) {
             anyhow::bail!(l10n.t("terms-declined"));
         }
     }

@@ -166,7 +166,8 @@ fn the_status_shape_patches_are_found_on_the_given_builds() {
 
 /// The roles section's builder (P.58) is found on every given build, once: the one function
 /// loading "Collapse Roles" on a build whose toggle is whole, the toggle's caller's caller on a
-/// build that splits it off (Stable 2.0.101321), and never the toggle itself.
+/// build that splits it off (Stable 2.0.101321, whose builder reads 13 arguments), and never the
+/// toggle itself. It never reads more arguments than the view wrap passes on.
 #[test]
 fn the_profile_roles_builder_is_found_on_the_given_builds() {
     let Some(paths) = std::env::var_os("PHOECORD_PHOENIX_EXE") else {
@@ -180,6 +181,12 @@ fn the_profile_roles_builder_is_found_on_the_given_builds() {
         let ix = Index::new(parsed.image(), Isa::X86_64 { win64: true });
         let found = phoecord_sigs::locate::profile_roles::roles_section(&ix)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let builder = ix.func(found).unwrap();
+        assert!(
+            phoecord_sigs::locate::stack_arity(&ix, &builder)
+                .is_none_or(|args| args <= phoecord_sigs::locate::profile_roles::VIEW_WRAP_ARGS),
+            "{name}: {found:#x} reads more arguments than the view wrap passes on"
+        );
         let toggle = ix.literal(b"Collapse Roles").one("toggle").unwrap();
         assert_ne!(found, toggle.start, "{name}: the toggle is not the builder");
         // The builder is a whole function that reaches the toggle through its callees.

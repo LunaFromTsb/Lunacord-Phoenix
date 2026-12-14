@@ -4,6 +4,17 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.0.8] - 2026-12-14
+
+### Added
+
+- Added Polish translations for the app and all built-in plugins.
+
+### Fixed
+
+- Fixed portable Windows launch discovery with a fresh data folder and cleanup after Discord closes or restarts during launch hand-off.
+- Restored the RmCord help text and corrected the client-watch grace-period boundary.
+
 ## [1.0.7] - 2026-12-13
 
 ### Added

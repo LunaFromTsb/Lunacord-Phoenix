@@ -1,5 +1,5 @@
 name: assign
-# Every pull request is assigned to Nanda070, who reviews it (CODEOWNERS requests the review).
+# Every pull request is assigned to LunaFromTsb, who reviews it (CODEOWNERS requests the review).
 #
 # `pull_request_target` stopped starting in this repository on 2026-12-03 (every run ended in
 # `startup_failure` before any job, while the same file runs fine by hand), so it is not used:
@@ -29,7 +29,7 @@ defaults:
 
 jobs:
   assign:
-    name: assign Nanda070
+    name: assign LunaFromTsb
     runs-on: windows-latest
     # A fork's own run cannot write; the sweep assigns its pull request instead.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
@@ -45,14 +45,14 @@ jobs:
           else
             prs=$(gh pr list --repo "$REPO" --state open --limit 200 \
               --json number,assignees \
-              --jq '.[] | select([.assignees[].login] | index("Nanda070") | not) | .number')
+              --jq '.[] | select([.assignees[].login] | index("LunaFromTsb") | not) | .number')
           fi
           for pr in $prs; do
             author=$(gh pr view "$pr" --repo "$REPO" --json author --jq .author.login)
-            gh pr edit "$pr" --repo "$REPO" --add-assignee Nanda070
+            gh pr edit "$pr" --repo "$REPO" --add-assignee LunaFromTsb
             # GitHub cannot request a review from the pull request's own author.
-            if [ "$author" != "Nanda070" ]; then
-              gh pr edit "$pr" --repo "$REPO" --add-reviewer Nanda070 || true
+            if [ "$author" != "LunaFromTsb" ]; then
+              gh pr edit "$pr" --repo "$REPO" --add-reviewer LunaFromTsb || true
             fi
             echo "assigned #$pr ($author)"
           done

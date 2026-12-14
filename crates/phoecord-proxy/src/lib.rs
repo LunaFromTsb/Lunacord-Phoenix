@@ -13,6 +13,7 @@ pub mod gateway;
 pub mod hostnet;
 pub mod ipc;
 pub mod live;
+pub mod message_relay;
 pub mod modal_relay;
 pub mod multipart;
 pub mod pool;
@@ -39,6 +40,7 @@ use phoecord_plugin_runtime::Chain;
 use phoecord_plugin_runtime::package::PackageSet;
 use phoecord_plugin_runtime::watch::{DebouncedWatcher, is_package_file};
 use std::ops::Deref;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
@@ -121,12 +123,27 @@ pub fn upstream_tls(
 
 impl Proxy {
     pub fn new(paths: Paths, cfg: Config, chain: Chain, force_decode: bool) -> Result<Arc<Proxy>> {
-        let ca = Arc::new(Authority::load_or_create(&paths.data)?);
+        let ca_dir = paths.data.clone();
+        Proxy::with_ca_dir(paths, cfg, chain, force_decode, &ca_dir)
+    }
+
+    /// [`Proxy::new`] with the CA (`ca.pem` + `ca.key`) taken from `ca_dir` instead of the data
+    /// folder: portable mode signs with the one PhoeCord CA of the PC (`phoecord_installer::portable_ca`).
+    pub fn with_ca_dir(
+        paths: Paths,
+        cfg: Config,
+        chain: Chain,
+        force_decode: bool,
+        ca_dir: &Path,
+    ) -> Result<Arc<Proxy>> {
+        let ca = Arc::new(Authority::load_or_create(ca_dir)?);
         let server_tls = ca.server_config();
         let net = Arc::new(Net::new());
         let mut shared = Shared::with_network(paths.data.join("plugins"), net.clone());
         shared.config_path = paths.config.clone();
         shared.modals = modal_relay::shared();
+        // MessageClickActions' reply and edit go back to the loader that asked (`message.click`).
+        shared.message_commands = message_relay::shared();
         let dev_token = dev::new_token()?;
         Ok(Arc::new(Proxy {
             paths,
@@ -515,12 +532,14 @@ impl Proxy {
 /// Whether a chat bar switch is on: its plugin runs here, so the loader can only be told.
 fn switch_state(plugin: &str, entry: &str) -> Option<bool> {
     use phoecord_plugins::{
-        fake_deafen as deafen, silent_message_toggle as silent, spoiler_mode as spoiler,
+        fake_deafen as deafen, silent_message_toggle as silent, silent_typing as typing,
+        spoiler_mode as spoiler,
     };
     let armed = match (plugin, entry) {
         ("silent_message_toggle", silent::BUTTON) => silent::shared_armed(),
         ("spoiler_mode", spoiler::BUTTON) => spoiler::shared_armed(),
         ("fake_deafen", deafen::BUTTON) => deafen::shared_on(),
+        ("silent_typing", typing::BUTTON) => typing::shared_on(),
         _ => return None,
     };
     Some(armed.load(std::sync::atomic::Ordering::Relaxed))

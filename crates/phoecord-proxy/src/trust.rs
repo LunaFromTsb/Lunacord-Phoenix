@@ -1,6 +1,6 @@
 //! Add the local CA to the certificate stores Discord reads (and remove it again).
 
-use crate::ca::{CA_NAME, PREVIOUS_CA_NAME};
+use crate::ca::CA_NAME;
 use anyhow::{Context, Result, bail};
 use std::path::Path;
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -73,7 +73,8 @@ pub fn pem_text_matches(pem: &str, sha256: &str) -> bool {
 
 /// Is the certificate in `ca_pem` (this exact one, not just one with the same name) in the stores
 /// `install` fills? Windows: Current User > Trusted Root, by SHA-1 thumbprint; macOS: the keychains,
-/// by hash; Linux: every NSS database that exists must hold it.
+/// by hash, and trusted there (`security verify-cert`); Linux: every NSS database that exists must
+/// hold it.
 pub fn is_trusted(ca_pem: &Path) -> Result<bool> {
     let der = read_der(ca_pem)?;
     let (sha1, sha256) = (sha1_hex(&der), sha256_hex(&der));
@@ -93,8 +94,21 @@ pub fn is_trusted(ca_pem: &Path) -> Result<bool> {
             .args(["find-certificate", "-a", "-Z", "-c", CA_NAME])
             .output()
             .context("running security")?;
-        Ok(out.status.success()
+        if !(out.status.success()
             && macos_listing_has(&String::from_utf8_lossy(&out.stdout), &sha1, &sha256))
+        {
+            return Ok(false);
+        }
+        // In the keychain is not trusted: `add-trusted-cert` adds the certificate even when its
+        // trust setting is refused (no password asked, or the dialog cancelled), and then every
+        // connection through the proxy fails. Only the system's own verdict says it is trusted.
+        // `-L`: local only, nothing is fetched.
+        let out = crate::process::command("security")
+            .args(["verify-cert", "-L", "-q", "-c"])
+            .arg(ca_pem)
+            .output()
+            .context("running security")?;
+        Ok(out.status.success())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -201,7 +215,7 @@ pub fn install(ca: &Path) -> Result<()> {
         // desktop to show it on): only the store itself says whether the CA is in.
         if !is_trusted(ca)? {
             bail!(
-                "Windows did not add the CA to Current User > Trusted Root: the confirmation was                  declined or could not be shown. Run `lunacord-phoenix trust` again from a normal window                  and answer Yes"
+                "Windows did not add the CA to Current User > Trusted Root: the confirmation was                  declined or could not be shown. Run `phoecord trust` again from a normal window                  and answer Yes"
             );
         }
         println!("trusted in your Windows certificate store (Current User > Trusted Root)");
@@ -215,37 +229,19 @@ pub fn install(ca: &Path) -> Result<()> {
             .args(["add-trusted-cert", "-r", "trustRoot", "-k"])
             .arg(kc)
             .arg(ca))?;
+        // The trust setting needs the user's password; without it macOS keeps the certificate
+        // and drops the setting, and `security` may still exit 0.
+        if !is_trusted(ca)? {
+            bail!(
+                "macOS added the CA to your login keychain but did not trust it: the password \
+                 prompt was cancelled or could not be shown. Run `phoecord trust` again from \
+                 Terminal and enter your Mac password, or in Keychain Access open \"{CA_NAME}\", \
+                 Trust, When using this certificate: Always Trust"
+            );
+        }
         println!("trusted in your login keychain");
     }
-    remove_previous_ca_name();
     Ok(())
-}
-
-/// Remove the prior Lunacord certificate after the renamed certificate is trusted.
-/// Failure is harmless: the old CA has the same Discord-only name constraints, and the new
-/// certificate is already installed under its own subject.
-fn remove_previous_ca_name() {
-    #[cfg(all(unix, not(target_os = "macos")))]
-    for db in nss_dbs() {
-        if db.join("cert9.db").exists() {
-            let _ = run(crate::process::command("certutil")
-                .arg("-d")
-                .arg(format!("sql:{}", db.display()))
-                .args(["-D", "-n", PREVIOUS_CA_NAME]));
-        }
-    }
-    #[cfg(windows)]
-    {
-        let _ = crate::process::command("certutil")
-            .args(["-user", "-delstore", "Root", PREVIOUS_CA_NAME])
-            .output();
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let _ = crate::process::command("security")
-            .args(["delete-certificate", "-c", PREVIOUS_CA_NAME])
-            .output();
-    }
 }
 
 pub fn uninstall() -> Result<()> {
@@ -263,7 +259,6 @@ pub fn uninstall() -> Result<()> {
     run(crate::process::command("certutil").args(["-user", "-delstore", "Root", CA_NAME]))?;
     #[cfg(target_os = "macos")]
     run(crate::process::command("security").args(["delete-certificate", "-c", CA_NAME]))?;
-    remove_previous_ca_name();
     Ok(())
 }
 

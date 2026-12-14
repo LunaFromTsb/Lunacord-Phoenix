@@ -35,7 +35,7 @@ impl ComposerSelect {
             env!("CARGO_PKG_VERSION"),
             "Ctrl+Shift+Up/Down select the text above or below the caret in the message box, Ctrl+Up/Down move the caret by paragraph",
         );
-        m.authors = vec!["Cheterin Group".into()];
+        m.authors = vec!["LunaRBX".into()];
         ComposerSelect { manifest: m }
     }
 }
@@ -69,7 +69,7 @@ mod tests {
     fn it_is_a_switch_that_wants_no_traffic() {
         let p = ComposerSelect::new();
         assert_eq!(p.manifest().id, "composer_select");
-        assert_eq!(p.manifest().authors, ["Cheterin Group"]);
+        assert_eq!(p.manifest().authors, ["LunaRBX"]);
         assert!(!p.wants(&EventKind::Dispatch {
             name: "MESSAGE_CREATE"
         }));

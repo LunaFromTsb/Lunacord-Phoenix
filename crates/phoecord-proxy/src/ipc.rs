@@ -322,6 +322,19 @@ pub fn serve_connection<R: BufRead, W: Write>(
                     break format!("write failed: {e}");
                 }
             }
+            Msg::MessageClick {
+                id,
+                message,
+                count,
+                ctrl,
+                shift,
+                backspace,
+            } => {
+                let reply = message_click_reply(id, message, count, ctrl, shift, backspace);
+                if let Err(e) = reply_to(&mut writer, &reply) {
+                    break format!("write failed: {e}");
+                }
+            }
             Msg::ModalPoll { id } => {
                 let op = crate::modal_relay::shared().next(crate::modal_relay::WAIT);
                 if let Err(e) = reply_to(&mut writer, &Msg::ModalOp { id, op }) {
@@ -350,13 +363,24 @@ pub fn serve_connection<R: BufRead, W: Write>(
                     phoecord_transport::phoenix_store::set_data_dir(dir);
                 }
             }
-            Msg::LoggerSub { id, keeps_own } => {
+            Msg::LoggerKeptOwn { message } => {
+                phoecord_plugins::message_logger::shared_marks().note_client_kept(message);
+            }
+            Msg::LoggerSub {
+                id,
+                keeps_own,
+                reports_kept,
+            } => {
                 // This connection now only carries MessageLogger's marks, until the loader goes;
                 // meanwhile its rows draw them, so the plugin leaves the text alone.
                 let marks = phoecord_plugins::message_logger::shared_marks();
                 marks.show_in_rows();
                 if keeps_own {
                     marks.client_keeps_own();
+                }
+                let reports_kept = keeps_own && reports_kept;
+                if reports_kept {
+                    marks.kept_reports_on();
                 }
                 tracing::info!(
                     "message logger: loader subscribed (subscription {id}; {} now draw the rows, kept deletions are dropped for the client; the client keeps your own deleted messages: {keeps_own})",
@@ -366,6 +390,9 @@ pub fn serve_connection<R: BufRead, W: Write>(
                 marks.rows_gone();
                 if keeps_own {
                     marks.own_keeper_gone();
+                }
+                if reports_kept {
+                    marks.kept_reports_gone();
                 }
                 tracing::info!(
                     "message logger: loader unsubscribed (subscription {id}: {end}; {} left{})",
@@ -394,7 +421,8 @@ pub fn serve_connection<R: BufRead, W: Write>(
             | Msg::MenuShowValue { .. }
             | Msg::MenuGatePush { .. }
             | Msg::LoggerPush { .. }
-            | Msg::ProfileData { .. } => {
+            | Msg::ProfileData { .. }
+            | Msg::MessageCommands { .. } => {
                 break "dropped: a reply sent to the proxy".to_string();
             }
             Msg::PluginsGet { id } => {
@@ -579,6 +607,58 @@ fn serve_logger<W: Write>(writer: &mut W, marks: &dyn Fn() -> MarkList, tick: Du
         }
         if menu_gate::wait_changed(seen, tick) != seen {
             std::thread::sleep(GATE_DEBOUNCE);
+        }
+    }
+}
+
+/// Runs MessageClickActions for a click the loader saw and answers with the client's commands
+/// the plugin asked for. A click that ran nothing is said once at info, the rest at debug.
+fn message_click_reply(
+    id: u64,
+    message: u64,
+    count: u32,
+    ctrl: bool,
+    shift: bool,
+    backspace: bool,
+) -> Msg {
+    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let event = phoecord_core::UiEvent::MessageClick {
+        message_id: message,
+        count,
+        ctrl,
+        shift,
+        backspace,
+    };
+    let ran = match UI.get() {
+        Some(ui) => crate::message_relay::shared()
+            .collect(|| ui.modal_event("message_click_actions", event)),
+        None => Err("no plugin chain here".to_string()),
+    };
+    match ran {
+        Ok(asked) => {
+            let commands: Vec<ipc::WireCommand> = asked
+                .into_iter()
+                .filter_map(|(c, m)| ipc::WireCommand::of(c, m))
+                .collect();
+            if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                tracing::info!(
+                    "loader message row click given to message_click_actions (first of this run; {} command(s) back)",
+                    commands.len()
+                );
+            }
+            Msg::MessageCommands {
+                id,
+                commands,
+                error: None,
+            }
+        }
+        Err(e) => {
+            tracing::info!("loader message row click ran nothing: {e}");
+            Msg::MessageCommands {
+                id,
+                commands: Vec::new(),
+                error: Some(e),
+            }
         }
     }
 }

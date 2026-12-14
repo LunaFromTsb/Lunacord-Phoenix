@@ -36,6 +36,7 @@ use crate::ui::chat_buttons::{self, ChatButton};
 use crate::ui::kit::{ICON_BUTTON, Node, Press, Tone};
 use phoecord_core::MenuKind;
 use phoecord_transport::menu::MenuClick;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
@@ -43,6 +44,8 @@ use std::time::{Duration, Instant};
 /// The click keys of the chat bar: past the modals'.
 pub const CHAT_BAR_KEYS: usize = crate::hooks::click::ROUTED_KEYS + (3 << 20);
 
+/// The prefix of an icon's tooltip hover group (the icon's key follows).
+const TIP_GROUP: &str = "phoecord-chat-bar-tip";
 /// The first plugin button's key (less [`CHAT_BAR_KEYS`]); the others follow.
 const KEY_PLUGIN: usize = 0;
 
@@ -52,9 +55,12 @@ pub const MAX_BUTTONS: usize = 4;
 /// How often the plugin buttons are asked for.
 const REFRESH: Duration = Duration::from_secs(3);
 
-/// How long a click's flipped state is shown before the plugin's own is read again: longer than
-/// [`REFRESH`], which brings the state of a plugin that runs in the proxy.
-const SHOWN_FOR: Duration = Duration::from_secs(4);
+/// How long a click's flipped state is shown at most while the plugin's own has not caught up. It
+/// is dropped as soon as the plugin's read agrees with it; a fixed few seconds were too short for
+/// a plugin in the proxy: its state comes with the next [`REFRESH`], after the proxy handled the
+/// click (an IPC round of its own), so the icon flipped back for a moment and then on again by
+/// itself, which read as "the other icon's click switched this one".
+const CATCH_UP: Duration = Duration::from_secs(12);
 
 /// The entity of the composer drawn last; 0 before.
 static COMPOSER: AtomicU64 = AtomicU64::new(0);
@@ -127,19 +133,23 @@ pub struct Button {
 
 /// SilentMessageToggle's plugin id: its button is an icon, as in Vencord.
 const SILENT: &str = "silent_message_toggle";
-/// FakeDeafen's plugin id: an icon too, filled red while on.
+/// FakeDeafen's plugin id: an icon too, with a red slash over it while on.
 const DEAFEN: &str = "fake_deafen";
-/// The client's own input icons' colour, and the red of a silent send.
+/// SilentTyping's plugin id: a keyboard, with a red slash over it while on.
+const SILENT_TYPING: &str = "silent_typing";
+/// The client's own input icons' colour.
 const ICON_GREY: u32 = 0x00b5_bac1;
-const ICON_RED: u32 = 0x00f2_3f43;
+/// The size of a plugin icon, and so of the slash over it.
+const ICON_SIZE: f32 = 18.0;
 /// A plugin's icon while its state is on (the blurple, lightened for the dark background).
 const ICON_ON: u32 = 0x0094_9cf7;
 
-/// Whether `b` is drawn as an icon button beside the client's: the bell, the glasses, or a
-/// plugin that names an icon.
+/// Whether `b` is drawn as an icon button beside the client's: the bell, the glasses, the
+/// keyboard, or a plugin that names an icon.
 fn is_icon(b: &Button) -> bool {
     b.plugin == SILENT
         || b.plugin == DEAFEN
+        || b.plugin == SILENT_TYPING
         || b.icon
             .as_deref()
             .and_then(crate::ui::kit::icon_path)
@@ -153,15 +163,17 @@ pub fn plugin_button(index: usize, b: &Button, on: Option<bool>) -> Node {
         key: KEY_PLUGIN + index,
     };
     if b.plugin == DEAFEN {
-        let surface = if on == Some(true) {
-            crate::ui::kit::Surface::IconSwitch(Tone::Danger)
-        } else {
-            crate::ui::kit::Surface::IconButton
-        };
         let glyph = Node::text("\u{1F576}", Tone::Text, crate::ui::kit::Size::Body);
-        return Node::stack(crate::ui::kit::Axis::Row, 0.0, vec![glyph])
-            .surface(surface)
-            .press(press);
+        return struck(glyph, on == Some(true)).press(press);
+    }
+    if b.plugin == SILENT_TYPING {
+        let icon = Node::Icon {
+            path: "icons/Keyboard.svg",
+            size: ICON_SIZE,
+            color: ICON_GREY,
+            text: "\u{2328}".into(),
+        };
+        return struck(icon, on == Some(true)).press(press);
     }
     if b.plugin != SILENT {
         // A plugin's own icon, drawn as the client's: the label is its tooltip.
@@ -172,7 +184,7 @@ pub fn plugin_button(index: usize, b: &Button, on: Option<bool>) -> Node {
             };
             let icon = Node::Icon {
                 path,
-                size: 18.0,
+                size: ICON_SIZE,
                 color,
                 text: crate::ui::kit::icon_fallback(&b.label),
             };
@@ -182,21 +194,31 @@ pub fn plugin_button(index: usize, b: &Button, on: Option<bool>) -> Node {
         }
         return Node::button(b.label.clone(), tone(on), press);
     }
+    // As Vencord's: the same grey bell as the client's icons, a red slash over it while on.
     let silent = on == Some(true);
     let icon = Node::Icon {
-        path: if silent {
-            "icons/BellSlash.svg"
-        } else {
-            "icons/Bell.svg"
-        },
-        size: 18.0,
-        color: if silent { ICON_RED } else { ICON_GREY },
+        path: "icons/Bell.svg",
+        size: ICON_SIZE,
+        color: ICON_GREY,
         // Never the plugin's label: without the client's icons it is still a lone bell.
         text: if silent { "\u{1F515}" } else { "\u{1F514}" }.into(),
     };
-    Node::stack(crate::ui::kit::Axis::Row, 0.0, vec![icon])
-        .surface(crate::ui::kit::Surface::IconButton)
-        .press(press)
+    struck(icon, silent).press(press)
+}
+
+/// An icon button holding `glyph`; with `slash` a red diagonal line over it, as Vencord draws a
+/// switch that is on (no box, no fill).
+fn struck(glyph: Node, slash: bool) -> Node {
+    let mut layers = vec![glyph];
+    if slash {
+        layers.push(Node::slash(Tone::Danger, ICON_SIZE));
+    }
+    Node::stack(
+        crate::ui::kit::Axis::Row,
+        0.0,
+        vec![Node::stack(crate::ui::kit::Axis::Row, 0.0, layers)],
+    )
+    .surface(crate::ui::kit::Surface::IconButton)
 }
 
 /// The whole row: the plugin buttons, each with its state and its index among the shown ones (a
@@ -244,12 +266,14 @@ pub struct Icon {
     /// `None` for the bell, whose tooltips the hook holds.
     pub tip: Option<String>,
     pub on: bool,
+    /// The button's click key (less [`CHAT_BAR_KEYS`]): what its tooltip's hover group is named by,
+    /// so no two icons share one.
+    pub key: usize,
 }
 
 /// A click's flipped state, shown until the plugin's own catches up.
 #[derive(Clone, Copy, Debug)]
 struct Shown {
-    key: usize,
     on: bool,
     at: Instant,
 }
@@ -261,9 +285,15 @@ pub struct ChatBar {
     texts: Texts,
     /// The plugin buttons shown, from the last refresh.
     buttons: RwLock<Vec<Button>>,
-    shown: Mutex<Option<Shown>>,
+    /// The flipped state of each button clicked lately, by its key: one per button, as the
+    /// plugin's own is read only every [`REFRESH`] and the composer is drawn again on every
+    /// click, so a button clicked a moment ago must keep its state when another is clicked.
+    shown: Mutex<HashMap<usize, Shown>>,
     /// The composer's entity, to redraw it after a click (`0` until it is drawn).
     entity: AtomicU64,
+    /// The icons and buttons last drawn, as logged (`chat bar: icons drawn: ...`): logged again
+    /// only when that changes.
+    drawn: Mutex<String>,
 }
 
 impl ChatBar {
@@ -284,8 +314,9 @@ impl ChatBar {
             states,
             texts,
             buttons: RwLock::new(Vec::new()),
-            shown: Mutex::new(None),
+            shown: Mutex::new(HashMap::new()),
             entity: AtomicU64::new(0),
+            drawn: Mutex::new(String::new()),
         })
     }
 
@@ -326,13 +357,20 @@ impl ChatBar {
             .is_ok()
     }
 
-    /// The state the button of `key` shows: a recent click's, else the plugin's.
+    /// The state the button of `key` shows: a recent click's until the plugin's own agrees with
+    /// it (or [`CATCH_UP`] passed), else the plugin's.
     fn state(&self, key: usize, read: Option<bool>) -> Option<bool> {
         let read = read?;
-        let shown = *self.shown.lock().unwrap_or_else(PoisonError::into_inner);
-        match shown {
-            Some(s) if s.key == key && s.at.elapsed() < SHOWN_FOR => Some(s.on),
-            _ => Some(read),
+        let mut shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+        shown.retain(|_, s| s.at.elapsed() < CATCH_UP);
+        match shown.get(&key) {
+            // The plugin caught up: its own state is shown from now on.
+            Some(s) if s.on == read => {
+                shown.remove(&key);
+                Some(read)
+            }
+            Some(s) => Some(s.on),
+            None => Some(read),
         }
     }
 
@@ -351,6 +389,7 @@ impl ChatBar {
             .partition(|(i, b, _)| is_icon(b) && *i < MAX_BUTTONS);
         // The bell stays nearest the client's icons.
         icons.sort_by_key(|(_, b, _)| b.plugin != SILENT);
+        self.log_drawn(&icons, &rest);
         let icons = icons
             .into_iter()
             .map(|(i, b, on)| Icon {
@@ -358,9 +397,35 @@ impl ChatBar {
                 // The bell's own label is not a tooltip; the hook has its two.
                 tip: (b.plugin != SILENT).then_some(b.label),
                 on: on == Some(true),
+                key: KEY_PLUGIN + i,
             })
             .collect();
         (icons, row(&rest))
+    }
+
+    /// Logs the bar as it is drawn, left to right (the row of text buttons, then the icons, the
+    /// bell last), each as `[key plugin state]`; only when that changed since the last draw.
+    fn log_drawn(
+        &self,
+        icons: &[(usize, Button, Option<bool>)],
+        rest: &[(usize, Button, Option<bool>)],
+    ) {
+        let one = |(i, b, on): &(usize, Button, Option<bool>)| {
+            let on = match on {
+                Some(true) => "on",
+                Some(false) => "off",
+                None => "-",
+            };
+            format!("[{} {} {on}]", KEY_PLUGIN + i, b.plugin)
+        };
+        let row: Vec<String> = rest.iter().take(MAX_BUTTONS).map(one).collect();
+        let icons: Vec<String> = icons.iter().rev().map(one).collect();
+        let now = format!("row {} | icons {}", row.join(" "), icons.join(" "));
+        let mut drawn = self.drawn.lock().unwrap_or_else(PoisonError::into_inner);
+        if *drawn != now {
+            crate::log::Logger::from_env().log(&format!("chat bar: icons drawn: {now}"));
+            *drawn = now;
+        }
     }
 
     fn buttons_now(&self) -> Vec<(usize, Button, Option<bool>)> {
@@ -396,16 +461,38 @@ impl ChatBar {
             .get(index)?
             .clone();
         let sink = self.sink.clone()?;
-        if let Some(on) = self.state(key, (self.states)(&button.plugin, &button.entry)) {
-            *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = Some(Shown {
-                key,
-                on: !on,
-                at: Instant::now(),
-            });
+        let read = (self.states)(&button.plugin, &button.entry);
+        let showing = self.state(key, read);
+        if let Some(on) = showing {
+            self.shown
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(
+                    key,
+                    Shown {
+                        on: !on,
+                        at: Instant::now(),
+                    },
+                );
         }
+        // Where the click was (the mouse-up, window px) and what the bar thought of the button:
+        // one live run tells a click routed to the wrong icon from a state shown wrong.
+        let at = crate::hooks::click::last_position().map_or_else(
+            || "unread".to_string(),
+            |(x, y)| format!("({x:.0}, {y:.0})"),
+        );
+        let state = |s: Option<bool>| match s {
+            Some(true) => "on",
+            Some(false) => "off",
+            None => "-",
+        };
         crate::log::Logger::from_env().log(&format!(
-            "chat bar: click {} {}",
-            button.plugin, button.entry
+            "chat bar: click {} {} (key {key}, at {at}, plugin read {}, shown {} -> {})",
+            button.plugin,
+            button.entry,
+            state(read),
+            state(showing),
+            state(showing.map(|on| !on)),
         ));
         // The plugin may take its time (kv store, IPC): never on the UI thread.
         let _ = std::thread::Builder::new()
@@ -507,6 +594,12 @@ impl<M: Memory + Send + Sync + 'static> ChatBarHook<M> {
             let Some(element) = (unsafe { kit.draw(&icon.node) }) else {
                 continue;
             };
+            // A hover group of its own: icons sharing one name share the client's hover state, and
+            // the tooltip (and the pointer) of one icon answered for its neighbour.
+            let Some(group) = crate::hooks::element::intern(&format!("{TIP_GROUP}-{}", icon.key))
+            else {
+                continue;
+            };
             let tip = icon
                 .tip
                 .as_deref()
@@ -518,7 +611,7 @@ impl<M: Memory + Send + Sync + 'static> ChatBarHook<M> {
                     &self.memory,
                     element,
                     &Tip {
-                        group: "phoecord-chat-bar-tip",
+                        group,
                         text: tip,
                         width: TIP_WIDTH,
                         top: -34.0,
@@ -933,6 +1026,41 @@ mod tests {
     }
 
     #[test]
+    fn a_click_on_one_icon_leaves_the_flipped_state_of_the_other_alone() {
+        // The plugins run in the proxy and the bar reads their state only every few seconds, while
+        // the composer is drawn again on every click: the bell clicked, then the glasses within
+        // that time, must not take the bell's shown state back to the stale read.
+        let _guard = shared();
+        let (tx, clicks) = mpsc::channel();
+        let sink: Arc<dyn MenuSink> = Arc::new(Sink {
+            items: vec![
+                item("silent", "toggle", "Silent", "chat_bar"),
+                item(DEAFEN, "toggle", "Deafen", "chat_bar"),
+            ],
+            clicks: Mutex::new(tx),
+        });
+        // Both read off, as the proxy's flipped state has not come yet.
+        let states: States = Box::new(|_, _| Some(false));
+        let bar = ChatBar::new(Some(sink), states);
+        bar.refresh();
+        bar.entity.store(9, Ordering::SeqCst);
+        assert_eq!(bar.press(KEY_PLUGIN), Some(9));
+        clicks.recv_timeout(Duration::from_secs(5)).unwrap();
+        // The glasses' click must not take the bell's shown state back.
+        assert_eq!(bar.press(KEY_PLUGIN + 1), Some(9));
+        clicks.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(bar.state(KEY_PLUGIN, Some(false)), Some(true), "the bell");
+        assert_eq!(
+            bar.state(KEY_PLUGIN + 1, Some(false)),
+            Some(true),
+            "the glasses"
+        );
+        // A button never clicked shows what the plugin says.
+        assert_eq!(bar.state(KEY_PLUGIN + 2, Some(false)), Some(false));
+        assert_eq!(bar.state(KEY_PLUGIN + 2, Some(true)), Some(true));
+    }
+
+    #[test]
     fn it_registers_on_the_composer_and_its_button_row_only() {
         let _guard = shared();
         let mut hooks = ViewHooks::new();
@@ -1133,6 +1261,7 @@ mod tests {
                 node: bell,
                 tip: None,
                 on: false,
+                ..
             },
         ] = &bell[..]
         else {
@@ -1142,6 +1271,49 @@ mod tests {
         let shown = format!("{bell:?}");
         assert!(shown.contains("icons/Bell.svg"), "{shown}");
         assert!(!shown.contains("Silent\""), "{shown}");
+    }
+
+    #[test]
+    fn the_bell_is_grey_and_a_red_slash_crosses_it_while_on_with_no_box() {
+        let button = |plugin: &str| Button {
+            plugin: plugin.into(),
+            entry: "toggle".into(),
+            label: "Silent".into(),
+            icon: None,
+        };
+        for (plugin, icon) in [
+            (SILENT, "icons/Bell.svg"),
+            (SILENT_TYPING, "icons/Keyboard.svg"),
+        ] {
+            let off = format!("{:?}", plugin_button(0, &button(plugin), Some(false)));
+            let on = format!("{:?}", plugin_button(0, &button(plugin), Some(true)));
+            for shown in [&off, &on] {
+                assert!(shown.contains(icon), "{shown}");
+                assert!(shown.contains("IconButton"), "{shown}");
+                assert!(shown.contains(&format!("{ICON_GREY}")), "{shown}");
+                assert!(
+                    !shown.contains("IconSwitch") && !shown.contains("Border"),
+                    "{shown}"
+                );
+            }
+            assert!(!off.contains("Slash"), "{off}");
+            assert!(on.contains("Slash") && on.contains("Danger"), "{on}");
+            // Only the slash is red: the glyph keeps its grey while on.
+            assert_eq!(on.matches(&format!("{ICON_GREY}")).count(), 1, "{on}");
+        }
+    }
+
+    #[test]
+    fn silent_typing_is_a_keyboard_icon_with_its_label_as_tooltip() {
+        let _guard = shared();
+        let (bar, _clicks) = plugin_bar(
+            vec![item(SILENT_TYPING, "toggle", "Silent typing", "chat_bar")],
+            Arc::new(AtomicBool::new(false)),
+        );
+        let (icons, rest) = bar.split();
+        assert_eq!(icons.len(), 1);
+        assert_eq!(icons[0].tip.as_deref(), Some("Silent typing"));
+        assert!(rest.is_none(), "it is not in the row too");
     }
 
     #[test]
@@ -1195,6 +1367,37 @@ mod tests {
     }
 
     #[test]
+    fn a_switch_that_is_on_is_the_grey_icon_with_a_red_slash_and_no_box() {
+        let _guard = shared();
+        let bell = Button {
+            plugin: SILENT.into(),
+            entry: "toggle".into(),
+            label: "Silent".into(),
+            icon: None,
+        };
+        let keys = Button {
+            plugin: SILENT_TYPING.into(),
+            entry: "toggle".into(),
+            label: "Silent typing".into(),
+            icon: None,
+        };
+        for b in [&bell, &keys] {
+            let off = format!("{:?}", plugin_button(0, b, Some(false)));
+            let on = format!("{:?}", plugin_button(0, b, Some(true)));
+            assert!(!off.contains("Slash") && !off.contains("Danger"), "{off}");
+            assert!(on.contains("Slash") && on.contains("Danger"), "{on}");
+            for shown in [&off, &on] {
+                assert!(shown.contains("IconButton"), "{shown}");
+                assert!(!shown.contains("IconSwitch"), "no fill: {shown}");
+                assert!(shown.contains("11909825"), "grey glyph: {shown}");
+            }
+        }
+        let shown = format!("{:?}", plugin_button(0, &keys, Some(true)));
+        assert!(shown.contains("icons/Keyboard.svg"), "{shown}");
+        assert!(is_icon(&keys));
+    }
+
+    #[test]
     fn the_buttons_are_pinned_over_the_chat_input() {
         let _guard = shared();
         let (bar, _clicks) = plugin_bar(
@@ -1224,5 +1427,23 @@ mod tests {
         let (out, calls) = draw(builders, bar);
         assert_eq!(out, ORIGINAL);
         assert!(calls.is_empty());
+    }
+
+    #[test]
+    fn each_icon_has_a_tooltip_group_of_its_own() {
+        let _guard = shared();
+        let (bar, _clicks) = plugin_bar(
+            vec![
+                item(SILENT, "toggle", "Silent", "chat_bar"),
+                item(DEAFEN, "toggle", "Turn it", "chat_bar"),
+            ],
+            Arc::new(AtomicBool::new(false)),
+        );
+        let (icons, _) = bar.split();
+        let keys: Vec<usize> = icons.iter().map(|i| i.key).collect();
+        assert_eq!(keys.len(), 2);
+        // The tooltip group is named from the key (`elements`), so distinct keys give distinct
+        // groups; the stand-in builders do not record the hover card's group.
+        assert_ne!(keys[0], keys[1]);
     }
 }

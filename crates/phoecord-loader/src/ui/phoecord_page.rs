@@ -417,7 +417,7 @@ mod tests {
         assert_eq!(p.actions.len(), 3);
         assert!(matches!(
             &field(&p, Setting::Language).input,
-            Input::Choice { options, selected: 0 } if options.len() == 3 && options[0].0.is_empty()
+            Input::Choice { options, selected: 0 } if options.len() == 1 + LANGUAGES.len() && options[0].0.is_empty()
         ));
         assert_eq!(
             field(&p, Setting::Upstream).input,

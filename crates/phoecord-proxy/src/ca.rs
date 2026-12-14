@@ -16,8 +16,7 @@ use time::{Duration, OffsetDateTime};
 
 /// The only names the CA can ever sign for (subdomains included).
 pub const CONSTRAINED_TO: &[&str] = &["discord.com", "discordapp.com", "discord.gg"];
-pub const CA_NAME: &str = "Lunacord Phoenix local CA (this computer only)";
-pub const PREVIOUS_CA_NAME: &str = "Lunacord local CA (this computer only)";
+pub const CA_NAME: &str = "PhoeCord local CA (this computer only)";
 
 pub struct Authority {
     issuer: Issuer<'static, KeyPair>,
@@ -36,7 +35,7 @@ fn ca_params() -> Result<CertificateParams> {
     let mut p = CertificateParams::new(Vec::<String>::new())?;
     let mut dn = DistinguishedName::new();
     dn.push(DnType::CommonName, CA_NAME);
-    dn.push(DnType::OrganizationName, "Lunacord Phoenix");
+    dn.push(DnType::OrganizationName, "PhoeCord");
     p.distinguished_name = dn;
     p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
     p.key_usages = vec![
@@ -63,30 +62,28 @@ impl Authority {
         std::fs::create_dir_all(dir)?;
         let cert_path = dir.join("ca.pem");
         let key_path = dir.join("ca.key");
-        if !key_path.exists() {
+        if !cert_path.exists() || !key_path.exists() {
             let key = KeyPair::generate()?;
-            write_private(&key_path, key.serialize_pem().as_bytes())?;
-        }
-        let key =
-            KeyPair::from_pem(&std::fs::read_to_string(&key_path)?).context("reading ca.key")?;
-        let needs_new_subject = if cert_path.exists() {
-            let old_pem = std::fs::read_to_string(&cert_path)?;
-            pem_to_der(&old_pem)?
-                .windows(PREVIOUS_CA_NAME.len())
-                .any(|part| part == PREVIOUS_CA_NAME.as_bytes())
-        } else {
-            false
-        };
-        if !cert_path.exists() || needs_new_subject {
             let cert = ca_params()?.self_signed(&key)?;
+            write_private(&key_path, key.serialize_pem().as_bytes())?;
             std::fs::write(&cert_path, cert.pem())?;
-            if needs_new_subject {
-                tracing::info!("updated the local CA name to {CA_NAME}");
-            } else {
-                tracing::info!("created a new local CA at {}", cert_path.display());
-            }
+            tracing::info!("created a new local CA at {}", cert_path.display());
         }
-        let pem = std::fs::read_to_string(&cert_path)?;
+        Authority::load(dir)
+    }
+
+    /// Load `ca.pem` + `ca.key` from `dir` without creating anything: an error when either is
+    /// missing or unreadable (portable mode uses it to see whether a CA on this PC can be reused).
+    pub fn load(dir: &Path) -> Result<Authority> {
+        let cert_path = dir.join("ca.pem");
+        let key_path = dir.join("ca.key");
+        let pem = std::fs::read_to_string(&cert_path)
+            .with_context(|| format!("reading {}", cert_path.display()))?;
+        let key = KeyPair::from_pem(
+            &std::fs::read_to_string(&key_path)
+                .with_context(|| format!("reading {}", key_path.display()))?,
+        )
+        .context("reading ca.key")?;
         let issuer = Issuer::from_ca_cert_pem(&pem, key).context("reading ca.pem")?;
         let ca_der = pem_to_der(&pem)?;
         Ok(Authority {
@@ -182,10 +179,10 @@ fn write_private(path: &Path, data: &[u8]) -> Result<()> {
     }
 }
 
-/// The rustls crypto provider every TLS config of Lunacord uses: `ring`.
+/// The rustls crypto provider every TLS config of PhoeCord uses: `ring`.
 ///
 /// rustls 0.23.48 deprecates `ring`'s provider because it has no post-quantum key exchange and
-/// points to `aws-lc-rs`. Lunacord stays on `ring` for now: `aws-lc-rs` is built from C (cmake and
+/// points to `aws-lc-rs`. PhoeCord stays on `ring` for now: `aws-lc-rs` is built from C (cmake and
 /// NASM on Windows), which the installers, the MSRV build and the cross builds do not have. A move
 /// to `aws-lc-rs` is its own task.
 #[allow(deprecated)]

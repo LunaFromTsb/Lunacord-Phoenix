@@ -45,7 +45,7 @@ impl BetterSettings {
             env!("CARGO_PKG_VERSION"),
             "The settings open and close at once, with no fade (Phoenix)",
         );
-        m.authors = vec!["Cheterin Group".into()];
+        m.authors = vec!["LunaRBX".into()];
         BetterSettings { manifest: m }
     }
 }
@@ -79,7 +79,7 @@ mod tests {
     fn it_is_a_switch_only() {
         let p = BetterSettings::new();
         assert_eq!(p.manifest().id, PLUGIN_ID);
-        assert_eq!(p.manifest().authors, vec!["Cheterin Group".to_owned()]);
+        assert_eq!(p.manifest().authors, vec!["LunaRBX".to_owned()]);
         assert!(!p.wants(&EventKind::Dispatch {
             name: "MESSAGE_CREATE"
         }));

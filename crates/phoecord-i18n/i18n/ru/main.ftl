@@ -83,7 +83,7 @@ cli-help-options = Параметры
 cli-help-arguments = Аргументы
 cli-help-help = Показать справку
 cli-help-version = Показать версию
-cli-arg-lang = Язык интерфейса: en или ru (по умолчанию: `language` в config.toml, затем язык системы)
+cli-arg-lang = Язык интерфейса: en, ru или pl (по умолчанию: `language` в config.toml, затем язык системы)
 cli-arg-log-n = Сколько записей показать (по умолчанию 20)
 
 # CLI: run, launch
@@ -922,6 +922,10 @@ cli-phoenix-linux-proxy = Discord Phoenix (Linux): через прокси, за
 cli-phoenix-linux-in-process = Discord Phoenix (Linux): запрошен режим внутри процесса, но в Linux загрузчик пока не умеет запускать цепочку плагинов: трафик этого запуска идёт мимо Lunacord Phoenix (используйте --transport proxy)
 cli-phoenix-linux-no-loader = Discord Phoenix (Linux): загрузчика нет в { $path }; запущен через прокси без него
 cli-phoenix-linux-locate-failed = Discord Phoenix (Linux): цели хуков не найдены: { $why }
+cli-phoenix-mac-proxy = Discord Phoenix (macOS): только через прокси PhoeCord; плагины, которые работают с трафиком Discord, включены, а те, что рисуют в окне Discord, на macOS пока не работают
+cli-phoenix-mac-no-gate = Discord Phoenix (macOS): режиму «только access gate» нужен загрузчик PhoeCord, а на macOS его пока нет; запуск через прокси, и если у аккаунта нет доступа, Discord покажет свой экран «No Access»
+cli-phoenix-mac-no-inject = Discord Phoenix (macOS): на macOS в Discord пока ничего не загружается, поэтому библиотеки из --also-inject или [phoenix] also_inject не загружены
+cli-err-phoenix-mac-ca-untrusted = Discord не запущен: он идёт через прокси PhoeCord, но macOS не доверяет локальному сертификату CA PhoeCord ({ $path }), и подключиться он не сможет. Выполните `phoecord trust` в Терминале, введите пароль от Mac, когда macOS его спросит, и запустите снова.
 cli-err-transport-phoenix-only = --transport in-process работает только с --channel phoenix
 cli-err-in-process-windows-only = Discord Phoenix работает внутри процесса только в Windows; используйте --transport auto или proxy
 cli-err-in-process-no-loader = Discord Phoenix не может работать внутри процесса: загрузчика нет в { $path } (скопируйте туда `phoecord_loader.dll` из `cargo build -p phoecord-loader --release` под именем `version.dll` или запустите установленный Lunacord Phoenix)

@@ -5,8 +5,8 @@
 <h1 align="center">Lunacord Phoenix</h1>
 
 <p align="center">
-  <strong>Plugins and themes for Discord's native client.</strong><br />
-  Built for Project Phoenix (Rust + GPUI), and it works with today's Discord too.
+  <strong>The first mod loader for Discord Phoenix, Discord's new native client written in Rust (GPUI).</strong><br />
+  Vencord-style plugins for it, in Rust.
 </p>
 
 <p align="center">
@@ -23,24 +23,19 @@
   <a href="https://lunafromtsb.github.io/Lunacord-Phoenix/plugins/">Plugins</a> ·
   <a href="https://discord.gg/JCskCrHWRu">Discord</a> ·
   <a href="docs/README.md">Docs</a> ·
-  <a href="CONTRIBUTING.md">Contributing</a> ·
-  <a href="TERMS.md">Terms</a> ·
-  <a href="SECURITY.md">Security</a>
+  <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
 ---
 
-## Why
+## Highlights
 
 Phoenix is a compiled Rust binary: there is no JavaScript to patch and no stable ABI between builds. So Lunacord Phoenix does the job in two layers, and an update can break at most the smaller one.
 
 | | |
 |:---|:---|
-| 🌐 **Network** | A local proxy rewrites Discord's REST and Gateway traffic. Most plugins live here and keep working after client updates |
+| 🌐 **Network** | A local proxy rewrites Discord's REST and Gateway traffic. Most plugins live here |
 | 🎨 **UI** | A small in-process loader for themes, a settings tab and on-screen extras. If it misses after an update, only the UI turns off |
-| 🧩 **Plugins** | One API and sandboxed WASM packages: install third-party plugins without rebuilding anything |
-| 🔒 **Private** | A certificate generated on your machine, limited to Discord's domains and never sent anywhere. No telemetry |
-| 🔄 **Self-updating** | Installed copies pick up signed releases on their own and check every file before installing |
 
 ## Install
 
@@ -48,7 +43,7 @@ Download the Windows installer from the [Lunacord Phoenix website](https://lunaf
 
 **Portable (planned):** [Lunacord Phoenix Portable](https://github.com/LunaFromTsb/Lunacord-Phoenix-portable) is Discord Phoenix with Lunacord Phoenix built in, in one folder: no installer, no admin rights, nothing left in AppData, and it updates Lunacord Phoenix and Phoenix by itself. Windows only; not released yet, see [its plan](https://github.com/LunaFromTsb/Lunacord-Phoenix-portable/blob/main/docs/PLAN.md).
 
-> **Status: 1.0.7.** Current installers and supported release builds target Windows 10 and 11 (x64) only. The network layer runs on today's Discord with 60+ plugins, WASM plugins load without a restart, and releases install and update themselves on Windows. On Discord Phoenix **Stable 2.0.101321** Lunacord Phoenix finds hooks from the client's own code, and many on-screen plugins and settings pages work; **Canary 2.0.101441** is supported too, with most hooks found. Development builds are not supported, and a build whose hooks it cannot find starts gate-only, without plugins. CharacterCounter is available on Windows Stable (off by default; it reads the draft from memory only). The rest of the plugins come in 1.x releases ([Phase 2 plugins](docs/phase-2-plugins/README.md)). Client mods break Discord's Terms, as Vencord does: use at your own risk.
+> **Status: 1.0.8.** Current installers and supported release builds target Windows 10 and 11 (x64) only. The network layer runs on today's Discord with 60+ plugins, WASM plugins load without a restart, and releases install and update themselves on Windows. On Discord Phoenix **Stable 2.0.101321** Lunacord Phoenix finds hooks from the client's own code, and many on-screen plugins and settings pages work; **Canary 2.0.101441** is supported too, with most hooks found. Development builds are not supported, and a build whose hooks it cannot find starts gate-only, without plugins. CharacterCounter is available on Windows Stable (off by default; it reads the draft from memory only). Client mods break Discord's Terms, as Vencord does: use at your own risk.
 
 ## Plugins
 
@@ -68,7 +63,7 @@ Plugin names match Vencord's, so settings carry over 1:1 (the **Import from Venc
 | Discord builds | Latest Phoenix Stable or Canary, updated automatically, kept on the previous build until the new one passes the check | ✅ |
 | Everything else on screen | UI layer on Phoenix, see the plugin list | ⏳ Phase 2 |
 
-The full list with search: **[Lunacord Phoenix plugins](https://lunafromtsb.github.io/Lunacord-Phoenix/plugins/)**. Every Vencord plugin is mapped one by one in [`docs/PLUGINS.md`](docs/PLUGINS.md). Languages: English and Russian.
+The full list with search: **[Lunacord Phoenix plugins](https://lunafromtsb.github.io/Lunacord-Phoenix/plugins/)**. Every Vencord plugin is mapped one by one in [`docs/PLUGINS.md`](docs/PLUGINS.md). The app is available in English, Polish and Russian.
 
 ## Community
 
@@ -86,42 +81,21 @@ Branches, commits and PRs: [`CONTRIBUTING.md`](CONTRIBUTING.md). Rules for peopl
 
 ## Team
 
-Lunacord Phoenix is built by a team, not by one person. [Nanda](https://github.com/Nanda070) founded the project and maintains it; everyone below develops it.
+Lunacord Phoenix is a solo project by LunaRBX, an independent game and software developer known for creating bots, Roblox games, and open-source tools.
 
 | Who | Role | What they work on |
 |:---|:---|:---|
-| [Nanda](https://github.com/Nanda070) | Founder, main developer | Reverse engineering of Phoenix, the Plugin API, security and releases. |
-| [ken](https://github.com/Kennurken) | Main developer | The proxy, the transport and the in-process hooks inside Phoenix. |
-| [matvee](https://github.com/matveee) | Main developer | Reverse engineering, typed locators and the theme engine. |
-| [buslan](https://github.com/Buslan07) | Main developer | Client discovery, tooling and signature updates. |
-| [meeeooooowwwwwww](https://github.com/meeeooooowwwwwww) | Main developer | Channel and server lists, the chat input and theme plugins inside Phoenix. |
-| [jinjer](https://github.com/Jinjer07) | Main developer | User names and the themes picker inside Phoenix. |
-| [ctyzc](https://github.com/ctyzc) | Developer | The website and its redesign, plugin windows and menus inside Phoenix. |
-| Mark | Creative vision | Ideas and direction across LunaRBX. |
+| LunaRBX | Founder, main developer | Reverse engineering of Phoenix, the Plugin API, security and releases. |
+| Placeholder | Logo designer | The logo designer for Lunacord Phoenix. |
 
 The same list is on [the Lunacord Phoenix website](https://lunafromtsb.github.io/Lunacord-Phoenix/credits/).
 
-## Contributors
-
-<!-- contributors:start -->
-<p>
-  <a href="https://github.com/Nanda070" title="Nanda070"><img src="https://github.com/Nanda070.png?size=96" width="64" height="64" alt="Nanda070" /></a>
-  <a href="https://github.com/Kennurken" title="Kennurken"><img src="https://github.com/Kennurken.png?size=96" width="64" height="64" alt="Kennurken" /></a>
-  <a href="https://github.com/matveee" title="matveee"><img src="https://github.com/matveee.png?size=96" width="64" height="64" alt="matveee" /></a>
-  <a href="https://github.com/buslan07" title="buslan07"><img src="https://github.com/buslan07.png?size=96" width="64" height="64" alt="buslan07" /></a>
-  <a href="https://github.com/meeeooooowwwwwww" title="meeeooooowwwwwww"><img src="https://github.com/meeeooooowwwwwww.png?size=96" width="64" height="64" alt="meeeooooowwwwwww" /></a>
-  <a href="https://github.com/Jinjer07" title="Jinjer07"><img src="https://github.com/Jinjer07.png?size=96" width="64" height="64" alt="Jinjer07" /></a>
-  <a href="https://github.com/claude" title="claude"><img src="https://github.com/claude.png?size=96" width="64" height="64" alt="claude" /></a>
-  <a href="https://github.com/ctyzc" title="ctyzc"><img src="https://github.com/ctyzc.png?size=96" width="64" height="64" alt="ctyzc" /></a>
-</p>
-<!-- contributors:end -->
-
-Everyone with a merged commit, from GitHub's contributors list ([graph](https://github.com/LunaFromTsb/Lunacord-Phoenix/graphs/contributors)); refreshed with `python scripts/update_contributors.py` when a new contributor's PR is merged. Want to join? See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+Contributions are welcome; see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 Thanks to [Vencord](https://github.com/Vendicated/Vencord) for the plugin ideas and to [Zed](https://github.com/zed-industries/zed) for open-sourcing GPUI. Not affiliated with Discord Inc., Vencord or Zed Industries.
 
 ---
 
 <p align="center">
-  <sub>© 2026 Cheterin Group · <a href="LICENSE">GPL-3.0</a> · <a href="SECURITY.md">report a leak privately</a></sub>
+  <sub>© 2026 LunaRBX · <a href="LICENSE">GPL-3.0</a> · <a href="SECURITY.md">report a leak privately</a></sub>
 </p>

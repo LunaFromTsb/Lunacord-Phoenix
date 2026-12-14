@@ -163,6 +163,8 @@ const en = {
     contactLead: "Questions about Lunacord Phoenix, plugins or the project? Contact us on Discord.",
     security: "A vulnerability or a leak? Report it privately, as SECURITY.md says.",
     open: "Open",
+    viewOnGithub: "View on GitHub",
+    commits: ["commit", "commits"],
   },
 };
 
@@ -323,6 +325,8 @@ const ru: typeof en = {
     contactLead: "Есть вопросы о Lunacord Phoenix, плагинах или проекте? Напишите нам в Discord.",
     security: "Нашли уязвимость или утечку? Сообщите приватно, как описано в SECURITY.md.",
     open: "Открыть",
+    viewOnGithub: "Смотреть на GitHub",
+    commits: ["коммит", "коммита", "коммитов"],
   },
 };
 

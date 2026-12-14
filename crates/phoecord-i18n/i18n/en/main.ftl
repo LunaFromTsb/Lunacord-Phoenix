@@ -78,7 +78,7 @@ cli-help-options = Options
 cli-help-arguments = Arguments
 cli-help-help = Print help
 cli-help-version = Print version
-cli-arg-lang = UI language: en or ru (default: `language` in config.toml, then the OS language)
+cli-arg-lang = UI language: en, ru or pl (default: `language` in config.toml, then the OS language)
 cli-arg-log-n = How many entries to show (default 20)
 
 # CLI: run, launch
@@ -917,6 +917,10 @@ cli-phoenix-linux-proxy = Discord Phoenix (Linux): through the proxy, with Lunac
 cli-phoenix-linux-in-process = Discord Phoenix (Linux): in-process was asked for, but the loader cannot run the plugin chain on Linux yet: this start's traffic does not pass Lunacord Phoenix (use --transport proxy)
 cli-phoenix-linux-no-loader = Discord Phoenix (Linux): no loader at { $path }; started through the proxy without it
 cli-phoenix-linux-locate-failed = Discord Phoenix (Linux): its hook targets were not located: { $why }
+cli-phoenix-mac-proxy = Discord Phoenix (macOS): through PhoeCord's proxy only; the plugins that work on Discord's traffic run, the ones that draw in Discord's window are not on macOS yet
+cli-phoenix-mac-no-gate = Discord Phoenix (macOS): gate-only needs PhoeCord's loader, which macOS does not have yet; starting through the proxy, and Discord's own access screen shows if your account has no access
+cli-phoenix-mac-no-inject = Discord Phoenix (macOS): nothing is loaded into Discord on macOS yet, so the extra libraries in --also-inject or [phoenix] also_inject are not loaded
+cli-err-phoenix-mac-ca-untrusted = Discord was not started: it goes through PhoeCord's proxy, but macOS does not trust PhoeCord's local CA ({ $path }), so it could not connect. Run `phoecord trust` in Terminal and enter your Mac password when macOS asks, then launch again.
 cli-err-transport-phoenix-only = --transport in-process works only with --channel phoenix
 cli-err-in-process-windows-only = Discord Phoenix runs in-process only on Windows; use --transport auto or proxy
 cli-err-in-process-no-loader = Discord Phoenix cannot run in-process: there is no loader at { $path } (copy `phoecord_loader.dll` from `cargo build -p phoecord-loader --release` there as `version.dll`, or start the installed Lunacord Phoenix)

@@ -63,7 +63,7 @@ impl SpoilerMode {
                     env!("CARGO_PKG_VERSION"),
                     "Send your messages and files behind a spoiler",
                 );
-                m.authors = vec!["Cheterin Group".into()];
+                m.authors = vec!["LunaRBX".into()];
                 m.menu = vec![
                     MenuEntry::new(BUTTON, "chat-bar-spoiler")
                         .with_icon("EyeSlash")
