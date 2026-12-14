@@ -207,18 +207,24 @@ impl<M: Memory + Send + Sync + 'static, S: ToolboxSource> ToolboxHook<M, S> {
             key_base: TOOLBOX_KEYS,
         };
         // SAFETY: forwarded from the caller's contract.
-        let logs = Node::button(
-            "Logs",
-            Tone::Muted,
-            Press {
-                id: "lunacord-message-logs".into(),
-                key: KEY_LOGS,
-            },
-        );
+        let logs = Node::row(
+            0.0,
+            vec![Node::Icon {
+                path: "icons/Copy.svg",
+                size: 18.0,
+                color: 0xB5BAC1,
+                text: "▤".into(),
+            }],
+        )
+        .surface(crate::ui::kit::Surface::IconButton)
+        .press(Press {
+            id: "lunacord-message-logs".into(),
+            key: KEY_LOGS,
+        });
         let node = if self.wanted.plugins.is_empty() {
             logs
         } else {
-            Node::row(8.0, vec![button(open), logs])
+            Node::row(12.0, vec![button(open), logs])
         };
         let Some(button) = (unsafe { kit.draw(&node) }) else {
             return Ok(false);

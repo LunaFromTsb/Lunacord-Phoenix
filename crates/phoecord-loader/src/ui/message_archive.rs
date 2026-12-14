@@ -3,6 +3,7 @@ use crate::ui::modal::Outgoing;
 use phoecord_core::{ButtonTone, Modal, ModalButton};
 use phoecord_transport::modal::ModalSink;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -11,6 +12,9 @@ pub const OWNER: &str = "lunacord_message_archive";
 pub const ID: &str = "message_archive";
 pub const TITLE: &str = "Lunacord Phoenix — Message Logs";
 pub const TABS: [&str; 3] = ["Deleted", "Edited", "Ghost Pinged"];
+/// Image preview clicks share the modal route, above the regular modal sequence range and below
+/// the title bar toolbox route.
+pub const IMAGE_CLICK_OFFSET: usize = 7 << 20;
 /// Building client elements for thousands of archived messages on every keystroke/render can
 /// freeze Discord. Keep the UI tree bounded; the archive on disk remains complete.
 const VISIBLE_LIMIT: usize = 100;
@@ -40,6 +44,106 @@ fn state() -> &'static Mutex<Archive> {
             error: None,
         })
     })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ImageTarget {
+    pub url: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Default)]
+struct ImageLinks {
+    next: usize,
+    by_target: HashMap<ImageTarget, usize>,
+    by_id: HashMap<usize, ImageTarget>,
+}
+
+fn image_links() -> &'static Mutex<ImageLinks> {
+    static LINKS: OnceLock<Mutex<ImageLinks>> = OnceLock::new();
+    LINKS.get_or_init(|| Mutex::new(ImageLinks::default()))
+}
+
+/// Registers a full-resolution image target and returns its stable click id.
+pub fn register_image(url: &str, width: u32, height: u32) -> usize {
+    let (width, height) = image_dimensions(width, height, 640);
+    let target = ImageTarget {
+        url: full_resolution_url(url),
+        width: width.clamp(1, 2048),
+        height: height.clamp(1, 2048),
+    };
+    let mut links = image_links().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(id) = links.by_target.get(&target) {
+        return *id;
+    }
+    links.next = links.next.wrapping_add(1).max(1);
+    let id = links.next;
+    links.by_target.insert(target.clone(), id);
+    links.by_id.insert(id, target);
+    id
+}
+
+/// Small Discord emoji previews are often only 48 px; keep their shape but render a useful
+/// thumbnail and request enough pixels for the expanded preview.
+pub fn image_dimensions(width: u32, height: u32, small_max: u32) -> (u32, u32) {
+    let (width, height) = (width.max(1), height.max(1));
+    if width.max(height) >= 128 {
+        return (width, height);
+    }
+    let scale = small_max as f32 / width.max(height) as f32;
+    (
+        (width as f32 * scale).round().max(1.0) as u32,
+        (height as f32 * scale).round().max(1.0) as u32,
+    )
+}
+
+/// Resolves an image click from the reserved key range.
+pub fn image_for_click(id: usize) -> Option<ImageTarget> {
+    image_links()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .by_id
+        .get(&id)
+        .cloned()
+}
+
+/// Discord's small emoji previews often carry `size=48`; dropping only that resize parameter
+/// lets the client fetch the original asset while retaining other URL options.
+pub fn full_resolution_url(url: &str) -> String {
+    let Some((base, query)) = url.split_once('?') else {
+        return url.to_owned();
+    };
+    if !base.contains("cdn.discordapp.com/emojis/")
+        && !base.contains("cdn.discordapp.com/stickers/")
+    {
+        return url.to_owned();
+    }
+    let query = query
+        .split('&')
+        .filter(|part| !part.starts_with("size="))
+        .collect::<Vec<_>>()
+        .join("&");
+    if query.is_empty() {
+        base.to_owned()
+    } else {
+        format!("{base}?{query}")
+    }
+}
+
+/// Opens an image in the client's own image-capable modal surface, over the persistent log.
+pub fn open_image(target: ImageTarget) {
+    let scale = (2048.0 / target.width as f32)
+        .min(2048.0 / target.height as f32)
+        .min(1.0);
+    let width = (target.width as f32 * scale).round().max(1.0) as u32;
+    let height = (target.height as f32 * scale).round().max(1.0) as u32;
+    let modal = Modal::new("message_archive_image", "Image Preview")
+        .image(target.url, width, height)
+        .button(ModalButton::new("close", "Close"));
+    if let Err(error) = crate::ui::modal::SharedSink.open(OWNER, modal) {
+        crate::log::Logger::from_env().log(&format!("message archive: image preview: {error}"));
+    }
 }
 
 pub fn open() {

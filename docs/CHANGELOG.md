@@ -4,6 +4,17 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.1.4] - 2026-12-14
+
+### Fixed
+
+- MessageLogger image previews use full-size Discord emoji sources instead of blurry thumbnail URLs and open in a larger in-client preview when clicked.
+- Restored the paper-style Message Logs toolbar icon and spaced it evenly beside the toolbox control.
+
+### Notes
+
+- This release targets Windows 10/11 x64 only.
+
 ## [1.1.3] - 2026-12-14
 
 ### Fixed

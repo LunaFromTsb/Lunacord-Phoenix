@@ -644,6 +644,9 @@ unsafe fn archive_scrim(
                     if [".png", ".jpg", ".jpeg", ".gif", ".webp"]
                         .iter()
                         .any(|ext| path.ends_with(ext))
+                        || attachment
+                            .and_then(|item| item["content_type"].as_str())
+                            .is_some_and(|mime| mime.starts_with("image/"))
                     {
                         let width = attachment
                             .and_then(|item| item["width"].as_u64())
@@ -653,13 +656,13 @@ unsafe fn archive_scrim(
                             .and_then(|item| item["height"].as_u64())
                             .unwrap_or(240)
                             .max(1);
-                        let scale = (380.0 / width as f32).min(320.0 / height as f32).min(1.0);
-                        let Some(preview) = image(
-                            builders,
-                            url,
-                            (width as f32 * scale).max(1.0) as u32,
-                            (height as f32 * scale).max(1.0) as u32,
-                        ) else {
+                        let url = archive::full_resolution_url(url);
+                        let image_key = archive::register_image(&url, width as u32, height as u32);
+                        let (preview_width, preview_height) =
+                            archive::image_dimensions(width as u32, height as u32, 320);
+                        let Some(preview) =
+                            archive_image(builders, &url, preview_width, preview_height, image_key)
+                        else {
                             continue;
                         };
                         content.extend(block(
@@ -718,11 +721,26 @@ unsafe fn archive_scrim(
                             card.extend(text(builders, value, text_style(14.0, color)));
                         }
                     }
-                    if let Some(url) = embed["image"]["url"]
+                    if let Some((url, dimensions)) = embed["image"]["url"]
                         .as_str()
-                        .or_else(|| embed["thumbnail"]["url"].as_str())
+                        .map(|url| (url, &embed["image"]))
+                        .or_else(|| {
+                            embed["thumbnail"]["url"]
+                                .as_str()
+                                .map(|url| (url, &embed["thumbnail"]))
+                        })
                     {
-                        let Some(preview) = image(builders, url, 280, 200) else {
+                        let url = archive::full_resolution_url(url);
+                        let width =
+                            dimensions["width"].as_u64().unwrap_or(640).clamp(1, 2048) as u32;
+                        let height =
+                            dimensions["height"].as_u64().unwrap_or(480).clamp(1, 2048) as u32;
+                        let image_key = archive::register_image(&url, width, height);
+                        let (preview_width, preview_height) =
+                            archive::image_dimensions(width, height, 320);
+                        let Some(preview) =
+                            archive_image(builders, &url, preview_width, preview_height, image_key)
+                        else {
                             continue;
                         };
                         card.extend(block(
@@ -1146,6 +1164,42 @@ unsafe fn image(builders: &Builders, url: &str, width: u32, height: u32) -> Opti
     }
 }
 
+/// An archive preview image: sharpest available CDN source, clickable into the full image modal.
+///
+/// # Safety
+/// As [`image`].
+unsafe fn archive_image(
+    builders: &Builders,
+    url: &str,
+    width: u32,
+    height: u32,
+    image_id: usize,
+) -> Option<Child> {
+    let room = 380.0f32;
+    let (mut w, mut h) = (width.max(1) as f32, height.max(1) as f32);
+    let scale = (room / w).min(280.0 / h).min(1.0);
+    w = (w * scale).max(1.0);
+    h = (h * scale).max(1.0);
+    // SAFETY: forwarded from the caller's contract.
+    let picture = unsafe { builders.image(url, w, h)? };
+    let click = Click {
+        id: "lunacord-archive-image-preview",
+        key: KEYS + crate::ui::message_archive::IMAGE_CLICK_OFFSET + image_id,
+    };
+    // SAFETY: this wraps the newly built image in a clickable element owned by the current frame.
+    unsafe {
+        block(
+            builders,
+            Style {
+                pointer: true,
+                ..Style::default()
+            },
+            Some(click),
+            &[picture],
+        )
+    }
+}
+
 /// # Safety
 /// As [`scrim`].
 unsafe fn block(
@@ -1352,7 +1406,18 @@ impl<M: Memory + Send + Sync + 'static> Redraw for FrameRedraw<M> {
 
 /// Routes the modals' clicks to `surface`.
 pub fn route<C: ModalClient>(surface: Surface<C>) -> bool {
-    crate::hooks::click::route(KEYS, move |key, app| surface.click(key, app))
+    crate::hooks::click::route(KEYS, move |key, app| {
+        if let Some(id) = key
+            .checked_sub(crate::ui::message_archive::IMAGE_CLICK_OFFSET)
+            .filter(|id| *id != 0)
+            && let Some(target) = crate::ui::message_archive::image_for_click(id)
+        {
+            crate::ui::message_archive::open_image(target);
+            redraw_if_wanted(app);
+            return;
+        }
+        surface.click(key, app);
+    })
 }
 
 /// Whether Escape is down in a window of this process that has the focus.
