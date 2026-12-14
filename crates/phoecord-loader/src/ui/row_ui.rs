@@ -87,6 +87,8 @@ pub const WASH: f32 = 0.15;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RowSettings {
     pub delete_style: DeleteStyle,
+    /// Keep the deleted row styling and media tint enabled.
+    pub keep_deleted: bool,
     pub inline_edits: bool,
     pub collapse_deleted: bool,
     /// The "Translate" button on hover (Translate is on).
@@ -101,6 +103,7 @@ impl Default for RowSettings {
     fn default() -> Self {
         RowSettings {
             delete_style: DeleteStyle::Overlay,
+            keep_deleted: true,
             inline_edits: true,
             collapse_deleted: false,
             translate_button: true,
@@ -429,8 +432,9 @@ fn logged(
     ctx: &mut Ctx<'_>,
     out: &mut RowPlan,
 ) {
-    let collapsed = mark.deleted && s.collapse_deleted && !state.revealed.contains(&id);
-    if mark.deleted {
+    let deleted = mark.deleted && s.keep_deleted;
+    let collapsed = deleted && s.collapse_deleted && !state.revealed.contains(&id);
+    if deleted {
         if collapsed {
             out.hide = true;
         } else {
@@ -453,7 +457,7 @@ fn logged(
     if !collapsed && !mark.changes.is_empty() {
         let open = s.inline_edits || state.open_history.contains(&id);
         let edits = if open {
-            let tone = if mark.deleted && s.delete_style == DeleteStyle::Text {
+            let tone = if deleted && s.delete_style == DeleteStyle::Text {
                 DELETED_RED
             } else {
                 Tone::Muted
@@ -884,6 +888,20 @@ mod tests {
         );
         assert!(!plan.hide);
         assert!(texts(&plan).is_empty(), "{:?}", texts(&plan));
+    }
+
+    #[test]
+    fn turning_off_keep_deleted_removes_the_red_overlay_and_media_flag() {
+        let mut f = Fixture::new(false);
+        let mark = deleted();
+        let settings = RowSettings {
+            keep_deleted: false,
+            ..RowSettings::default()
+        };
+        let plan = f.plan(&row(Some(&mark), None), &settings, &RowState::default());
+        assert!(plan.around.is_none());
+        assert!(!plan.deleted);
+        assert!(!plan.hide);
     }
 
     /// The text style: the text in red, and no line either.

@@ -10,7 +10,7 @@
 //!
 //! A window with an explicit ID takes its taskbar icon from a Start menu shortcut with the same
 //! ID, so the "Discord Phoenix (Lunacord Phoenix)" shortcuts `phoecord` makes carry [`APP_ID`] and the
-//! client's icon (`phoecord_installer::shortcut::brand`); `RelaunchIconResource` is the fallback.
+//! Lunacord Phoenix icon (`phoecord_installer::shortcut::brand`); `RelaunchIconResource` is the fallback.
 //!
 //! Plan §2.4 item 6 stays: Discord's own files and shortcuts are not touched, and there is no
 //! IFEO. Only pins made after this change are affected; an older pin keeps starting plain
@@ -91,12 +91,15 @@ mod win {
     use std::ffi::c_void;
     use std::path::Path;
     use std::time::{Duration, Instant};
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, PROPERTYKEY};
+    use windows_sys::Win32::Foundation::{FreeLibrary, HWND, LPARAM, PROPERTYKEY};
     use windows_sys::Win32::System::Com::StructuredStorage::PROPVARIANT;
     use windows_sys::Win32::System::Com::{
         COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize,
     };
-    use windows_sys::Win32::System::LibraryLoader::EnumResourceNamesW;
+    use windows_sys::Win32::System::LibraryLoader::{
+        EnumResourceNamesW, LOAD_LIBRARY_AS_DATAFILE, LOAD_LIBRARY_AS_IMAGE_RESOURCE,
+        LoadLibraryExW,
+    };
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::System::Variant::VT_LPWSTR;
     use windows_sys::Win32::UI::Shell::PropertiesSystem::SHGetPropertyStoreForWindow;
@@ -268,18 +271,32 @@ mod win {
         1
     }
 
-    /// The integer ids of the icon groups of the process's own exe (the client).
-    fn icon_group_ids() -> Vec<u16> {
+    /// The integer ids of icon groups embedded in an executable.
+    fn icon_group_ids(exe: &Path) -> Vec<u16> {
         let mut ids: Vec<u16> = Vec::new();
-        // SAFETY: a null module is this process's exe; `collect_icon` only uses `lparam` as the
-        // `ids` that outlives the call.
+        let Some(path) = exe.to_str() else { return ids };
+        let path = wide(path);
+        // SAFETY: the path is NUL-terminated. Data-file flags avoid running the executable;
+        // the loaded module remains valid through enumeration and is released afterwards.
+        let module = unsafe {
+            LoadLibraryExW(
+                path.as_ptr(),
+                std::ptr::null_mut(),
+                LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE,
+            )
+        };
+        if module.is_null() {
+            return ids;
+        }
+        // SAFETY: `module` stays loaded during the call; `ids` outlives the callback.
         unsafe {
             EnumResourceNamesW(
-                std::ptr::null_mut(),
+                module,
                 RT_GROUP_ICON,
                 Some(collect_icon),
                 &mut ids as *mut Vec<u16> as isize,
-            )
+            );
+            FreeLibrary(module);
         };
         ids
     }
@@ -287,9 +304,9 @@ mod win {
     /// Finds the window and sets its relaunch properties. The first failure is the error.
     pub fn run(launcher: &Path) -> Result<(), String> {
         let command = relaunch_command(launcher).ok_or("launcher path cannot be quoted")?;
-        let exe = std::env::current_exe().map_err(|e| format!("client exe unknown: {e}"))?;
-        // No icon group found: the property is left out and the shell uses the launcher's icon.
-        let icon = main_icon_id(&icon_group_ids()).and_then(|id| icon_resource(&exe, id));
+        // Use the launcher's Lunacord Phoenix icon, never Phoenix's stock Discord icon.
+        let icon =
+            main_icon_id(&icon_group_ids(launcher)).and_then(|id| icon_resource(launcher, id));
         let hwnd = wait_for_window().ok_or("no main window in 60 s")?;
 
         // SAFETY: balanced with `CoUninitialize` below when it succeeds (S_OK or S_FALSE).

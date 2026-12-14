@@ -222,10 +222,10 @@ fn mark_texture(ctx: &egui::Context) -> egui::TextureHandle {
     t
 }
 
-/// The icon's artwork spans 448 of its 512 units; the rest is transparent margin.
+/// The supplied logo fills the complete square canvas.
 const MARK_UV: egui::Rect = egui::Rect {
-    min: egui::pos2(32.0 / 512.0, 32.0 / 512.0),
-    max: egui::pos2(480.0 / 512.0, 480.0 / 512.0),
+    min: egui::pos2(0.0, 0.0),
+    max: egui::pos2(1.0, 1.0),
 };
 
 /// The Lunacord mark filling `rect`.

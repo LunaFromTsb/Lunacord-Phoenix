@@ -417,7 +417,7 @@ pub fn is_branded(lnk: &[u8], icon: Option<&Path>, app_id: &str) -> bool {
         && icon.is_none_or(|i| contains(lnk, &utf16le(&i.display().to_string())))
 }
 
-/// Gives the shortcut an explicit icon (the client's exe) and [`PHOENIX_APP_ID`]. A failure only
+/// Gives the shortcut an explicit Lunacord Phoenix icon (the launcher exe) and [`PHOENIX_APP_ID`]. A failure only
 /// costs the icon, so it is logged and not returned. `true` when the shortcut was changed.
 pub fn brand(sys: &dyn System, lnk: &Path, icon: Option<&Path>) -> bool {
     match sys.shortcut_brand(lnk, icon, PHOENIX_APP_ID) {

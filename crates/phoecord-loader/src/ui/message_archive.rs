@@ -1,0 +1,239 @@
+//! MessageLogger's persistent archive, displayed by the client's existing modal surface.
+use crate::ui::modal::Outgoing;
+use phoecord_core::{ButtonTone, Modal, ModalButton};
+use phoecord_transport::modal::ModalSink;
+use serde_json::Value;
+use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+pub const OWNER: &str = "lunacord_message_archive";
+pub const ID: &str = "message_archive";
+pub const TITLE: &str = "Lunacord Phoenix — Message Logs";
+pub const TABS: [&str; 3] = ["Deleted", "Edited", "Ghost Pinged"];
+
+struct Archive {
+    rows: Vec<Value>,
+    offset: u64,
+    tab: usize,
+    oldest: bool,
+    busy: bool,
+    checked: Option<Instant>,
+    error: Option<String>,
+}
+
+fn state() -> &'static Mutex<Archive> {
+    static STATE: OnceLock<Mutex<Archive>> = OnceLock::new();
+    STATE.get_or_init(|| {
+        Mutex::new(Archive {
+            rows: Vec::new(),
+            offset: 0,
+            tab: 0,
+            oldest: false,
+            busy: false,
+            checked: None,
+            error: None,
+        })
+    })
+}
+
+pub fn open() {
+    let modal = Modal::new(ID, TITLE)
+        .field("filter", "Filter Messages")
+        .button(ModalButton::new("deleted", TABS[0]).keep_open())
+        .button(ModalButton::new("edited", TABS[1]).keep_open())
+        .button(ModalButton::new("ghost", TABS[2]).keep_open())
+        .button(ModalButton::new("sort", "Sort Oldest First").keep_open())
+        .button(ModalButton::new("close", "Close").tone(ButtonTone::Corner));
+    if let Err(error) = crate::ui::modal::SharedSink.open(OWNER, modal) {
+        crate::log::Logger::from_env().log(&format!("message archive: {error}"));
+    }
+    refresh();
+}
+
+/// Consume this local surface's actions instead of sending them to a network plugin.
+pub fn consume(event: &Outgoing) -> bool {
+    match event {
+        Outgoing::Action { plugin, action, .. } if plugin == OWNER => {
+            let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
+            match action.as_str() {
+                "deleted" => archive.tab = 0,
+                "edited" => archive.tab = 1,
+                "ghost" => archive.tab = 2,
+                "sort" => archive.oldest = !archive.oldest,
+                _ => {}
+            }
+            true
+        }
+        Outgoing::Field { plugin, .. } | Outgoing::Closed { plugin, .. } => plugin == OWNER,
+        _ => false,
+    }
+}
+
+/// Read new complete entries off the render thread. The viewer never rewrites the archive.
+fn refresh() {
+    let offset = {
+        let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
+        if archive.busy
+            || archive
+                .checked
+                .is_some_and(|last| last.elapsed() < Duration::from_secs(1))
+        {
+            return;
+        }
+        archive.busy = true;
+        archive.checked = Some(Instant::now());
+        archive.offset
+    };
+    let spawned = std::thread::Builder::new()
+        .name("lunacord-archive-reader".into())
+        .spawn(move || {
+            let path = phoecord_transport::config::Paths::resolve()
+                .plugin_dir("message_logger")
+                .join("messages.jsonl");
+            let result = read_tail(&path, offset);
+            let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
+            archive.busy = false;
+            match result {
+                Ok((offset, rows)) => {
+                    archive.offset = offset;
+                    archive.rows.extend(rows);
+                    archive.error = None;
+                }
+                Err(error) => archive.error = Some(error),
+            }
+        });
+    if let Err(error) = spawned {
+        let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
+        archive.busy = false;
+        archive.error = Some(error.to_string());
+    }
+}
+
+fn read_tail(path: &std::path::Path, mut offset: u64) -> Result<(u64, Vec<Value>), String> {
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((offset, Vec::new()));
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    let mut reader = BufReader::new(file);
+    reader
+        .seek(SeekFrom::Start(offset))
+        .map_err(|e| e.to_string())?;
+    let mut rows = Vec::new();
+    for _ in 0..2048 {
+        let mut line = String::new();
+        let bytes = reader.read_line(&mut line).map_err(|e| e.to_string())?;
+        if bytes == 0 || !line.ends_with('\n') {
+            break;
+        }
+        offset += bytes as u64;
+        if let Ok(row) = serde_json::from_str(&line) {
+            rows.push(row);
+        }
+    }
+    Ok((offset, rows))
+}
+
+pub struct Snapshot {
+    pub rows: Vec<Value>,
+    pub tab: usize,
+    pub sort_label: &'static str,
+    pub error: Option<String>,
+}
+
+pub fn snapshot(filter: &str) -> Snapshot {
+    refresh();
+    let archive = state().lock().unwrap_or_else(|e| e.into_inner());
+    Snapshot {
+        rows: select(&archive.rows, archive.tab, archive.oldest, filter),
+        tab: archive.tab,
+        sort_label: if archive.oldest {
+            "Sort Newest First"
+        } else {
+            "Sort Oldest First"
+        },
+        error: archive.error.clone(),
+    }
+}
+
+fn select(rows: &[Value], tab: usize, oldest: bool, filter: &str) -> Vec<Value> {
+    let filter = filter.to_lowercase();
+    let mut rows: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            let selected = match tab {
+                0 => row["kind"] == "deleted",
+                1 => row["kind"] == "edited",
+                _ => row["ghost_pinged"].as_bool() == Some(true),
+            };
+            selected && (filter.is_empty() || row.to_string().to_lowercase().contains(&filter))
+        })
+        .cloned()
+        .collect();
+    rows.sort_by(|a, b| a["time"].as_str().cmp(&b["time"].as_str()));
+    if !oldest {
+        rows.reverse();
+    }
+    rows
+}
+
+pub fn author(row: &Value) -> String {
+    row["message"]["author"]["global_name"]
+        .as_str()
+        .or_else(|| row["author"].as_str())
+        .or_else(|| row["message"]["author"]["username"].as_str())
+        .unwrap_or("Unknown user")
+        .to_owned()
+}
+
+pub fn avatar(row: &Value) -> String {
+    let user = &row["message"]["author"];
+    match (user["id"].as_str(), user["avatar"].as_str()) {
+        (Some(id), Some(hash))
+            if id.bytes().all(|b| b.is_ascii_digit())
+                && hash.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') =>
+        {
+            format!("https://cdn.discordapp.com/avatars/{id}/{hash}.png?size=64")
+        }
+        _ => "https://cdn.discordapp.com/embed/avatars/0.png".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn tabs_filter_and_sort_the_persistent_entries() {
+        let rows = vec![
+            serde_json::json!({"kind":"deleted","content":"old","time":"2026-01-01"}),
+            serde_json::json!({"kind":"deleted","content":"new","time":"2026-01-02","ghost_pinged":true}),
+            serde_json::json!({"kind":"edited","content":"changed","time":"2026-01-03"}),
+        ];
+        assert_eq!(select(&rows, 0, false, "")[0]["content"], "new");
+        assert_eq!(select(&rows, 0, true, "")[0]["content"], "old");
+        assert_eq!(select(&rows, 1, true, "").len(), 1);
+        assert_eq!(select(&rows, 2, true, "").len(), 1);
+        assert_eq!(select(&rows, 0, true, "NEW").len(), 1);
+        assert_eq!(rows.len(), 3);
+    }
+    #[test]
+    fn incomplete_entries_are_retried_without_duplicates() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("messages.jsonl");
+        std::fs::write(&path, "{\"kind\":\"deleted\"}\n{\"kind\":").unwrap();
+        let (offset, rows) = read_tail(&path, 0).unwrap();
+        assert_eq!(rows.len(), 1);
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        writeln!(file, "\"edited\"}}").unwrap();
+        let (end, next) = read_tail(&path, offset).unwrap();
+        assert_eq!(next.len(), 1);
+        assert!(read_tail(&path, end).unwrap().1.is_empty());
+    }
+}

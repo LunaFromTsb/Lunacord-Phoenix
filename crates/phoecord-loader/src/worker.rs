@@ -2139,9 +2139,15 @@ pub fn modal_surface(
         std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
     // On the proxy transport the plugins run in the proxy: what the user does with their
     // windows goes back over the pipe, and their windows come in over it.
-    let deliver: modal::Deliver = std::sync::Arc::new(|said| match in_process() {
-        Some(transport) => transport.modal_said(said),
-        None => relay_said(said),
+    let deliver: modal::Deliver = std::sync::Arc::new(|mut said| {
+        said.retain(|event| !crate::ui::message_archive::consume(event));
+        if said.is_empty() {
+            return;
+        }
+        match in_process() {
+            Some(transport) => transport.modal_said(said),
+            None => relay_said(said),
+        }
     });
     // The Sessions, Experiments, Implicit Friends and QuestMaster settings pages open their plugin's
     // window and answer it.
@@ -4528,6 +4534,7 @@ pub fn row_settings(config: &phoecord_transport::config::Config) -> crate::ui::r
             .and_then(|t| t.get("deleteStyle"))
             .and_then(|v| v.as_str())
             .map_or(DeleteStyle::Overlay, DeleteStyle::parse),
+        keep_deleted: flag("keepDeleted", true),
         inline_edits: flag("inlineEdits", false),
         collapse_deleted: flag("collapseDeleted", false),
         translate_button: config.is_enabled("translate"),
@@ -4716,8 +4723,8 @@ pub fn toolbox_surface(
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
     let wanted = crate::ui::toolbox::wanted(&config).unwrap_or(crate::ui::toolbox::Toolbox {
         plugins: Vec::new(),
-        top: 4.0,
-        side: crate::ui::toolbox::Side::Right(180.0),
+        top: 0.0,
+        side: crate::ui::toolbox::Side::Right(210.0),
     });
     let found = scan
         .element_builders()
@@ -4794,6 +4801,10 @@ pub fn toolbox_surface(
             }
         }
         _ => builders,
+    };
+    let builders = match located_icons(base) {
+        Ok(icons) => builders.with_icons(icons),
+        Err(_) => builders,
     };
     let out: crate::hooks::guard::LogFn =
         std::sync::Arc::new(|line: &str| Logger::from_env().log(line));

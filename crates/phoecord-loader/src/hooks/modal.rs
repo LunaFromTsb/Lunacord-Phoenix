@@ -361,6 +361,10 @@ pub unsafe fn scrim(
     view: &ModalView,
     mut inputs: Option<InputDraw<'_>>,
 ) -> Option<Child> {
+    if view.title == crate::ui::message_archive::TITLE {
+        // SAFETY: forwarded from this function's contract; the archive uses the same builders.
+        return unsafe { archive_scrim(builders, mem, view, inputs) };
+    }
     let mut parts: Vec<Child> = Vec::new();
     // The title, and a Corner button (the ✕) at its right.
     let mut head: Vec<Child> = Vec::new();
@@ -498,6 +502,283 @@ pub unsafe fn scrim(
     };
     // SAFETY: forwarded from the caller's contract.
     unsafe { block(builders, shade, Some(click), &[panel]) }
+}
+
+/// The message archive uses the modal's own backdrop, field and click routing, with a layout
+/// tailored to messages: tabs and filter above a scrolling list and one full-width footer.
+///
+/// # Safety
+/// As [`scrim`].
+unsafe fn archive_scrim(
+    builders: &Builders,
+    mem: &dyn Memory,
+    view: &ModalView,
+    mut inputs: Option<InputDraw<'_>>,
+) -> Option<Child> {
+    use crate::ui::message_archive as archive;
+    let filter = view.body.iter().find(|item| {
+        matches!(&item.item,
+        ModalItem::Field { id, .. } if id == "filter")
+    });
+    let snapshot = archive::snapshot(filter.map(|item| item.typed.as_str()).unwrap_or(""));
+    // SAFETY: all elements are constructed on the client's render thread using its builders;
+    // each constructed child is consumed once by its parent in this tree.
+    unsafe {
+        let mut header = Vec::new();
+        for (index, label) in archive::TABS.iter().enumerate() {
+            let selected = snapshot.tab == index;
+            let color = if selected { 0xA8B3FF } else { 0xB5BAC1 };
+            let mut tab = Vec::new();
+            tab.extend(text(builders, label, text_style(14.0, color)));
+            tab.extend(block(
+                builders,
+                Style {
+                    height: Some(Length::Px(2.0)),
+                    width: Some(Length::Fraction(1.0)),
+                    background: selected.then_some(Hsla::rgb(0xA8B3FF, 1.0)),
+                    ..Style::default()
+                },
+                None,
+                &[],
+            ));
+            let style = Style {
+                grow: Some(1.0),
+                align: Some(Align::Center),
+                padding: Some(Edges::xy(10.0, 8.0)),
+                ..column(10.0)
+            };
+            header.extend(block(
+                builders,
+                style,
+                Some(Click {
+                    id: intern(&format!("lunacord-log-tab-{index}"))?,
+                    key: KEYS + click_key(view.seq, Slot::Button(index)),
+                }),
+                &tab,
+            ));
+        }
+        header.extend(button_block(builders, view.seq, 4, &view.buttons[4]));
+        let mut parts = Vec::new();
+        parts.extend(block(
+            builders,
+            Style {
+                flex: Some(Direction::Row),
+                align: Some(Align::Center),
+                gap: Some(8.0),
+                shrink: Some(0.0),
+                ..Style::default()
+            },
+            None,
+            &header,
+        ));
+        if let Some(input) = filter {
+            parts.extend(field(
+                builders,
+                mem,
+                inputs.as_mut(),
+                "filter",
+                "Filter Messages",
+                &input.typed,
+                input.field_key,
+            ));
+        }
+        let mut messages = Vec::new();
+        if let Some(error) = &snapshot.error {
+            messages.extend(text(builders, error, text_style(14.0, ALERT_TEXT)));
+        }
+        if snapshot.rows.is_empty() {
+            messages.extend(text(
+                builders,
+                "No saved messages in this view.",
+                text_style(14.0, 0xB5BAC1),
+            ));
+        }
+        for row in &snapshot.rows {
+            let deleted = row["kind"] == "deleted";
+            let color = if deleted { 0xF23F43 } else { 0xDBDEE1 };
+            let mut heading = Vec::new();
+            heading.extend(text(
+                builders,
+                &archive::author(row),
+                text_style(15.0, 0xF2F3F5),
+            ));
+            let date = row["time"].as_str().unwrap_or("").replace('T', " ");
+            let date = date.get(..19).unwrap_or(&date);
+            heading.extend(text(builders, date, text_style(11.0, 0x949BA4)));
+            let mut content = Vec::new();
+            content.extend(block(
+                builders,
+                Style {
+                    flex: Some(Direction::Row),
+                    wrap: true,
+                    gap: Some(8.0),
+                    align: Some(Align::Center),
+                    ..Style::default()
+                },
+                None,
+                &heading,
+            ));
+            if let Some(was) = row["was"].as_str() {
+                content.extend(text(
+                    builders,
+                    &format!("{was} (edited)"),
+                    text_style(14.0, 0x949BA4),
+                ));
+            }
+            if let Some(message) = row["content"].as_str().filter(|text| !text.is_empty()) {
+                content.extend(text(builders, message, text_style(14.0, color)));
+            }
+            if let Some(attachments) = row["attachments"].as_array() {
+                for url in attachments.iter().filter_map(serde_json::Value::as_str) {
+                    let path = url.split('?').next().unwrap_or(url).to_lowercase();
+                    if [".png", ".jpg", ".jpeg", ".gif", ".webp"]
+                        .iter()
+                        .any(|ext| path.ends_with(ext))
+                    {
+                        let attachment =
+                            row["message"]["attachments"].as_array().and_then(|items| {
+                                items.iter().find(|item| item["url"].as_str() == Some(url))
+                            });
+                        let width = attachment
+                            .and_then(|item| item["width"].as_u64())
+                            .unwrap_or(320)
+                            .max(1);
+                        let height = attachment
+                            .and_then(|item| item["height"].as_u64())
+                            .unwrap_or(240)
+                            .max(1);
+                        let scale = (380.0 / width as f32).min(320.0 / height as f32).min(1.0);
+                        content.extend(image(
+                            builders,
+                            url,
+                            (width as f32 * scale).max(1.0) as u32,
+                            (height as f32 * scale).max(1.0) as u32,
+                        ));
+                    } else {
+                        content.extend(text(builders, url, text_style(13.0, color)));
+                    }
+                }
+            }
+            if let Some(embeds) = row["message"]["embeds"].as_array() {
+                for embed in embeds {
+                    let mut card = Vec::new();
+                    for key in ["title", "description"] {
+                        if let Some(value) = embed[key].as_str() {
+                            card.extend(text(builders, value, text_style(14.0, color)));
+                        }
+                    }
+                    if let Some(url) = embed["image"]["url"]
+                        .as_str()
+                        .or_else(|| embed["thumbnail"]["url"].as_str())
+                    {
+                        card.extend(image(builders, url, 280, 200));
+                    }
+                    if !card.is_empty() {
+                        content.extend(block(
+                            builders,
+                            Style {
+                                background: Some(Hsla::rgb(0x1E212A, 1.0)),
+                                padding: Some(Edges::all(12.0)),
+                                radius: Some(4.0),
+                                ..column(8.0)
+                            },
+                            None,
+                            &card,
+                        ));
+                    }
+                }
+            }
+            let mut line = Vec::new();
+            line.extend(image(builders, &archive::avatar(row), 40, 40));
+            line.extend(block(
+                builders,
+                Style {
+                    grow: Some(1.0),
+                    min_width: Some(Length::Px(0.0)),
+                    ..column(4.0)
+                },
+                None,
+                &content,
+            ));
+            messages.extend(block(
+                builders,
+                Style {
+                    flex: Some(Direction::Row),
+                    gap: Some(16.0),
+                    padding: Some(Edges::xy(8.0, 6.0)),
+                    ..Style::default()
+                },
+                None,
+                &line,
+            ));
+        }
+        let scrolling = Block {
+            style: Style {
+                grow: Some(1.0),
+                ..body_style()
+            },
+            id: Some("lunacord-message-archive-scroll"),
+            children: &messages,
+            ..Block::default()
+        };
+        parts.push(builders.block(&scrolling).ok()?.element);
+        let label = [Child::Text(intern(snapshot.sort_label)?)];
+        parts.extend(block(
+            builders,
+            Style {
+                height: Some(Length::Px(44.0)),
+                shrink: Some(0.0),
+                width: Some(Length::Fraction(1.0)),
+                background: Some(Hsla::rgb(0x282C38, 1.0)),
+                align: Some(Align::Center),
+                justify: Some(Justify::Center),
+                radius: Some(8.0),
+                text_color: Some(Hsla::rgb(0xDBDEE1, 1.0)),
+                ..Style::default()
+            },
+            Some(Click {
+                id: "lunacord-archive-sort",
+                key: KEYS + click_key(view.seq, Slot::Button(3)),
+            }),
+            &label,
+        ));
+        let panel = block(
+            builders,
+            Style {
+                width: Some(Length::Px(680.0)),
+                max_height: Some(Length::Fraction(0.88)),
+                height: Some(Length::Fraction(0.88)),
+                padding: Some(Edges::all(24.0)),
+                background: Some(Hsla::rgb(0x111520, 1.0)),
+                border: Some(Border {
+                    width: 1.0,
+                    color: Hsla::rgb(0x242832, 1.0),
+                }),
+                radius: Some(12.0),
+                blocks_hits: true,
+                ..column(16.0)
+            },
+            None,
+            &parts,
+        )?;
+        block(
+            builders,
+            Style {
+                width: Some(Length::Fraction(1.0)),
+                height: Some(Length::Fraction(1.0)),
+                background: Some(Hsla::rgb(0, 0.65)),
+                align: Some(Align::Center),
+                justify: Some(Justify::Center),
+                blocks_hits: true,
+                ..column(0.0)
+            },
+            Some(Click {
+                id: "lunacord-archive-outside",
+                key: KEYS + click_key(view.seq, Slot::Outside),
+            }),
+            &[panel],
+        )
+    }
 }
 
 /// A button of the panel: a block with its click; the ✕ of a Corner button.

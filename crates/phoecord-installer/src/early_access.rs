@@ -300,7 +300,7 @@ pub fn phoenix_shortcut_files(
     files
 }
 
-/// Gives every existing Phoenix shortcut that lacks them the client's own icon and Lunacord's
+/// Gives every existing Phoenix shortcut that lacks them Lunacord Phoenix's icon and app id
 /// AppUserModel ID (a shortcut an earlier build made has neither, and the taskbar then shows a
 /// blank page for the running window). Nothing is touched when it already has both. Returns the
 /// files changed.
@@ -319,7 +319,7 @@ pub fn repair_shortcut_icons(
         .filter(|c| c.channel == crate::Channel::Phoenix)
     {
         for file in phoenix_shortcut_files(env, desktop, clients, client) {
-            if crate::shortcut::repair(sys, &file, &client.exe) {
+            if crate::shortcut::repair(sys, &file, &env.proxy_exe) {
                 changed.push(file);
             }
         }
@@ -589,7 +589,7 @@ mod tests {
     }
 
     #[test]
-    fn old_shortcuts_get_the_clients_icon_and_the_id_once() {
+    fn old_shortcuts_get_the_lunacord_icon_and_the_id_once() {
         let t = tempfile::tempdir().unwrap();
         let e = env(Os::Windows, t.path());
         let sys = FakeSystem::default();
@@ -613,9 +613,10 @@ mod tests {
         assert_eq!(done, vec![plain.clone(), on_desktop.clone()]);
         let calls = sys.calls();
         assert!(
-            calls
-                .iter()
-                .all(|c| c.contains("Discord.exe LunacordPhoenix.DiscordPhoenix")),
+            calls.iter().all(|c| c.contains(&format!(
+                "{} LunacordPhoenix.DiscordPhoenix",
+                e.proxy_exe.display()
+            ))),
             "{calls:?}"
         );
         // The next start leaves them alone; a missing file is not made.

@@ -4,6 +4,22 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-14
+
+### Added
+
+- The supplied Lunacord Phoenix logo replaces the stock Discord Phoenix icon on the app, shortcuts and Windows taskbar.
+- MessageLogger's Open Logs control uses an icon in the Discord Phoenix toolbar and opens a Discord-style in-client modal with persistent Deleted, Edited and Ghost Pinged tabs.
+
+### Fixed
+
+- MessageLogger's deleted-message red tint now follows its setting: it is absent while the option is off and covers deferred image previews while on.
+- The log viewer uses the available Discord modal position and one full-width oldest/newest sort button.
+
+### Notes
+
+- This release targets Windows 10/11 x64 only.
+
 ## [1.1.0] - 2026-12-14
 
 ### Added

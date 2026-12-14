@@ -49,10 +49,8 @@ tempfile = "3"
 [lints]
 workspace = true
 
-# Native installers (`cargo packager --release`, see scripts/package/README.md): the NSIS setup
-# .exe on Windows (the one Windows installer, ruling 2.4.5 Q1), Lunacord.app in a .dmg on macOS,
-# a .deb on Linux; the .rpm comes from `cargo generate-rpm` ([package.metadata.generate-rpm]
-# below, ruling Q2). Both binaries ship together: the window finds `phoecord` next to itself.
+# Windows-only release installer: the NSIS setup .exe. Both binaries ship together; the window
+# finds the Lunacord Phoenix launcher next to itself.
 [package.metadata.packager]
 product-name = "Lunacord Phoenix"
 identifier = "dev.phoecord.installer"
@@ -62,18 +60,17 @@ category = "Utility"
 description = "Native mod loader for Discord: install, repair and remove Lunacord Phoenix and its plugins"
 homepage = "https://github.com/LunaFromTsb/Lunacord-Phoenix"
 license-file = "../../LICENSE"
-icons = ["assets/icon/icon.icns", "assets/icon/icon.ico", "assets/icon/icon-256.png"]
+icons = ["assets/icon/icon.ico", "assets/icon/icon-256.png"]
 out-dir = "../../target/packages"
 binaries-dir = "../../target/release"
-# The loader is built everywhere so one command works on every OS; only the NSIS template ships it.
+# Build the Windows binaries before packaging the setup executable.
 before-packaging-command = "cargo build --release --locked -p phoecord-installer-gui -p phoecord-cli -p phoecord-loader"
 binaries = [
     { path = "lunacord-phoenix-installer", main = true },
     { path = "lunacord-phoenix", main = false },
 ]
 formats = ["nsis"]
-# The licences travel with the app (owner, PR #66 review): next to the exe on Windows, in
-# Contents/Resources of the .app on macOS, in /usr/lib/phoecord-installer on Linux.
+# The licenses travel next to the executable on Windows.
 resources = [
     { src = "../../LICENSE", target = "LICENSE" },
     { src = "../../NOTICE", target = "NOTICE" },
@@ -83,9 +80,6 @@ resources = [
     # matches nothing, and ships nothing, on Windows and macOS (the loader is a .dll or .dylib there).
     { src = "../../target/release/libphoecord_loader.s[o]", target = "." },
 ]
-
-[package.metadata.packager.macos]
-minimum-system-version = "13.0"
 
 [package.metadata.packager.nsis]
 # Per-user install (no administrator prompt), like Discord itself.
@@ -102,48 +96,3 @@ languages = ["English", "Russian"]
 # (`nsis.custom_language_files` in its docs; the kebab-case key is singular in 0.11.)
 custom-language-file = { Russian = "assets/installer/nsis/Russian.nsh" }
 display-language-selector = true
-
-[package.metadata.packager.dmg]
-background = "assets/installer/dmg-background.png"
-window-size = { width = 640, height = 400 }
-app-position = { x = 180, y = 190 }
-application-folder-position = { x = 460, y = 190 }
-
-[package.metadata.packager.deb]
-# The package dpkg knows (the updater checks /var/lib/dpkg/info/phoecord.list).
-package-name = "phoecord"
-section = "net"
-# certutil trusts the CA in the NSS stores Discord reads; libGL and xkbcommon are loaded by the
-# window at run time, so dpkg cannot see them. cargo-packager writes only `Depends`. libasound2
-# (the UI sounds) is linked; Ubuntu 24.04 names it libasound2t64.
-depends = ["libnss3-tools", "libgl1", "libxkbcommon0", "libasound2t64 | libasound2"]
-# The same menu entry as the .rpm (one file for both: Russian comment, StartupWMClass, no stray space).
-desktop-template = "assets/linux/phoecord-installer.desktop"
-
-# `cargo generate-rpm -p crates/phoecord-installer-gui` after `cargo packager` (ruling Q2). The same
-# files as the .deb: both binaries in /usr/bin, a menu entry for the window, its icon, the licences.
-[package.metadata.generate-rpm]
-name = "phoecord"
-summary = "Lunacord Phoenix: Vencord-style plugins for Discord (installer window and proxy)"
-release = "1"
-assets = [
-    { source = "target/release/lunacord-phoenix-installer", dest = "/usr/bin/lunacord-phoenix-installer", mode = "755" },
-    { source = "target/release/lunacord-phoenix", dest = "/usr/bin/lunacord-phoenix", mode = "755" },
-    { source = "assets/linux/phoecord-installer.desktop", dest = "/usr/share/applications/phoecord-installer.desktop", mode = "644" },
-    { source = "assets/icon/icon-256.png", dest = "/usr/share/icons/hicolor/256x256/apps/phoecord-installer.png", mode = "644" },
-    # The loader Phoenix is started with (`LD_PRELOAD`); the same place as in the .deb.
-    { source = "target/release/libphoecord_loader.so", dest = "/usr/lib/phoecord-installer/libphoecord_loader.so", mode = "755" },
-    { source = "../../LICENSE", dest = "/usr/share/licenses/phoecord/LICENSE", mode = "644", doc = true },
-    { source = "../../NOTICE", dest = "/usr/share/licenses/phoecord/NOTICE", mode = "644", doc = true },
-    { source = "../../LICENSES/*", dest = "/usr/share/licenses/phoecord/LICENSES/", mode = "644", doc = true },
-]
-
-# Shared libraries the window loads at run time (named by soname, so Fedora and openSUSE both
-# resolve them); the ones the binaries link are found by auto-req.
-[package.metadata.generate-rpm.requires]
-"libGL.so.1()(64bit)" = "*"
-"libxkbcommon.so.0()(64bit)" = "*"
-
-[package.metadata.generate-rpm.recommends]
-# certutil (Fedora: nss-tools, openSUSE: mozilla-nss-tools) trusts the CA in the NSS stores.
-"/usr/bin/certutil" = "*"
