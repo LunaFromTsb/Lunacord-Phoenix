@@ -7,7 +7,7 @@ test("authorship is the team, not one person", () => {
   const d = structuredData("v1.2.3");
   JSON.parse(JSON.stringify(d));
   const [org, team, app] = d["@graph"] as any[];
-  assert.equal(org.founder.name, "Nanda");
+  assert.equal(org.founder.name, "LunaRBX");
   assert.equal(app.author["@id"], team["@id"]);
   assert.equal(app.softwareVersion, "1.2.3");
   assert.ok(app.contributor.length > 1);

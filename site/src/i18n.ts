@@ -154,7 +154,7 @@ const en = {
   creditsPage: {
     group: "LunaRBX",
     title: "Credits",
-    lead: "Lunacord Phoenix is part of LunaRBX — a small development crew behind bots, Minecraft plugins, and open-source tools.",
+    lead: "Lunacord Phoenix is a solo project by LunaRBX — a not well known game and software developer behind bots, Roblox games, and open-source tools.",
     team: "Team",
     helped: "Also helped",
     thanks: "Thanks",
@@ -314,7 +314,7 @@ const ru: typeof en = {
   creditsPage: {
     group: "LunaRBX",
     title: "Авторы",
-    lead: "Lunacord Phoenix — часть группы разработки LunaRBX. Мы делаем ботов, Minecraft-плагины и open-source инструменты.",
+    lead: "Lunacord Phoenix — сольный проект LunaRBX, малоизвестного разработчика игр и программного обеспечения: боты, игры Roblox и инструменты с открытым исходным кодом.",
     team: "Команда",
     helped: "Также помогали",
     thanks: "Спасибо",

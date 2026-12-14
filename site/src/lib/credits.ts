@@ -18,8 +18,6 @@ export interface Member {
   links: Link[];
 }
 
-const gh = (path: string) => `https://github.com/${path}`;
-
 export const GROUP_LINKS: Link[] = [
   { label: "LunaRBX · GitHub", href: "https://github.com/LunaFromTsb/Lunacord-Phoenix" },
 ];
@@ -29,86 +27,23 @@ export const FOUNDER_ROLE: Text = { en: "Founder / maintainer", ru: "Основ�
 
 export const TEAM: Member[] = [
   {
-    name: "Nanda",
+    name: "LunaRBX",
     role: { en: "Founder, main developer", ru: "Основатель, главный разработчик" },
     area: {
       en: "Reverse engineering of Phoenix, the Plugin API, security and releases.",
       ru: "Реверс Phoenix, Plugin API, безопасность и релизы.",
     },
     handle: "xaronplayz9624",
-    links: [
-      { label: "GitHub", href: gh("Nanda070") },
-      { label: "Telegram", href: "https://t.me/nanda070" },
-    ],
+    links: [],
   },
   {
-    name: "ken",
-    role: { en: "Main developer", ru: "Main developer" },
+    name: "Placeholder",
+    role: { en: "Logo designer", ru: "Дизайнер логотипа" },
     area: {
-      en: "The proxy, the transport and the in-process hooks inside Phoenix.",
-      ru: "Прокси, транспорт и хуки внутри Phoenix.",
+      en: "The logo designer for Lunacord Phoenix.",
+      ru: "Дизайнер логотипа Lunacord Phoenix.",
     },
-    handle: "Kennurken",
-    links: [{ label: "GitHub", href: gh("Kennurken") }],
-  },
-  {
-    name: "matvee",
-    role: { en: "Main developer", ru: "Main developer" },
-    area: {
-      en: "Reverse engineering, typed locators and the theme engine.",
-      ru: "Реверс, типизированные локаторы и движок тем.",
-    },
-    handle: "matveee",
-    links: [{ label: "GitHub", href: gh("matveee") }],
-  },
-  {
-    name: "buslan",
-    role: { en: "Main developer", ru: "Main developer" },
-    area: {
-      en: "Client discovery, tooling and signature updates.",
-      ru: "Поиск клиентов, инструменты и обновления сигнатур.",
-    },
-    handle: "Buslan07",
-    links: [{ label: "GitHub", href: gh("Buslan07") }],
-  },
-  {
-    name: "meeeooooowwwwwww",
-    role: { en: "Main developer", ru: "Main developer" },
-    area: {
-      en: "Channel and server lists, the chat input and theme plugins inside Phoenix.",
-      ru: "Списки каналов и серверов, поле ввода и плагины тем внутри Phoenix.",
-    },
-    handle: "meeeooooowwwwwww",
-    links: [{ label: "GitHub", href: gh("meeeooooowwwwwww") }],
-  },
-  {
-    name: "jinjer",
-    role: { en: "Main developer", ru: "Main developer" },
-    area: {
-      en: "User names and the themes picker inside Phoenix.",
-      ru: "Имена пользователей и выбор темы внутри Phoenix.",
-    },
-    handle: "Jinjer07",
-    links: [{ label: "GitHub", href: gh("Jinjer07") }],
-  },
-  {
-    name: "ctyzc",
-    role: { en: "Developer", ru: "Developer" },
-    area: {
-      en: "The website and its redesign, plugin windows and menus inside Phoenix.",
-      ru: "Сайт и его редизайн, окна и меню плагинов внутри Phoenix.",
-    },
-    handle: "ctyzc",
-    links: [{ label: "GitHub", href: gh("ctyzc") }],
-  },
-  {
-    name: "Mark",
-    role: { en: "Creative vision", ru: "Идейный вдохновитель" },
-    area: {
-      en: "Ideas and direction across LunaRBX.",
-      ru: "Идеи и направление для всей LunaRBX.",
-    },
-    handle: "schizophrenogenic",
+    handle: "placeholderusername",
     links: [],
   },
 ];

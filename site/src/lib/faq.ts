@@ -38,7 +38,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Who makes it?",
-          a: "Lunacord Phoenix is made by LunaRBX, led by Nanda, with contributors on GitHub. See the [Credits](/credits) page.",
+          a: "Lunacord Phoenix is a solo project by LunaRBX, with community contributions. See the [Credits](/credits) page.",
         },
         {
           q: "Is it official or affiliated with Discord or Vencord?",
@@ -312,7 +312,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "How do I contribute?",
-          a: "Fork, branch, open a pull request: see [CONTRIBUTING.md](" + REPO + "/blob/main/CONTRIBUTING.md). Plugins, tests, fixtures, docs and research are open to everyone. Every pull request is reviewed and merged by Nanda.",
+          a: "Fork, branch, open a pull request: see [CONTRIBUTING.md](" + REPO + "/blob/main/CONTRIBUTING.md). Plugins, tests, fixtures, docs and research are open to everyone. Every pull request is reviewed and merged by LunaRBX.",
         },
         {
           q: "How do I get my plugin into the catalog?",
@@ -348,7 +348,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Кто это делает?",
-          a: "Lunacord Phoenix делает LunaRBX во главе с Nanda, а также участники на GitHub. См. страницу [Авторы](/ru/credits).",
+          a: "Lunacord Phoenix — сольный проект LunaRBX с вкладом сообщества. См. страницу [Авторы](/ru/credits).",
         },
         {
           q: "Это официальный проект? Связан ли он с Discord или Vencord?",
@@ -622,7 +622,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Как принять участие в разработке?",
-          a: "Форк, ветка, pull request: см. [CONTRIBUTING.md](" + REPO + "/blob/main/CONTRIBUTING.md). Плагины, тесты, фикстуры, документация и исследования открыты для всех. Каждый pull request проверяет и вливает Nanda.",
+          a: "Форк, ветка, pull request: см. [CONTRIBUTING.md](" + REPO + "/blob/main/CONTRIBUTING.md). Плагины, тесты, фикстуры, документация и исследования открыты для всех. Каждый pull request проверяет и вливает LunaRBX.",
         },
         {
           q: "Как добавить плагин в каталог?",
