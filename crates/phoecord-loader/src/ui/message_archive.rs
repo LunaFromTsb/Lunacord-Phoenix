@@ -15,6 +15,10 @@ pub const TABS: [&str; 3] = ["Deleted", "Edited", "Ghost Pinged"];
 /// Image preview clicks share the modal route, above the regular modal sequence range and below
 /// the title bar toolbox route.
 pub const IMAGE_CLICK_OFFSET: usize = 7 << 20;
+/// Archived author clicks open that user's Discord profile.
+pub const PROFILE_CLICK_OFFSET: usize = 6 << 20;
+/// URLs in saved message text share the modal's routed click base.
+pub const LINK_CLICK_OFFSET: usize = 5 << 20;
 /// Building client elements for thousands of archived messages on every keystroke/render can
 /// freeze Discord. Keep the UI tree bounded; the archive on disk remains complete.
 const VISIBLE_LIMIT: usize = 100;
@@ -24,7 +28,8 @@ struct Archive {
     offset: u64,
     tab: usize,
     oldest: bool,
-    cached: Option<(usize, usize, bool, String, Vec<Value>)>,
+    page: usize,
+    cached: Option<(usize, usize, bool, usize, String, Vec<Value>)>,
     busy: bool,
     checked: Option<Instant>,
     error: Option<String>,
@@ -38,6 +43,7 @@ fn state() -> &'static Mutex<Archive> {
             offset: 0,
             tab: 0,
             oldest: false,
+            page: 0,
             cached: None,
             busy: false,
             checked: None,
@@ -63,6 +69,82 @@ struct ImageLinks {
 fn image_links() -> &'static Mutex<ImageLinks> {
     static LINKS: OnceLock<Mutex<ImageLinks>> = OnceLock::new();
     LINKS.get_or_init(|| Mutex::new(ImageLinks::default()))
+}
+
+#[derive(Default)]
+struct ProfileLinks {
+    next: usize,
+    by_id: HashMap<usize, String>,
+}
+
+fn profile_links() -> &'static Mutex<ProfileLinks> {
+    static LINKS: OnceLock<Mutex<ProfileLinks>> = OnceLock::new();
+    LINKS.get_or_init(|| Mutex::new(ProfileLinks::default()))
+}
+
+#[derive(Default)]
+struct LinkTargets {
+    next: usize,
+    by_url: HashMap<String, usize>,
+    by_id: HashMap<usize, String>,
+}
+
+fn link_targets() -> &'static Mutex<LinkTargets> {
+    static LINKS: OnceLock<Mutex<LinkTargets>> = OnceLock::new();
+    LINKS.get_or_init(|| Mutex::new(LinkTargets::default()))
+}
+
+pub fn register_link(url: &str) -> Option<usize> {
+    if !crate::shell::may_open(url) {
+        return None;
+    }
+    let mut links = link_targets().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(id) = links.by_url.get(url) {
+        return Some(*id);
+    }
+    links.next = links.next.wrapping_add(1).max(1);
+    let id = links.next;
+    links.by_url.insert(url.to_owned(), id);
+    links.by_id.insert(id, url.to_owned());
+    Some(id)
+}
+
+pub fn link_for_click(id: usize) -> Option<String> {
+    link_targets()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .by_id
+        .get(&id)
+        .cloned()
+}
+
+/// Registers an archived author's Discord user id and returns its click id.
+pub fn register_profile(user_id: &str) -> Option<usize> {
+    if user_id.is_empty() || !user_id.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let mut links = profile_links().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((id, _)) = links
+        .by_id
+        .iter()
+        .find(|(_, saved)| saved.as_str() == user_id)
+    {
+        return Some(*id);
+    }
+    links.next = links.next.wrapping_add(1).max(1);
+    let id = links.next;
+    links.by_id.insert(id, user_id.to_owned());
+    Some(id)
+}
+
+/// Resolves an archived author click to a Discord user id.
+pub fn profile_for_click(id: usize) -> Option<String> {
+    profile_links()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .by_id
+        .get(&id)
+        .cloned()
 }
 
 /// Registers a full-resolution image target and returns its stable click id.
@@ -108,20 +190,22 @@ pub fn image_for_click(id: usize) -> Option<ImageTarget> {
         .cloned()
 }
 
-/// Discord's small emoji previews often carry `size=48`; dropping only that resize parameter
-/// lets the client fetch the original asset while retaining other URL options.
+/// Remove Discord's thumbnail sizing and format hints while retaining CDN expiry/signature data.
 pub fn full_resolution_url(url: &str) -> String {
     let Some((base, query)) = url.split_once('?') else {
         return url.to_owned();
     };
-    if !base.contains("cdn.discordapp.com/emojis/")
-        && !base.contains("cdn.discordapp.com/stickers/")
-    {
+    let media_proxy = base.contains("media.discordapp.net/");
+    let discord_assets = base.contains("cdn.discordapp.com/");
+    if !media_proxy && !discord_assets {
         return url.to_owned();
     }
     let query = query
         .split('&')
-        .filter(|part| !part.starts_with("size="))
+        .filter(|part| {
+            let key = part.split_once('=').map_or(*part, |(key, _)| key);
+            !(key == "size" || (media_proxy && matches!(key, "width" | "height" | "format")))
+        })
         .collect::<Vec<_>>()
         .join("&");
     if query.is_empty() {
@@ -138,12 +222,21 @@ pub fn open_image(target: ImageTarget) {
         .min(1.0);
     let width = (target.width as f32 * scale).round().max(1.0) as u32;
     let height = (target.height as f32 * scale).round().max(1.0) as u32;
+    *image_preview_url()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(target.url.clone());
     let modal = Modal::new("message_archive_image", "Image Preview")
         .image(target.url, width, height)
+        .button(ModalButton::new("image-browser", "Open in Browser"))
         .button(ModalButton::new("close", "Close"));
     if let Err(error) = crate::ui::modal::SharedSink.open(OWNER, modal) {
         crate::log::Logger::from_env().log(&format!("message archive: image preview: {error}"));
     }
+}
+
+fn image_preview_url() -> &'static Mutex<Option<String>> {
+    static URL: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+    URL.get_or_init(|| Mutex::new(None))
 }
 
 pub fn open() {
@@ -153,7 +246,9 @@ pub fn open() {
         .button(ModalButton::new("edited", TABS[1]).keep_open())
         .button(ModalButton::new("ghost", TABS[2]).keep_open())
         .button(ModalButton::new("sort", "Sort Oldest First").keep_open())
-        .button(ModalButton::new("close", "Close").tone(ButtonTone::Corner));
+        .button(ModalButton::new("close", "Close").tone(ButtonTone::Corner))
+        .button(ModalButton::new("newer", "Load newer 100").keep_open())
+        .button(ModalButton::new("older", "Load older 100").keep_open());
     if let Err(error) = crate::ui::modal::SharedSink.open(OWNER, modal) {
         crate::log::Logger::from_env().log(&format!("message archive: {error}"));
     }
@@ -164,13 +259,28 @@ pub fn open() {
 pub fn consume(event: &Outgoing) -> bool {
     match event {
         Outgoing::Action { plugin, action, .. } if plugin == OWNER => {
+            if action == "image-browser" {
+                if let Some(url) = image_preview_url()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_deref()
+                {
+                    crate::shell::open_url(url);
+                }
+                return true;
+            }
             let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
             match action.as_str() {
                 "deleted" => archive.tab = 0,
                 "edited" => archive.tab = 1,
                 "ghost" => archive.tab = 2,
                 "sort" => archive.oldest = !archive.oldest,
+                "newer" => archive.page = archive.page.saturating_sub(1),
+                "older" => archive.page = archive.page.saturating_add(1),
                 _ => {}
+            }
+            if matches!(action.as_str(), "deleted" | "edited" | "ghost" | "sort") {
+                archive.page = 0;
             }
             true
         }
@@ -248,7 +358,10 @@ fn read_tail(path: &std::path::Path, mut offset: u64) -> Result<(u64, Vec<Value>
 
 pub struct Snapshot {
     pub rows: Vec<Value>,
-    pub limited: bool,
+    pub first: usize,
+    pub total: usize,
+    pub can_newer: bool,
+    pub can_older: bool,
     pub tab: usize,
     pub sort_label: &'static str,
     pub error: Option<String>,
@@ -258,22 +371,31 @@ pub fn snapshot(filter: &str) -> Snapshot {
     refresh();
     let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
     let filter = filter.trim().to_lowercase();
-    let cache_is_current =
-        archive
-            .cached
-            .as_ref()
-            .is_some_and(|(count, tab, oldest, cached_filter, _)| {
-                *count == archive.rows.len()
-                    && *tab == archive.tab
-                    && *oldest == archive.oldest
-                    && *cached_filter == filter
-            });
+    let cache_is_current = archive.cached.as_ref().is_some_and(
+        |(count, tab, oldest, cached_page, cached_filter, _)| {
+            *count == archive.rows.len()
+                && *tab == archive.tab
+                && *oldest == archive.oldest
+                && *cached_page == archive.page
+                && *cached_filter == filter
+        },
+    );
     if !cache_is_current {
-        let rows = select(&archive.rows, archive.tab, archive.oldest, &filter);
+        let total = count_matches(&archive.rows, archive.tab, &filter);
+        let pages = total.div_ceil(VISIBLE_LIMIT).max(1);
+        archive.page = archive.page.min(pages - 1);
+        let rows = select(
+            &archive.rows,
+            archive.tab,
+            archive.oldest,
+            &filter,
+            archive.page,
+        );
         archive.cached = Some((
             archive.rows.len(),
             archive.tab,
             archive.oldest,
+            archive.page,
             filter.clone(),
             rows,
         ));
@@ -281,10 +403,19 @@ pub fn snapshot(filter: &str) -> Snapshot {
     let rows = archive
         .cached
         .as_ref()
-        .map(|cache| cache.4.clone())
+        .map(|cache| cache.5.clone())
         .unwrap_or_default();
+    let total = count_matches(&archive.rows, archive.tab, &filter);
+    let first = if total == 0 {
+        0
+    } else {
+        archive.page * VISIBLE_LIMIT + 1
+    };
     Snapshot {
-        limited: rows.len() == VISIBLE_LIMIT,
+        first,
+        total,
+        can_newer: archive.page > 0,
+        can_older: first.saturating_add(rows.len()).saturating_sub(1) < total,
         rows,
         tab: archive.tab,
         sort_label: if archive.oldest {
@@ -296,7 +427,20 @@ pub fn snapshot(filter: &str) -> Snapshot {
     }
 }
 
-fn select(rows: &[Value], tab: usize, oldest: bool, filter: &str) -> Vec<Value> {
+fn count_matches(rows: &[Value], tab: usize, filter: &str) -> usize {
+    rows.iter()
+        .filter(|row| {
+            let selected = match tab {
+                0 => row["kind"] == "deleted",
+                1 => row["kind"] == "edited",
+                _ => row["ghost_pinged"].as_bool() == Some(true),
+            };
+            selected && (filter.is_empty() || matches_filter(row, filter))
+        })
+        .count()
+}
+
+fn select(rows: &[Value], tab: usize, oldest: bool, filter: &str, page: usize) -> Vec<Value> {
     let filter = filter.trim().to_lowercase();
     let iter: Box<dyn Iterator<Item = &Value>> = if oldest {
         Box::new(rows.iter())
@@ -311,6 +455,7 @@ fn select(rows: &[Value], tab: usize, oldest: bool, filter: &str) -> Vec<Value> 
         };
         selected && (filter.is_empty() || matches_filter(row, &filter))
     })
+    .skip(page * VISIBLE_LIMIT)
     .take(VISIBLE_LIMIT)
     .cloned()
     .collect()
@@ -359,11 +504,11 @@ mod tests {
             serde_json::json!({"kind":"deleted","content":"new","time":"2026-01-02","ghost_pinged":true}),
             serde_json::json!({"kind":"edited","content":"changed","time":"2026-01-03"}),
         ];
-        assert_eq!(select(&rows, 0, false, "")[0]["content"], "new");
-        assert_eq!(select(&rows, 0, true, "")[0]["content"], "old");
-        assert_eq!(select(&rows, 1, true, "").len(), 1);
-        assert_eq!(select(&rows, 2, true, "").len(), 1);
-        assert_eq!(select(&rows, 0, true, "NEW").len(), 1);
+        assert_eq!(select(&rows, 0, false, "", 0)[0]["content"], "new");
+        assert_eq!(select(&rows, 0, true, "", 0)[0]["content"], "old");
+        assert_eq!(select(&rows, 1, true, "", 0).len(), 1);
+        assert_eq!(select(&rows, 2, true, "", 0).len(), 1);
+        assert_eq!(select(&rows, 0, true, "NEW", 0).len(), 1);
         assert_eq!(rows.len(), 3);
     }
     #[test]

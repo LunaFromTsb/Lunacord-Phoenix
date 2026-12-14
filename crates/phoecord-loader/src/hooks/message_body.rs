@@ -14,7 +14,7 @@
 //! keeps the body's type name, `(pointer, length)`, right after the value), and asks ([`ask`]) for
 //! what the body should get under the body's key: the bytes of its `Lowered`, which the closures
 //! move unchanged. When a closure renders that body ([`BodyHook`]), the asked for is done to the
-//! body's own element: the earlier versions above it, and for the red text the colour written into
+//! body's own element: the earlier versions below it, and for the red text the colour written into
 //! every `Div` of the body ([`DivStyle`]), over the colour the client gave it, with a red wrapper
 //! for whatever inherits. Without a body hook or a body in the row the row hook does as before.
 //!
@@ -221,10 +221,10 @@ pub struct Ask {
     pub message: u64,
     /// The text's colour (a deleted message's red).
     pub text: Option<Hsla>,
-    /// MessageLogger's earlier versions: above the message's text when [`Ask::content`] is
-    /// found in the body (under the header, as Vencord has them), else above the body.
+    /// MessageLogger's earlier versions: below the message's text when [`Ask::content`] is
+    /// found in the body, else below the body.
     pub edits: Option<KitNode>,
-    /// The message's current text, which the earlier versions go right above.
+    /// The message's current text, which the earlier versions go right below.
     pub content: Option<String>,
     /// Pixels the earlier versions are moved right, into the message text's column: the body's
     /// slot spans the whole row and the body keeps its text in that column itself, so a child
@@ -618,9 +618,9 @@ impl<M: Memory + Send + Sync + 'static> BodyHook<M> {
         outline(&self.memory, self.image, root, div.zip(self.div_style))
     }
 
-    /// Puts `edits` right above the body's leaf holding `content` (the message's text, in a slot
+    /// Puts `edits` right below the body's leaf holding `content` (the message's text, in a slot
     /// its parent owns); whether they went there.
-    fn edits_over_text(
+    fn edits_below_text(
         &self,
         out: usize,
         kit: &KitDraw<'_>,
@@ -636,7 +636,7 @@ impl<M: Memory + Send + Sync + 'static> BodyHook<M> {
         else {
             if once(&SAID_NO_TEXT) {
                 (self.log)(
-                    "message rows: edits: the message's text was not found in its body; the earlier versions go above the body",
+                    "message rows: edits: the message's text was not found in its body; the earlier versions go below the body",
                 );
             }
             return false;
@@ -646,14 +646,14 @@ impl<M: Memory + Send + Sync + 'static> BodyHook<M> {
         // element the closure has just made, and the drawn child is used once.
         let placed = unsafe {
             kit.draw(edits).map(|child| {
-                header_name::place_above(&self.builders, &self.memory, found, &[child])
+                header_name::place_below(&self.builders, &self.memory, found, &[child])
             })
         };
         match placed {
             Some(Ok(true)) => {
                 if once(&SAID_EDITS_TEXT) {
                     (self.log)(&format!(
-                        "message rows: edits: above the message's text in its body, under the header (depth {}, parent vt+{:#x} @{:#x})",
+                        "message rows: edits: below the message's text in its body (depth {}, parent vt+{:#x} @{:#x})",
                         found.depth, found.parent_rva, found.offset
                     ));
                 }
@@ -662,7 +662,7 @@ impl<M: Memory + Send + Sync + 'static> BodyHook<M> {
             Some(Err(e)) => {
                 if once(&SAID_NO_TEXT) {
                     (self.log)(&format!(
-                        "message rows: edits: not placed over the text ({e:?}); above the body"
+                        "message rows: edits: not placed below the text ({e:?}); below the body"
                     ));
                 }
                 false
@@ -699,20 +699,18 @@ impl<M: Memory + Send + Sync + 'static> BodyHook<M> {
             builders: &self.builders,
             key_base: self.key_base,
         };
-        // Under the header, right above the message's text, as Vencord has them: the body's
-        // element holds the header too, so above the body they went over the name (live on
-        // 2.0.101321, 2026-12-13).
-        let over_text = ask
+        // Right below the message's text, as the edit history follows the current message.
+        let under_text = ask
             .edits
             .as_ref()
             .zip(ask.content.as_deref())
-            .is_some_and(|(node, content)| self.edits_over_text(out, &kit, node, content));
+            .is_some_and(|(node, content)| self.edits_below_text(out, &kit, node, content));
         // SAFETY: the builders are the client's own and this runs right after the body's render
         // closure, on its thread (`new`'s contract); the drawn child is used once.
         let mut edits: Vec<Child> = ask
             .edits
             .iter()
-            .filter(|_| !over_text)
+            .filter(|_| !under_text)
             .filter_map(|node| unsafe { kit.draw(node) })
             .collect();
         // Into the text's column: the body's own slot starts at the row's left edge.
@@ -735,7 +733,7 @@ impl<M: Memory + Send + Sync + 'static> BodyHook<M> {
                 text_color: Some(color),
                 ..Style::default()
             }),
-            above: &edits,
+            below: &edits,
             ..Composed::default()
         };
         // SAFETY: as above; `out` holds the element the closure has just written.
@@ -753,7 +751,7 @@ impl<M: Memory + Send + Sync + 'static> BodyHook<M> {
         let div = self.memory.word(out + 16);
         if !edits.is_empty() && once(&SAID_EDITS) {
             (self.log)(&format!(
-                "message rows: edits: above the message's body (drawn by the body's render closure; {})",
+                "message rows: edits: below the message's body (drawn by the body's render closure; {})",
                 if indented {
                     format!("moved {}px right, into the text's column", ask.indent)
                 } else if ask.indent > 0.0 {

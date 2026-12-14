@@ -33,6 +33,23 @@ pub fn ensure_ca(env: &Env, sys: &dyn System, log: &InstallLog) -> Result<PathBu
     create_dir_logged(log, &env.data_dir)?;
     let pem = env.data_dir.join("ca.pem");
     let key = env.data_dir.join("ca.key");
+    if phoecord_proxy::ca::Authority::needs_rebrand(&env.data_dir) {
+        // Reissue an older PhoeCord-named CA. Remove only its exact current-user root on Windows;
+        // the following trust step installs the Lunacord Phoenix identity and asks Windows as usual.
+        let old_thumbprint = phoecord_proxy::trust::thumbprint(&pem).ok();
+        let old_trusted = sys.is_trusted(&pem).unwrap_or(false);
+        if old_trusted {
+            if let Some(thumbprint) = old_thumbprint {
+                #[cfg(windows)]
+                phoecord_proxy::trust::uninstall_thumbprint(&thumbprint)?;
+                #[cfg(not(windows))]
+                sys.untrust_ca()?;
+            }
+        }
+        let _ = std::fs::remove_file(&pem);
+        let _ = std::fs::remove_file(&key);
+        let _ = std::fs::remove_file(env.data_dir.join("ca.identity"));
+    }
     let had = (pem.exists(), key.exists());
     let ca = phoecord_proxy::ca::Authority::load_or_create(&env.data_dir)?;
     // Only files this call created go in the log: uninstall never deletes what it did not create.

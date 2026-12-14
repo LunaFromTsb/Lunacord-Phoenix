@@ -413,6 +413,7 @@ mod tests {
             ("message click", crate::hooks::message_click::ROW_CLICK_KEYS),
             ("spotify", crate::hooks::spotify_player::SPOTIFY_KEYS),
             ("toolbox", crate::hooks::toolbox::TOOLBOX_KEYS),
+            ("message logs", crate::hooks::toolbox::LOGS_KEYS),
             (
                 "gif provider",
                 crate::hooks::gif_provider::GIF_PROVIDER_KEYS,

@@ -414,7 +414,7 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> RowUiHook<M, S> {
 
     /// On 2.0.x the message's content is the row's body, which its own closures draw after the
     /// row's render ([`message_body`]): there the red text goes into the body's own `Div`s and
-    /// the earlier versions above it. Asks the body for them when it is found in the row (the
+    /// the earlier versions below it. Asks the body for them when it is found in the row (the
     /// earlier versions are then taken out of `plan`); else the row keeps both, as before. The
     /// red wrapper around the row stays either way, for a body its closures do not draw (a
     /// cached one).

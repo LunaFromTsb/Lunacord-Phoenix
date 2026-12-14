@@ -55,9 +55,10 @@ const GAP: f32 = 12.0;
 
 /// The click keys of the toolbox's button: a base of their own (`4 << 20` is the avatars').
 pub const TOOLBOX_KEYS: usize = crate::hooks::click::ROUTED_KEYS + (10 << 20);
+/// The always-visible Message Logs control has its own route so it does not depend on settings.
+pub const LOGS_KEYS: usize = crate::hooks::click::ROUTED_KEYS + (11 << 20);
 /// The button's key (less [`TOOLBOX_KEYS`]).
 const KEY_BUTTON: usize = 0;
-const KEY_LOGS: usize = 1;
 
 /// The menu's panel colours, as the account panel's card.
 const MENU_BACKGROUND: u32 = 0x161618;
@@ -87,11 +88,101 @@ pub fn route<S: ToolboxSource + Clone + Send + Sync + 'static>(source: S) -> boo
         if key == KEY_BUTTON {
             source.set_toolbox_open(!source.toolbox_open());
             redraw(app);
-        } else if key == KEY_LOGS {
-            crate::ui::message_archive::open();
-            crate::hooks::modal::redraw_if_wanted(app);
         }
     })
+}
+
+pub fn logs_route() -> bool {
+    crate::hooks::click::route(LOGS_KEYS, move |_, app| {
+        crate::ui::message_archive::open();
+        crate::hooks::modal::redraw_if_wanted(app);
+    })
+}
+
+/// The Message Logs paper button, independent of the settings page's switch layout.
+pub struct LogsButtonHook<M> {
+    memory: M,
+    builders: Builders,
+    log: LogFn,
+    off: AtomicBool,
+}
+
+impl<M: Memory + Send + Sync + 'static> LogsButtonHook<M> {
+    /// # Safety
+    /// The builders are the client's own; this hook is registered only for WindowChrome.
+    pub unsafe fn new(memory: M, builders: Builders, log: LogFn) -> Self {
+        Self {
+            memory,
+            builders,
+            log,
+            off: AtomicBool::new(false),
+        }
+    }
+}
+
+impl<M: Memory + Send + Sync + 'static> ViewHook for LogsButtonHook<M> {
+    fn after(&self, call: &RenderCall) {
+        if self.off.load(Ordering::Acquire) {
+            return;
+        }
+        if !holds_element(&self.memory, call.out) {
+            if !self.off.swap(true, Ordering::AcqRel) {
+                (self.log)("message logs button: off (the title bar output is not an element)");
+            }
+            return;
+        }
+        if let Some(entity) = crate::hooks::frames::entity_of(&self.memory, call.cx) {
+            CHROME.store(entity, Ordering::Release);
+        }
+        let at = Placement {
+            top: 4.0,
+            right: 280.0,
+            from_bottom: false,
+            from_left: false,
+        };
+        let kit = KitDraw {
+            builders: &self.builders,
+            key_base: LOGS_KEYS,
+        };
+        let node = Node::row(
+            0.0,
+            vec![Node::Icon {
+                path: "icons/Copy.svg",
+                size: 18.0,
+                color: 0xB5BAC1,
+                text: "▤".into(),
+            }],
+        )
+        .surface(crate::ui::kit::Surface::IconButton)
+        .press(Press {
+            id: "lunacord-message-logs-button".into(),
+            key: 0,
+        });
+        // SAFETY: render runs with the clients' builders for WindowChrome; the button is only
+        // used by this overlay and receives one independently routed click.
+        let Some(button) = (unsafe { kit.draw(&node) }) else {
+            return;
+        };
+        let block = Block {
+            style: crate::hooks::style::Style {
+                blocks_hits: true,
+                ..crate::hooks::style::Style::default()
+            },
+            children: &[button],
+            ..Block::default()
+        };
+        // SAFETY: the child is moved into the overlay once, immediately after the chrome render.
+        let Ok(built) = (unsafe { self.builders.block(&block) }) else {
+            return;
+        };
+        // SAFETY: same WindowChrome render and client-owned element/builders as above.
+        if let Err(error) = unsafe {
+            self.builders
+                .overlay(&self.memory, call.out, &[built.element], at)
+        } {
+            (self.log)(&format!("message logs button: not drawn ({error:?})"));
+        }
+    }
 }
 
 /// The start of the element ids: other surfaces' rows have ids of their own.
@@ -207,25 +298,7 @@ impl<M: Memory + Send + Sync + 'static, S: ToolboxSource> ToolboxHook<M, S> {
             key_base: TOOLBOX_KEYS,
         };
         // SAFETY: forwarded from the caller's contract.
-        let logs = Node::row(
-            0.0,
-            vec![Node::Icon {
-                path: "icons/Copy.svg",
-                size: 18.0,
-                color: 0xB5BAC1,
-                text: "▤".into(),
-            }],
-        )
-        .surface(crate::ui::kit::Surface::IconButton)
-        .press(Press {
-            id: "lunacord-message-logs".into(),
-            key: KEY_LOGS,
-        });
-        let node = if self.wanted.plugins.is_empty() {
-            logs
-        } else {
-            Node::row(12.0, vec![button(open), logs])
-        };
+        let node = button(open);
         let Some(button) = (unsafe { kit.draw(&node) }) else {
             return Ok(false);
         };

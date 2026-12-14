@@ -593,22 +593,49 @@ unsafe fn archive_scrim(
                 text_style(14.0, 0xB5BAC1),
             ));
         }
-        if snapshot.limited {
+        if snapshot.total > 0 {
+            let last = snapshot.first + snapshot.rows.len().saturating_sub(1);
             messages.extend(text(
                 builders,
-                "Showing 100 matches to keep the log view responsive. Filter to narrow results; the full archive remains saved.",
+                &format!("Entries {}–{} of {}", snapshot.first, last, snapshot.total),
                 text_style(12.0, 0x949BA4),
             ));
         }
+        if snapshot.can_newer {
+            messages.extend(archive_page_button(
+                builders,
+                view.seq,
+                5,
+                "↑ Load newer 100",
+            ));
+        }
+        let mut row_index = 0usize;
         for row in &snapshot.rows {
             let deleted = row["kind"] == "deleted";
             let color = if deleted { 0xF23F43 } else { 0xDBDEE1 };
             let mut heading = Vec::new();
-            heading.extend(text(
-                builders,
-                &archive::author(row),
-                text_style(15.0, 0xF2F3F5),
-            ));
+            let author = archive::author(row);
+            if let Some(user_id) = row["message"]["author"]["id"].as_str()
+                && let Some(profile_id) = archive::register_profile(user_id)
+                && let Some(label) = intern(&author)
+            {
+                heading.extend(block(
+                    builders,
+                    Style {
+                        pointer: true,
+                        text_size: Some(15.0),
+                        text_color: Some(Hsla::rgb(0xF2F3F5, 1.0)),
+                        ..Style::default()
+                    },
+                    Some(Click {
+                        id: intern(&format!("lunacord-archive-author-{profile_id}"))?,
+                        key: KEYS + archive::PROFILE_CLICK_OFFSET + profile_id,
+                    }),
+                    &[Child::Text(label)],
+                ));
+            } else {
+                heading.extend(text(builders, &author, text_style(15.0, 0xF2F3F5)));
+            }
             let date = row["time"].as_str().unwrap_or("").replace('T', " ");
             let date = date.get(..19).unwrap_or(&date);
             heading.extend(text(builders, date, text_style(11.0, 0x949BA4)));
@@ -625,15 +652,15 @@ unsafe fn archive_scrim(
                 None,
                 &heading,
             ));
+            if let Some(message) = row["content"].as_str().filter(|text| !text.is_empty()) {
+                content.extend(archive_text(builders, message, color, row_index));
+            }
             if let Some(was) = row["was"].as_str() {
                 content.extend(text(
                     builders,
                     &format!("{was} (edited)"),
                     text_style(14.0, 0x949BA4),
                 ));
-            }
-            if let Some(message) = row["content"].as_str().filter(|text| !text.is_empty()) {
-                content.extend(text(builders, message, text_style(14.0, color)));
             }
             if let Some(attachments) = row["attachments"].as_array() {
                 for url in attachments.iter().filter_map(serde_json::Value::as_str) {
@@ -797,6 +824,15 @@ unsafe fn archive_scrim(
                 None,
                 &line,
             ));
+            row_index += 1;
+        }
+        if snapshot.can_older {
+            messages.extend(archive_page_button(
+                builders,
+                view.seq,
+                6,
+                "Load older 100 ↓",
+            ));
         }
         let scrolling = Block {
             style: Style {
@@ -812,6 +848,7 @@ unsafe fn archive_scrim(
         parts.extend(block(
             builders,
             Style {
+                flex: Some(Direction::Row),
                 height: Some(Length::Px(44.0)),
                 shrink: Some(0.0),
                 width: Some(Length::Fraction(1.0)),
@@ -1200,6 +1237,136 @@ unsafe fn archive_image(
     }
 }
 
+/// Draws saved message text with clickable HTTPS links while leaving surrounding text intact.
+///
+/// # Safety
+/// As [`archive_scrim`].
+unsafe fn archive_text(
+    builders: &Builders,
+    value: &str,
+    color: u32,
+    row_index: usize,
+) -> Vec<Child> {
+    use crate::ui::message_archive as archive;
+    let mut parts = Vec::new();
+    let mut cursor = 0usize;
+    let mut link_index = 0usize;
+    while cursor < value.len() {
+        let tail = &value[cursor..];
+        let next = ["https://", "http://"]
+            .iter()
+            .filter_map(|prefix| tail.find(prefix).map(|at| cursor + at))
+            .min();
+        let Some(start) = next else {
+            parts.extend(unsafe { text(builders, &value[cursor..], text_style(14.0, color)) });
+            break;
+        };
+        if start > cursor {
+            parts.extend(unsafe { text(builders, &value[cursor..start], text_style(14.0, color)) });
+        }
+        let end = value[start..]
+            .char_indices()
+            .find_map(|(i, ch)| {
+                (ch.is_whitespace() || matches!(ch, '<' | '>')).then_some(start + i)
+            })
+            .unwrap_or(value.len());
+        let mut link_end = end;
+        while link_end > start
+            && value[..link_end].chars().next_back().is_some_and(|ch| {
+                matches!(
+                    ch,
+                    '.' | ',' | '!' | '?' | ';' | ':' | ')' | ']' | '}' | '"'
+                )
+            })
+        {
+            link_end -= value[..link_end].chars().next_back().unwrap().len_utf8();
+        }
+        if link_end <= start {
+            parts.extend(unsafe { text(builders, &value[start..end], text_style(14.0, color)) });
+            cursor = end.max(start + 1);
+            continue;
+        }
+        let url = &value[start..link_end];
+        if let Some(id) = archive::register_link(url)
+            && let Some(label) = intern(url)
+        {
+            let click = Click {
+                id: intern(&format!("lunacord-archive-link-{row_index}-{link_index}"))
+                    .unwrap_or("lunacord-archive-link"),
+                key: KEYS + archive::LINK_CLICK_OFFSET + id,
+            };
+            let link = unsafe {
+                block(
+                    builders,
+                    Style {
+                        pointer: true,
+                        text_size: Some(14.0),
+                        text_color: Some(Hsla::rgb(color, 1.0)),
+                        ..Style::default()
+                    },
+                    Some(click),
+                    &[Child::Text(label)],
+                )
+            };
+            parts.extend(link);
+            link_index += 1;
+        } else {
+            parts.extend(unsafe { text(builders, url, text_style(14.0, color)) });
+        }
+        cursor = link_end;
+        if link_end == end {
+            cursor = end;
+        }
+    }
+    if parts.is_empty() {
+        parts.extend(unsafe { text(builders, value, text_style(14.0, color)) });
+    }
+    let row = unsafe {
+        block(
+            builders,
+            Style {
+                flex: Some(Direction::Row),
+                wrap: true,
+                ..Style::default()
+            },
+            None,
+            &parts,
+        )
+    };
+    row.into_iter().collect()
+}
+
+/// A page control at the edge of the scrolling archive window.
+///
+/// # Safety
+/// As [`archive_scrim`].
+unsafe fn archive_page_button(
+    builders: &Builders,
+    seq: u64,
+    index: usize,
+    label: &str,
+) -> Option<Child> {
+    let text = Child::Text(intern(label)?);
+    let click = Click {
+        id: intern(&format!("lunacord-archive-page-{index}"))?,
+        key: KEYS + click_key(seq, Slot::Button(index)),
+    };
+    let style = Style {
+        flex: Some(Direction::Row),
+        width: Some(Length::Fraction(1.0)),
+        padding: Some(Edges::xy(10.0, 8.0)),
+        background: Some(Hsla::rgb(0x282C38, 1.0)),
+        text_color: Some(Hsla::rgb(0xA8B3FF, 1.0)),
+        align: Some(Align::Center),
+        justify: Some(Justify::Center),
+        pointer: true,
+        radius: Some(6.0),
+        ..Style::default()
+    };
+    // SAFETY: forwarded from the caller's contract.
+    unsafe { block(builders, style, Some(click), &[text]) }
+}
+
 /// # Safety
 /// As [`scrim`].
 unsafe fn block(
@@ -1407,6 +1574,23 @@ impl<M: Memory + Send + Sync + 'static> Redraw for FrameRedraw<M> {
 /// Routes the modals' clicks to `surface`.
 pub fn route<C: ModalClient>(surface: Surface<C>) -> bool {
     crate::hooks::click::route(KEYS, move |key, app| {
+        if let Some(id) = key
+            .checked_sub(crate::ui::message_archive::LINK_CLICK_OFFSET)
+            .filter(|id| *id != 0)
+            && let Some(url) = crate::ui::message_archive::link_for_click(id)
+        {
+            crate::shell::open_url(&url);
+            return;
+        }
+        if let Some(id) = key
+            .checked_sub(crate::ui::message_archive::PROFILE_CLICK_OFFSET)
+            .filter(|id| *id != 0)
+            && let Some(user_id) = crate::ui::message_archive::profile_for_click(id)
+        {
+            crate::shell::open_url(&format!("https://discord.com/users/{user_id}"));
+            redraw_if_wanted(app);
+            return;
+        }
         if let Some(id) = key
             .checked_sub(crate::ui::message_archive::IMAGE_CLICK_OFFSET)
             .filter(|id| *id != 0)

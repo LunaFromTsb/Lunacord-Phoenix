@@ -16,7 +16,7 @@ use time::{Duration, OffsetDateTime};
 
 /// The only names the CA can ever sign for (subdomains included).
 pub const CONSTRAINED_TO: &[&str] = &["discord.com", "discordapp.com", "discord.gg"];
-pub const CA_NAME: &str = "PhoeCord local CA (this computer only)";
+pub const CA_NAME: &str = "Lunacord Phoenix local CA (this computer only)";
 
 pub struct Authority {
     issuer: Issuer<'static, KeyPair>,
@@ -35,7 +35,7 @@ fn ca_params() -> Result<CertificateParams> {
     let mut p = CertificateParams::new(Vec::<String>::new())?;
     let mut dn = DistinguishedName::new();
     dn.push(DnType::CommonName, CA_NAME);
-    dn.push(DnType::OrganizationName, "PhoeCord");
+    dn.push(DnType::OrganizationName, "Lunacord Phoenix");
     p.distinguished_name = dn;
     p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
     p.key_usages = vec![
@@ -67,9 +67,19 @@ impl Authority {
             let cert = ca_params()?.self_signed(&key)?;
             write_private(&key_path, key.serialize_pem().as_bytes())?;
             std::fs::write(&cert_path, cert.pem())?;
+            std::fs::write(dir.join("ca.identity"), CA_NAME)?;
             tracing::info!("created a new local CA at {}", cert_path.display());
         }
         Authority::load(dir)
+    }
+
+    /// Whether a saved CA needs reissue to show the current product name.
+    pub fn needs_rebrand(dir: &Path) -> bool {
+        let marker = dir.join("ca.identity");
+        match std::fs::read_to_string(marker) {
+            Ok(identity) => identity != CA_NAME,
+            Err(_) => dir.join("ca.pem").exists() && dir.join("ca.key").exists(),
+        }
     }
 
     /// Load `ca.pem` + `ca.key` from `dir` without creating anything: an error when either is

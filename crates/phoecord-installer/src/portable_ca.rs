@@ -279,7 +279,7 @@ pub fn retire_legacy(
             .remove(&pem)
             .context("removing this folder's old PhoeCord certificate from Windows")?;
     }
-    for f in ["ca.pem", "ca.key"] {
+    for f in ["ca.pem", "ca.key", "ca.identity"] {
         let _ = std::fs::remove_file(data.join(f));
     }
     Ok(if was_trusted {

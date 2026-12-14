@@ -995,10 +995,10 @@ mod tests {
         assert_eq!(texts(&plan).last().map(String::as_str), Some("Hide"));
     }
 
-    /// Vencord's `messagelogger-edited`: each earlier text then "(edited)", muted, above the
-    /// message's current text (`content`), red once deleted only in the text style.
+    /// MessageLogger's `messagelogger-edited`: each earlier text then "(edited)", muted, below
+    /// the message's current text (`content`), red once deleted only in the text style.
     #[test]
-    fn edits_show_each_earlier_version_above_the_text() {
+    fn edits_show_each_earlier_version_below_the_text() {
         let mut f = Fixture::new(false);
         let mark = edited();
         let plan = f.plan(

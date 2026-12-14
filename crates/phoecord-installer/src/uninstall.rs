@@ -241,7 +241,7 @@ fn proxy_exes(env: &Env, entries: &[Entry]) -> Vec<PathBuf> {
 /// (`launch`, `run` and `paths` create the CA too, and only `setup` logs). Files the log lists are
 /// undone by their own step.
 fn remove_own_ca_files(env: &Env, entries: &[Entry], report: &mut UninstallReport) {
-    for name in ["ca.pem", "ca.key"] {
+    for name in ["ca.pem", "ca.key", "ca.identity"] {
         let path = env.data_dir.join(name);
         let logged = entries
             .iter()

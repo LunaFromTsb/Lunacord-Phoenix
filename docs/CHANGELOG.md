@@ -4,6 +4,21 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.1.5] - 2026-12-14
+
+### Fixed
+
+- MessageLogger now places earlier edited-message versions below the current message text.
+- Message Logs author names open the corresponding Discord user profile when clicked.
+- Message Logs supports bounded 100-entry pages with scrollbars and older/newer page controls, plus clickable message URLs.
+- The title-bar Message Logs button renders independently of settings-page discovery.
+- The certificate authority now identifies itself as Lunacord Phoenix; repair/install rotates the older PhoeCord-named certificate.
+- Discord media proxy thumbnail sizing is removed from archived image URLs, and previews can open in the browser for saving.
+
+### Notes
+
+- This release targets Windows 10/11 x64 only.
+
 ## [1.1.4] - 2026-12-14
 
 ### Fixed

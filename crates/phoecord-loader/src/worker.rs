@@ -4709,6 +4709,64 @@ pub fn gif_provider_surface(
     hooks.add(crate::found::View::GifPicker, surface);
 }
 
+/// Message Logs' paper button over the title bar, independent of settings-page discovery.
+pub fn message_logs_button_surface(
+    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+) {
+    use crate::hooks::{element, toolbox};
+    let found = scan
+        .element_builders()
+        .and_then(|builders| Ok((builders, scan.element_styling()?)))
+        .and_then(|both| Ok((both, scan.element_text()?, scan.element_clicks()?)));
+    let ((builders, styling), text, clicks) = match found {
+        Ok(found) => found,
+        Err(error) => {
+            log.log(&format!("message logs button: off ({error})"));
+            return;
+        }
+    };
+    if !toolbox::logs_route() {
+        log.log("message logs button: click route is already occupied");
+        return;
+    }
+    let abs = |rva: u32| base + rva as usize;
+    // SAFETY: these functions were uniquely located in the running client image.
+    let mut builders = unsafe {
+        element::Builders::at(
+            abs(builders.rva),
+            abs(builders.target.push_child_rva),
+            abs(builders.target.into_any_rva),
+        )
+        .with_styling(element::Styling::at(
+            abs(styling.rva),
+            abs(styling.target.interactivity_rva),
+            abs(styling.target.default_style_rva),
+            abs(styling.target.alloc_rva),
+        ))
+        .with_text(abs(text.rva))
+        .with_clicks(crate::hooks::click::Clicks::at(
+            abs(clicks.target.interactivity_rva),
+            abs(clicks.target.alloc_rva),
+        ))
+    };
+    if scan.element_layout().is_ok() {
+        // SAFETY: the style's layout function was located from this image.
+        builders = unsafe { builders.with_layout() };
+    }
+    if let Ok(icons) = located_icons(base) {
+        builders = builders.with_icons(icons);
+    }
+    let out: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    // SAFETY: these client builders are used only after the WindowChrome render.
+    let surface =
+        unsafe { toolbox::LogsButtonHook::new(crate::hooks::ProcessMemory, builders, out) };
+    hooks.add(crate::found::View::WindowChrome, surface);
+}
+
 /// The toolbox over the title bar (2.3.23): registered only when `[plugins.toolbox]` names a
 /// plugin at start and every function it is built and pinned with is found.
 pub fn toolbox_surface(
