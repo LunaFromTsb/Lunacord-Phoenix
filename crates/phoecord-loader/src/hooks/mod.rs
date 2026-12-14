@@ -162,6 +162,7 @@ pub mod dismiss;
 pub mod gateway;
 /// GifPaste: the picker's GIF send is taken.
 pub mod gif_paste;
+pub mod gif_provider;
 pub mod guard;
 pub mod http;
 /// The client's text field on Lunacord's pages (task 2.3.24).
@@ -179,6 +180,9 @@ pub mod lists;
 pub mod logger_marks;
 /// The theme from the client's start (task 2.4.20): a detour on `App::set_global::<ManaTheme>`.
 pub mod mana_theme;
+/// VoiceDownload's and PictureInPicture's buttons on the chat's own voice and video players
+/// (P.16, P.83; Discord 2.0.x).
+pub mod media_buttons;
 /// MessageLogger's red over a deleted message's media (Vencord parity).
 pub mod media_tint;
 /// The member list's marks on Discord 2.0.x, whose rows are UI nodes.

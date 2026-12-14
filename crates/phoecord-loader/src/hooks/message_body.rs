@@ -872,6 +872,14 @@ pub unsafe fn add<M: Memory + Clone + Send + Sync + 'static>(
 mod tests {
     use super::*;
 
+    /// The asks are one store for the process: a test that fills it past [`ASKS`] drops another
+    /// test's ask when they run at once. Every test that asks holds this first.
+    static ASKS_LOCK: Mutex<()> = Mutex::new(());
+
+    fn asks_lock() -> std::sync::MutexGuard<'static, ()> {
+        ASKS_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// The first bytes of `Styled::style` of a `Div` on Stable 2.0.101321 (`0x149e02830`).
     const STABLE_STYLE: [u8; 34] = [
         0x48, 0x83, 0xec, 0x28, 0x48, 0x8b, 0x01, 0x48, 0x85, 0xc0, 0x74, 0x06, 0x80, 0x78, 0x10,
@@ -1037,6 +1045,7 @@ mod tests {
 
     #[test]
     fn an_ask_stays_for_every_draw_until_its_row_asks_again_and_the_oldest_go_past_the_limit() {
+        let _asks = asks_lock();
         let ask_of = |message: u64| Ask {
             message,
             text: Some(Hsla::rgb(0xF23F43, 1.0)),
@@ -1176,6 +1185,7 @@ mod tests {
 
     #[test]
     fn a_body_asked_for_gets_the_earlier_versions_above_it() {
+        let _asks = asks_lock();
         use crate::hooks::element::stand_in;
         use crate::ui::kit::{Size, Tone};
         let mem = Bytes::default();

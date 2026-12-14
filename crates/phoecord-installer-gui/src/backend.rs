@@ -809,7 +809,6 @@ mod tests {
     /// listens on.
     #[cfg(unix)]
     fn fake_launch(dir: &Path, body: &str) -> (Paths, PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
         let paths = Paths {
             config: dir.join("config.toml"),
             data: dir.join("data"),
@@ -819,6 +818,22 @@ mod tests {
         std::fs::write(&exe, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
         (paths, exe)
+    }
+
+    /// Writes an executable script from a child `sh`, never through a descriptor of this
+    /// process: another test's `fork` would inherit an open one until its `exec`, and running the
+    /// script then fails with "Text file busy" (ETXTBSY), as it did on Linux CI.
+    #[cfg(unix)]
+    fn write_script(path: &Path, text: &str) {
+        use std::io::Write;
+        let mut sh = std::process::Command::new("/bin/sh")
+            .args(["-c", "cat > \"$0\" && chmod 755 \"$0\""])
+            .arg(path)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        sh.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+        assert!(sh.wait().unwrap().success());
     }
 
     #[cfg(unix)]

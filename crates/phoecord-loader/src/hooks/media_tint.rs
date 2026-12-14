@@ -37,7 +37,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Vencord's red, `#F23F43`.
 pub const RED: u32 = phoecord_plugins::message_logger::RED & 0x00FF_FFFF;
 /// How much of the red is over the media: enough to read as deleted, the picture still seen.
-pub const ALPHA: f32 = 0.3;
+pub const ALPHA: f32 = 0.45;
 /// The corners of Discord's media, in pixels.
 pub const CORNERS: f32 = 8.0;
 

@@ -935,6 +935,15 @@ fn wants_history(method: &str, route: &str) -> bool {
         && message_route_channel(route).is_some()
 }
 
+/// `POST /channels/{id}/messages`: keep the server's copy of messages we sent as soon as its
+/// successful REST response arrives. The gateway create can be missed or arrive after a quick
+/// self-delete, so this closes the gap before MessageLogger needs the message for deletion.
+fn wants_sent_message(method: &str, route: &str) -> bool {
+    method == "POST"
+        && route.trim_end_matches('/').ends_with("/messages")
+        && message_route_channel(route).is_some()
+}
+
 #[derive(Default)]
 struct State {
     cache: Cache,
@@ -1921,7 +1930,9 @@ impl Plugin for MessageLogger {
     fn wants(&self, event: &EventKind) -> bool {
         match event {
             EventKind::Dispatch { name } => wants_dispatch(name),
-            EventKind::RestResponse { method, route } => wants_history(method, route),
+            EventKind::RestResponse { method, route } => {
+                wants_history(method, route) || wants_sent_message(method, route)
+            }
             EventKind::Ui { name } => matches!(*name, "menu_action" | "modal_action"),
             _ => false,
         }
@@ -1988,6 +1999,17 @@ impl Plugin for MessageLogger {
                 } else {
                     Verdict::Pass
                 }
+            }
+            Event::RestResponse {
+                method,
+                route,
+                status,
+                body,
+            } if wants_sent_message(method, route) => {
+                if (200..300).contains(&status) && body.id_at(&["id"]).is_some() {
+                    self.remember(&s, st, body);
+                }
+                Verdict::Pass
             }
             Event::Dispatch {
                 name,

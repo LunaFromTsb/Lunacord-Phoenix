@@ -547,6 +547,15 @@ mod install {
         /// The allocation size to refuse; 0 refuses none.
         static REFUSE: AtomicUsize = AtomicUsize::new(0);
         static FREED: AtomicUsize = AtomicUsize::new(0);
+        /// [`FREED`] and the detours are one per process: the tests that install them run one
+        /// at a time, or one counts the other's frees.
+        static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+        fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+            ONE_AT_A_TIME
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        }
 
         extern "C" fn alloc(size: usize, align: usize) -> *mut u8 {
             if size == REFUSE.load(Ordering::Relaxed) {
@@ -666,6 +675,7 @@ mod install {
         /// record is left as it was. Needs no `attach`: neither swaps a picture.
         #[test]
         fn the_server_detours_allow_animation_and_pass_every_argument() {
+            let _one = one_at_a_time();
             let mut set = HookSet::new();
             // SAFETY: each stand-in has its builder's signature.
             unsafe {
@@ -710,6 +720,7 @@ mod install {
         /// The detours' state is one per process, so one test walks through every case.
         #[test]
         fn the_detours_replace_only_what_has_an_override_and_are_removed() {
+            let _one = one_at_a_time();
             let model = Arc::new(PictureOverrides::default());
             assert!(model.set_banner(7, "https://example.org/a-much-longer-banner-url.png"));
             assert!(model.set_decoration("a_asset", "https://e.org/d.png"));

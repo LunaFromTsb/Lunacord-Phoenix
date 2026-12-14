@@ -2154,11 +2154,11 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
 /// `plugin` with [`settings::specs`] in its manifest; a plugin with none is returned as it is.
 fn with_settings(plugin: Box<dyn Plugin>) -> Box<dyn Plugin> {
     let specs = settings::specs(&plugin.manifest().id);
-    if specs.is_empty() {
-        return plugin;
-    }
     let mut manifest = plugin.manifest().clone();
     manifest.settings = specs;
+    // This fork maintains and packages every built-in plugin under LunaRBX. Upstream source
+    // credits and license notices remain in the source and NOTICE file.
+    manifest.authors = vec!["LunaRBX".into()];
     Box::new(WithSettings {
         inner: plugin,
         manifest,

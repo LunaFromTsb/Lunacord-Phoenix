@@ -3992,6 +3992,7 @@ fn install_view_wraps(
         }
         role_button_surface(&mut hooks, &scan, base, log);
         crate::worker::role_dots_surface(&mut hooks, &scan, base, log);
+        crate::worker::media_buttons_surface(&mut hooks, &scan, base, log);
         crate::worker::title_bar_surface(&mut hooks, &scan, base, log);
         if settings.is_ok() {
             crate::worker::account_surface(
@@ -4011,6 +4012,7 @@ fn install_view_wraps(
             // On `PanelView`'s render with the account entries' own builders: it reads none of
             // the panel's fields, only what the render leaves in `out`.
             crate::worker::call_timer_surface(&mut hooks, &scan, base, log);
+            crate::worker::gif_provider_surface(&mut hooks, &scan, base, log);
             crate::worker::spotify_player_surface(&mut hooks, &scan, base, log);
         }
         // Not a view: its own inline hook.

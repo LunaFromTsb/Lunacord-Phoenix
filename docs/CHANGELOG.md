@@ -4,6 +4,24 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.0.9] - 2026-12-14
+
+GIF provider buttons in the GIF picker, download and PictureInPicture buttons on the chat's players, ReadAll's double click, a switch for the desktop shortcut, and MessageLogger fixes.
+
+### Added
+
+- VoiceDownload: a download button (⬇) on the chat's own voice message player, at its top right, on Discord 2.0.x: a click opens the voice message's file in the browser, which saves it (P.16). Not checked live on Stable yet
+- PictureInPicture: a button (⧉) on the chat's own video player, at its top right, on Discord 2.0.x: a click plays the video in PictureInPicture's small window (P.83). The client's player is not paused. Not checked live on Stable yet
+- Settings (Windows installer window): "Desktop shortcut" switch, on by default. Off, Lunacord Phoenix no longer puts the "Discord Phoenix (Lunacord Phoenix)" desktop shortcut back on the next start after it was deleted (`[shortcuts] desktop` in `config.toml`); the Start menu one stays (#845)
+- GifProviderSwitcher (P.12): Tenor / GIPHY / Klipy buttons on the GIF picker, and `klipy` as a choice of the `provider` setting. Synthetic tests only; not run on Phoenix.
+
+### Fixed
+
+- ReadAllNotificationsButton: a second click while the first run's request was still out started a run of its own; the two raced and Discord answered 429, so the button looked like it did nothing (#845). A click during a run now says it is already marking and sends nothing
+- ValidUser: a bot's embed that only mentions you (`<@your id>`, e.g. a voice log) pinged you with several accounts in the client: your own id was added to the message's `mentions` whenever the connection belonged to another account. None of the client's accounts is ever added now
+- MessageLogger remembers a successful own-message response from the send endpoint as well as the gateway event, covering quick deletions when the gateway create was missed or delayed.
+- Deleted message media uses a stronger red tint.
+
 ## [1.0.8] - 2026-12-14
 
 ### Added

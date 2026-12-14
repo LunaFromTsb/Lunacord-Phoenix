@@ -258,11 +258,13 @@ pub fn prepare_linux_views(
         toolbox_surface(&mut hooks, scan, structural_settings_page(), base, log);
     }
     call_timer_surface(&mut hooks, scan, base, log);
+    gif_provider_surface(&mut hooks, scan, base, log);
     spotify_player_surface(&mut hooks, scan, base, log);
     avatar_surface(&mut hooks, scan, base, log);
     radial_status_surface(&mut hooks, scan, base, log);
     role_button_surface(&mut hooks, scan, base, log);
     role_dots_surface(&mut hooks, scan, base, log);
+    media_buttons_surface(&mut hooks, scan, base, log);
     let skip = std::env::var(crate::hooks::skip::VAR).unwrap_or_default();
     if !skip.is_empty() {
         log.log(&format!("{}: leaving out {skip}", crate::hooks::skip::VAR));
@@ -1129,6 +1131,114 @@ pub fn role_button_surface(
     // builder only.
     unsafe {
         role_button::add(hooks, crate::hooks::ProcessMemory, builders, shared, out);
+    }
+}
+
+/// VoiceDownload's and PictureInPicture's buttons on the chat's own voice and video players
+/// (P.16, P.83; Discord 2.0.x): registered only when one of the two plugins is on at start and the
+/// element, text, style and click functions are found; each hooks its player's view render
+/// ([`crate::found::View::VoiceMessage`], [`crate::found::View::VideoPlayer`]), which only 2.0.x
+/// builds have. A click opens a voice message's link in the browser, or plays a video in
+/// PictureInPicture's window.
+pub fn media_buttons_surface(
+    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+) {
+    use crate::hooks::media_buttons::{self, Kind, MediaClicks};
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    let kinds = [Kind::Voice, Kind::Video]
+        .into_iter()
+        .filter(|k| config.is_enabled(k.plugin()))
+        .collect::<Vec<_>>();
+    if kinds.is_empty() {
+        return;
+    }
+    let found = (|| {
+        let builders = scan.element_builders().map_err(|e| e.to_string())?;
+        let text = scan.element_text().map_err(|e| e.to_string())?;
+        let styling = scan.element_styling().map_err(|e| e.to_string())?;
+        scan.element_layout().map_err(|e| e.to_string())?;
+        let clicks = scan.element_clicks().map_err(|e| e.to_string())?;
+        Ok::<_, String>((builders, text, styling, clicks))
+    })();
+    let (found, text, styling, clicks) = match found {
+        Ok(found) => found,
+        Err(e) => return log.log(&format!("media buttons: off ({e})")),
+    };
+    // SAFETY: each address is the unique match of that function's locator in this image, and the
+    // style's layout was located in it.
+    let builders = unsafe {
+        crate::hooks::element::Builders::at(
+            base + found.rva as usize,
+            base + found.target.push_child_rva as usize,
+            base + found.target.into_any_rva as usize,
+        )
+        .with_text(base + text.rva as usize)
+        .with_styling(crate::hooks::element::Styling::at(
+            base + styling.rva as usize,
+            base + styling.target.interactivity_rva as usize,
+            base + styling.target.default_style_rva as usize,
+            base + styling.target.alloc_rva as usize,
+        ))
+        .with_layout()
+        .with_clicks(crate::hooks::click::Clicks::at(
+            base + clicks.target.interactivity_rva as usize,
+            base + clicks.target.alloc_rva as usize,
+        ))
+    };
+    let looping = config
+        .plugins
+        .get(phoecord_plugins::picture_in_picture::PLUGIN_ID)
+        .and_then(|t| t.get(phoecord_plugins::picture_in_picture::SETTING_LOOP))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let action: media_buttons::Action = std::sync::Arc::new(move |kind, url: &str| {
+        let url = url.to_owned();
+        let done = match kind {
+            // The shell may take a moment: not on the client's UI thread.
+            Kind::Voice => {
+                std::thread::spawn(move || crate::shell::open_url(&url));
+                true
+            }
+            Kind::Video => crate::video_window::open(&phoecord_plugins::outside::Video {
+                url,
+                size: None,
+                looping,
+                title: "Picture in Picture".into(),
+            }),
+        };
+        if !done {
+            Logger::from_env().log(&format!("media buttons: {} click not run", kind.plugin()));
+        }
+    });
+    let clicks = MediaClicks::new(action);
+    if !clicks.route() {
+        return log.log("media buttons: off, clicks not routed");
+    }
+    let out: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    log.log(&format!(
+        "media buttons: on for {}",
+        kinds
+            .iter()
+            .map(|k| k.plugin())
+            .collect::<Vec<_>>()
+            .join(", ")
+    ));
+    // SAFETY: the builders are the client's own, and `add` puts each hook on its player's view
+    // render only.
+    unsafe {
+        media_buttons::add(
+            hooks,
+            &kinds,
+            crate::hooks::ProcessMemory,
+            builders,
+            clicks,
+            out,
+        );
     }
 }
 
@@ -4525,6 +4635,71 @@ pub fn account_surface(
         )
     };
     hooks.add(crate::found::View::AccountPanel, surface);
+}
+
+/// GifProviderSwitcher's selector on the GIF picker (P.12): registered only when the plugin is on
+/// at start and every function it is built, pinned and clicked with is found.
+pub fn gif_provider_surface(
+    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+) {
+    use crate::hooks::{element, gif_provider};
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    if !config.is_enabled("gif_provider_switcher") {
+        return;
+    }
+    let text = |e: crate::hooks::found::LocatorError| e.to_string();
+    let found = (|| {
+        let builders = scan.element_builders().map_err(text)?;
+        let styling = scan.element_styling().map_err(text)?;
+        scan.element_layout().map_err(text)?;
+        let label = scan.element_text().map_err(text)?;
+        let clicks = scan.element_clicks().map_err(text)?;
+        let host = settings_host_of_process()?;
+        Ok::<_, String>((builders, styling, label, clicks, host))
+    })();
+    let (builders, styling, label, clicks, host) = match found {
+        Ok(found) => found,
+        Err(e) => return log.log(&format!("gif provider selector: off ({e})")),
+    };
+    let abs = |rva: u32| base + rva as usize;
+    // SAFETY: each address is the unique match of that function's locator in this image, and the
+    // style's layout was located in it.
+    let builders = unsafe {
+        element::Builders::at(
+            abs(builders.rva),
+            abs(builders.target.push_child_rva),
+            abs(builders.target.into_any_rva),
+        )
+        .with_text(abs(label.rva))
+        .with_styling(element::Styling::at(
+            abs(styling.rva),
+            abs(styling.target.interactivity_rva),
+            abs(styling.target.default_style_rva),
+            abs(styling.target.alloc_rva),
+        ))
+        .with_layout()
+        .with_clicks(crate::hooks::click::Clicks::at(
+            abs(clicks.target.interactivity_rva),
+            abs(clicks.target.alloc_rva),
+        ))
+    };
+    let picker = gif_provider::Picker::default();
+    let drawn = picker.clone();
+    if !gif_provider::route(host.clone(), move |app| drawn.redraw(app)) {
+        return log.log("gif provider selector: off (the click is not routed)");
+    }
+    let out: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    // SAFETY: the functions are the client's own, and the surface goes on the picker's render
+    // only.
+    let surface = unsafe {
+        gif_provider::GifProviderHook::new(crate::hooks::ProcessMemory, builders, host, picker, out)
+    };
+    hooks.add(crate::found::View::GifPicker, surface);
 }
 
 /// The toolbox over the title bar (2.3.23): registered only when `[plugins.toolbox]` names a
