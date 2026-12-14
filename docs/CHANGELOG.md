@@ -4,6 +4,16 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.1.9] - 2026-12-14
+
+### Fixed
+
+- Archive images and browser links reuse bounded click slots; duplicate images have distinct clickable element IDs.
+- Loading and unavailable image previews remain clickable, across the preview width.
+- Removed the invisible hover-copy field. Message text uses Mana selectable text where decoded, with a visible native field fallback.
+- Windows 10/11 x64 only.
+
+
 ## [1.1.8] - 2026-12-14
 
 ### Fixed

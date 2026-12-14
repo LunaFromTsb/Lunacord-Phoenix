@@ -286,6 +286,8 @@ pub const LAYOUT_NAMES: &[&str] = &[
 /// hand-written entry. Each is on its own: a miss keeps only its hooks off.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Layouts {
+    #[serde(default = "not_decoded")]
+    pub selectable_text: Found<locate::selectable::Selectable>,
     pub switch_row: Found<SwitchRow>,
     /// The byte of the client state that holds the open settings page.
     pub settings_page_byte: Found<usize>,
@@ -412,6 +414,7 @@ impl Layouts {
     #[must_use]
     pub fn missed(why: &str) -> Layouts {
         Layouts {
+            selectable_text: Err(why.to_owned()),
             switch_row: Err(why.to_owned()),
             settings_page_byte: Err(why.to_owned()),
             text_input_len: Err(why.to_owned()),
@@ -438,6 +441,15 @@ impl Layouts {
     pub fn locate(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Layouts {
         let menu = locate::menu::message_context_menu(ix);
         Layouts {
+            selectable_text: locate::selectable::selectable(ix).map(|mut found| {
+                found.text_into_any = rva(found.text_into_any);
+                found.handle_new = rva(found.handle_new);
+                found.scope_into_any = rva(found.scope_into_any);
+                found.region_new = rva(found.region_new);
+                found.region_into_any = rva(found.region_into_any);
+                found.location = rva(found.location);
+                found
+            }),
             switch_row: switch_row(ix),
             settings_page_byte: locate::settings::settings_section(ix).map(|s| s.page_offset),
             text_input_len: locate::fields::text_fields(ix).map(|f| f.layout.text_input_size),

@@ -98,14 +98,19 @@ fn link_targets() -> &'static Mutex<LinkTargets> {
     LINKS.get_or_init(|| Mutex::new(LinkTargets::default()))
 }
 
+/// The archive renders at most 100 rows. Reuse click slots instead of allocating a callback
+/// for every historical URL ever viewed; every occurrence gets its own element identity.
+pub fn begin_frame() {
+    *image_links().lock().unwrap_or_else(|e| e.into_inner()) = ImageLinks::default();
+    *profile_links().lock().unwrap_or_else(|e| e.into_inner()) = ProfileLinks::default();
+    *link_targets().lock().unwrap_or_else(|e| e.into_inner()) = LinkTargets::default();
+}
+
 pub fn register_link(url: &str) -> Option<usize> {
     if !crate::shell::may_open(url) {
         return None;
     }
     let mut links = link_targets().lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(id) = links.by_url.get(url) {
-        return Some(*id);
-    }
     links.next = links.next.wrapping_add(1).max(1);
     let id = links.next;
     links.by_url.insert(url.to_owned(), id);
@@ -128,13 +133,6 @@ pub fn register_profile(user_id: &str) -> Option<usize> {
         return None;
     }
     let mut links = profile_links().lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((id, _)) = links
-        .by_id
-        .iter()
-        .find(|(_, saved)| saved.as_str() == user_id)
-    {
-        return Some(*id);
-    }
     links.next = links.next.wrapping_add(1).max(1);
     let id = links.next;
     links.by_id.insert(id, user_id.to_owned());
@@ -245,9 +243,6 @@ pub fn register_image(url: &str, width: u32, height: u32) -> usize {
         height: height.clamp(1, 2048),
     };
     let mut links = image_links().lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(id) = links.by_target.get(&target) {
-        return *id;
-    }
     links.next = links.next.wrapping_add(1).max(1);
     let id = links.next;
     links.by_target.insert(target.clone(), id);
@@ -720,6 +715,22 @@ pub fn avatar(row: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn archive_click_slots_reuse_frame_budget_and_distinguish_duplicate_images() {
+        begin_frame();
+        let first = register_image("https://cdn.discordapp.com/test.png", 320, 240);
+        let duplicate = register_image("https://cdn.discordapp.com/test.png", 320, 240);
+        assert_ne!(first, duplicate);
+        for n in 0..6000 {
+            begin_frame();
+            let url = format!("https://cdn.discordapp.com/{n}.png");
+            let id = register_image(&url, 320, 240);
+            assert_eq!(id, 1);
+            assert_eq!(image_for_click(id).unwrap().url, url);
+            assert_eq!(register_link(&url), Some(1));
+            assert_eq!(register_profile("123456789"), Some(1));
+        }
+    }
     #[test]
     fn tabs_filter_and_sort_the_persistent_entries() {
         let rows = vec![

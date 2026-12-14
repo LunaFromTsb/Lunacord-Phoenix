@@ -33,7 +33,7 @@ const REGION_NAME: &[u8] = b"scope";
 const SHORT: usize = 0x100;
 
 /// `SelectableText`, a `RenderOnce` moved into its `into_any_element`.
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TextLayout {
     pub size: usize,
     /// `u64` tag of the selection key: 0 hashes the `&Location` in `key`, 1
@@ -50,7 +50,7 @@ pub struct TextLayout {
 
 /// The selection scope: an `AnyElement` child, the handle and the key, with
 /// any other bytes zeroed.
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ScopeLayout {
     pub size: usize,
     pub child: usize,
@@ -71,7 +71,7 @@ const fn two_rcs() -> usize {
     0x10
 }
 
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Selectable {
     /// `fn(out: *mut AnyElement, text: *mut SelectableText, caller: &Location)`.
     pub text_into_any: usize,

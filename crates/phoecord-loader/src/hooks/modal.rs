@@ -520,6 +520,7 @@ unsafe fn archive_scrim(
     mut inputs: Option<InputDraw<'_>>,
 ) -> Option<Child> {
     use crate::ui::message_archive as archive;
+    archive::begin_frame();
     let filter = view.body.iter().find(|item| {
         matches!(&item.item,
         ModalItem::Field { id, .. } if id == "filter")
@@ -641,8 +642,7 @@ unsafe fn archive_scrim(
                 "↑ Load newer 100",
             ));
         }
-        let mut row_index = 0usize;
-        for row in &snapshot.rows {
+        for (row_index, row) in snapshot.rows.iter().enumerate() {
             let deleted = row["kind"] == "deleted";
             let color = if deleted { 0xF23F43 } else { 0xDBDEE1 };
             let mut heading = Vec::new();
@@ -687,33 +687,27 @@ unsafe fn archive_scrim(
                 &heading,
             ));
             if let Some(message) = row["content"].as_str().filter(|text| !text.is_empty()) {
-                content.extend(archive_text(builders, message, color, row_index));
-                // Native fields support drag selection and Ctrl+C; changes here are deliberately
-                // never written to the saved archive. Keep the normal linked rendering above.
-                if let Some(input) = inputs.as_mut() {
+                if crate::hooks::selectable_text::available() {
+                    content.extend(archive_text(builders, message, color, row_index));
+                } else if let Some(input) = inputs.as_mut() {
+                    // When this client lacks selectable text locators, show a real field directly
+                    // instead of a hidden hover area. Edits never change the saved archive.
                     if let Some(field) = builders.text_input(
                         mem,
                         &mut *input.fields,
                         input.at,
                         100_000 + row_index,
                         message,
-                        "Select text to copy",
+                        "",
                         |_| {},
                     ) {
-                        content.extend(
-                            builders
-                                .block(&Block {
-                                    hover: crate::hooks::element::Hover::Lift {
-                                        group: intern(&format!("lunacord-copy-{row_index}"))?,
-                                        until: 0.0,
-                                    },
-                                    children: &[field],
-                                    ..Block::default()
-                                })
-                                .ok()
-                                .map(|built| built.element),
-                        );
+                        content.extend(block(builders, text_style(14.0, color), None, &[field]));
                     }
+                    if message.contains("https://") {
+                        content.extend(archive_text(builders, message, color, row_index));
+                    }
+                } else {
+                    content.extend(archive_text(builders, message, color, row_index));
                 }
             }
             if let Some(was) = row["was"].as_str() {
@@ -963,7 +957,6 @@ unsafe fn archive_scrim(
                 None,
                 &line,
             ));
-            row_index += 1;
         }
         if snapshot.can_older {
             messages.extend(archive_page_button(
@@ -1353,26 +1346,31 @@ unsafe fn archive_image(
     height: u32,
     image_id: usize,
 ) -> Option<Child> {
-    match crate::ui::message_archive::preview_status(url) {
-        Some(true) => {}
-        Some(false) => {
-            return unsafe {
-                text(
-                    builders,
-                    "Preview unavailable (the image may have expired).",
-                    text_style(13.0, 0xB5BAC1),
-                )
-            };
-        }
-        None => return unsafe { text(builders, "Loading image...", text_style(13.0, 0xB5BAC1)) },
-    }
     let room = 380.0f32;
     let (mut w, mut h) = (width.max(1) as f32, height.max(1) as f32);
     let scale = (room / w).min(280.0 / h).min(1.0);
     w = (w * scale).max(1.0);
     h = (h * scale).max(1.0);
     // SAFETY: forwarded from the caller's contract.
-    let picture = unsafe { builders.image(url, w, h)? };
+    let picture = match crate::ui::message_archive::preview_status(url) {
+        Some(true) => unsafe { builders.image(url, w, h) }.or_else(|| unsafe {
+            text(builders, "Click to open image", text_style(13.0, 0x00A8FC))
+        })?,
+        Some(false) => unsafe {
+            text(
+                builders,
+                "Preview unavailable - click to open image",
+                text_style(13.0, 0xB5BAC1),
+            )
+        }?,
+        None => unsafe {
+            text(
+                builders,
+                "Loading image - click to open",
+                text_style(13.0, 0xB5BAC1),
+            )
+        }?,
+    };
     let click = Click {
         id: intern(&format!("lunacord-archive-image-preview-{image_id}"))?,
         key: KEYS + crate::ui::message_archive::IMAGE_CLICK_OFFSET + image_id,
@@ -1383,6 +1381,7 @@ unsafe fn archive_image(
             builders,
             Style {
                 pointer: true,
+                width: Some(Length::Fraction(1.0)),
                 ..Style::default()
             },
             Some(click),
@@ -1412,11 +1411,25 @@ unsafe fn archive_text(
             .filter_map(|prefix| tail.find(prefix).map(|at| cursor + at))
             .min();
         let Some(start) = next else {
-            parts.extend(unsafe { text(builders, &value[cursor..], text_style(14.0, color)) });
+            parts.extend(unsafe {
+                archive_piece(
+                    builders,
+                    &value[cursor..],
+                    color,
+                    row_index * (1usize << 32) + cursor,
+                )
+            });
             break;
         };
         if start > cursor {
-            parts.extend(unsafe { text(builders, &value[cursor..start], text_style(14.0, color)) });
+            parts.extend(unsafe {
+                archive_piece(
+                    builders,
+                    &value[cursor..start],
+                    color,
+                    row_index * (1usize << 32) + cursor,
+                )
+            });
         }
         let end = value[start..]
             .char_indices()
@@ -1436,7 +1449,14 @@ unsafe fn archive_text(
             link_end -= value[..link_end].chars().next_back().unwrap().len_utf8();
         }
         if link_end <= start {
-            parts.extend(unsafe { text(builders, &value[start..end], text_style(14.0, color)) });
+            parts.extend(unsafe {
+                archive_piece(
+                    builders,
+                    &value[start..end],
+                    color,
+                    row_index * (1usize << 32) + start,
+                )
+            });
             cursor = end.max(start + 1);
             continue;
         }
@@ -1465,7 +1485,9 @@ unsafe fn archive_text(
             parts.extend(link);
             link_index += 1;
         } else {
-            parts.extend(unsafe { text(builders, url, text_style(14.0, color)) });
+            parts.extend(unsafe {
+                archive_piece(builders, url, color, row_index * (1usize << 32) + start)
+            });
         }
         cursor = link_end;
         if link_end == end {
@@ -1473,7 +1495,7 @@ unsafe fn archive_text(
         }
     }
     if parts.is_empty() {
-        parts.extend(unsafe { text(builders, value, text_style(14.0, color)) });
+        parts.extend(unsafe { archive_piece(builders, value, color, row_index * (1usize << 32)) });
     }
     let row = unsafe {
         block(
@@ -1488,6 +1510,18 @@ unsafe fn archive_text(
         )
     };
     row.into_iter().collect()
+}
+
+/// # Safety
+/// Uses the current client's native element functions on the render thread.
+unsafe fn archive_piece(builders: &Builders, value: &str, color: u32, key: usize) -> Option<Child> {
+    // SAFETY: archive renders run on the native UI thread; the kit validates decoded layouts.
+    if let Some(child) = unsafe { crate::hooks::selectable_text::draw(value, key + 1) } {
+        // SAFETY: move the selectable region once into its styled parent.
+        return unsafe { block(builders, text_style(14.0, color), None, &[child]) };
+    }
+    // SAFETY: plain text uses the same current native builders.
+    unsafe { text(builders, value, text_style(14.0, color)) }
 }
 
 /// A page control at the edge of the scrolling archive window.

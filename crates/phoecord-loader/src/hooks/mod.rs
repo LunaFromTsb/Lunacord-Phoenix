@@ -715,3 +715,5 @@ mod tests {
         assert_eq!(b.guard(&log, || 1, || -> i32 { panic!("x") }), 1);
     }
 }
+
+pub mod selectable_text;
