@@ -4714,9 +4714,11 @@ pub fn toolbox_surface(
     use crate::hooks::{element, switch, toolbox};
     use phoecord_transport::config::{Config, Paths};
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
-    let Some(wanted) = crate::ui::toolbox::wanted(&config) else {
-        return;
-    };
+    let wanted = crate::ui::toolbox::wanted(&config).unwrap_or(crate::ui::toolbox::Toolbox {
+        plugins: Vec::new(),
+        top: 4.0,
+        side: crate::ui::toolbox::Side::Right(180.0),
+    });
     let found = scan
         .element_builders()
         .and_then(|b| Ok((b, scan.element_styling()?)))

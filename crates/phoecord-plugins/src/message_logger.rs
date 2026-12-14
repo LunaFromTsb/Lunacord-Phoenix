@@ -955,9 +955,6 @@ struct State {
     /// When (Unix ms) a message that arrived with a `nonce` (one this client sent) was created,
     /// to tell the client's own swap of a pending copy from a deletion.
     born: BTreeMap<u64, u64>,
-    /// Removals the client made while it swapped a message it had just sent: not deletions, so
-    /// they are neither kept nor put back.
-    swapped: HashSet<u64>,
     /// The newest message id seen per channel.
     newest: BTreeMap<u64, u64>,
     /// Accounts whose saved history was read in this run.
@@ -1017,7 +1014,6 @@ impl MessageLogger {
                 m.vencord = Some("MessageLogger".into());
                 m.menu = vec![
                     MenuEntry::new(MENU_REMOVE_DELETED, "menu-remove-deleted").with_icon("Trash"),
-                    MenuEntry::new(MENU_CLEAR_LOGS, "menu-clear-logs").with_icon("Trash"),
                 ];
                 m
             },
@@ -1314,11 +1310,33 @@ impl MessageLogger {
         }
     }
 
-    fn write(&self, host: &mut dyn Host, s: &Settings, kind: &str, msg: &Val, was: Option<&str>) {
-        if !s.write_log {
-            return;
-        }
-        let line = serde_json_line(kind, msg, was);
+    fn write(&self, host: &mut dyn Host, _s: &Settings, kind: &str, msg: &Val, was: Option<&str>) {
+        // The archive is append-only and independent of the bounded on-screen cache and its
+        // retention settings. Include the complete message for attachment and embed previews.
+        let mut row: serde_json::Value = serde_json::from_str(&serde_json_line(kind, msg, was))
+            .expect("the log serializer produces JSON");
+        row["message"] = slim(msg).to_json();
+        row["account"] = host.self_id().map(|id| id.to_string()).into();
+        row["ghost_pinged"] = host
+            .self_id()
+            .is_some_and(|me| {
+                let mentioned = msg.get("mentions").is_some_and(|mentions| {
+                    mentions
+                        .as_list()
+                        .iter()
+                        .any(|user| user.id_at(&["id"]) == Some(me))
+                });
+                let ping = format!("<@{me}>");
+                let nickname_ping = format!("<@!{me}>");
+                let contained_ping =
+                    |text: &str| text.contains(&ping) || text.contains(&nickname_ping);
+                (kind == "deleted" && mentioned)
+                    || (kind == "edited"
+                        && was.is_some_and(contained_ping)
+                        && !contained_ping(&content_of(msg).unwrap_or_default()))
+            })
+            .into();
+        let line = row.to_string();
         if let Err(e) = host.append_data(LOG_FILE, &line) {
             host.log(&format!("could not write {LOG_FILE}: {e}"));
         }
@@ -1479,14 +1497,20 @@ impl MessageLogger {
         let Some(m) = payload.get("d").cloned() else {
             return Verdict::Pass;
         };
-        let (Some(id), Some(new)) = (m.id_at(&["id"]), content_of(&m)) else {
+        let Some(id) = m.id_at(&["id"]) else {
             return Verdict::Pass;
         };
+        let new = content_of(&m)
+            .or_else(|| st.known(id).and_then(content_of))
+            .unwrap_or_default();
         let flags_of = |v: &Val| v.get("flags").and_then(Val::as_i64).unwrap_or(0);
         if flags_of(&m) & EPHEMERAL != 0 {
             return Verdict::Pass;
         }
-        let Some(old) = st.known(id).cloned() else {
+        let Some(old) = st.known(id).cloned().or_else(|| {
+            m.id_at(&["channel_id"])
+                .and_then(|channel| host.phoenix_message(channel, id))
+        }) else {
             if flags_of(&m) & LOADING == 0 {
                 self.remember(s, st, &m);
             }
@@ -1504,7 +1528,19 @@ impl MessageLogger {
         }
         // An update need not repeat everything: what it leaves out stays.
         let mut next = slim(&m);
-        for key in ["timestamp", "attachments", "guild_id", "author"] {
+        for key in [
+            "content",
+            "channel_id",
+            "timestamp",
+            "attachments",
+            "guild_id",
+            "author",
+            "member",
+            "embeds",
+            "mentions",
+            "mention_roles",
+            "mention_everyone",
+        ] {
             if next.get(key).is_none()
                 && let Some(kept) = old.get(key)
             {
@@ -1576,8 +1612,8 @@ impl MessageLogger {
             self.remember(s, st, &next);
             return verdict;
         }
-        if old_text != new {
-            self.write(host, s, "edited", &m, Some(&old_text));
+        if old_text != new || changes.len() != known {
+            self.write(host, s, "edited", &next, Some(&old_text));
         }
         st.cache.pop(id);
         let e = Logged {
@@ -1751,9 +1787,8 @@ impl MessageLogger {
         let Some(id) = payload.id_at(&["d", "id"]) else {
             return Verdict::Pass;
         };
-        if st.swapped.remove(&id) {
-            return Verdict::Pass;
-        }
+        // A local pending-copy removal is not proof of a server deletion. If Discord confirms
+        // the deletion, keep it even when the message was sent only moments ago.
         let channel = payload.id_at(&["d", "channel_id"]);
         let guild = payload.id_at(&["d", "guild_id"]);
         let dropped = {
@@ -2044,11 +2079,6 @@ impl Plugin for MessageLogger {
                         host.log(&format!(
                             "message_logger: the client removed message {id} right after sending it (its pending copy swapped): not a deletion, not kept"
                         ));
-                        st.cache.pop(id);
-                        if st.swapped.len() > 256 {
-                            st.swapped.clear();
-                        }
-                        st.swapped.insert(id);
                         return Verdict::Pass;
                     }
                     // A message of yours Phoenix drew from its cache: read it now, before

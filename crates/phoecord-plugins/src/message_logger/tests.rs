@@ -172,7 +172,7 @@ fn matching_rules() {
     }));
     assert!(!p.wants(&EventKind::Send { op: 3 }));
     let menu: Vec<&str> = p.manifest().menu.iter().map(|m| m.id.as_str()).collect();
-    assert_eq!(menu, [MENU_REMOVE_DELETED, MENU_CLEAR_LOGS]);
+    assert_eq!(menu, [MENU_REMOVE_DELETED]);
 }
 
 /// Sunbird drops the deletion of a kept message: where the row draws it, the client never hears
@@ -606,7 +606,7 @@ fn a_message_the_client_removed_itself_comes_back() {
 /// The client removing the copy of a message it has just sent (a GIF's send path) is not a
 /// deletion: nothing is kept, nothing comes back as a second message.
 #[test]
-fn a_pending_copy_the_client_swaps_is_not_a_deletion() {
+fn a_pending_copy_is_not_logged_until_a_real_server_deletion_confirms_it() {
     for rows in [true, false] {
         let (p, marks) = if rows { in_rows() } else { text_mode() };
         let mut h = host();
@@ -622,11 +622,19 @@ fn a_pending_copy_the_client_swaps_is_not_a_deletion() {
                 r#"{{"op":0,"t":"{LOCAL_DELETE_EVENT}","d":{{"id":"140","channel_id":"9"}}}}"#
             ),
         );
-        let (v, d) = delete(&p, &mut h, 140, 9);
-        assert_eq!(v, Verdict::Pass);
-        assert_eq!(d.str_at(&["t"]), Some("MESSAGE_DELETE"));
         assert!(marks.get(140).is_none());
+        assert!(h.lines.is_empty(), "a local swap alone is not archived");
         assert!(h.logs.iter().any(|l| l.contains("pending copy swapped")));
+        let (v, _) = delete(&p, &mut h, 140, 9);
+        assert_ne!(
+            v,
+            Verdict::Pass,
+            "a confirmed quick deletion must be retained"
+        );
+        assert!(marks.get(140).is_some());
+        let archived: serde_json::Value = serde_json::from_str(h.lines.last().unwrap()).unwrap();
+        assert_eq!(archived["content"], "gif");
+        assert_eq!(archived["account"], "1");
     }
 }
 
@@ -899,6 +907,57 @@ fn write_log_appends_json_lines() {
     let deleted: serde_json::Value = serde_json::from_str(&h.lines[1]).unwrap();
     assert_eq!(deleted["kind"], "deleted");
     assert_eq!(deleted["content"], "b");
+}
+
+#[test]
+fn sent_response_without_gateway_create_is_archived_on_delete() {
+    let (p, marks) = in_rows();
+    let mut h = host();
+    let mut response = j(
+        r#"{"id":"241","channel_id":"9","content":"sent via REST","author":{"id":"1"},"attachments":[]}"#,
+    );
+    assert!(p.wants(&EventKind::RestResponse {
+        method: "POST",
+        route: "/channels/9/messages"
+    }));
+    p.on_event(
+        &mut h,
+        Event::RestResponse {
+            method: "POST",
+            route: "/channels/9/messages",
+            status: 200,
+            body: &mut response,
+        },
+    );
+    delete(&p, &mut h, 241, 9);
+    assert!(marks.get(241).is_some());
+    let row: serde_json::Value = serde_json::from_str(&h.lines[0]).unwrap();
+    assert_eq!(row["message"]["content"], "sent via REST");
+    assert_eq!(row["account"], "1");
+}
+
+#[test]
+fn attachment_only_update_keeps_the_original_and_archives_its_removal() {
+    let (p, marks) = in_rows();
+    let mut h = host();
+    dispatch(
+        &p,
+        &mut h,
+        r#"{"op":0,"t":"MESSAGE_CREATE","d":{"id":"242","channel_id":"9","content":"","author":{"id":"1"},"attachments":[{"id":"99","filename":"photo.png","url":"https://cdn.discordapp.com/attachments/9/99/photo.png"}]}}"#,
+    );
+    dispatch(
+        &p,
+        &mut h,
+        r#"{"op":0,"t":"MESSAGE_UPDATE","d":{"id":"242","channel_id":"9","attachments":[]}}"#,
+    );
+    let mark = marks
+        .get(242)
+        .expect("attachment removal has a history mark");
+    assert_eq!(mark.removed_attachments.len(), 1);
+    assert!(
+        !h.lines.is_empty(),
+        "the archive is written even with the legacy write_log flag off"
+    );
 }
 
 #[test]

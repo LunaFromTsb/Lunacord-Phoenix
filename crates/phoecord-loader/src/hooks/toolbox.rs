@@ -57,6 +57,31 @@ const GAP: f32 = 12.0;
 pub const TOOLBOX_KEYS: usize = crate::hooks::click::ROUTED_KEYS + (10 << 20);
 /// The button's key (less [`TOOLBOX_KEYS`]).
 const KEY_BUTTON: usize = 0;
+const KEY_LOGS: usize = 1;
+
+/// Opens the packaged log viewer as a separate window so the archive survives channel changes.
+fn open_logs() {
+    let mut candidates = Vec::new();
+    if let Some(root) = phoecord_core::portable::current() {
+        candidates.push(root.root().join("lunacord-phoenix-installer.exe"));
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from) {
+        candidates.push(local.join("Lunacord Phoenix/lunacord-phoenix-installer.exe"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        candidates.push(exe.with_file_name("lunacord-phoenix-installer.exe"));
+    }
+    for exe in candidates {
+        if exe.is_file() {
+            match std::process::Command::new(&exe).arg("--logs").spawn() {
+                Ok(_) => return,
+                Err(e) => crate::log::Logger::from_env()
+                    .log(&format!("message logs: could not open viewer: {e}")),
+            }
+        }
+    }
+    crate::log::Logger::from_env().log("message logs: installer viewer executable was not found");
+}
 /// The menu's panel colours, as the account panel's card.
 const MENU_BACKGROUND: u32 = 0x161618;
 const MENU_BORDER: u32 = 0x2b2b2e;
@@ -85,6 +110,8 @@ pub fn route<S: ToolboxSource + Clone + Send + Sync + 'static>(source: S) -> boo
         if key == KEY_BUTTON {
             source.set_toolbox_open(!source.toolbox_open());
             redraw(app);
+        } else if key == KEY_LOGS {
+            open_logs();
         }
     })
 }
@@ -202,7 +229,20 @@ impl<M: Memory + Send + Sync + 'static, S: ToolboxSource> ToolboxHook<M, S> {
             key_base: TOOLBOX_KEYS,
         };
         // SAFETY: forwarded from the caller's contract.
-        let Some(button) = (unsafe { kit.draw(&button(open)) }) else {
+        let logs = Node::button(
+            "Open Logs",
+            Tone::Muted,
+            Press {
+                id: "lunacord-message-logs".into(),
+                key: KEY_LOGS,
+            },
+        );
+        let node = if self.wanted.plugins.is_empty() {
+            logs
+        } else {
+            Node::row(8.0, vec![button(open), logs])
+        };
+        let Some(button) = (unsafe { kit.draw(&node) }) else {
             return Ok(false);
         };
         let mut children = vec![button];

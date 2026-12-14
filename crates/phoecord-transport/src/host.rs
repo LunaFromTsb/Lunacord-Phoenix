@@ -714,7 +714,9 @@ impl Host for ProxyHost<'_> {
                 .create(true)
                 .append(true)
                 .open(&path)?;
-            writeln!(f, "{line}")
+            f.write_all(format!("{line}\n").as_bytes())?;
+            // MessageLogger's permanent archive must reach disk before reporting success.
+            f.sync_data()
         };
         write().map_err(|e| e.to_string())
     }

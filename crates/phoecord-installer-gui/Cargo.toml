@@ -30,6 +30,7 @@ anyhow.workspace = true
 dirs.workspace = true
 eframe = { version = "0.33", default-features = false, features = ["accesskit", "default_fonts", "glow", "persistence", "wayland", "x11"] }
 egui-phosphor = "0.11"
+egui_extras = { version = "0.33", default-features = false, features = ["http", "image"] }
 fastrand = "2"
 # The themes tab decodes the background picture for its preview; webp and bmp are among the
 # formats its picker offers.
@@ -70,7 +71,7 @@ binaries = [
     { path = "lunacord-phoenix-installer", main = true },
     { path = "lunacord-phoenix", main = false },
 ]
-formats = ["nsis", "app", "dmg", "deb"]
+formats = ["nsis"]
 # The licences travel with the app (owner, PR #66 review): next to the exe on Windows, in
 # Contents/Resources of the .app on macOS, in /usr/lib/phoecord-installer on Linux.
 resources = [

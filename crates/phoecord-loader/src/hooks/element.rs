@@ -618,6 +618,9 @@ pub struct Composed<'a> {
     /// painted last: live on 2.0.101321, 2026-12-13) are drawn over it. It has no handler, so
     /// GPUI gives it no hitbox and the pointer goes through to the row.
     pub tint: Option<style::Hsla>,
+    /// Paint the tint over the content, including images rendered by deferred child views.
+    /// The layer has no hitbox, and our pinned controls are still painted above it.
+    pub tint_over_content: bool,
     /// Pixels the children below are moved right, into the message text's column: they go into
     /// one column `div` with this left padding. `0.0`: straight into the root.
     pub indent: f32,
@@ -1322,6 +1325,7 @@ impl Builders {
                 }
             }
             let list = address(&mut root) + CHILDREN;
+            let mut front_tint = None;
             if let (Some(color), Some(styling)) = (tint, styling) {
                 let mut layer = DivSlot([0; 0x90]);
                 (self.div)(address(&mut layer), location);
@@ -1333,7 +1337,11 @@ impl Builders {
                 (self.into_any)(address(&mut element), address(&mut layer));
                 // First in the root, so everything after it (the client's element with its hover
                 // toolbar, the lines) is painted over it.
-                (self.push_child)(list, address(&mut element));
+                if composed.tint_over_content {
+                    front_tint = Some(element);
+                } else {
+                    (self.push_child)(list, address(&mut element));
+                }
             }
             for element in &mut made_above {
                 (self.push_child)(list, address(element));
@@ -1361,6 +1369,9 @@ impl Builders {
                         (self.push_child)(list, address(element));
                     }
                 }
+            }
+            if let Some(mut layer) = front_tint {
+                (self.push_child)(list, address(&mut layer));
             }
             if let (Some((children, at)), Some(styling)) = (pinned, styling) {
                 let mut holder = DivSlot([0; 0x90]);
@@ -2804,6 +2815,47 @@ mod tests {
         };
         // SAFETY: as above.
         assert_eq!(unsafe { unstyled.compose(&mem, at, &tint_only) }, Ok(false));
+    }
+
+    #[test]
+    fn foreground_tint_is_painted_after_the_clients_deferred_media() {
+        let mut out = ORIGINAL;
+        let at = (&raw mut out) as usize;
+        let mem = Words {
+            at,
+            words: ORIGINAL,
+        };
+        stand_in::take();
+        let composed = Composed {
+            tint: Some(style::Hsla::rgb(0xF2_3F43, 0.25)),
+            tint_over_content: true,
+            ..Composed::default()
+        };
+        // SAFETY: stand-in functions and a writable four-word output.
+        assert_eq!(
+            unsafe { stand_in::BUILDERS.compose(&mem, at, &composed) },
+            Ok(true)
+        );
+        let calls = stand_in::take();
+        let root = calls
+            .iter()
+            .find_map(|call| match call {
+                stand_in::Call::IntoAny { out: output, div } if *output == at => Some(*div),
+                _ => None,
+            })
+            .unwrap();
+        let pushed: Vec<_> = calls
+            .iter()
+            .filter_map(|call| match call {
+                stand_in::Call::Push { children, child } if *children == root + CHILDREN => {
+                    Some(*child)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pushed.len(), 2);
+        assert_eq!(pushed[0], ORIGINAL);
+        assert_ne!(pushed[1], ORIGINAL, "the red layer covers opaque media");
     }
 
     /// What goes under a message starts in its text column (live on 2.0.101321, 2026-12-13: it

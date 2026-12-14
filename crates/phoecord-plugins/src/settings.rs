@@ -677,12 +677,6 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 Val::Int(5000),
                 "setting-cache-size",
             ),
-            SettingSpec::new(
-                "write_log",
-                SettingKind::Bool,
-                Val::Bool(true),
-                "setting-write-log",
-            ),
         ],
         "music_rich_presence" => vec![
             SettingSpec::choice(

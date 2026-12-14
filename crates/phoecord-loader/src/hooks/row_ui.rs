@@ -757,7 +757,14 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
             .collect();
         let composed = Composed {
             around: plan.around.and_then(around_style),
-            tint: plan.around.and_then(tint),
+            // Image previews may be deferred views: a tint behind the row disappears under
+            // their opaque pixels. Paint the deleted-row tint over its content instead.
+            tint: if plan.deleted {
+                Some(Hsla::rgb(super::media_tint::RED, 0.25))
+            } else {
+                plan.around.and_then(tint)
+            },
+            tint_over_content: plan.deleted,
             indent: plan.indent,
             hide: plan.hide,
             group: (!pinned.is_empty() || plan.reveals).then_some(ROW_GROUP),

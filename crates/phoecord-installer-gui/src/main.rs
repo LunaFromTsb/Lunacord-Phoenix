@@ -14,6 +14,7 @@ mod backend;
 #[cfg(debug_assertions)]
 mod devshot;
 mod discord_build;
+mod message_logs;
 mod motion;
 mod onboarding;
 mod packages;
@@ -32,6 +33,9 @@ mod window;
 
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|arg| arg == "--logs") {
+        return message_logs::run();
+    }
     // `lunacord-phoenix launch` shows this while the setup of an update runs; nothing else is done.
     if let Some(r) = update_splash::maybe_run(&args) {
         return r;
