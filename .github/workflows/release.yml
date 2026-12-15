@@ -94,11 +94,10 @@ jobs:
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"; else tag="dev-${GITHUB_SHA::7}"; fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-      - name: Build the CLI
-        run: cargo build --release --locked -p phoecord-cli
-      - name: Build the loader (version.dll)
-        if: matrix.windows
-        run: cargo build --release --locked -p phoecord-loader
+      - name: Build the CLI and loader (version.dll)
+        # The CLI's loader dependency disables default features. Build both packages in one Cargo
+        # invocation so feature unification enables the Windows DLL UI used by download::save_as.
+        run: cargo build --release --locked -p phoecord-cli -p phoecord-loader
       - name: Build the settings window (lunacord-phoenix-installer.exe, in the portable zip)
         if: matrix.windows
         run: cargo build --release --locked -p phoecord-installer-gui
