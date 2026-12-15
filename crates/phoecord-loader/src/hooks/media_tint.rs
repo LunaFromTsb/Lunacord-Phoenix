@@ -550,16 +550,21 @@ mod tests {
             mem.word(out + 8 * i, w);
         }
         let (media, skipped) = find(&mem, IMAGE, out, SHAPE);
-        assert_eq!(skipped, 1, "the half-sized one");
-        assert_eq!(media.len(), 1);
+        assert_eq!(skipped, 0, "fractional sizes are supported");
+        assert_eq!(media.len(), 2);
         assert_eq!(media[0].slot, at);
         assert_eq!(media[0].wrapper.width, Some(Length::Px(320.0)));
+        assert_eq!(media[1].wrapper.width, Some(Length::Fraction(0.5)));
         crate::hooks::element::stand_in::take();
         // SAFETY: the stand-in builders; the slot is `parent`'s own memory.
         let done = unsafe { tint(&crate::hooks::element::stand_in::BUILDERS, &mem, &media) };
-        assert_eq!(done, Ok(1));
+        assert_eq!(done, Ok(2));
         assert_ne!(parent[..4], [1, good, PIC, 0], "the picture is wrapped");
-        assert_eq!(parent[4..8], [1, half, PIC, 0]);
+        assert_ne!(
+            parent[4..8],
+            [1, half, PIC, 0],
+            "the fractional picture is wrapped too"
+        );
         // Without the style functions nothing is touched.
         let mut unstyled = crate::hooks::element::stand_in::BUILDERS;
         unstyled.styling = None;

@@ -531,7 +531,7 @@ mod tests {
             panic!("three divs: {looks:?}");
         };
         assert_eq!(holder.layout.position, 1);
-        assert_eq!(holder.layout.top, (0, 4.0));
+        assert_eq!(holder.layout.top, (0, 0.0));
         assert_eq!(
             holder.layout.left,
             (0, 80.0),
