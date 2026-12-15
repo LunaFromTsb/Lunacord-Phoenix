@@ -2,12 +2,16 @@
 
 All notable changes to the project ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [SemVer](https://semver.org/)). Every PR adds its line under "Unreleased"; a release moves those lines under its version and date.
 
-## [Unreleased]
+## [1.1.12] - 2026-12-15
 
 ### Fixed
 
 - Install the Message Logs Ctrl+C shortcut independently of composer plugins and the loader's MessageLogger setting. Proxy-owned MessageLogger sessions previously left the shortcut uninstalled.
 - Hide bot-authored entries from all Message Logs viewer tabs, searches, and counts. Keep the saved archive and deleted bot messages retained inside DMs intact.
+
+- Windows 10/11 x64 only.
+
+## [Unreleased]
 
 ## [1.1.11] - 2026-12-15
 
