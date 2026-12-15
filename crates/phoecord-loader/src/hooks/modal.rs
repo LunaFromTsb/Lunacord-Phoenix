@@ -641,6 +641,11 @@ unsafe fn archive_scrim(
                 None,
                 &filters,
             ));
+            let mut messages_only = view.buttons[14].clone();
+            if snapshot.messages_only {
+                messages_only.tone = ButtonTone::Primary;
+            }
+            parts.extend(button_block(builders, view.seq, 14, &messages_only));
         }
         let mut messages = Vec::new();
         if let Some(error) = &snapshot.error {

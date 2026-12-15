@@ -11,6 +11,14 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 - Windows 10/11 x64 only.
 
+## [1.1.13] - 2026-12-15
+
+### Added
+
+- Add a Messages only filter to Message Logs to hide entries containing attachments, embeds, or stickers and keep text-only messages visible.
+
+- Windows 10/11 x64 only.
+
 ## [Unreleased]
 
 ## [1.1.11] - 2026-12-15

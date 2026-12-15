@@ -33,6 +33,7 @@ struct Archive {
     scroll_epoch: u64,
     filters_open: bool,
     file_type: usize,
+    messages_only: bool,
     cached: Option<(usize, usize, bool, usize, String, Vec<Value>)>,
     busy: bool,
     checked: Option<Instant>,
@@ -469,7 +470,8 @@ pub fn open() {
         .button(ModalButton::new("type-2", "Video").keep_open())
         .button(ModalButton::new("type-3", "Audio").keep_open())
         .button(ModalButton::new("type-4", "Document").keep_open())
-        .button(ModalButton::new("type-5", "Other file").keep_open());
+        .button(ModalButton::new("type-5", "Other file").keep_open())
+        .button(ModalButton::new("messages-only", "Messages only").keep_open());
     if let Err(error) = crate::ui::modal::SharedSink.open(OWNER, modal) {
         crate::log::Logger::from_env().log(&format!("message archive: {error}"));
     }
@@ -506,8 +508,10 @@ pub fn consume(event: &Outgoing) -> bool {
                 return true;
             }
             let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
-            if matches!(action.as_str(), "deleted" | "edited" | "ghost" | "sort")
-                || action.starts_with("type-")
+            if matches!(
+                action.as_str(),
+                "deleted" | "edited" | "ghost" | "sort" | "messages-only"
+            ) || action.starts_with("type-")
             {
                 archive.scroll_epoch = archive.scroll_epoch.wrapping_add(1);
             }
@@ -515,6 +519,11 @@ pub fn consume(event: &Outgoing) -> bool {
                 "filters" => archive.filters_open = !archive.filters_open,
                 action if action.starts_with("type-") => {
                     archive.file_type = action[5..].parse::<usize>().unwrap_or(0).min(5);
+                    archive.page = 0;
+                    archive.cached = None;
+                }
+                "messages-only" => {
+                    archive.messages_only = !archive.messages_only;
                     archive.page = 0;
                     archive.cached = None;
                 }
@@ -608,6 +617,7 @@ pub struct Snapshot {
     pub scroll_epoch: u64,
     pub filters_open: bool,
     pub file_type: usize,
+    pub messages_only: bool,
     pub rows: Vec<Value>,
     pub first: usize,
     pub total: usize,
@@ -622,9 +632,10 @@ pub fn snapshot(filter: &str, username: &str) -> Snapshot {
     refresh();
     let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
     let filter = format!(
-        "username:{}\ntype:{} {}",
+        "username:{}\ntype:{}\nmessages-only:{}\n{}",
         username.trim().trim_start_matches('@').to_ascii_lowercase(),
         archive.file_type,
+        archive.messages_only,
         filter.trim().to_lowercase()
     );
     if archive
@@ -679,6 +690,7 @@ pub fn snapshot(filter: &str, username: &str) -> Snapshot {
         scroll_epoch: archive.scroll_epoch,
         filters_open: archive.filters_open,
         file_type: archive.file_type,
+        messages_only: archive.messages_only,
         first,
         total,
         can_newer: archive.page > 0,
@@ -752,28 +764,56 @@ fn bot_author(row: &Value, authors: &AuthorCache) -> bool {
 }
 
 fn matches_filter(row: &Value, needle: &str) -> bool {
-    let needle = if let Some(query) = needle.strip_prefix("username:") {
+    let (username, remaining) = if let Some(query) = needle.strip_prefix("username:") {
         let (username, remaining) = query.split_once('\n').unwrap_or((query, ""));
-        if !username.is_empty()
+        (Some(username), remaining)
+    } else {
+        (None, needle)
+    };
+    if username.is_some_and(|username| {
+        !username.is_empty()
             && !row["message"]["author"]["username"]
                 .as_str()
                 .or_else(|| row["username"].as_str())
                 .is_some_and(|actual| actual.eq_ignore_ascii_case(username))
-        {
-            return false;
-        }
-        remaining
-    } else {
-        needle
-    };
+    }) {
+        return false;
+    }
 
-    let (kind, needle) = needle
-        .strip_prefix("type:")
-        .map(|rest| rest.split_once(' ').unwrap_or((rest, "")))
-        .map_or((0, needle), |(kind, text)| {
-            (kind.parse::<usize>().unwrap_or(0), text)
-        });
+    let mut kind = 0;
+    let mut messages_only = false;
+    let mut terms = Vec::new();
+    let mut reading_metadata = true;
+    let mut read_type = false;
+    for line in remaining.lines() {
+        if reading_metadata
+            && !read_type
+            && let Some(value) = line.strip_prefix("type:")
+        {
+            read_type = true;
+            let (value, text) = value.split_once(' ').unwrap_or((value, ""));
+            kind = value.parse::<usize>().unwrap_or(0);
+            if !text.is_empty() {
+                terms.push(text);
+            }
+        } else if reading_metadata
+            && read_type
+            && let Some(value) = line.strip_prefix("messages-only:")
+        {
+            messages_only = value == "true";
+            reading_metadata = false;
+        } else {
+            reading_metadata = false;
+            if !line.is_empty() {
+                terms.push(line);
+            }
+        }
+    }
+    let needle = terms.join(" ");
     if kind != 0 && !has_file_type(row, kind) {
+        return false;
+    }
+    if messages_only && !has_text_only_content(row) {
         return false;
     }
     if needle.is_empty() {
@@ -781,13 +821,39 @@ fn matches_filter(row: &Value, needle: &str) -> bool {
     }
 
     let contains =
-        |value: Option<&str>| value.is_some_and(|value| value.to_lowercase().contains(needle));
+        |value: Option<&str>| value.is_some_and(|value| value.to_lowercase().contains(&needle));
     ["author", "content", "was", "time", "channel", "guild", "id"]
         .iter()
         .any(|key| contains(row[key].as_str()))
         || row["attachments"]
             .as_array()
             .is_some_and(|items| items.iter().any(|item| contains(item.as_str())))
+}
+
+/// Keep entries with text and without attachments, embeds, or stickers so media does not crowd
+/// the Messages only view.
+fn has_text_only_content(row: &Value) -> bool {
+    let message = &row["message"];
+    let has_text = [
+        row["content"].as_str(),
+        row["was"].as_str(),
+        message["content"].as_str(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|text| !text.trim().is_empty());
+    if !has_text {
+        return false;
+    }
+    let has_media = [
+        &row["attachments"],
+        &message["attachments"],
+        &message["embeds"],
+        &message["sticker_items"],
+    ]
+    .into_iter()
+    .any(|items| items.as_array().is_some_and(|items| !items.is_empty()));
+    !has_media
 }
 
 pub fn has_file_type(row: &Value, kind: usize) -> bool {
