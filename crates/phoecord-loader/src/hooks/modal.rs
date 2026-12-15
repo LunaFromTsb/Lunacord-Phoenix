@@ -711,10 +711,11 @@ unsafe fn archive_scrim(
                 }
             }
             if let Some(was) = row["was"].as_str() {
-                content.extend(text(
+                content.extend(archive_piece(
                     builders,
                     &format!("{was} (edited)"),
-                    text_style(14.0, 0x949BA4),
+                    0x949BA4,
+                    (1usize << 41) + row_index,
                 ));
             }
             if let Some(attachments) = row["attachments"].as_array() {
@@ -850,11 +851,19 @@ unsafe fn archive_scrim(
                 }
             }
             if let Some(embeds) = row["message"]["embeds"].as_array() {
-                for embed in embeds {
+                for (embed_index, embed) in embeds.iter().enumerate() {
                     let mut card = Vec::new();
-                    for key in ["title", "description"] {
-                        if let Some(value) = embed[key].as_str() {
-                            card.extend(text(builders, value, text_style(14.0, color)));
+                    for (field_index, key) in ["title", "description"].iter().enumerate() {
+                        if let Some(value) = embed[*key].as_str() {
+                            card.extend(archive_piece(
+                                builders,
+                                value,
+                                color,
+                                (1usize << 42)
+                                    + (row_index << 24)
+                                    + (embed_index << 8)
+                                    + field_index,
+                            ));
                         }
                     }
                     if let Some((url, dimensions)) = embed["image"]["url"]
@@ -1579,7 +1588,10 @@ unsafe fn text(builders: &Builders, text: &str, style: Style) -> Option<Child> {
     if text.is_empty() {
         return None;
     }
-    let child = Child::Text(intern(text)?);
+    // SAFETY: `text` is called only during a native modal render; profile mode scopes this
+    // binding to profile content, leaving modal buttons' click handling unchanged.
+    let child = unsafe { crate::hooks::selectable_text::profile_text(text) }
+        .unwrap_or(Child::Text(intern(text)?));
     // SAFETY: forwarded from the caller's contract.
     unsafe { block(builders, style, None, &[child]) }
 }
@@ -1708,6 +1720,10 @@ impl<M: Memory + Send + Sync + 'static, R: Redraw> WrapClient<M, R> {
         view: Option<&ModalView>,
         typed: &mut Vec<(String, String)>,
     ) -> Result<(), String> {
+        crate::hooks::selectable_text::profile_mode(false);
+        let profile = crate::ui::modal::with_shared(|modals| {
+            modals.top_matches(crate::ui::message_archive::OWNER, "archive_profile")
+        });
         let archive = crate::ui::modal::with_shared(|modals| modals.retained_archive());
         if archive.is_none() && view.is_none() {
             return Ok(());
@@ -1770,8 +1786,11 @@ impl<M: Memory + Send + Sync + 'static, R: Redraw> WrapClient<M, R> {
                 typed,
             });
             // SAFETY: the top modal is built with the same client's builders in this render.
-            let child = unsafe { scrim(&self.builders, &self.memory, view, inputs) }
-                .ok_or("modal could not be built")?;
+            crate::hooks::selectable_text::profile_mode(profile);
+            // SAFETY: the current native root render supplies the builders and modal context.
+            let child = unsafe { scrim(&self.builders, &self.memory, view, inputs) };
+            crate::hooks::selectable_text::profile_mode(false);
+            let child = child.ok_or("modal could not be built")?;
             let layer = Block {
                 style: Style {
                     width: Some(Length::Fraction(1.0)),

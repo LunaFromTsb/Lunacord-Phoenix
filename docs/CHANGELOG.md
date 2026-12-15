@@ -4,6 +4,15 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.1.10] - 2026-12-15
+
+### Fixed
+
+- Enable the native selection-region flags used by Phoenix text views.
+- Make archived message bodies, edit history, embed text, and in-app profile card text selectable.
+- Windows 10/11 x64 only.
+
+
 ## [1.1.9] - 2026-12-14
 
 ### Fixed

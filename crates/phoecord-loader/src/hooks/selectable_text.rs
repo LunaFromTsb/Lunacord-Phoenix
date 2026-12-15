@@ -10,10 +10,32 @@ struct Kit {
 }
 static KIT: OnceLock<Kit> = OnceLock::new();
 thread_local! {
+    static PROFILE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static PROFILE_KEY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static HANDLE: std::cell::RefCell<Option<[usize; 3]>> = const { std::cell::RefCell::new(None) };
 }
 #[repr(C, align(16))]
 struct Slot([u8; 4096]);
+
+pub fn profile_mode(enabled: bool) {
+    PROFILE.with(|mode| mode.set(enabled));
+    PROFILE_KEY.with(|key| key.set(0));
+}
+
+/// # Safety
+/// As `draw`: called only during a native render with the current client kit.
+pub unsafe fn profile_text(value: &str) -> Option<Child> {
+    if !PROFILE.with(|mode| mode.get()) {
+        return None;
+    }
+    let key = PROFILE_KEY.with(|key| {
+        let next = key.get() + 1;
+        key.set(next);
+        next
+    });
+    // SAFETY: forwarded to the caller's render-thread contract.
+    unsafe { draw(value, (1usize << 48) + key) }
+}
 
 pub fn available() -> bool {
     KIT.get().is_some()
@@ -27,7 +49,7 @@ pub fn install(base: usize) {
         return;
     };
     // The three-Rc Windows handle uses an indirect return. Other ABIs stay on the field fallback.
-    if !cfg!(windows) || layout.scope.handle_len != 24 {
+    if !cfg!(windows) || layout.scope.handle_len != 24 || layout.region_flags.is_none() {
         return;
     }
     let fields = [
@@ -112,10 +134,34 @@ pub unsafe fn draw(value: &str, key: usize) -> Option<Child> {
             let make_region: unsafe extern "C-unwind" fn(*mut u8, *const usize, *mut u8) =
                 std::mem::transmute(kit.base + l.region_new);
             make_region(region.0.as_mut_ptr(), words.as_ptr(), s);
+            enable_selection(&mut region.0, l.region_flags?);
             let into_region: unsafe extern "C-unwind" fn(*mut usize, *mut u8) =
                 std::mem::transmute(kit.base + l.region_into_any);
             into_region(region_any.as_mut_ptr(), region.0.as_mut_ptr());
         }
         Some(Child::Ready(region_any))
     })
+}
+
+/// Native constructors leave these flags false; native text views opt into pointer selection.
+fn enable_selection(region: &mut [u8], flags: usize) {
+    if let Some(bytes) = region.get_mut(flags..flags.saturating_add(2)) {
+        bytes.fill(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn enables_both_selection_flags_without_touching_other_region_fields() {
+        let mut region = [0x55; 128];
+        super::enable_selection(&mut region, 120);
+        assert_eq!(&region[120..122], &[1, 1]);
+        assert!(
+            region[..120]
+                .iter()
+                .chain(&region[122..])
+                .all(|byte| *byte == 0x55)
+        );
+    }
 }

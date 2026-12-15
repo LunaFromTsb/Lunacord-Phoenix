@@ -300,6 +300,12 @@ impl Modals {
         })
     }
 
+    pub fn top_matches(&self, plugin: &str, id: &str) -> bool {
+        self.open
+            .last()
+            .is_some_and(|open| open.plugin == plugin && open.modal.id == id)
+    }
+
     pub fn is_open(&self) -> bool {
         !self.open.is_empty()
     }

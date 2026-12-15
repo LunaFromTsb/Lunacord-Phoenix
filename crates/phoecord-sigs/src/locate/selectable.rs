@@ -84,6 +84,9 @@ pub struct Selectable {
     /// `fn(out: *mut Region, handle: &(Rc<_>, Rc<_>), scope: *mut Scope)`.
     pub region_new: usize,
     pub region_size: usize,
+    /// Adjacent pointer-selection flags explicitly enabled by native text views.
+    #[serde(default)]
+    pub region_flags: Option<usize>,
     /// `fn(out: *mut AnyElement, region: *mut Region)`.
     pub region_into_any: usize,
     /// A `&'static Location` in `selectable.rs`, for the caller a text takes.
@@ -137,6 +140,7 @@ pub fn selectable(ix: &Index<'_>) -> Found<Selectable> {
         scope_into_any,
         region_new: region_new.start,
         region_size,
+        region_flags: region_flags(ix, &region_new, region_size),
         region_into_any,
         location,
     })
@@ -187,6 +191,31 @@ pub(super) fn holders(isa: Isa, steps: &[Step], entry: Reg) -> Vec<u32> {
         );
     });
     masks
+}
+
+/// Find the constructor's adjacent false flags, excluding padding or unrelated stores.
+fn region_flags(ix: &Index<'_>, function: &Func<'_>, size: usize) -> Option<usize> {
+    let bytes = ix.image.read(function.start, function.size())?;
+    let mut candidates = Vec::new();
+    for instruction in Decoder::with_ip(64, bytes, function.start as u64, DecoderOptions::NONE) {
+        if instruction.mnemonic() == Mnemonic::And
+            && instruction.op0_kind() == OpKind::Memory
+            && instruction.memory_size().size() == 2
+            && instruction.op1_kind() != OpKind::Register
+            && instruction.immediate(1) == 0
+        {
+            let offset = instruction.memory_displacement64() as usize;
+            if offset.checked_add(8) == Some(size) {
+                candidates.push(offset);
+            }
+        }
+    }
+    candidates.sort_unstable();
+    candidates.dedup();
+    match candidates.as_slice() {
+        [offset] => Some(*offset),
+        _ => None,
+    }
 }
 
 /// A memory operand an instruction reads or writes: base, displacement, size.
