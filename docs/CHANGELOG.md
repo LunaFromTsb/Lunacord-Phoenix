@@ -4,6 +4,11 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Fixed
+
+- Install the Message Logs Ctrl+C shortcut independently of composer plugins and the loader's MessageLogger setting. Proxy-owned MessageLogger sessions previously left the shortcut uninstalled.
+- Hide bot-authored entries from all Message Logs viewer tabs, searches, and counts. Keep the saved archive and deleted bot messages retained inside DMs intact.
+
 ## [1.1.11] - 2026-12-15
 
 ### Fixed

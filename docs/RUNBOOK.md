@@ -238,6 +238,8 @@ The CA key or a token may have leaked, or the proxy accepted a non-local connect
 
 ## 6. After a breakage
 
+- Message Logs highlights text but Ctrl+C does nothing: `loader.log` should contain `message_logger clipboard: Ctrl+C dispatch installed`. The archive shortcut must install even when CtrlEnterSend, ComposerSelect, and the loader-side MessageLogger setting are off; the proxy may own MessageLogger. Restart Phoenix after replacing the loader.
+
 - A test that catches it, a new row in this runbook, or both.
 
 - Where does the composer keep its draft? Set `PHOECORD_DEBUG_COMPOSER=zzqq1234` before `lunacord-phoenix launch --channel phoenix`, type that marker in the chat input, and read the `composer probe:` lines in `loader.log` (`HIT` lines give the path: view offsets, entity type words, pointer offsets). Debug only; remove the variable afterwards.

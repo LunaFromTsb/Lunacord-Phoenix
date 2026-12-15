@@ -30,6 +30,11 @@ use std::sync::{Mutex, PoisonError};
 /// The plugin's table in `config.toml`.
 pub const ID: &str = "ctrl_enter_send";
 
+/// The archive clipboard shortcut is independent of optional composer plugins.
+pub const fn needs_dispatch(enter: bool, select: bool, archive_copy: bool) -> bool {
+    enter || select || archive_copy
+}
+
 /// GPUI's `FocusId`, a slot key's two halves.
 pub type FocusId = [u32; 2];
 
@@ -612,6 +617,14 @@ mod install {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archive_copy_keeps_dispatch_when_both_composer_plugins_are_off() {
+        assert!(needs_dispatch(false, false, true));
+        assert!(!needs_dispatch(false, false, false));
+        assert!(needs_dispatch(true, false, false));
+        assert!(needs_dispatch(false, true, false));
+    }
 
     fn layout() -> KeyDown {
         KeyDown {

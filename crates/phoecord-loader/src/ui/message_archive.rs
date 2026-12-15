@@ -695,8 +695,12 @@ pub fn snapshot(filter: &str, username: &str) -> Snapshot {
 }
 
 fn count_matches(rows: &[Value], tab: usize, filter: &str) -> usize {
+    let authors = author_cache().lock().unwrap_or_else(|e| e.into_inner());
     rows.iter()
         .filter(|row| {
+            if bot_author(row, &authors) {
+                return false;
+            }
             let selected = match tab {
                 0 => row["kind"] == "deleted",
                 1 => row["kind"] == "edited",
@@ -708,6 +712,7 @@ fn count_matches(rows: &[Value], tab: usize, filter: &str) -> usize {
 }
 
 fn select(rows: &[Value], tab: usize, oldest: bool, filter: &str, page: usize) -> Vec<Value> {
+    let authors = author_cache().lock().unwrap_or_else(|e| e.into_inner());
     let filter = filter.trim().to_lowercase();
     let iter: Box<dyn Iterator<Item = &Value>> = if oldest {
         Box::new(rows.iter())
@@ -715,6 +720,9 @@ fn select(rows: &[Value], tab: usize, oldest: bool, filter: &str, page: usize) -
         Box::new(rows.iter().rev())
     };
     iter.filter(|row| {
+        if bot_author(row, &authors) {
+            return false;
+        }
         let selected = match tab {
             0 => row["kind"] == "deleted",
             1 => row["kind"] == "edited",
@@ -726,6 +734,21 @@ fn select(rows: &[Value], tab: usize, oldest: bool, filter: &str, page: usize) -
     .take(VISIBLE_LIMIT)
     .cloned()
     .collect()
+}
+
+/// Filter only the viewer. The append-only file and deleted messages kept in DMs stay intact.
+/// Older sparse records can inherit a bot flag from another saved entry with the same ID.
+fn bot_author(row: &Value, authors: &AuthorCache) -> bool {
+    let author = &row["message"]["author"];
+    if let Some(bot) = author["bot"]
+        .as_bool()
+        .or_else(|| row["author_bot"].as_bool())
+    {
+        return bot;
+    }
+    let id = author["id"].as_str().or_else(|| row["author_id"].as_str());
+    let cached = id.and_then(|id| authors.by_id.get(id));
+    cached.is_some_and(|author| author["bot"].as_bool() == Some(true))
 }
 
 fn matches_filter(row: &Value, needle: &str) -> bool {
@@ -853,6 +876,35 @@ fn avatar_for_author(user: &Value, size: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bots_stay_saved_but_never_appear_in_viewer_tabs_or_counts() {
+        let rows = vec![
+            serde_json::json!({"kind":"deleted","content":"bot DM","message":{"author":{"id":"900001","bot":true}}}),
+            serde_json::json!({"kind":"edited","ghost_pinged":true,"message":{"author":{"id":"900002","bot":true}}}),
+            serde_json::json!({"kind":"deleted","content":"human","message":{"author":{"id":"900003","bot":false}}}),
+        ];
+        assert_eq!(count_matches(&rows, 0, ""), 1);
+        assert_eq!(select(&rows, 0, false, "", 0), vec![rows[2].clone()]);
+        assert_eq!(count_matches(&rows, 1, ""), 0);
+        assert_eq!(count_matches(&rows, 2, ""), 0);
+        assert!(select(&rows, 0, true, "bot DM", 0).is_empty());
+        assert_eq!(
+            rows[0]["content"], "bot DM",
+            "viewer filtering keeps saved DM data"
+        );
+        let mut authors = AuthorCache::default();
+        authors
+            .by_id
+            .insert("900001".into(), serde_json::json!({"bot":true}));
+        assert!(bot_author(
+            &serde_json::json!({"author_id":"900001"}),
+            &authors
+        ));
+        assert!(!bot_author(
+            &serde_json::json!({"author":"same display name"}),
+            &authors
+        ));
+    }
     #[test]
     fn switching_batches_gets_a_fresh_scroll_identity_even_when_returning() {
         let mut archive = Archive::default();

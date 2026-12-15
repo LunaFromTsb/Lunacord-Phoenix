@@ -1754,13 +1754,15 @@ fn install_ctrl_enter_send(
     {
         use crate::hooks::{ctrl_enter, line_select};
         use phoecord_transport::config::{Config, Paths};
-        let Ok(cfg) = Config::load(&Paths::resolve().config) else {
-            return false;
-        };
+        let cfg = Config::load(&Paths::resolve().config).unwrap_or_default();
         let enter = cfg.is_enabled(ctrl_enter::ID);
         let select_on = cfg.is_enabled(line_select::ID);
-        let archive_copy = cfg.is_enabled("message_logger");
-        if !enter && !select_on && !archive_copy {
+        // Message Logs is a loader-owned UI, including when the proxy owns MessageLogger
+        // and the loader's legacy config lists neither the logger nor composer plugins.
+        let archive_copy = crate::structural::layouts()
+            .and_then(|layouts| layouts.selectable_text.as_ref().ok())
+            .is_some_and(|layout| layout.copy_selection.is_some());
+        if !ctrl_enter::needs_dispatch(enter, select_on, archive_copy) {
             return false;
         }
         let ids = match (enter, select_on) {
@@ -1869,7 +1871,7 @@ fn install_ctrl_enter_send(
             None
         };
         let selects = select.is_some();
-        if !enter && !selects {
+        if !ctrl_enter::needs_dispatch(enter, selects, archive_copy) {
             return false;
         }
         let installed = match crate::hook::global().lock() {
@@ -1884,6 +1886,9 @@ fn install_ctrl_enter_send(
         };
         match installed {
             Ok(()) => {
+                if archive_copy {
+                    log.log("message_logger clipboard: Ctrl+C dispatch installed for Message Logs and saved profiles");
+                }
                 if enter {
                     log.log(&format!(
                         "{}: Enter starts a new line and Ctrl+Enter sends in the message box",
