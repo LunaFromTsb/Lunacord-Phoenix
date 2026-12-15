@@ -38,13 +38,11 @@ pub fn ensure_ca(env: &Env, sys: &dyn System, log: &InstallLog) -> Result<PathBu
         // the following trust step installs the Lunacord Phoenix identity and asks Windows as usual.
         let old_thumbprint = phoecord_proxy::trust::thumbprint(&pem).ok();
         let old_trusted = sys.is_trusted(&pem).unwrap_or(false);
-        if old_trusted {
-            if let Some(thumbprint) = old_thumbprint {
-                #[cfg(windows)]
-                phoecord_proxy::trust::uninstall_thumbprint(&thumbprint)?;
-                #[cfg(not(windows))]
-                sys.untrust_ca()?;
-            }
+        if old_trusted && let Some(thumbprint) = old_thumbprint {
+            #[cfg(windows)]
+            phoecord_proxy::trust::uninstall_thumbprint(&thumbprint)?;
+            #[cfg(not(windows))]
+            sys.untrust_ca()?;
         }
         let _ = std::fs::remove_file(&pem);
         let _ = std::fs::remove_file(&key);

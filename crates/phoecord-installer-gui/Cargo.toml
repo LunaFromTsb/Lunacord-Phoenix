@@ -75,10 +75,6 @@ resources = [
     { src = "../../LICENSE", target = "LICENSE" },
     { src = "../../NOTICE", target = "NOTICE" },
     { src = "../../LICENSES", target = "LICENSES" },
-    # The Linux loader, preloaded into Phoenix (3.4.5): `/usr/lib/phoecord-installer/` in the .deb,
-    # where `phoecord` looks (`loader::default_source`). The bracket keeps this a glob, so it
-    # matches nothing, and ships nothing, on Windows and macOS (the loader is a .dll or .dylib there).
-    { src = "../../target/release/libphoecord_loader.s[o]", target = "." },
 ]
 
 [package.metadata.packager.nsis]

@@ -4,6 +4,17 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.1.11] - 2026-12-15
+
+### Fixed
+
+- Put one native selection event region inside each message/profile panel so its text receives pointer drags; route Ctrl+C through the native selection clipboard operation while these views are open.
+- Switching older/newer batches creates a fresh scroll element, starting at the top of the new batch; closing/reopening retains the current batch position.
+- Recover partial author/avatar metadata by known user ID or unambiguous account username; never infer identity from a display name.
+- Entries with no recorded ID still open a saved profile card with an explicit explanation and default avatar.
+- Windows 10/11 x64 only.
+
+
 ## [1.1.10] - 2026-12-15
 
 ### Fixed

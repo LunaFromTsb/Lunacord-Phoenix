@@ -574,7 +574,7 @@ mod tests {
         let sys = FakeSystem::default();
         let desktop = t.path().join("Desktop");
         std::fs::create_dir_all(&desktop).unwrap();
-        let on_desktop = desktop.join("Discord Phoenix (PhoeCord).lnk");
+        let on_desktop = desktop.join("Discord Phoenix (Lunacord Phoenix).lnk");
         // First on, as the switch defaults: the desktop file is made like the Start menu one.
         ensure_shortcuts(&e, &sys, Some(&desktop), None).unwrap();
         assert!(on_desktop.exists());
