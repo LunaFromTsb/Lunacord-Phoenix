@@ -447,6 +447,7 @@ impl Layouts {
                 found.scope_into_any = rva(found.scope_into_any);
                 found.region_new = rva(found.region_new);
                 found.region_into_any = rva(found.region_into_any);
+                found.copy_selection = found.copy_selection.map(rva);
                 found.location = rva(found.location);
                 found
             }),

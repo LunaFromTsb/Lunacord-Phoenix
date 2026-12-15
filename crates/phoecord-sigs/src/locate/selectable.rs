@@ -89,6 +89,9 @@ pub struct Selectable {
     pub region_flags: Option<usize>,
     /// `fn(out: *mut AnyElement, region: *mut Region)`.
     pub region_into_any: usize,
+    /// Native selection-to-clipboard operation: `fn(&Handle, &mut App) -> bool`.
+    #[serde(default)]
+    pub copy_selection: Option<usize>,
     /// A `&'static Location` in `selectable.rs`, for the caller a text takes.
     pub location: usize,
 }
@@ -142,8 +145,49 @@ pub fn selectable(ix: &Index<'_>) -> Found<Selectable> {
         region_size,
         region_flags: region_flags(ix, &region_new, region_size),
         region_into_any,
+        copy_selection: copy_selection(ix),
         location,
     })
+}
+
+/// The short clipboard operation returns whether its selected-string builder returned Some.
+/// Require both sentinel tests and the clipboard conversion/write calls; the other short
+/// selection predicates have the same boolean return but do not make those calls.
+fn copy_selection(ix: &Index<'_>) -> Option<usize> {
+    let found: Vec<_> = ix
+        .source(SOURCE)
+        .filter(|f| {
+            if f.size() > 0x180 || f.calls().len() < 4 {
+                return false;
+            }
+            let Some(bytes) = ix.image.read(f.start, f.size()) else {
+                return false;
+            };
+            let instructions: Vec<_> =
+                Decoder::with_ip(64, bytes, f.start as u64, DecoderOptions::NONE)
+                    .into_iter()
+                    .collect();
+            let sentinel_tests = instructions
+                .iter()
+                .filter(|i| {
+                    i.mnemonic() == Mnemonic::Cmp
+                        && i.op1_kind() != OpKind::Register
+                        && i.op1_kind() != OpKind::Memory
+                        && i.immediate(1) == u64::MAX
+                })
+                .count();
+            sentinel_tests == 2
+                && instructions
+                    .iter()
+                    .any(|i| i.mnemonic() == Mnemonic::Setne && i.op0_register() == Register::AL)
+        })
+        .into_iter()
+        .map(|f| f.start)
+        .collect();
+    match found.as_slice() {
+        [only] => Some(*only),
+        _ => None,
+    }
 }
 
 fn arg(ix: &Index<'_>, index: usize) -> Found<Reg> {

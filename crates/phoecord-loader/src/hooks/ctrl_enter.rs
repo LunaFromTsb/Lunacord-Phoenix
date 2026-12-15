@@ -356,6 +356,15 @@ mod install {
     ) -> (bool, bool) {
         let state = STATE.get().expect("set before the hook was installed");
         let key_down: &KeyDown = &state.found.key_down;
+        // SAFETY: the dispatcher owns this event and App on the native UI thread.
+        if let Some(key) = unsafe { read_key(event, key_down) }
+            && key.control == 1 && key.alt == 0 && key.platform == 0
+            && key.name.eq_ignore_ascii_case(b"c")
+            // SAFETY: the native clipboard action uses the dispatcher's own live App.
+            && unsafe { crate::hooks::selectable_text::copy(app as usize) }
+        {
+            return (true, true);
+        }
         if let Some(live) = state.select.as_ref()
             && let Some(done) = select(live, state, window, event, app)
         {

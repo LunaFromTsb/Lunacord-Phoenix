@@ -37,8 +37,47 @@ pub unsafe fn profile_text(value: &str) -> Option<Child> {
     unsafe { draw(value, (1usize << 48) + key) }
 }
 
+pub fn profile_active() -> bool {
+    PROFILE.with(|mode| mode.get())
+}
+
 pub fn available() -> bool {
     KIT.get().is_some()
+}
+
+/// Copy through the native selection handle, even when the underlying chat editor still
+/// owns keyboard focus. Only the archive and its saved profile card opt into this shortcut.
+/// # Safety
+/// Called on the UI thread from key dispatch, with the client's live mutable App.
+pub unsafe fn copy(app: usize) -> bool {
+    let active = crate::ui::modal::with_shared(|modals| {
+        modals.top_matches(
+            crate::ui::message_archive::OWNER,
+            crate::ui::message_archive::ID,
+        ) || modals.top_matches(crate::ui::message_archive::OWNER, "archive_profile")
+    });
+    if !active || app == 0 {
+        return false;
+    }
+    let Some(kit) = KIT.get() else {
+        return false;
+    };
+    let Some(at) = kit.layout.copy_selection else {
+        return false;
+    };
+    HANDLE.with(|cell| {
+        let borrowed = cell.borrow();
+        let Some(words) = borrowed.as_ref() else {
+            return false;
+        };
+        // SAFETY: the uniquely located operation takes the same retained native handle and
+        // App as the client's own copy action. It returns false when no selection exists.
+        unsafe {
+            let copy: unsafe extern "C-unwind" fn(*const usize, usize) -> bool =
+                std::mem::transmute(kit.base + at);
+            copy(words.as_ptr(), app)
+        }
+    })
 }
 
 pub fn install(base: usize) {
@@ -97,9 +136,8 @@ pub unsafe fn draw(value: &str, key: usize) -> Option<Child> {
         let words = handle.as_ref()?;
         let mut text = Slot([0; 4096]);
         let mut scope = Slot([0; 4096]);
-        let mut region = Slot([0; 4096]);
         let mut text_any = [0usize; 4];
-        let mut region_any = [0usize; 4];
+        let mut scope_any = [0usize; 4];
         // SAFETY: every offset was bounds-checked against its decoded native struct size.
         unsafe {
             let t = text.0.as_mut_ptr();
@@ -131,15 +169,57 @@ pub unsafe fn draw(value: &str, key: usize) -> Option<Child> {
                     .cast::<usize>()
                     .write_unaligned(*word);
             }
-            let make_region: unsafe extern "C-unwind" fn(*mut u8, *const usize, *mut u8) =
-                std::mem::transmute(kit.base + l.region_new);
-            make_region(region.0.as_mut_ptr(), words.as_ptr(), s);
-            enable_selection(&mut region.0, l.region_flags?);
-            let into_region: unsafe extern "C-unwind" fn(*mut usize, *mut u8) =
-                std::mem::transmute(kit.base + l.region_into_any);
-            into_region(region_any.as_mut_ptr(), region.0.as_mut_ptr());
+            let into_scope: unsafe extern "C-unwind" fn(*mut usize, *mut u8) =
+                std::mem::transmute(kit.base + l.scope_into_any);
+            into_scope(scope_any.as_mut_ptr(), s);
         }
-        Some(Child::Ready(region_any))
+        Some(Child::Ready(scope_any))
+    })
+}
+
+/// One event region owns the entire modal's collection of text scopes. Creating a region
+/// for each line replaces the active selection/copy handler with the final line's handler.
+/// # Safety
+/// The child is a fresh native element, consumed only here on the render thread.
+pub unsafe fn region(child: Child) -> Option<Child> {
+    let Child::Ready(child) = child else {
+        return None;
+    };
+    let kit = KIT.get()?;
+    let l = kit.layout;
+    HANDLE.with(|cell| {
+        let borrowed = cell.borrow();
+        let words = borrowed.as_ref()?;
+        let mut scope = Slot([0; 4096]);
+        let mut region = Slot([0; 4096]);
+        let mut result = [0usize; 4];
+        // SAFETY: offsets and sizes are decoded and checked at install, and the three Rc
+        // references were created by the client on this same UI thread.
+        unsafe {
+            let s = scope.0.as_mut_ptr();
+            s.cast::<usize>().write_unaligned(1);
+            s.add(l.scope.child)
+                .cast::<[usize; 4]>()
+                .write_unaligned(child);
+            s.add(l.scope.key)
+                .cast::<usize>()
+                .write_unaligned(1usize << 60);
+            for (index, word) in words.iter().enumerate() {
+                let count = *word as *mut usize;
+                count.write(count.read().checked_add(1)?);
+                s.add(l.scope.handle + index * 8)
+                    .cast::<usize>()
+                    .write_unaligned(*word);
+            }
+            let make: unsafe extern "C-unwind" fn(*mut u8, *const usize, *mut u8) =
+                std::mem::transmute(kit.base + l.region_new);
+            make(region.0.as_mut_ptr(), words.as_ptr(), s);
+            enable_selection(&mut region.0, l.region_flags?);
+            let into: unsafe extern "C-unwind" fn(*mut usize, *mut u8) =
+                std::mem::transmute(kit.base + l.region_into_any);
+            into(result.as_mut_ptr(), region.0.as_mut_ptr());
+        }
+        Some(Child::Ready(result))
     })
 }
 

@@ -1759,13 +1759,15 @@ fn install_ctrl_enter_send(
         };
         let enter = cfg.is_enabled(ctrl_enter::ID);
         let select_on = cfg.is_enabled(line_select::ID);
-        if !enter && !select_on {
+        let archive_copy = cfg.is_enabled("message_logger");
+        if !enter && !select_on && !archive_copy {
             return false;
         }
         let ids = match (enter, select_on) {
             (true, true) => format!("{}, {}", ctrl_enter::ID, line_select::ID),
             (true, false) => ctrl_enter::ID.to_owned(),
-            _ => line_select::ID.to_owned(),
+            (false, true) => line_select::ID.to_owned(),
+            (false, false) => "message_logger clipboard".to_owned(),
         };
         let found = match structural().map(|s| &s.targets.ctrl_enter) {
             Some(Ok(v)) => *v,

@@ -485,6 +485,15 @@ pub unsafe fn scrim(
         height: (!view.side.is_empty()).then_some(Length::Fraction(PANEL_MAX_HEIGHT)),
         ..column(PANEL_GAP)
     };
+    let parts = if crate::hooks::selectable_text::profile_active()
+        && crate::hooks::selectable_text::available()
+    {
+        // SAFETY: the native selection region must be a child of the occluding panel,
+        // so the panel's mouse-blocking hitbox is painted beneath the selection hitbox.
+        vec![unsafe { selection_content(builders, &parts, false) }?]
+    } else {
+        parts
+    };
     // SAFETY: forwarded from the caller's contract.
     let panel = unsafe { block(builders, panel, None, &parts) }?;
     let key = KEYS + click_key(view.seq, Slot::Outside);
@@ -665,12 +674,8 @@ unsafe fn archive_scrim(
             let color = if deleted { 0xF23F43 } else { 0xDBDEE1 };
             let mut heading = Vec::new();
             let author = archive::author(row);
-            if let Some(user_id) = row["author_id"]
-                .as_str()
-                .or_else(|| row["message"]["author"]["id"].as_str())
-                && let Some(profile_id) = archive::register_profile(user_id)
-                && let Some(label) = intern(&author)
-            {
+            let profile_id = archive::register_archived_profile(row);
+            if let Some(label) = intern(&author) {
                 heading.extend(block(
                     builders,
                     Style {
@@ -685,8 +690,6 @@ unsafe fn archive_scrim(
                     }),
                     &[Child::Text(label)],
                 ));
-            } else {
-                heading.extend(text(builders, &author, text_style(15.0, 0xF2F3F5)));
             }
             let date = row["time"].as_str().unwrap_or("").replace('T', " ");
             let date = date.get(..19).unwrap_or(&date);
@@ -1000,7 +1003,10 @@ unsafe fn archive_scrim(
                 min_height: Some(Length::Px(0.0)),
                 ..body_style()
             },
-            id: Some("lunacord-message-archive-scroll"),
+            id: Some(intern(&format!(
+                "lunacord-message-archive-scroll-{}",
+                snapshot.scroll_epoch
+            ))?),
             children: &messages,
             ..Block::default()
         };
@@ -1026,6 +1032,11 @@ unsafe fn archive_scrim(
             }),
             &label,
         ));
+        let parts = if crate::hooks::selectable_text::available() {
+            vec![selection_content(builders, &parts, true)?]
+        } else {
+            parts
+        };
         let panel = block(
             builders,
             Style {
@@ -1063,6 +1074,26 @@ unsafe fn archive_scrim(
             &[panel],
         )
     }
+}
+
+/// # Safety
+/// The client builders and all children belong to this current native render.
+unsafe fn selection_content(builders: &Builders, children: &[Child], tall: bool) -> Option<Child> {
+    let inner = Block {
+        style: Style {
+            width: Some(Length::Fraction(1.0)),
+            height: tall.then_some(Length::Fraction(1.0)),
+            min_height: Some(Length::Px(0.0)),
+            shrink: Some(1.0),
+            ..column(PANEL_GAP)
+        },
+        children,
+        ..Block::default()
+    };
+    // SAFETY: move the fresh children exactly once into the panel's inner column.
+    let child = unsafe { builders.block(&inner) }.ok()?.element;
+    // SAFETY: one native event region wraps the column, inside its mouse-blocking parent.
+    Some(unsafe { crate::hooks::selectable_text::region(child) }.unwrap_or(child))
 }
 
 /// A button of the panel: a block with its click; the ✕ of a Corner button.
@@ -1889,11 +1920,9 @@ pub fn route<C: ModalClient>(surface: Surface<C>) -> bool {
         }
     });
     crate::hooks::click::route(KEYS + archive::PROFILE_CLICK_OFFSET, move |id, app| {
-        if let Some(user_id) = archive::profile_for_click(id) {
-            close_archive();
-            archive::open_profile(&user_id);
-            redraw_if_wanted(app);
-        }
+        close_archive();
+        archive::open_profile_click(id);
+        redraw_if_wanted(app);
     });
     crate::hooks::click::route(KEYS + archive::IMAGE_CLICK_OFFSET, move |id, app| {
         if let Some(target) = archive::image_for_click(id) {
