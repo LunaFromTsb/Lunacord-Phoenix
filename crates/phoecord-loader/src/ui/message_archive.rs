@@ -23,12 +23,14 @@ pub const LINK_CLICK_OFFSET: usize = 66 << 20;
 /// freeze Discord. Keep the UI tree bounded; the archive on disk remains complete.
 const VISIBLE_LIMIT: usize = 100;
 
+#[derive(Default)]
 struct Archive {
     rows: Vec<Value>,
     offset: u64,
     tab: usize,
     oldest: bool,
     page: usize,
+    scroll_epoch: u64,
     filters_open: bool,
     file_type: usize,
     cached: Option<(usize, usize, bool, usize, String, Vec<Value>)>,
@@ -37,23 +39,20 @@ struct Archive {
     error: Option<String>,
 }
 
+impl Archive {
+    fn navigate(&mut self, older: bool) {
+        self.page = if older {
+            self.page.saturating_add(1)
+        } else {
+            self.page.saturating_sub(1)
+        };
+        self.scroll_epoch = self.scroll_epoch.wrapping_add(1);
+    }
+}
+
 fn state() -> &'static Mutex<Archive> {
     static STATE: OnceLock<Mutex<Archive>> = OnceLock::new();
-    STATE.get_or_init(|| {
-        Mutex::new(Archive {
-            rows: Vec::new(),
-            offset: 0,
-            tab: 0,
-            oldest: false,
-            page: 0,
-            filters_open: false,
-            file_type: 0,
-            cached: None,
-            busy: false,
-            checked: None,
-            error: None,
-        })
-    })
+    STATE.get_or_init(|| Mutex::new(Archive::default()))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -78,6 +77,7 @@ fn image_links() -> &'static Mutex<ImageLinks> {
 #[derive(Default)]
 struct ProfileLinks {
     next: usize,
+    saved: HashMap<usize, Value>,
     by_id: HashMap<usize, String>,
 }
 
@@ -139,6 +139,118 @@ pub fn register_profile(user_id: &str) -> Option<usize> {
     Some(id)
 }
 
+pub fn register_archived_profile(row: &Value) -> usize {
+    let author = author_identity(row);
+    let mut links = profile_links().lock().unwrap_or_else(|e| e.into_inner());
+    links.next += 1;
+    let id = links.next;
+    if let Some(user_id) = author["id"].as_str() {
+        links.by_id.insert(id, user_id.to_owned());
+    }
+    links.saved.insert(id, author);
+    id
+}
+
+pub fn open_profile_click(id: usize) {
+    let (user, saved) = {
+        let links = profile_links().lock().unwrap_or_else(|e| e.into_inner());
+        (links.by_id.get(&id).cloned(), links.saved.get(&id).cloned())
+    };
+    if let Some(user) = user {
+        open_profile(
+            &user,
+            saved.unwrap_or_else(|| serde_json::json!({"id":user})),
+        );
+    } else if let Some(author) = saved {
+        SharedSink.close(OWNER, ID);
+        show_profile(&author, None);
+    }
+}
+
+#[derive(Default)]
+struct AuthorCache {
+    by_id: HashMap<String, Value>,
+    by_username: HashMap<String, Option<String>>,
+}
+
+fn author_cache() -> &'static Mutex<AuthorCache> {
+    static AUTHORS: OnceLock<Mutex<AuthorCache>> = OnceLock::new();
+    AUTHORS.get_or_init(Mutex::default)
+}
+
+fn raw_author(row: &Value) -> Value {
+    let mut author = row["message"]["author"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    if author.get("id").is_none_or(Value::is_null) {
+        let id = row["author_id"]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| row["author_id"].as_u64().map(|id| id.to_string()));
+        if let Some(id) = id {
+            author.insert("id".into(), id.into());
+        }
+    } else if let Some(id) = author["id"].as_u64() {
+        author.insert("id".into(), id.to_string().into());
+    }
+    for key in ["username", "avatar"] {
+        if !author.contains_key(key) && row[key].is_string() {
+            author.insert(key.into(), row[key].clone());
+        }
+    }
+    if !author.contains_key("global_name") && row["author"].is_string() {
+        author.insert("global_name".into(), row["author"].clone());
+    }
+    Value::Object(author)
+}
+
+fn author_identity(row: &Value) -> Value {
+    let mut own = raw_author(row);
+    let cache = author_cache().lock().unwrap_or_else(|e| e.into_inner());
+    let id = own["id"].as_str().map(str::to_owned).or_else(|| {
+        let username = own["username"].as_str()?.to_ascii_lowercase();
+        cache.by_username.get(&username)?.clone()
+    });
+    if let Some(cached) = id.and_then(|id| cache.by_id.get(&id)) {
+        for (key, value) in cached.as_object().into_iter().flatten() {
+            if own.get(key).is_none_or(Value::is_null) {
+                own[key] = value.clone();
+            }
+        }
+    }
+    own
+}
+
+fn remember_authors(rows: &[Value]) {
+    let mut cache = author_cache().lock().unwrap_or_else(|e| e.into_inner());
+    for row in rows {
+        let author = raw_author(row);
+        if let Some(id) = author["id"].as_str() {
+            if let Some(username) = author["username"].as_str() {
+                cache
+                    .by_username
+                    .entry(username.to_ascii_lowercase())
+                    .and_modify(|saved| {
+                        if saved.as_deref() != Some(id) {
+                            *saved = None;
+                        }
+                    })
+                    .or_insert_with(|| Some(id.to_owned()));
+            }
+            let cached = cache
+                .by_id
+                .entry(id.to_owned())
+                .or_insert_with(|| serde_json::json!({}));
+            for (key, value) in author.as_object().into_iter().flatten() {
+                if !value.is_null() {
+                    cached[key] = value.clone();
+                }
+            }
+        }
+    }
+}
+
 /// Resolves an archived author click to a Discord user id.
 pub fn profile_for_click(id: usize) -> Option<String> {
     profile_links()
@@ -150,21 +262,8 @@ pub fn profile_for_click(id: usize) -> Option<String> {
 }
 
 /// Shows the archived user inside Phoenix, without delegating to Windows URI handlers.
-pub fn open_profile(user_id: &str) {
+fn open_profile(user_id: &str, saved: Value) {
     let user_id = user_id.to_owned();
-    let saved = {
-        let archive = state().lock().unwrap_or_else(|e| e.into_inner());
-        archive
-            .rows
-            .iter()
-            .rev()
-            .find(|row| {
-                row["message"]["author"]["id"].as_str() == Some(user_id.as_str())
-                    || row["author_id"].as_str() == Some(user_id.as_str())
-            })
-            .map(|row| row["message"]["author"].clone())
-            .unwrap_or(Value::Null)
-    };
     SharedSink.close(OWNER, ID);
     show_profile(&saved, None);
     let opened_seq = crate::ui::modal::with_shared(|modals| modals.top().map(|top| top.seq));
@@ -202,13 +301,7 @@ fn show_profile(user: &Value, profile: Option<&Value>) {
         .or_else(|| user["username"].as_str())
         .unwrap_or("User profile");
     let mut modal = Modal::new("archive_profile", name);
-    if let (Some(id), Some(hash)) = (user["id"].as_str(), user["avatar"].as_str()) {
-        modal = modal.image(
-            format!("https://cdn.discordapp.com/avatars/{id}/{hash}.png?size=256"),
-            128,
-            128,
-        );
-    }
+    modal = modal.image(avatar_for_author(user, 256), 128, 128);
     if let Some(username) = user["username"].as_str() {
         modal = modal.text(username);
     }
@@ -228,8 +321,12 @@ fn show_profile(user: &Value, profile: Option<&Value>) {
         if let Some(guilds) = profile["mutual_guilds"].as_array() {
             modal = modal.text(format!("{} mutual servers", guilds.len()));
         }
+    } else if user["id"].as_str().is_none() {
+        modal = modal.text(
+            "This saved entry did not record a user ID. Current profile details are unavailable.",
+        );
     } else {
-        modal = modal.text("Saved profile details; fetching current information.");
+        modal = modal.text("Saved profile details.");
     }
     let _ = SharedSink.open(OWNER, modal.button(ModalButton::new("close", "Close")));
 }
@@ -409,6 +506,11 @@ pub fn consume(event: &Outgoing) -> bool {
                 return true;
             }
             let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
+            if matches!(action.as_str(), "deleted" | "edited" | "ghost" | "sort")
+                || action.starts_with("type-")
+            {
+                archive.scroll_epoch = archive.scroll_epoch.wrapping_add(1);
+            }
             match action.as_str() {
                 "filters" => archive.filters_open = !archive.filters_open,
                 action if action.starts_with("type-") => {
@@ -420,8 +522,8 @@ pub fn consume(event: &Outgoing) -> bool {
                 "edited" => archive.tab = 1,
                 "ghost" => archive.tab = 2,
                 "sort" => archive.oldest = !archive.oldest,
-                "newer" => archive.page = archive.page.saturating_sub(1),
-                "older" => archive.page = archive.page.saturating_add(1),
+                "newer" => archive.navigate(false),
+                "older" => archive.navigate(true),
                 _ => {}
             }
             if matches!(action.as_str(), "deleted" | "edited" | "ghost" | "sort") {
@@ -460,6 +562,7 @@ fn refresh() {
             archive.busy = false;
             match result {
                 Ok((offset, rows)) => {
+                    remember_authors(&rows);
                     archive.offset = offset;
                     archive.rows.extend(rows);
                     archive.error = None;
@@ -502,6 +605,7 @@ fn read_tail(path: &std::path::Path, mut offset: u64) -> Result<(u64, Vec<Value>
 }
 
 pub struct Snapshot {
+    pub scroll_epoch: u64,
     pub filters_open: bool,
     pub file_type: usize,
     pub rows: Vec<Value>,
@@ -529,6 +633,7 @@ pub fn snapshot(filter: &str, username: &str) -> Snapshot {
         .is_some_and(|cached| cached.4 != filter)
     {
         archive.page = 0;
+        archive.scroll_epoch = archive.scroll_epoch.wrapping_add(1);
     }
     let cache_is_current = archive.cached.as_ref().is_some_and(
         |(count, tab, oldest, cached_page, cached_filter, _)| {
@@ -571,6 +676,7 @@ pub fn snapshot(filter: &str, username: &str) -> Snapshot {
         archive.page * VISIBLE_LIMIT + 1
     };
     Snapshot {
+        scroll_epoch: archive.scroll_epoch,
         filters_open: archive.filters_open,
         file_type: archive.file_type,
         first,
@@ -724,21 +830,68 @@ pub fn author(row: &Value) -> String {
 }
 
 pub fn avatar(row: &Value) -> String {
-    let user = &row["message"]["author"];
-    match (user["id"].as_str(), user["avatar"].as_str()) {
-        (Some(id), Some(hash))
-            if id.bytes().all(|b| b.is_ascii_digit())
-                && hash.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') =>
-        {
-            format!("https://cdn.discordapp.com/avatars/{id}/{hash}.png?size=64")
-        }
-        _ => "https://cdn.discordapp.com/embed/avatars/0.png".into(),
+    avatar_for_author(&author_identity(row), 64)
+}
+
+fn avatar_for_author(user: &Value, size: usize) -> String {
+    if let (Some(id), Some(hash)) = (user["id"].as_str(), user["avatar"].as_str())
+        && id.bytes().all(|byte| byte.is_ascii_digit())
+        && !hash.is_empty()
+        && hash
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        return format!("https://cdn.discordapp.com/avatars/{id}/{hash}.png?size={size}");
     }
+    let index = user["id"]
+        .as_str()
+        .and_then(|id| id.parse::<u64>().ok())
+        .map_or(0, |id| (id >> 22) % 6);
+    format!("https://cdn.discordapp.com/embed/avatars/{index}.png")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn switching_batches_gets_a_fresh_scroll_identity_even_when_returning() {
+        let mut archive = Archive::default();
+        let original = archive.scroll_epoch;
+        archive.navigate(true);
+        assert_eq!(archive.page, 1);
+        assert_ne!(archive.scroll_epoch, original);
+        let older_scroll = archive.scroll_epoch;
+        archive.navigate(false);
+        assert_eq!(archive.page, 0);
+        assert_ne!(archive.scroll_epoch, older_scroll);
+        let returned_scroll = archive.scroll_epoch;
+        archive.navigate(false);
+        assert_eq!(archive.page, 0);
+        assert_ne!(archive.scroll_epoch, returned_scroll);
+    }
+
+    #[test]
+    fn author_ids_and_avatar_metadata_survive_partial_records() {
+        let id = "991234567891234567";
+        remember_authors(&[
+            serde_json::json!({"message":{"author":{"id":id,"username":"actual_user","avatar":"abc123"}}}),
+        ]);
+        let partial = serde_json::json!({"author_id":id,"author":"Display alias"});
+        let recovered = author_identity(&partial);
+        assert_eq!(recovered["id"], id);
+        assert_eq!(recovered["username"], "actual_user");
+        let only_username = serde_json::json!({"username":"ACTUAL_USER","author":"Alias"});
+        assert_eq!(author_identity(&only_username)["id"], id);
+        assert!(avatar(&partial).contains("/avatars/991234567891234567/abc123.png"));
+        assert_eq!(
+            raw_author(&serde_json::json!({"author_id":1234,"message":{"author":{"id":null}}}))["id"],
+            "1234"
+        );
+        let unknown = raw_author(&serde_json::json!({"author":"Dreamy"}));
+        assert_eq!(unknown["global_name"], "Dreamy");
+        assert!(unknown["id"].is_null());
+        assert!(avatar_for_author(&unknown, 64).contains("/embed/avatars/"));
+    }
     #[test]
     fn username_filter_matches_only_exact_account_username() {
         let rows = vec![
