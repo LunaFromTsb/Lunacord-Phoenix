@@ -525,7 +525,14 @@ unsafe fn archive_scrim(
         matches!(&item.item,
         ModalItem::Field { id, .. } if id == "filter")
     });
-    let snapshot = archive::snapshot(filter.map(|item| item.typed.as_str()).unwrap_or(""));
+    let username = view.body.iter().find(|item| {
+        matches!(&item.item,
+        ModalItem::Field { id, .. } if id == "username")
+    });
+    let snapshot = archive::snapshot(
+        filter.map(|item| item.typed.as_str()).unwrap_or(""),
+        username.map(|item| item.typed.as_str()).unwrap_or(""),
+    );
     // SAFETY: all elements are constructed on the client's render thread using its builders;
     // each constructed child is consumed once by its parent in this tree.
     unsafe {
@@ -589,6 +596,17 @@ unsafe fn archive_scrim(
         }
         parts.extend(button_block(builders, view.seq, 7, &view.buttons[7]));
         if snapshot.filters_open {
+            if let Some(username) = username {
+                parts.extend(field(
+                    builders,
+                    mem,
+                    inputs.as_mut(),
+                    "username",
+                    "Username (account username, not display name)",
+                    &username.typed,
+                    username.field_key,
+                ));
+            }
             let mut filters = Vec::new();
             filters.extend(text(
                 builders,

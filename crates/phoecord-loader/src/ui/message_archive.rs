@@ -358,6 +358,7 @@ fn image_preview_url() -> &'static Mutex<Option<String>> {
 pub fn open() {
     let modal = Modal::new(ID, TITLE)
         .field("filter", "Filter Messages")
+        .field("username", "Username (account username, not display name)")
         .button(ModalButton::new("deleted", TABS[0]).keep_open())
         .button(ModalButton::new("edited", TABS[1]).keep_open())
         .button(ModalButton::new("ghost", TABS[2]).keep_open())
@@ -513,14 +514,22 @@ pub struct Snapshot {
     pub error: Option<String>,
 }
 
-pub fn snapshot(filter: &str) -> Snapshot {
+pub fn snapshot(filter: &str, username: &str) -> Snapshot {
     refresh();
     let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
     let filter = format!(
-        "type:{} {}",
+        "username:{}\ntype:{} {}",
+        username.trim().trim_start_matches('@').to_ascii_lowercase(),
         archive.file_type,
         filter.trim().to_lowercase()
     );
+    if archive
+        .cached
+        .as_ref()
+        .is_some_and(|cached| cached.4 != filter)
+    {
+        archive.page = 0;
+    }
     let cache_is_current = archive.cached.as_ref().is_some_and(
         |(count, tab, oldest, cached_page, cached_filter, _)| {
             *count == archive.rows.len()
@@ -614,6 +623,21 @@ fn select(rows: &[Value], tab: usize, oldest: bool, filter: &str, page: usize) -
 }
 
 fn matches_filter(row: &Value, needle: &str) -> bool {
+    let needle = if let Some(query) = needle.strip_prefix("username:") {
+        let (username, remaining) = query.split_once('\n').unwrap_or((query, ""));
+        if !username.is_empty()
+            && !row["message"]["author"]["username"]
+                .as_str()
+                .or_else(|| row["username"].as_str())
+                .is_some_and(|actual| actual.eq_ignore_ascii_case(username))
+        {
+            return false;
+        }
+        remaining
+    } else {
+        needle
+    };
+
     let (kind, needle) = needle
         .strip_prefix("type:")
         .map(|rest| rest.split_once(' ').unwrap_or((rest, "")))
@@ -715,6 +739,20 @@ pub fn avatar(row: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn username_filter_matches_only_exact_account_username() {
+        let rows = vec![
+            serde_json::json!({"kind":"deleted","content":"hello","message":{"author":{"username":"man3400","global_name":"Arbaz"},"attachments":[{"filename":"picture.png"}]}}),
+            serde_json::json!({"kind":"deleted","content":"hello","message":{"author":{"username":"anotheruser","global_name":"man3400"}}}),
+            serde_json::json!({"kind":"deleted","content":"hello","author":"man3400"}),
+        ];
+        let query = "username:MAN3400\ntype:1 hello";
+        assert_eq!(select(&rows, 0, false, query, 0).len(), 1);
+        assert_eq!(count_matches(&rows, 0, query), 1);
+        assert!(select(&rows, 0, false, "username:Arbaz\ntype:0", 0).is_empty());
+        assert!(select(&rows, 0, false, "username:man34\ntype:0", 0).is_empty());
+        assert_eq!(select(&rows, 0, false, "username:\ntype:0", 0).len(), 3);
+    }
     #[test]
     fn archive_click_slots_reuse_frame_budget_and_distinguish_duplicate_images() {
         begin_frame();

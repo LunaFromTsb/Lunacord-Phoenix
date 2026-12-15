@@ -9,6 +9,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 ### Fixed
 
 - Enable the native selection-region flags used by Phoenix text views.
+- Add a separate exact account-username filter; display names never match this field.
 - Make archived message bodies, edit history, embed text, and in-app profile card text selectable.
 - Windows 10/11 x64 only.
 
