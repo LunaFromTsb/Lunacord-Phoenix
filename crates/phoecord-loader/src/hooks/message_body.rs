@@ -14,7 +14,7 @@
 //! keeps the body's type name, `(pointer, length)`, right after the value), and asks ([`ask`]) for
 //! what the body should get under the body's key: the bytes of its `Lowered`, which the closures
 //! move unchanged. When a closure renders that body ([`BodyHook`]), the asked for is done to the
-//! body's own element: the earlier versions below it, and for the red text the colour written into
+//! body's own element: the earlier versions above it, and for the red text the colour written into
 //! every `Div` of the body ([`DivStyle`]), over the colour the client gave it, with a red wrapper
 //! for whatever inherits. Without a body hook or a body in the row the row hook does as before.
 //!
@@ -221,16 +221,17 @@ pub struct Ask {
     pub message: u64,
     /// The text's colour (a deleted message's red).
     pub text: Option<Hsla>,
-    /// MessageLogger's earlier versions: below the message's text when [`Ask::content`] is
-    /// found in the body, else below the body.
+    /// MessageLogger's earlier versions: above the message's text when [`Ask::content`] is
+    /// found in the body (under the header, as Vencord has them), else above the body.
     pub edits: Option<KitNode>,
-    /// The message's current text, which the earlier versions go right below.
+    /// The message's current text, which the earlier versions go right above.
     pub content: Option<String>,
     /// Pixels the earlier versions are moved right, into the message text's column: the body's
     /// slot spans the whole row and the body keeps its text in that column itself, so a child
     /// put above it without this went under the avatar (live on 2.0.101321, 2026-12-13).
     pub indent: f32,
-    /// A deleted message: its pictures get MessageLogger's red ([`super::media_tint`]).
+    /// A deleted message: its pictures are counted once for the log ([`super::media_tint`]); the
+    /// red over them is the row's cover.
     pub media: bool,
 }
 
@@ -350,8 +351,51 @@ pub struct DivStyle {
 }
 
 impl DivStyle {
-    /// The shape above in `code`, the accessor's first bytes.
+    /// The shape above in `code`, the accessor's first bytes: Windows x64's, or the same function
+    /// on System V ([`DivStyle::decode_sysv`]).
     pub fn decode(code: &[u8]) -> Option<DivStyle> {
+        Self::decode_win64(code).or_else(|| Self::decode_sysv(code))
+    }
+
+    /// The System V build of the same accessor (Linux Stable 2.0.101321, `0x141cca40`): the `Div`
+    /// in `rdi`, no stack frame, the panic after the `ret`:
+    ///
+    /// ```text
+    /// mov rax, [rdi]; test rax, rax; je ok
+    /// cmp byte [rax + flag], 0; je panic          ; a taken Div
+    /// ok: mov rax, [rdi + boxed]; mov rax, [rax + style]; ret
+    /// ```
+    pub fn decode_sysv(code: &[u8]) -> Option<DivStyle> {
+        let head: &[u8] = &[0x48, 0x8B, 0x07, 0x48, 0x85, 0xC0, 0x74, 0x06, 0x80, 0x78];
+        let rest = code.strip_prefix(head)?;
+        let (
+            &[
+                flag,
+                0x00,
+                0x74,
+                _,
+                0x48,
+                0x8B,
+                0x47,
+                boxed,
+                0x48,
+                0x8B,
+                0x80,
+            ],
+            rest,
+        ) = rest.split_first_chunk::<11>()?
+        else {
+            return None;
+        };
+        let style = u32::from_le_bytes(*rest.first_chunk::<4>()?) as usize;
+        (rest.get(4) == Some(&0xC3)).then_some(DivStyle {
+            flag: flag.into(),
+            boxed: boxed.into(),
+            style,
+        })
+    }
+
+    fn decode_win64(code: &[u8]) -> Option<DivStyle> {
         let head: &[u8] = &[
             0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x01, 0x48, 0x85, 0xC0, 0x74, 0x06, 0x80, 0x78,
         ];
@@ -618,9 +662,9 @@ impl<M: Memory + Send + Sync + 'static> BodyHook<M> {
         outline(&self.memory, self.image, root, div.zip(self.div_style))
     }
 
-    /// Puts `edits` right below the body's leaf holding `content` (the message's text, in a slot
+    /// Puts `edits` right above the body's leaf holding `content` (the message's text, in a slot
     /// its parent owns); whether they went there.
-    fn edits_below_text(
+    fn edits_over_text(
         &self,
         out: usize,
         kit: &KitDraw<'_>,
@@ -636,7 +680,7 @@ impl<M: Memory + Send + Sync + 'static> BodyHook<M> {
         else {
             if once(&SAID_NO_TEXT) {
                 (self.log)(
-                    "message rows: edits: the message's text was not found in its body; the earlier versions go below the body",
+                    "message rows: edits: the message's text was not found in its body; the earlier versions go above the body",
                 );
             }
             return false;
@@ -646,14 +690,14 @@ impl<M: Memory + Send + Sync + 'static> BodyHook<M> {
         // element the closure has just made, and the drawn child is used once.
         let placed = unsafe {
             kit.draw(edits).map(|child| {
-                header_name::place_below(&self.builders, &self.memory, found, &[child])
+                header_name::place_above(&self.builders, &self.memory, found, &[child])
             })
         };
         match placed {
             Some(Ok(true)) => {
                 if once(&SAID_EDITS_TEXT) {
                     (self.log)(&format!(
-                        "message rows: edits: below the message's text in its body (depth {}, parent vt+{:#x} @{:#x})",
+                        "message rows: edits: above the message's text in its body, under the header (depth {}, parent vt+{:#x} @{:#x})",
                         found.depth, found.parent_rva, found.offset
                     ));
                 }
@@ -662,7 +706,7 @@ impl<M: Memory + Send + Sync + 'static> BodyHook<M> {
             Some(Err(e)) => {
                 if once(&SAID_NO_TEXT) {
                     (self.log)(&format!(
-                        "message rows: edits: not placed below the text ({e:?}); below the body"
+                        "message rows: edits: not placed over the text ({e:?}); above the body"
                     ));
                 }
                 false
@@ -674,20 +718,17 @@ impl<M: Memory + Send + Sync + 'static> BodyHook<M> {
     /// Does `ask` to the body element at `out`.
     fn apply(&self, out: usize, ask: &Ask) {
         if ask.media {
-            // Before the body is composed: its pictures are looked for in the closure's own
-            // element.
-            // SAFETY: the builders are the client's own and this runs right after the body's
-            // render closure, on its thread (`new`'s contract); `out` holds its element.
-            unsafe {
-                super::media_tint::tint_in(
-                    &self.builders,
-                    &self.memory,
-                    self.image,
-                    out,
-                    "body",
-                    &*self.log,
-                );
-            }
+            // Read only: the body's pictures are under the row's red cover, never wrapped in
+            // their slots ([`super::media_tint`]: a wrap crashed the client on 2026-12-16). The
+            // first deleted body with pictures is logged.
+            super::media_tint::note_in(
+                &self.builders,
+                &self.memory,
+                self.image,
+                out,
+                "body",
+                &*self.log,
+            );
         }
         let Some(root) = header_name::element_at(&self.memory, self.image, out) else {
             if once(&SAID_FAILED) {
@@ -699,18 +740,20 @@ impl<M: Memory + Send + Sync + 'static> BodyHook<M> {
             builders: &self.builders,
             key_base: self.key_base,
         };
-        // Right below the message's text, as the edit history follows the current message.
-        let under_text = ask
+        // Under the header, right above the message's text, as Vencord has them: the body's
+        // element holds the header too, so above the body they went over the name (live on
+        // 2.0.101321, 2026-12-13).
+        let over_text = ask
             .edits
             .as_ref()
             .zip(ask.content.as_deref())
-            .is_some_and(|(node, content)| self.edits_below_text(out, &kit, node, content));
+            .is_some_and(|(node, content)| self.edits_over_text(out, &kit, node, content));
         // SAFETY: the builders are the client's own and this runs right after the body's render
         // closure, on its thread (`new`'s contract); the drawn child is used once.
         let mut edits: Vec<Child> = ask
             .edits
             .iter()
-            .filter(|_| !under_text)
+            .filter(|_| !over_text)
             .filter_map(|node| unsafe { kit.draw(node) })
             .collect();
         // Into the text's column: the body's own slot starts at the row's left edge.
@@ -733,7 +776,7 @@ impl<M: Memory + Send + Sync + 'static> BodyHook<M> {
                 text_color: Some(color),
                 ..Style::default()
             }),
-            below: &edits,
+            above: &edits,
             ..Composed::default()
         };
         // SAFETY: as above; `out` holds the element the closure has just written.
@@ -751,7 +794,7 @@ impl<M: Memory + Send + Sync + 'static> BodyHook<M> {
         let div = self.memory.word(out + 16);
         if !edits.is_empty() && once(&SAID_EDITS) {
             (self.log)(&format!(
-                "message rows: edits: below the message's body (drawn by the body's render closure; {})",
+                "message rows: edits: above the message's body (drawn by the body's render closure; {})",
                 if indented {
                     format!("moved {}px right, into the text's column", ask.indent)
                 } else if ask.indent > 0.0 {
@@ -900,6 +943,22 @@ mod tests {
         other[3] = 0x38;
         assert_eq!(DivStyle::decode(&other), None);
         assert_eq!(DivStyle::decode(&STABLE_STYLE[..30]), None);
+    }
+
+    /// The same accessor on Linux Stable 2.0.101321 (System V, `0x141cca40`).
+    const LINUX_STABLE_STYLE: [u8; 26] = [
+        0x48, 0x8b, 0x07, 0x48, 0x85, 0xc0, 0x74, 0x06, 0x80, 0x78, 0x10, 0x00, 0x74, 0x0c, 0x48,
+        0x8b, 0x47, 0x08, 0x48, 0x8b, 0x80, 0x10, 0x04, 0x00, 0x00, 0xc3,
+    ];
+
+    #[test]
+    fn the_div_style_accessor_of_linux_stable_is_read() {
+        let windows = DivStyle::decode(&STABLE_STYLE).unwrap();
+        assert_eq!(DivStyle::decode(&LINUX_STABLE_STYLE), Some(windows));
+        let mut other = LINUX_STABLE_STYLE;
+        other[16] = 0x4f;
+        assert_eq!(DivStyle::decode(&other), None);
+        assert_eq!(DivStyle::decode(&LINUX_STABLE_STYLE[..25]), None);
     }
 
     /// Stand-in memory: bytes at addresses.

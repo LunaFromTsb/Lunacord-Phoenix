@@ -15,7 +15,7 @@
 //! "Translating…" pulses until the answer is drawn.
 //!
 //! AntiRickroll (task P.8): a message with a rickroll link gets the script's red line under it
-//! ("⚠️ This link is a known rickroll."), and, where clicks reach Lunacord Phoenix, a "Details" link
+//! ("⚠️ This link is a known rickroll."), and, where clicks reach PhoeCord, a "Details" link
 //! that opens the plugin's Rickroll Check window.
 //!
 //! FakeNitro (task 2.4.11): a message whose links stand for emoji or stickers
@@ -37,7 +37,7 @@ use phoecord_plugins::translate::MessageTranslation;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-/// The hover group of a row Lunacord Phoenix composed.
+/// The hover group of a row PhoeCord composed.
 pub const ROW_GROUP: &str = "phoecord-row";
 
 /// The keys of the row's strings, so a test can check both languages have them.
@@ -87,8 +87,6 @@ pub const WASH: f32 = 0.15;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RowSettings {
     pub delete_style: DeleteStyle,
-    /// Keep the deleted row styling and media tint enabled.
-    pub keep_deleted: bool,
     pub inline_edits: bool,
     pub collapse_deleted: bool,
     /// The "Translate" button on hover (Translate is on).
@@ -103,7 +101,6 @@ impl Default for RowSettings {
     fn default() -> Self {
         RowSettings {
             delete_style: DeleteStyle::Overlay,
-            keep_deleted: true,
             inline_edits: true,
             collapse_deleted: false,
             translate_button: true,
@@ -180,7 +177,7 @@ pub struct Ctx<'a> {
     pub tr: &'a Localizer,
     /// An ISO time as a short local one.
     pub time: &'a dyn Fn(&str) -> Option<String>,
-    /// Clicks reach Lunacord Phoenix: else no button is drawn.
+    /// Clicks reach PhoeCord: else no button is drawn.
     pub clickable: bool,
 }
 
@@ -331,7 +328,7 @@ pub fn plan(row: &Row<'_>, s: &RowSettings, state: &RowState, ctx: &mut Ctx<'_>)
 }
 
 /// AntiRickroll's line: the script's warning in red, and a "Details" link to its window when
-/// clicks reach Lunacord Phoenix.
+/// clicks reach PhoeCord.
 fn rickroll(id: u64, hit: &Rickroll, ctx: &mut Ctx<'_>) -> Node {
     let key = if hit.custom {
         "phoenix-row-rickroll-custom"
@@ -432,9 +429,8 @@ fn logged(
     ctx: &mut Ctx<'_>,
     out: &mut RowPlan,
 ) {
-    let deleted = mark.deleted && s.keep_deleted;
-    let collapsed = deleted && s.collapse_deleted && !state.revealed.contains(&id);
-    if deleted {
+    let collapsed = mark.deleted && s.collapse_deleted && !state.revealed.contains(&id);
+    if mark.deleted {
         if collapsed {
             out.hide = true;
         } else {
@@ -457,7 +453,7 @@ fn logged(
     if !collapsed && !mark.changes.is_empty() {
         let open = s.inline_edits || state.open_history.contains(&id);
         let edits = if open {
-            let tone = if deleted && s.delete_style == DeleteStyle::Text {
+            let tone = if mark.deleted && s.delete_style == DeleteStyle::Text {
                 DELETED_RED
             } else {
                 Tone::Muted
@@ -890,20 +886,6 @@ mod tests {
         assert!(texts(&plan).is_empty(), "{:?}", texts(&plan));
     }
 
-    #[test]
-    fn turning_off_keep_deleted_removes_the_red_overlay_and_media_flag() {
-        let mut f = Fixture::new(false);
-        let mark = deleted();
-        let settings = RowSettings {
-            keep_deleted: false,
-            ..RowSettings::default()
-        };
-        let plan = f.plan(&row(Some(&mark), None), &settings, &RowState::default());
-        assert!(plan.around.is_none());
-        assert!(!plan.deleted);
-        assert!(!plan.hide);
-    }
-
     /// The text style: the text in red, and no line either.
     #[test]
     fn the_text_style_reddens_the_text_without_a_line() {
@@ -995,10 +977,10 @@ mod tests {
         assert_eq!(texts(&plan).last().map(String::as_str), Some("Hide"));
     }
 
-    /// MessageLogger's `messagelogger-edited`: each earlier text then "(edited)", muted, below
-    /// the message's current text (`content`), red once deleted only in the text style.
+    /// Vencord's `messagelogger-edited`: each earlier text then "(edited)", muted, above the
+    /// message's current text (`content`), red once deleted only in the text style.
     #[test]
-    fn edits_show_each_earlier_version_below_the_text() {
+    fn edits_show_each_earlier_version_above_the_text() {
         let mut f = Fixture::new(false);
         let mark = edited();
         let plan = f.plan(
@@ -1203,7 +1185,7 @@ mod tests {
     }
 
     /// P.8: the script's red line under a rickroll, by kind, with "Details" only where clicks
-    /// reach Lunacord Phoenix.
+    /// reach PhoeCord.
     #[test]
     fn a_rickroll_gets_the_warning_and_a_details_link() {
         let known = Rickroll {

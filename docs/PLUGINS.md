@@ -288,4 +288,4 @@ Plugins that cannot work now (owner's ruling, 2026-12-09): not listed in Lunacor
 
 A new Vencord plugin appears? Add a row here in the same PR that adds it to a plan.
 
-MessageLogger is restored from Lunacord Phoenix v1.1.13 (cc75e549), including its saved-log viewer and rendering. Later forced-overlay, archive, and redraw changes are removed.
+MessageLogger plugin logic and rendering are synced with PhoeCord upstream 0b9c435f. The separate Lunacord archive viewer is retained; normal message styling follows upstream behavior.

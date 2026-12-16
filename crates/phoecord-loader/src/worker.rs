@@ -5632,7 +5632,6 @@ pub fn row_settings(config: &phoecord_transport::config::Config) -> crate::ui::r
             .and_then(|t| t.get("deleteStyle"))
             .and_then(|v| v.as_str())
             .map_or(DeleteStyle::Overlay, DeleteStyle::parse),
-        keep_deleted: flag("keepDeleted", true),
         inline_edits: flag("inlineEdits", false),
         collapse_deleted: flag("collapseDeleted", false),
         translate_button: config.is_enabled("translate"),

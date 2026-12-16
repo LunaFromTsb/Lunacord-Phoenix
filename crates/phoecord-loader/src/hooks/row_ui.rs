@@ -20,7 +20,7 @@
 //! block whose text is not found keeps the card under the message.
 //!
 //! This replaces the 2.3.4 marks and the unstyled translation lines (`super::message_row`) when
-//! the style functions are found: without them Lunacord cannot colour, hide or pin anything, and
+//! the style functions are found: without them PhoeCord cannot colour, hide or pin anything, and
 //! the loader keeps the older hooks. Not run on Phoenix (2.5.1).
 
 use super::abi::Memory;
@@ -566,7 +566,7 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> RowUiHook<M, S> {
 
     /// On 2.0.x the message's content is the row's body, which its own closures draw after the
     /// row's render ([`message_body`]): there the red text goes into the body's own `Div`s and
-    /// the earlier versions below it. Asks the body for them when it is found in the row (the
+    /// the earlier versions above it. Asks the body for them when it is found in the row (the
     /// earlier versions are then taken out of `plan`); else the row keeps both, as before. The
     /// red wrapper around the row stays either way, for a body its closures do not draw (a
     /// cached one).
@@ -780,6 +780,12 @@ fn around_style(around: row_ui::Around) -> Option<Style> {
 
 /// How much red covers a deleted message's content, pictures included: the only red over them
 /// (no picture is wrapped where the client keeps it, [`super::media_tint`]).
+const COVER_ALPHA: f32 = 0.25;
+
+/// The layer over a deleted row's content ([`Composed::cover`]).
+fn cover() -> Hsla {
+    Hsla::rgb(super::media_tint::RED, COVER_ALPHA)
+}
 
 /// The tint painted over the row for [`row_ui::Around`]'s wash ([`Composed::tint`]).
 fn tint(around: row_ui::Around) -> Option<Hsla> {
@@ -894,28 +900,25 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
         // body (which the closures lay out later) they grew it over the header instead (live on
         // 2.0.101321, 2026-12-13).
         let edits = plan.edits.take();
-        // A deleted message's pictures that the row itself holds (the body's are done when its
-        // closure draws it): before the row is composed.
+        // A deleted message's pictures are under the row's cover ([`Composed::cover`], pushed
+        // into PhoeCord's own root below): none is wrapped where the client keeps it. A picture
+        // wrapped in its slot here crashed the client ("must call prepaint before paint",
+        // Stable 2.0.101321, loader 1.1.1, 2026-12-16; [`super::media_tint`]). Read only: the
+        // first deleted row with pictures is logged.
         if plan.deleted
+            && !plan.hide
             && let Some(&image) = IMAGE.get()
         {
-            // Each line is said once by `media_tint` itself; tests do not write to the log.
+            // Said once by `media_tint` itself; tests do not write to the log.
             let log = |line: &str| {
                 if !cfg!(test) {
                     crate::log::Logger::from_env().log(line);
                 }
             };
-            // SAFETY: what `new` requires of the builders and of when this runs; `call.out` holds
-            // the element this render just made.
-            unsafe {
-                super::media_tint::tint_in(
-                    &self.builders,
-                    &self.memory,
-                    image,
-                    call.out,
-                    "row",
-                    &log,
-                );
+            super::media_tint::note_in(&self.builders, &self.memory, image, call.out, "row", &log);
+            // A GIF or a video plays in a player of its own, over the cover: said once.
+            if let Some(mark) = &mark {
+                super::media_tint::note_animated(&mark.current.content, &log);
             }
         }
         self.ask_body(id, call.out, &mut plan);
@@ -939,11 +942,8 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
             .collect();
         let composed = Composed {
             around: plan.around.and_then(around_style),
-            // Image previews may be deferred views: a tint behind the row disappears under
-            // their opaque pixels. Paint the deleted-row tint over its content instead.
             tint: plan.around.and_then(tint),
-            tint_over_content: plan.deleted
-                && plan.around.is_some_and(|around| around.wash.is_some()),
+            cover: (plan.deleted && !plan.hide).then(cover),
             indent: plan.indent,
             hide: plan.hide,
             group: (!pinned.is_empty() || plan.reveals).then_some(ROW_GROUP),
@@ -1422,6 +1422,82 @@ mod tests {
     /// are never moved out of the slots the client keeps them in. The red over them is the
     /// cover, a layer in PhoeCord's own root made when the row's render returns, and the
     /// client's element goes into that root whole.
+    #[test]
+    fn a_deleted_rows_pictures_stay_in_their_slots_under_the_cover() {
+        let base = TEST_IMAGE.as_ptr() as usize;
+        let (div_vt, leaf_vt) = test_image();
+        // The row: a root `div` holding an element (a picture, or a video's poster) inline at
+        // `+0xe0`, as the walk would find one.
+        let picture = [0u64; 8];
+        let mut root = vec![0u64; 0x108 / 8];
+        let picture_words = [0x77, picture.as_ptr() as u64, leaf_vt, 0];
+        root[0xe0 / 8..0xe0 / 8 + 4].copy_from_slice(&picture_words);
+        let row = [0x77, root.as_ptr() as u64, div_vt, 0];
+        let mut out = row;
+        let at = (&raw mut out) as usize;
+        let mut words = Words::default();
+        words.0.insert(STATE + ROW_MESSAGE_ID, ID);
+        let memory = Mixed {
+            words,
+            buffers: vec![
+                (base, 16 * 8),
+                (picture.as_ptr() as usize, 8 * 8),
+                (root.as_ptr() as usize, 0x108),
+                (at, 32),
+            ],
+        };
+        let deleted = Mark {
+            deleted: true,
+            deleted_at: Some(1_796_207_460_000),
+            channel_id: 9,
+            ..Mark::default()
+        };
+        stand_in::take();
+        stand_in::take_raw();
+        // SAFETY: the stand-in builders over buffers of this test; no frames.
+        let hook = unsafe {
+            RowUiHook::new(
+                memory,
+                stand_in::BUILDERS.with_styling(stand_in::STYLING),
+                None,
+                Localizer::new("en"),
+                RowSettings::default(),
+                Fixed(Some(deleted), None, None),
+                Shared::new(false),
+            )
+        };
+        hook.after(&RenderCall {
+            view: View::MessageRow,
+            out: at,
+            state: STATE,
+            window: 0,
+            cx: CX,
+        });
+        let calls = stand_in::take();
+        assert_eq!(
+            root[0xe0 / 8..0xe0 / 8 + 4],
+            picture_words,
+            "the picture's slot is untouched"
+        );
+        assert!(
+            !calls.iter().any(
+                |c| matches!(c, stand_in::Call::Push { child, .. } if *child == picture_words)
+            ),
+            "the picture is pushed into nothing of PhoeCord's"
+        );
+        // The client's element went whole into PhoeCord's root, with the cover over it.
+        assert!(
+            calls
+                .iter()
+                .any(|c| matches!(c, stand_in::Call::Push { child, .. } if *child == row))
+        );
+        assert_ne!(out, row);
+        let covered = stand_in::take_raw()
+            .iter()
+            .filter_map(|(style, _)| crate::hooks::style::stand_in::background_alpha(style))
+            .any(|a| (a - COVER_ALPHA).abs() < 1e-6);
+        assert!(covered, "the red cover is in the root");
+    }
 
     struct Tinted;
     impl RowSource for Tinted {
@@ -1632,7 +1708,7 @@ mod tests {
             !text.contains(&"rust".to_string()),
             "no card with its language"
         );
-        // The client's leaf went into a new `div`, and the slot now holds Lunacord's column.
+        // The client's leaf went into a new `div`, and the slot now holds PhoeCord's column.
         assert!(
             calls
                 .iter()

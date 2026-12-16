@@ -618,9 +618,11 @@ pub struct Composed<'a> {
     /// painted last: live on 2.0.101321, 2026-12-13) are drawn over it. It has no handler, so
     /// GPUI gives it no hitbox and the pointer goes through to the row.
     pub tint: Option<style::Hsla>,
-    /// Paint the tint over the content, including images rendered by deferred child views.
-    /// The layer has no hitbox, and our pinned controls are still painted above it.
-    pub tint_over_content: bool,
+    /// A tint over the element and the lines below, under the pinned children: the same layer
+    /// as [`Composed::tint`] but pushed after the content, so what the client draws over a
+    /// tint behind it (a picture) is covered too. No handler, so no hitbox: clicks reach the
+    /// row. The pinned children (the hover button) stay over it, undimmed.
+    pub cover: Option<style::Hsla>,
     /// Pixels the children below are moved right, into the message text's column: they go into
     /// one column `div` with this left padding. `0.0`: straight into the root.
     pub indent: f32,
@@ -1341,9 +1343,11 @@ impl Builders {
             .filter(|(children, _)| styling.is_some() && !children.is_empty());
         let hide = composed.hide && styling.is_some();
         let tint = composed.tint.filter(|_| styling.is_some());
+        let cover = composed.cover.filter(|_| styling.is_some());
         if around.is_none()
             && pinned.is_none()
             && tint.is_none()
+            && cover.is_none()
             && !hide
             && composed.above.is_empty()
             && composed.below.is_empty()
@@ -1417,7 +1421,6 @@ impl Builders {
                 }
             }
             let list = address(&mut root) + CHILDREN;
-            let mut front_tint = None;
             if let (Some(color), Some(styling)) = (tint, styling) {
                 let mut layer = DivSlot([0; 0x90]);
                 (self.div)(address(&mut layer), location);
@@ -1429,11 +1432,7 @@ impl Builders {
                 (self.into_any)(address(&mut element), address(&mut layer));
                 // First in the root, so everything after it (the client's element with its hover
                 // toolbar, the lines) is painted over it.
-                if composed.tint_over_content {
-                    front_tint = Some(element);
-                } else {
-                    (self.push_child)(list, address(&mut element));
-                }
+                (self.push_child)(list, address(&mut element));
             }
             for element in &mut made_above {
                 (self.push_child)(list, address(element));
@@ -1462,8 +1461,17 @@ impl Builders {
                     }
                 }
             }
-            if let Some(mut layer) = front_tint {
-                (self.push_child)(list, address(&mut layer));
+            if let (Some(color), Some(styling)) = (cover, styling) {
+                let mut layer = DivSlot([0; 0x90]);
+                (self.div)(address(&mut layer), location);
+                style::write(
+                    (styling.style)(address(&mut layer)) as *mut u8,
+                    &tint_style(color),
+                );
+                let mut element = AnySlot([0; 4]);
+                (self.into_any)(address(&mut element), address(&mut layer));
+                // After the content, before the pinned children: painted over the pictures.
+                (self.push_child)(list, address(&mut element));
             }
             if let (Some((children, at)), Some(styling)) = (pinned, styling) {
                 let mut holder = DivSlot([0; 0x90]);
@@ -3043,8 +3051,7 @@ mod tests {
         };
         stand_in::take();
         let composed = Composed {
-            tint: Some(style::Hsla::rgb(0xF2_3F43, 0.25)),
-            tint_over_content: true,
+            cover: Some(style::Hsla::rgb(0xF2_3F43, 0.25)),
             ..Composed::default()
         };
         // SAFETY: stand-in functions and a writable four-word output.

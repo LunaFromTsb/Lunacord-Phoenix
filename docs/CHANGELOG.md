@@ -4,7 +4,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## Unreleased
 
-- Restore MessageLogger from release v1.1.13 (cc75e549), including the plugin, archive viewer, modal rendering, and original mark updates. Remove the later forced-overlay, archive, and redraw changes.
+- Sync MessageLogger plugin logic, row/body/media rendering, proxy mark updates, and native deleted-message hooks with PhoeCord upstream 0b9c435f. Use upstream overlay behavior and remove the custom forced-overlay changes.
 - Recognize shipped Midnight theme versions during updates and restore missing theme labels.
 - Simplify Midnight to the native Phoenix layout with rounded surfaces, its existing palette, and Figtree fonts. Remove the duplicate rail island, forced navigation sizing, offsets, and hover shifts that caused overlapping icons and seams.
 

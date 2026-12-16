@@ -17,6 +17,8 @@ struct TestHost {
     timers: Vec<String>,
     query: Option<String>,
     guilds: HashMap<u64, u64>,
+    /// Messages the client holds itself (`phoenix_message`).
+    cached: Vec<Val>,
 }
 
 impl Host for TestHost {
@@ -65,6 +67,12 @@ impl Host for TestHost {
     }
     fn channel_guild(&self, channel: u64) -> Option<u64> {
         self.guilds.get(&channel).copied()
+    }
+    fn phoenix_message(&self, _: u64, id: u64) -> Option<Val> {
+        self.cached
+            .iter()
+            .find(|m| m.id_at(&["id"]) == Some(id))
+            .cloned()
     }
     fn append_data(&mut self, file: &str, line: &str) -> Result<(), String> {
         assert_eq!(file, LOG_FILE);
@@ -172,7 +180,7 @@ fn matching_rules() {
     }));
     assert!(!p.wants(&EventKind::Send { op: 3 }));
     let menu: Vec<&str> = p.manifest().menu.iter().map(|m| m.id.as_str()).collect();
-    assert_eq!(menu, [MENU_REMOVE_DELETED]);
+    assert_eq!(menu, [MENU_REMOVE_DELETED, MENU_CLEAR_LOGS]);
 }
 
 /// Sunbird drops the deletion of a kept message: where the row draws it, the client never hears
@@ -188,6 +196,21 @@ fn a_deletion_is_dropped_where_the_row_draws_it() {
     assert!(mark.deleted && mark.deleted_at.is_some());
     assert_eq!(mark.current.content, "hej");
     assert_eq!(marks.deleted_ids(), vec![50]);
+    // The client is told to lay it out again (its body turns red there): a bare update with
+    // the text it already has, and no mention fields, once the rows have the mark.
+    assert!(h.local.is_empty(), "not before the rows have the mark");
+    assert!(h.timers.iter().any(|t| t == REDRAW_TAG));
+    dispatch(
+        &p,
+        &mut h,
+        &format!(r#"{{"op":0,"t":"{TIMER_EVENT}","d":{{"tag":"{REDRAW_TAG}"}}}}"#),
+    );
+    assert_eq!(h.local.len(), 1);
+    let update = h.local.last().expect("an update for the client");
+    assert_eq!(update.str_at(&["t"]), Some("MESSAGE_UPDATE"));
+    assert_eq!(update.str_at(&["d", "content"]), Some("hej"));
+    assert_eq!(update.id_at(&["d", "id"]), Some(50));
+    assert!(update.at(&["d", "mentions"]).is_none());
     // An unknown message is left alone.
     let (v, d) = delete(&p, &mut h, 51, 9);
     assert_eq!(v, Verdict::Pass);
@@ -235,6 +258,42 @@ fn edits_keep_each_earlier_text_with_its_time() {
     let mark = marks.get(60).unwrap();
     assert!(mark.deleted);
     assert_eq!(mark.changes.len(), 2);
+}
+
+/// An update with no `content` (an embed arriving) keeps the text and the history.
+#[test]
+fn an_update_without_content_keeps_the_old_text() {
+    let (p, marks) = in_rows();
+    let mut h = host();
+    create(&p, &mut h, 70, 9, 2, "one");
+    edit(&p, &mut h, 70, 9, "two");
+    let (v, _, _) = dispatch(
+        &p,
+        &mut h,
+        r#"{"op":0,"t":"MESSAGE_UPDATE","d":{"id":"70","channel_id":"9","embeds":[{"url":"https://x"}]}}"#,
+    );
+    assert_eq!(v, Verdict::Pass);
+    let mark = marks.get(70).unwrap();
+    assert_eq!(mark.current.content, "two");
+    assert_eq!(mark.changes.len(), 1, "no text change was added");
+    delete(&p, &mut h, 70, 9);
+    assert!(marks.get(70).unwrap().deleted);
+    assert_eq!(marks.get(70).unwrap().current.content, "two");
+}
+
+/// An edit of a message PhoeCord never saw takes the old text from the client's own cache.
+#[test]
+fn an_edit_of_an_unseen_message_reads_the_old_text_from_the_clients_cache() {
+    let (p, marks) = in_rows();
+    let mut h = host();
+    h.cached.push(j(
+        r#"{"id":"80","channel_id":"9","content":"before","timestamp":"2026-12-13T09:00:00+00:00","author":{"id":"2"}}"#,
+    ));
+    edit(&p, &mut h, 80, 9, "after");
+    let mark = marks.get(80).unwrap();
+    let texts: Vec<&str> = mark.changes.iter().map(|c| c.text.as_str()).collect();
+    assert_eq!(texts, ["before"]);
+    assert_eq!(mark.current.content, "after");
 }
 
 #[test]
@@ -566,8 +625,6 @@ fn a_message_the_client_removed_itself_comes_back() {
             &mut h,
             r#"{"op":0,"t":"MESSAGE_CREATE","d":{"id":"120","channel_id":"9","content":"hi <@3>","nonce":"77","timestamp":"2026-12-13T10:00:00+00:00","author":{"id":"1"},"mentions":[{"id":"3"}]}}"#,
         );
-        // Sent a while ago (not a pending copy being swapped).
-        p.state.lock().unwrap().born.insert(120, now_ms() - 60_000);
         dispatch(
             &p,
             &mut h,
@@ -603,10 +660,10 @@ fn a_message_the_client_removed_itself_comes_back() {
     assert_eq!(delete(&p, &mut h, 130, 9).0, Verdict::Drop);
 }
 
-/// The client removing the copy of a message it has just sent (a GIF's send path) is not a
-/// deletion: nothing is kept, nothing comes back as a second message.
+/// A message deleted a moment after it was sent is kept like any other: the client's own local
+/// removal proves nothing, the gateway's MESSAGE_DELETE decides.
 #[test]
-fn a_pending_copy_is_not_logged_until_a_real_server_deletion_confirms_it() {
+fn a_quick_delete_is_kept() {
     for rows in [true, false] {
         let (p, marks) = if rows { in_rows() } else { text_mode() };
         let mut h = host();
@@ -622,20 +679,40 @@ fn a_pending_copy_is_not_logged_until_a_real_server_deletion_confirms_it() {
                 r#"{{"op":0,"t":"{LOCAL_DELETE_EVENT}","d":{{"id":"140","channel_id":"9"}}}}"#
             ),
         );
-        assert!(marks.get(140).is_none());
-        assert!(h.lines.is_empty(), "a local swap alone is not archived");
-        assert!(h.logs.iter().any(|l| l.contains("pending copy swapped")));
         let (v, _) = delete(&p, &mut h, 140, 9);
-        assert_ne!(
-            v,
-            Verdict::Pass,
-            "a confirmed quick deletion must be retained"
-        );
-        assert!(marks.get(140).is_some());
-        let archived: serde_json::Value = serde_json::from_str(h.lines.last().unwrap()).unwrap();
-        assert_eq!(archived["content"], "gif");
-        assert_eq!(archived["account"], "1");
+        assert_ne!(v, Verdict::Drop);
+        assert!(!h.logs.iter().any(|l| l.contains("pending copy swapped")));
+        if rows {
+            assert!(marks.get(140).is_some_and(|m| m.deleted));
+        }
     }
+}
+
+/// The server's answer to a send makes the message known before the gateway's MESSAGE_CREATE.
+#[test]
+fn a_sent_message_is_known_from_the_servers_answer() {
+    let (p, marks) = in_rows();
+    let mut h = host();
+    let mut body = j(
+        r#"{"id":"160","channel_id":"9","content":"hi","timestamp":"2026-12-13T10:00:00+00:00","author":{"id":"1"}}"#,
+    );
+    p.on_event(
+        &mut h,
+        Event::RestResponse {
+            method: "POST",
+            route: "/channels/9/messages",
+            status: 200,
+            body: &mut body,
+        },
+    );
+    dispatch(
+        &p,
+        &mut h,
+        &format!(r#"{{"op":0,"t":"{LOCAL_DELETE_EVENT}","d":{{"id":"160","channel_id":"9"}}}}"#),
+    );
+    let (v, _) = delete(&p, &mut h, 160, 9);
+    assert_ne!(v, Verdict::Drop);
+    assert!(marks.get(160).is_some_and(|m| m.deleted));
 }
 
 /// A slash command's "App is thinking..." placeholder is replaced by the answer: its deletion is
@@ -714,6 +791,49 @@ fn a_deleted_message_goes_back_into_the_history_the_client_loads() {
     assert_eq!(v, Verdict::Pass);
 }
 
+/// On Linux the client loads a channel's history before the loader subscribes: what went out
+/// with its lines in the text goes out again without them once a row draws the marks.
+#[test]
+fn history_sent_with_lines_before_the_rows_is_sent_again_without() {
+    let (p, marks) = text_mode();
+    let mut h = host();
+    create(&p, &mut h, 140, 9, 2, "gone");
+    delete(&p, &mut h, 140, 9);
+    h.query = Some("limit=50".into());
+    let (_, body) = history(
+        &p,
+        &mut h,
+        9,
+        r#"[{"id":"150","channel_id":"9","content":"new","author":{"id":"2"}}]"#,
+    );
+    let ghost = body.as_list()[1].clone();
+    assert!(
+        ghost
+            .str_at(&["content"])
+            .is_some_and(|c| c.starts_with("gone\n-# "))
+    );
+    marks.show_in_rows();
+    create(&p, &mut h, 151, 9, 2, "next");
+    assert!(h.timers.iter().any(|t| t == REDRAW_TAG));
+    h.local.clear();
+    dispatch(
+        &p,
+        &mut h,
+        &format!(r#"{{"op":0,"t":"{TIMER_EVENT}","d":{{"tag":"{REDRAW_TAG}"}}}}"#),
+    );
+    let updates: Vec<_> = h
+        .local
+        .iter()
+        .filter(|u| u.str_at(&["t"]) == Some("MESSAGE_UPDATE"))
+        .collect();
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0].id_at(&["d", "id"]), Some(140));
+    assert_eq!(updates[0].str_at(&["d", "content"]), Some("gone"));
+    // Once only.
+    create(&p, &mut h, 152, 9, 2, "more");
+    assert!(p.lined.lock().unwrap().is_empty());
+}
+
 fn timer(p: &MessageLogger, h: &mut TestHost) {
     dispatch(
         p,
@@ -732,7 +852,11 @@ fn kept_history_survives_a_restart_per_account() {
     edit(&p, &mut h, 160, 9, "second");
     create(&p, &mut h, 161, 9, 2, "bye");
     delete(&p, &mut h, 161, 9);
-    assert_eq!(h.timers, [SAVE_TAG], "one save for the burst");
+    assert_eq!(
+        h.timers.iter().filter(|t| *t == SAVE_TAG).count(),
+        1,
+        "one save for the burst"
+    );
     timer(&p, &mut h);
     let saved = h.kv_get("history:1").unwrap();
     assert_eq!(saved.as_list().len(), 2);
@@ -907,57 +1031,6 @@ fn write_log_appends_json_lines() {
     let deleted: serde_json::Value = serde_json::from_str(&h.lines[1]).unwrap();
     assert_eq!(deleted["kind"], "deleted");
     assert_eq!(deleted["content"], "b");
-}
-
-#[test]
-fn sent_response_without_gateway_create_is_archived_on_delete() {
-    let (p, marks) = in_rows();
-    let mut h = host();
-    let mut response = j(
-        r#"{"id":"241","channel_id":"9","content":"sent via REST","author":{"id":"1"},"attachments":[]}"#,
-    );
-    assert!(p.wants(&EventKind::RestResponse {
-        method: "POST",
-        route: "/channels/9/messages"
-    }));
-    p.on_event(
-        &mut h,
-        Event::RestResponse {
-            method: "POST",
-            route: "/channels/9/messages",
-            status: 200,
-            body: &mut response,
-        },
-    );
-    delete(&p, &mut h, 241, 9);
-    assert!(marks.get(241).is_some());
-    let row: serde_json::Value = serde_json::from_str(&h.lines[0]).unwrap();
-    assert_eq!(row["message"]["content"], "sent via REST");
-    assert_eq!(row["account"], "1");
-}
-
-#[test]
-fn attachment_only_update_keeps_the_original_and_archives_its_removal() {
-    let (p, marks) = in_rows();
-    let mut h = host();
-    dispatch(
-        &p,
-        &mut h,
-        r#"{"op":0,"t":"MESSAGE_CREATE","d":{"id":"242","channel_id":"9","content":"","author":{"id":"1"},"attachments":[{"id":"99","filename":"photo.png","url":"https://cdn.discordapp.com/attachments/9/99/photo.png"}]}}"#,
-    );
-    dispatch(
-        &p,
-        &mut h,
-        r#"{"op":0,"t":"MESSAGE_UPDATE","d":{"id":"242","channel_id":"9","attachments":[]}}"#,
-    );
-    let mark = marks
-        .get(242)
-        .expect("attachment removal has a history mark");
-    assert_eq!(mark.removed_attachments.len(), 1);
-    assert!(
-        !h.lines.is_empty(),
-        "the archive is written even with the legacy write_log flag off"
-    );
 }
 
 #[test]
@@ -1265,7 +1338,6 @@ fn a_restored_message_never_carries_a_mention_in_rows_either() {
     let (p, _) = in_rows();
     let mut h = host();
     dispatch(&p, &mut h, PINGING);
-    p.state.lock().unwrap().born.insert(140, now_ms() - 60_000);
     dispatch(
         &p,
         &mut h,
@@ -1274,4 +1346,59 @@ fn a_restored_message_never_carries_a_mention_in_rows_either() {
     let (_, d) = delete(&p, &mut h, 140, 9);
     assert_eq!(d.str_at(&["t"]), Some("MESSAGE_CREATE"));
     assert_inert(d.at(&["d"]).unwrap());
+}
+
+/// Saves an edit of message `id` with `content`, as the client sends it.
+fn save_edit(p: &MessageLogger, h: &mut TestHost, id: u64, content: &str) -> (Verdict, Val) {
+    let mut body = Val::Map(vec![(Val::Str("content".into()), Val::Str(content.into()))]);
+    let route = format!("/channels/9/messages/{id}");
+    let verdict = p.on_event(
+        h,
+        Event::RestRequest {
+            method: "PATCH",
+            route: &route,
+            body: Some(&mut body),
+        },
+    );
+    (verdict, body)
+}
+
+#[test]
+fn the_history_lines_never_go_out_with_your_edit() {
+    let (p, marks) = text_mode();
+    let mut h = host();
+    create(&p, &mut h, 61, 9, 2, "one");
+    edit(&p, &mut h, 61, 9, "two");
+    edit(&p, &mut h, 61, 9, "three");
+    let at = |i: usize| marks.get(61).unwrap().changes[i].at / 1000;
+    let (one, two) = (
+        format!("-# one · edited <t:{}:t>", at(0)),
+        format!("-# two · edited <t:{}:t>", at(1)),
+    );
+    // Left as the editor showed it, a new text typed above: only the new text goes out.
+    let (v, b) = save_edit(&p, &mut h, 61, &format!("four\n{one}\n{two}"));
+    assert_eq!(v, Verdict::Changed);
+    assert_eq!(b.str_at(&["content"]), Some("four"));
+    // Some lines deleted by hand: the ones left are taken off too.
+    let (v, b) = save_edit(&p, &mut h, 61, &format!("four\n{one}\n"));
+    assert_eq!(v, Verdict::Changed);
+    assert_eq!(b.str_at(&["content"]), Some("four"));
+    // A text of the user's own is left alone.
+    let (v, b) = save_edit(&p, &mut h, 61, "four\n-# my own subtext");
+    assert_eq!(v, Verdict::Pass);
+    assert_eq!(b.str_at(&["content"]), Some("four\n-# my own subtext"));
+    // A message with no history, and the rows drawing it: nothing to take off.
+    assert_eq!(save_edit(&p, &mut h, 99, "x").0, Verdict::Pass);
+    let (p, _) = in_rows();
+    create(&p, &mut h, 62, 9, 2, "one");
+    edit(&p, &mut h, 62, 9, "two");
+    assert_eq!(save_edit(&p, &mut h, 62, "two").0, Verdict::Pass);
+}
+
+#[test]
+fn edit_routes() {
+    assert_eq!(edit_route("PATCH", "/channels/9/messages/61"), Some(61));
+    assert_eq!(edit_route("GET", "/channels/9/messages/61"), None);
+    assert_eq!(edit_route("PATCH", "/channels/9/messages"), None);
+    assert!(without_added("a", "-# b · edited <t:1:t>").is_none());
 }

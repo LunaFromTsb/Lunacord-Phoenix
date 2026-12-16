@@ -2,8 +2,8 @@
 //! versions under them, as Sunbird's `message-logger` does.
 //!
 //! Ported from Sunbird's `message-logger` (github.com/sunbird-tools/plugins, `message-logger/`,
-//! by amaanq; EUPL-1.2, taken with the owner's leave; Lunacord Phoenix's LICENSE stays GPL-3.0) on top of
-//! Lunacord Phoenix's earlier MessageLogger (adapted from the v0 implementation and Vencord's, Copyright
+//! by amaanq; EUPL-1.2, taken with the owner's leave; PhoeCord's LICENSE stays GPL-3.0) on top of
+//! PhoeCord's earlier MessageLogger (adapted from the v0 implementation and Vencord's, Copyright
 //! (c) Vendicated and contributors, GPL-3.0-or-later).
 //!
 //! # What it does (Sunbird's behaviour)
@@ -30,7 +30,9 @@
 //! ([`Marks::show_in_rows`]) the row draws the red text and the lines from [`Mark`], and the
 //! message's text is left alone. Elsewhere (the proxy transport) the lines are written into the
 //! message's text as Discord markup (`-# Deleted · <t:…:t>`), since nothing else reaches the
-//! screen; red cannot be written into text.
+//! screen; red cannot be written into text. The client's editor starts from that text, so when
+//! the user saves an edit of such a message the plugin takes its own lines off the `PATCH`
+//! (`strip_edit`): the history is never sent to Discord.
 //!
 //! Not as in Sunbird: Sunbird reads a message deleted before it saw it from Phoenix's own message
 //! store (SQLite) and names mentions in the history from it; PhoeCord has no access to that store,
@@ -42,7 +44,7 @@
 //! `keepEdits` (`show_edits`, true), `keepAttachments` (`logDeletedAttachments`, true),
 //! `ignoreBots` (`ignore_bots`, true), `ignoreSelf` (`ignore_self`, false: your own deletions and
 //! edits are kept), `ignoreUsers`, `ignoreChannels`, `ignoreGuilds` (ids separated by commas or
-//! spaces), `keepAcrossRestarts` (false), `daysToKeep` (30); Lunacord Phoenix's own `cache_size` (5000
+//! spaces), `keepAcrossRestarts` (false), `daysToKeep` (30); PhoeCord's own `cache_size` (5000
 //! messages remembered before an edit or deletion) and `write_log` (true). Ephemeral messages are
 //! never kept.
 
@@ -69,15 +71,19 @@ const MIN_CACHE: usize = 100;
 const SAVED_LIMIT: usize = 512;
 const SAVED_CHARS: usize = 1_000_000;
 const DAY_MS: u64 = 86_400_000;
-/// A message the client sent and removes this soon after Discord created it is the client
-/// swapping its pending copy (a GIF's send path), not the user deleting it.
-const SWAP_MS: u64 = 1500;
 /// The kv key of an account's saved history, and of the list of accounts that have one.
 const SAVED: &str = "history:";
 const SAVED_ACCOUNTS: &str = "history_accounts";
 /// Saving waits this long so a burst of deletions writes `kv.json` once.
 const SAVE_DELAY_MS: u64 = 2000;
 const SAVE_TAG: &str = "save";
+/// The timer that sends the bare updates of kept deletions ([`redraw_update`]).
+const REDRAW_TAG: &str = "redraw";
+/// How long after a kept deletion its bare update goes: after the loader's rows have the mark
+/// (pushed over the proxy's pipe, apart from the gateway), so the row drawn again has it. Sent
+/// with the deletion, the update could reach the client first, and the row was drawn again
+/// without the mark and then never again (live on Linux 2.0.101321, 2026-12-15).
+const REDRAW_DELAY_MS: u64 = 500;
 /// The flag of a message only you see.
 const EPHEMERAL: i64 = 1 << 6;
 /// The flag of an interaction's "App is thinking..." placeholder: the answer replaces it.
@@ -906,6 +912,29 @@ fn frame_like(template: &Val, name: &str, data: Val) -> Val {
     p
 }
 
+/// A bare `MESSAGE_UPDATE` of a message the rows mark deleted (sent by `redraw_soon`): its id, channel, server and its
+/// unchanged text, as Discord's own partial updates (an embed's) carry only what they change.
+/// The client takes the message as changed and lays its body out again, which is when the
+/// loader's body colour hook paints the deleted text red; a dropped deletion alone changes
+/// nothing for the client, so the text stayed in the client's colour (live on Linux 2.0.101321,
+/// 2026-12-15: only a message edited before its deletion turned red).
+fn redraw_update(msg: &Val) -> Option<Val> {
+    let id = msg.id_at(&["id"])?;
+    let channel = msg.id_at(&["channel_id"])?;
+    let text = |v: u64| Val::Str(v.to_string());
+    let mut d = vec![
+        (Val::Str("id".into()), text(id)),
+        (Val::Str("channel_id".into()), text(channel)),
+    ];
+    if let Some(guild) = msg.id_at(&["guild_id"]) {
+        d.push((Val::Str("guild_id".into()), text(guild)));
+    }
+    if let Some(content) = msg.get("content") {
+        d.push((Val::Str("content".into()), content.clone()));
+    }
+    Some(local_frame("MESSAGE_UPDATE", Val::Map(d)))
+}
+
 fn local_frame(name: &str, data: Val) -> Val {
     Val::Map(vec![
         (Val::Str("op".into()), Val::Int(0)),
@@ -929,17 +958,54 @@ fn wants_dispatch(name: &str) -> bool {
 }
 
 /// `GET /channels/{id}/messages`: history the client loaded, which we learn from.
-fn wants_history(method: &str, route: &str) -> bool {
-    method == "GET"
-        && route.trim_end_matches('/').ends_with("/messages")
-        && message_route_channel(route).is_some()
+/// `PATCH /channels/{channel}/messages/{id}`, the client saving an edit: the message's id.
+fn edit_route(method: &str, route: &str) -> Option<u64> {
+    if method != "PATCH" {
+        return None;
+    }
+    match route
+        .trim_matches('/')
+        .split('/')
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        ["channels", _, "messages", id] => id.parse().ok(),
+        _ => None,
+    }
 }
 
-/// `POST /channels/{id}/messages`: keep the server's copy of messages we sent as soon as its
-/// successful REST response arrives. The gateway create can be missed or arrive after a quick
-/// self-delete, so this closes the gap before MessageLogger needs the message for deletion.
-fn wants_sent_message(method: &str, route: &str) -> bool {
+/// `typed` without the lines `added` wrote under a message's text: the whole block when the user
+/// left it as it was, else every trailing line that is one of its stamped lines (the user
+/// deleted some). `None` when there is nothing to take off.
+fn without_added(typed: &str, added: &str) -> Option<String> {
+    let trimmed = typed.trim_end();
+    if let Some(text) = trimmed.strip_suffix(added) {
+        let text = text.strip_suffix('\n').unwrap_or(text);
+        return Some(text.trim_end().to_string());
+    }
+    let ours: HashSet<&str> = added.lines().filter(|l| l.contains("<t:")).collect();
+    let mut lines: Vec<&str> = trimmed.lines().collect();
+    let before = lines.len();
+    while lines
+        .last()
+        .is_some_and(|l| l.trim().is_empty() || ours.contains(l.trim_end()))
+    {
+        lines.pop();
+    }
+    (lines.len() != before).then(|| lines.join("\n").trim_end().to_string())
+}
+
+/// `POST /channels/{id}/messages`, the client sending a message.
+fn send_route(method: &str, route: &str) -> bool {
     method == "POST"
+        && matches!(
+            route.trim_matches('/').split('/').collect::<Vec<_>>().as_slice(),
+            ["channels", c, "messages"] if c.parse::<u64>().is_ok()
+        )
+}
+
+fn wants_history(method: &str, route: &str) -> bool {
+    method == "GET"
         && route.trim_end_matches('/').ends_with("/messages")
         && message_route_channel(route).is_some()
 }
@@ -952,9 +1018,6 @@ struct State {
     /// Messages the client removed itself when you deleted them (the request left; Discord has
     /// not confirmed yet): the confirmation must bring them back, not update them.
     dropped: VecDeque<u64>,
-    /// When (Unix ms) a message that arrived with a `nonce` (one this client sent) was created,
-    /// to tell the client's own swap of a pending copy from a deletion.
-    born: BTreeMap<u64, u64>,
     /// The newest message id seen per channel.
     newest: BTreeMap<u64, u64>,
     /// Accounts whose saved history was read in this run.
@@ -964,6 +1027,8 @@ struct State {
     /// The settings the marks were last made with, and the account.
     shown_with: Option<(Settings, Option<u64>)>,
     save_pending: bool,
+    /// Bare updates waiting for [`REDRAW_TAG`].
+    redraw: Vec<Val>,
 }
 
 impl State {
@@ -993,6 +1058,9 @@ pub struct MessageLogger {
     manifest: Manifest,
     state: Mutex<State>,
     marks: Arc<Marks>,
+    /// Messages sent to the client with their lines written into the text, before a row drew
+    /// the marks: [`Self::unline`] sends them again without, once the rows do.
+    lined: Mutex<BTreeSet<u64>>,
 }
 
 impl MessageLogger {
@@ -1003,6 +1071,7 @@ impl MessageLogger {
     /// The plugin, recording what it shows in `marks`.
     pub fn with_marks(marks: Arc<Marks>) -> MessageLogger {
         MessageLogger {
+            lined: Mutex::default(),
             manifest: {
                 let mut m = Manifest::new(
                     "message_logger",
@@ -1014,6 +1083,7 @@ impl MessageLogger {
                 m.vencord = Some("MessageLogger".into());
                 m.menu = vec![
                     MenuEntry::new(MENU_REMOVE_DELETED, "menu-remove-deleted").with_icon("Trash"),
+                    MenuEntry::new(MENU_CLEAR_LOGS, "menu-clear-logs").with_icon("Trash"),
                 ];
                 m
             },
@@ -1225,7 +1295,43 @@ impl MessageLogger {
         st.loaded.clear();
     }
 
+    /// The messages that went to the client with their lines written into the text, sent again
+    /// as they are once the rows draw the marks. On Linux the client loads a channel's history
+    /// before the loader subscribes (live on 2.0.101321, 2026-12-15: deleted messages kept
+    /// "Deleted · 01:47" in their text after a restart, next to what the row drew).
+    fn unline(&self, host: &mut dyn Host, st: &mut State) {
+        if !self.marks.in_rows() {
+            return;
+        }
+        let ids = std::mem::take(&mut *self.lined.lock().unwrap_or_else(|e| e.into_inner()));
+        if ids.is_empty() {
+            return;
+        }
+        host.log(&format!(
+            "message_logger: the rows draw the marks now: {} message(s) sent before with their lines sent again without",
+            ids.len()
+        ));
+        for id in ids {
+            if let Some(msg) = st.logged.get(&id).map(|e| e.msg.clone()) {
+                self.redraw_soon(host, st, &msg);
+            }
+        }
+    }
+
     /// Saves in a moment, so a burst writes once.
+    /// Has the client lay a kept deleted message out again ([`redraw_update`]) once the rows have
+    /// its mark ([`REDRAW_DELAY_MS`]); at once where the host has no timers.
+    fn redraw_soon(&self, host: &mut dyn Host, st: &mut State, msg: &Val) {
+        let Some(update) = redraw_update(msg) else {
+            return;
+        };
+        if st.redraw.is_empty() && host.schedule(REDRAW_DELAY_MS, REDRAW_TAG).is_err() {
+            host.emit_dispatch(update);
+            return;
+        }
+        st.redraw.push(update);
+    }
+
     fn save_soon(&self, host: &mut dyn Host, st: &mut State) {
         if st.save_pending {
             return;
@@ -1310,33 +1416,11 @@ impl MessageLogger {
         }
     }
 
-    fn write(&self, host: &mut dyn Host, _s: &Settings, kind: &str, msg: &Val, was: Option<&str>) {
-        // The archive is append-only and independent of the bounded on-screen cache and its
-        // retention settings. Include the complete message for attachment and embed previews.
-        let mut row: serde_json::Value = serde_json::from_str(&serde_json_line(kind, msg, was))
-            .expect("the log serializer produces JSON");
-        row["message"] = slim(msg).to_json();
-        row["account"] = host.self_id().map(|id| id.to_string()).into();
-        row["ghost_pinged"] = host
-            .self_id()
-            .is_some_and(|me| {
-                let mentioned = msg.get("mentions").is_some_and(|mentions| {
-                    mentions
-                        .as_list()
-                        .iter()
-                        .any(|user| user.id_at(&["id"]) == Some(me))
-                });
-                let ping = format!("<@{me}>");
-                let nickname_ping = format!("<@!{me}>");
-                let contained_ping =
-                    |text: &str| text.contains(&ping) || text.contains(&nickname_ping);
-                (kind == "deleted" && mentioned)
-                    || (kind == "edited"
-                        && was.is_some_and(contained_ping)
-                        && !contained_ping(&content_of(msg).unwrap_or_default()))
-            })
-            .into();
-        let line = row.to_string();
+    fn write(&self, host: &mut dyn Host, s: &Settings, kind: &str, msg: &Val, was: Option<&str>) {
+        if !s.write_log {
+            return;
+        }
+        let line = serde_json_line(kind, msg, was);
         if let Err(e) = host.append_data(LOG_FILE, &line) {
             host.log(&format!("could not write {LOG_FILE}: {e}"));
         }
@@ -1376,24 +1460,17 @@ impl MessageLogger {
 
     fn shown_with_lines(&self, host: &dyn Host, s: &Settings, e: &Logged) -> Val {
         let mut shown = e.msg.clone();
-        if self.marks.in_rows() {
-            return shown;
-        }
-        let Some(mark) = Self::mark_of(host, s, e) else {
+        let Some(added) = self.added_lines(host, s, e) else {
             return shown;
         };
+        if let Some(id) = e.msg.id_at(&["id"]) {
+            self.lined
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(id);
+        }
         let text = content_of(&e.msg).unwrap_or_default();
-        let mut lines = vec![text];
-        if !mark.changes.is_empty() {
-            lines.push(history_markup(host, &mark.changes));
-        }
-        if let Some(at) = mark.deleted_at {
-            lines.push(format!(
-                "-# {}",
-                host.t("note-deleted", &[("time", &stamp(at))])
-            ));
-        }
-        let body = lines
+        let body = [text, added]
             .into_iter()
             .filter(|l| !l.is_empty())
             .collect::<Vec<_>>()
@@ -1405,6 +1482,59 @@ impl MessageLogger {
             .unwrap_or(Val::Str(body));
         shown.set("content", content);
         shown
+    }
+
+    /// The lines [`Self::shown_with_lines`] writes under the message's text (its history and
+    /// "Deleted · time"), or `None` when it writes none.
+    fn added_lines(&self, host: &dyn Host, s: &Settings, e: &Logged) -> Option<String> {
+        if self.marks.in_rows() {
+            return None;
+        }
+        let mark = Self::mark_of(host, s, e)?;
+        let mut lines = Vec::new();
+        if !mark.changes.is_empty() {
+            lines.push(history_markup(host, &mark.changes));
+        }
+        if let Some(at) = mark.deleted_at {
+            lines.push(format!(
+                "-# {}",
+                host.t("note-deleted", &[("time", &stamp(at))])
+            ));
+        }
+        let added = lines.join("\n");
+        (!added.is_empty()).then_some(added)
+    }
+
+    /// The user saves an edit of message `id`: the client's editor starts from the text the
+    /// client holds, which carries the history lines this plugin wrote into it, so they would be
+    /// sent to Discord and shown to everyone. Takes them off `body`'s `content`.
+    fn strip_edit(
+        &self,
+        host: &dyn Host,
+        s: &Settings,
+        st: &State,
+        id: u64,
+        body: &mut Val,
+    ) -> bool {
+        let Some(added) = st
+            .logged
+            .get(&id)
+            .and_then(|e| self.added_lines(host, s, e))
+        else {
+            return false;
+        };
+        let Some(typed) = content_of(body) else {
+            return false;
+        };
+        let Some(kept) = without_added(&typed, &added) else {
+            return false;
+        };
+        let content = body
+            .get("content")
+            .map(|c| like(c, &kept))
+            .unwrap_or(Val::Str(kept));
+        body.set("content", content);
+        true
     }
 
     /// `id` was deleted: `Some(the message to keep showing)`, or `None` to let the deletion
@@ -1500,20 +1630,29 @@ impl MessageLogger {
         let Some(id) = m.id_at(&["id"]) else {
             return Verdict::Pass;
         };
-        let new = content_of(&m)
-            .or_else(|| st.known(id).and_then(content_of))
-            .unwrap_or_default();
         let flags_of = |v: &Val| v.get("flags").and_then(Val::as_i64).unwrap_or(0);
         if flags_of(&m) & EPHEMERAL != 0 {
             return Verdict::Pass;
         }
-        let Some(old) = st.known(id).cloned().or_else(|| {
-            m.id_at(&["channel_id"])
-                .and_then(|channel| host.phoenix_message(channel, id))
-        }) else {
-            if flags_of(&m) & LOADING == 0 {
+        // The copy before this update: what we kept, else what the client holds itself (it has
+        // not applied the update yet), so an edit of a message PhoeCord never saw keeps its
+        // old text.
+        let old = st.known(id).cloned().or_else(|| {
+            let channel = m.id_at(&["channel_id"])?;
+            let found = host.phoenix_message(channel, id)?;
+            host.log(&format!(
+                "message_logger: message {id} read from Phoenix's own cache before its update"
+            ));
+            Some(slim(&found))
+        });
+        let Some(old) = old else {
+            if content_of(&m).is_some() && flags_of(&m) & LOADING == 0 {
                 self.remember(s, st, &m);
             }
+            return Verdict::Pass;
+        };
+        // An update without `content` (an embed arriving, a pin) leaves the text as it was.
+        let Some(new) = content_of(&m).or_else(|| content_of(&old)) else {
             return Verdict::Pass;
         };
         // The answer replacing an "App is thinking..." placeholder is not an edit.
@@ -1529,12 +1668,11 @@ impl MessageLogger {
         // An update need not repeat everything: what it leaves out stays.
         let mut next = slim(&m);
         for key in [
-            "content",
-            "channel_id",
             "timestamp",
             "attachments",
             "guild_id",
             "author",
+            "content",
             "member",
             "embeds",
             "mentions",
@@ -1612,8 +1750,8 @@ impl MessageLogger {
             self.remember(s, st, &next);
             return verdict;
         }
-        if old_text != new || changes.len() != known {
-            self.write(host, s, "edited", &next, Some(&old_text));
+        if old_text != new {
+            self.write(host, s, "edited", &m, Some(&old_text));
         }
         st.cache.pop(id);
         let e = Logged {
@@ -1787,8 +1925,6 @@ impl MessageLogger {
         let Some(id) = payload.id_at(&["d", "id"]) else {
             return Verdict::Pass;
         };
-        // A local pending-copy removal is not proof of a server deletion. If Discord confirms
-        // the deletion, keep it even when the message was sent only moments ago.
         let channel = payload.id_at(&["d", "channel_id"]);
         let guild = payload.id_at(&["d", "guild_id"]);
         let dropped = {
@@ -1835,6 +1971,10 @@ impl MessageLogger {
                 // would show the client's bell and a field Discord's own messages lack would
                 // start a new group with its own header. The local echo's nonce goes.
                 shown.remove("nonce");
+                // Drawn by a row as a new message, before the rows may have its mark.
+                if self.marks.in_rows() {
+                    self.redraw_soon(host, st, &shown);
+                }
                 rewrite(payload, "MESSAGE_CREATE", shown);
                 return Verdict::Changed;
             }
@@ -1848,10 +1988,12 @@ impl MessageLogger {
             _ => "an unknown channel".to_string(),
         };
         if self.marks.in_rows() {
-            // The row draws it: the deletion never reaches the client (Sunbird drops it).
+            // The row draws it: the deletion never reaches the client (Sunbird drops it), and a
+            // bare update has the client lay the body out again, in red.
             host.log(&format!(
                 "message_logger: kept deletion of {id} in {place}: dropped for the client (a row draws it)"
             ));
+            self.redraw_soon(host, st, &shown);
             return Verdict::Drop;
         }
         host.log(&format!(
@@ -1901,7 +2043,11 @@ impl MessageLogger {
             }
         ));
         if self.marks.in_rows() {
-            // Sunbird: the kept ids leave the bulk deletion, the rest go through.
+            // Sunbird: the kept ids leave the bulk deletion, the rest go through; each kept one
+            // is laid out again, in red ([`redraw_update`]).
+            for m in &shown {
+                self.redraw_soon(host, st, m);
+            }
             if gone.is_empty() {
                 return Verdict::Drop;
             }
@@ -1950,13 +2096,9 @@ fn serde_json_line(kind: &str, msg: &Val, was: Option<&str>) -> String {
                 .str_at(&["author", "global_name"])
                 .or_else(|| msg.str_at(&["author", "username"]))),
         ),
-        (V::Str("author_id".into()), s(msg.str_at(&["author", "id"]))),
         (V::Str("content".into()), s(content_of(msg).as_deref())),
         (V::Str("was".into()), s(was)),
         (V::Str("attachments".into()), V::List(attachments)),
-        // Keep the event payload so the local archive can show image/file metadata and link
-        // author names to profiles after the message itself disappears from Discord.
-        (V::Str("message".into()), msg.clone()),
     ]);
     line.to_json().to_string()
 }
@@ -1970,8 +2112,9 @@ impl Plugin for MessageLogger {
         match event {
             EventKind::Dispatch { name } => wants_dispatch(name),
             EventKind::RestResponse { method, route } => {
-                wants_history(method, route) || wants_sent_message(method, route)
+                wants_history(method, route) || send_route(method, route)
             }
+            EventKind::RestRequest { method, route } => edit_route(method, route).is_some(),
             EventKind::Ui { name } => matches!(*name, "menu_action" | "modal_action"),
             _ => false,
         }
@@ -1987,6 +2130,7 @@ impl Plugin for MessageLogger {
         let st = &mut *st;
         self.load(host, &s, st);
         self.refresh(host, &s, st);
+        self.unline(host, st);
         match event {
             Event::Ui(UiEvent::MenuAction {
                 entry: MENU_REMOVE_DELETED,
@@ -2017,6 +2161,35 @@ impl Plugin for MessageLogger {
                 self.clear_all(host, &s, st);
                 Verdict::Pass
             }
+            Event::RestRequest {
+                method,
+                route,
+                body: Some(body),
+            } => match edit_route(method, route) {
+                Some(id) if self.strip_edit(host, &s, st, id, body) => {
+                    host.log(&format!(
+                        "message_logger: took the history lines off your edit of message {id}"
+                    ));
+                    Verdict::Changed
+                }
+                _ => Verdict::Pass,
+            },
+            Event::RestResponse {
+                method,
+                route,
+                status,
+                body,
+            } if send_route(method, route) => {
+                // The server's answer to a send is the message itself: known now, even if the
+                // gateway's MESSAGE_CREATE comes late (a quick delete would find nothing).
+                if (200..300).contains(&status)
+                    && body.id_at(&["id"]).is_some()
+                    && body.id_at(&["channel_id"]).is_some()
+                {
+                    self.remember(&s, st, body);
+                }
+                Verdict::Pass
+            }
             Event::RestResponse {
                 method,
                 route,
@@ -2039,17 +2212,6 @@ impl Plugin for MessageLogger {
                     Verdict::Pass
                 }
             }
-            Event::RestResponse {
-                method,
-                route,
-                status,
-                body,
-            } if wants_sent_message(method, route) => {
-                if (200..300).contains(&status) && body.id_at(&["id"]).is_some() {
-                    self.remember(&s, st, body);
-                }
-                Verdict::Pass
-            }
             Event::Dispatch {
                 name,
                 payload,
@@ -2058,14 +2220,6 @@ impl Plugin for MessageLogger {
                 "MESSAGE_CREATE" => {
                     if let Some(m) = payload.get("d") {
                         let m = m.clone();
-                        if let Some(id) = m.id_at(&["id"])
-                            && m.get("nonce").is_some_and(|n| !matches!(n, Val::Null))
-                        {
-                            st.born.insert(id, now_ms());
-                            while st.born.len() > 512 {
-                                st.born.pop_first();
-                            }
-                        }
                         self.remember(&s, st, &m);
                     }
                     Verdict::Pass
@@ -2074,17 +2228,10 @@ impl Plugin for MessageLogger {
                 LOCAL_DELETE_EVENT => {
                     let id = payload.id_at(&["d", "id"]);
                     let channel = payload.id_at(&["d", "channel_id"]);
-                    if let Some(id) = id
-                        && st
-                            .born
-                            .remove(&id)
-                            .is_some_and(|at| now_ms().saturating_sub(at) < SWAP_MS)
-                    {
-                        host.log(&format!(
-                            "message_logger: the client removed message {id} right after sending it (its pending copy swapped): not a deletion, not kept"
-                        ));
-                        return Verdict::Pass;
-                    }
+                    // A local removal is no proof of a deletion (the client also removes the
+                    // pending copy of a message it has just sent): only the gateway's
+                    // MESSAGE_DELETE decides, so a quick delete is kept like any other (the log line below
+                    // says the client removed it).
                     // A message of yours Phoenix drew from its cache: read it now, before
                     // Phoenix applies its own removal.
                     if let (Some(id), Some(channel)) = (id, channel)
@@ -2113,8 +2260,14 @@ impl Plugin for MessageLogger {
                 "MESSAGE_DELETE" => self.on_delete(host, &s, st, payload),
                 "MESSAGE_DELETE_BULK" => self.on_bulk(host, &s, st, payload, extra),
                 TIMER_EVENT => {
-                    if payload.str_at(&["d", "tag"]) == Some(SAVE_TAG) {
-                        self.save_now(host, &s, st);
+                    match payload.str_at(&["d", "tag"]) {
+                        Some(SAVE_TAG) => self.save_now(host, &s, st),
+                        Some(REDRAW_TAG) => {
+                            for update in std::mem::take(&mut st.redraw) {
+                                host.emit_dispatch(update);
+                            }
+                        }
+                        _ => {}
                     }
                     Verdict::Pass
                 }

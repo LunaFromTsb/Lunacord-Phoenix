@@ -1,54 +1,37 @@
-//! MessageLogger's red over a deleted message's media (Vencord parity, asked for by Luna): the
-//! pictures, GIFs, video posters, stickers and emoji a deleted message draws with the client's
-//! image element get a translucent red layer and outline over them, in both `deleteStyle`s, as its text is red
-//! (or its row washed red). Vencord greys them (`filter: grayscale(1)`); PhoeCord has no filter on
-//! a picture, so the owner chose a red layer, as over the row.
+//! MessageLogger's red over a deleted message's media (Vencord parity, asked for by Luna): what
+//! is left of #814's media tint, read only.
 //!
-//! Which elements are pictures is read from the client's own code, not guessed:
-//! `into_any_element` of its image element (`element_image_into_any`, [`super::image`]) copies the
-//! element into a `Drawable` on its stack ([`decode_copy`]: where the element's
-//! `StyleRefinement` sits in that `Drawable`) and hands it to the function that moves it into the
-//! frame's arena, which writes the `Drawable`'s vtable into the `AnyElement` ([`decode_vtable`]).
-//! An element of the body (or of the row) whose vtable is that one is a picture ([`find`]).
+//! #814 wrapped each picture of a deleted message where it was: the picture's slot, found by
+//! walking the row's (or the body's) element tree for elements whose vtable is the client's
+//! image element ([`count`]'s walk), got a `div` holding the picture and a red layer. That
+//! write is gone (2026-12-16): the only time it ran live (Stable 2.0.101321, loader 1.1.1, a
+//! picture in a deleted row) the client panicked 0.28 s later in the message pane with GPUI's
+//! `must call prepaint before paint` and closed. The walk finds "children" from the bytes of an
+//! element (four words shaped as an `AnyElement`, inline in its data or in a `Vec` it points
+//! at), so it cannot tell a slot its parent lays out, prepaints and paints like a `div`'s child
+//! from bytes the client uses otherwise: the body's view element keeps its `Lowered` value
+//! inline (`super::message_body`) and lays it out later through closures of its own, media
+//! elements (GIFs, stickers, video posters) drive their own children, and an element's unused
+//! bytes still hold the arena's words from the last frame. A wrap written into such a place
+//! hands the client an element it never prepaints, or one it does not own.
 //!
-//! A picture found is wrapped where it is ([`tint`]): its slot (one its parent owns) gets a `div`
-//! as big as the picture (its width and height copied from the picture's own style, which is
-//! read through the guarded reader and must read as a `StyleRefinement`) holding the picture and,
-//! after it, an absolutely placed `div` at every edge with the red as its background
-//! ([`layer_style`]), so it is painted over the picture. The layer has no handler, so GPUI gives
-//! it no hitbox: a click still opens the picture. A picture placed absolutely, or sized in a way
-//! the wrapper cannot copy (a part of its parent other than all of it), is left as drawn.
-//!
-//! Static only (Stable 2.0.101321, 2026-12-14): whether the message's media are in the body's
-//! element when its closure returns, or drawn later, is for the live look; the first tint and
-//! the first body with no picture found are logged once each.
+//! The red over a deleted message's pictures is now only the row's cover
+//! ([`super::element::Composed::cover`]): one layer PhoeCord pushes into its own root `div`
+//! when the row's render returns, before layout, over everything the row draws (the body's
+//! pictures included). No client slot is written for media. What stays here reads only:
+//! the image element's [`Shape`] (read from the client's code) and [`note_in`], which counts a
+//! deleted message's pictures once per run for the log.
 
 use super::abi::Memory;
-use super::element::{
-    ANY_ELEMENT_WORDS, Block, Builders, Child, ElementError, PIXELS, RELATIVE, STYLE_HEIGHT,
-    STYLE_WIDTH,
-};
+use super::element::Builders;
 use super::header_name::{self, Image};
-use super::style::{self, Border, Hsla, Length, Style};
+use super::style;
 use std::collections::HashSet;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Vencord's red, `#F23F43`.
 pub const RED: u32 = phoecord_plugins::message_logger::RED & 0x00FF_FFFF;
-/// How much of the red is over the media: enough to read as deleted, the picture still seen.
-pub const ALPHA: f32 = 0.45;
-/// The corners of Discord's media, in pixels.
-pub const CORNERS: f32 = 8.0;
-
-/// `None` in an `Option<Length>` of a `StyleRefinement`, and `Some(Auto)`.
-const NO_LENGTH: u32 = 0xffff_fffe;
-const AUTO: u32 = u32::MAX;
-/// The position byte of a `StyleRefinement`, and its value for `absolute`.
-const POSITION: usize = 0x275;
-const ABSOLUTE: u8 = 1;
-/// The most pictures wrapped in one message.
-pub const MOST: usize = 64;
 
 /// The client's image element on this build.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,80 +105,17 @@ pub fn shape(mem: &dyn Memory, image: Image, into_any: usize) -> Option<Shape> {
         .then_some(Shape { vtable, style_at })
 }
 
-/// The layer over a picture: at every edge of its wrapper, the red as its background, rounded as
-/// the media are.
-pub fn layer_style() -> Style {
-    Style {
-        inset: Some([Some(0.0); 4]),
-        background: Some(Hsla::rgb(RED, ALPHA)),
-        border: Some(Border {
-            width: 2.0,
-            color: Hsla::rgb(RED, 1.0),
-        }),
-        radius: Some(CORNERS),
-        ..Style::default()
-    }
-}
-
-/// One `Option<Length>` of a picture's style as the wrapper takes it: `Ok(None)` unset,
-/// `Err(())` one the wrapper cannot copy (a part of the parent other than all of it, a value that
-/// is no length).
-fn length(tag: u32, value: f32) -> Result<Option<Length>, ()> {
-    match tag {
-        NO_LENGTH => Ok(None),
-        AUTO => Ok(Some(Length::Auto)),
-        PIXELS if value.is_finite() && value >= 0.0 => Ok(Some(Length::Px(value))),
-        RELATIVE if value.is_finite() && (0.0..=1.0).contains(&value) => {
-            Ok(Some(Length::Fraction(value)))
-        }
-        _ => Err(()),
-    }
-}
-
-/// The wrapper's style for a picture whose style is `bytes`, or `None` when it is left alone.
-pub fn wrapper_style(bytes: &[u8]) -> Option<Style> {
-    if !style::looks_like_refinement(bytes) || *bytes.get(POSITION)? == ABSOLUTE {
-        return None;
-    }
-    let read = |at: usize| -> Option<(u32, f32)> {
-        let tag = u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?);
-        let value = f32::from_le_bytes(bytes.get(at + 4..at + 8)?.try_into().ok()?);
-        Some((tag, value))
-    };
-    let (wt, wv) = read(STYLE_WIDTH)?;
-    let (ht, hv) = read(STYLE_HEIGHT)?;
-    let width = length(wt, wv).ok()?;
-    let height = length(ht, hv).ok()?;
-    let fixed = matches!(width, Some(Length::Px(_))) || matches!(height, Some(Length::Px(_)));
-    Some(Style {
-        width,
-        height,
-        // A picture of a fixed size keeps it in a row that is short of room.
-        shrink: fixed.then_some(0.0),
-        ..Style::default()
-    })
-}
-
-/// A picture found: its slot and the wrapper it gets.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Media {
-    pub slot: usize,
-    pub words: [usize; ANY_ELEMENT_WORDS],
-    pub wrapper: Style,
-}
-
-/// The pictures in the element at `out`: elements whose vtable is the image element's, each in a
-/// slot its parent owns, reached from `out` through such slots only. The second number is the
-/// pictures left alone (their style unreadable, not shaped as one, or not copyable).
-pub fn find(mem: &dyn Memory, image: Image, out: usize, shape: Shape) -> (Vec<Media>, usize) {
-    let mut found = Vec::new();
-    let mut skipped = 0;
+/// The pictures in the element at `out`: elements whose vtable is the image element's, reached
+/// from `out` through slots their parents own (inline or in a `Vec` they point at). Read only:
+/// nothing found here is written, moved or wrapped.
+pub fn count(mem: &dyn Memory, image: Image, out: usize, shape: Shape) -> usize {
+    let mut found = 0;
     let Some(root) = header_name::element_at(mem, image, out) else {
-        return (found, skipped);
+        return found;
     };
     let mut seen = HashSet::new();
-    let mut stack = vec![(root, out, 0usize)];
-    while let Some((node, slot, depth)) = stack.pop() {
+    let mut stack = vec![(root, 0usize)];
+    while let Some((node, depth)) = stack.pop() {
         if seen.len() >= header_name::MAX_NODES
             || depth > header_name::MAX_DEPTH
             || !seen.insert(node.data)
@@ -204,27 +124,8 @@ pub fn find(mem: &dyn Memory, image: Image, out: usize, shape: Shape) -> (Vec<Me
         }
         if node.vtable == shape.vtable {
             // A picture holds no element of its own to look into.
-            if depth == 0 || found.len() >= MOST {
-                continue;
-            }
-            let mut bytes = vec![0u8; style::REFINEMENT_LEN];
-            let wrapper = node
-                .data
-                .checked_add(shape.style_at)
-                .filter(|&at| mem.read(at, &mut bytes))
-                .and_then(|_| wrapper_style(&bytes));
-            let mut words = [0usize; ANY_ELEMENT_WORDS];
-            let read = words
-                .iter_mut()
-                .enumerate()
-                .all(|(i, w)| mem.word(slot + 8 * i).map(|v| *w = v).is_some());
-            match wrapper {
-                Some(wrapper) if read => found.push(Media {
-                    slot,
-                    words,
-                    wrapper,
-                }),
-                _ => skipped += 1,
+            if depth > 0 {
+                found += 1;
             }
             continue;
         }
@@ -232,87 +133,30 @@ pub fn find(mem: &dyn Memory, image: Image, out: usize, shape: Shape) -> (Vec<Me
         if !mem.read(node.data, &mut buf) {
             continue;
         }
-        for (child_slot, child, owned, _) in header_name::children(mem, image, node, &buf)
+        for (_, child, owned, _) in header_name::children(mem, image, node, &buf)
             .into_iter()
             .rev()
         {
             if owned {
-                stack.push((child, child_slot, depth + 1));
+                stack.push((child, depth + 1));
             }
         }
     }
-    (found, skipped)
-}
-
-/// Wraps each of `media` in a `div` with the red layer over it. The number wrapped; `Ok(0)`
-/// without the style functions (nothing is touched then).
-///
-/// # Safety
-/// The builders are the client's own, the call is made on its UI thread during the draw that
-/// made the element `media` were found in, just now, and nothing else has moved them since.
-pub unsafe fn tint(
-    builders: &Builders,
-    mem: &dyn Memory,
-    media: &[Media],
-) -> Result<usize, ElementError> {
-    if builders.styling.is_none() || !builders.layout {
-        return Ok(0);
-    }
-    let mut done = 0;
-    for m in media {
-        // The slot still holds the picture as found.
-        let still = (0..ANY_ELEMENT_WORDS).all(|i| mem.word(m.slot + 8 * i) == Some(m.words[i]));
-        if !still || m.words[0] == 0 || m.words[3] != 0 {
-            continue;
-        }
-        let layer = Block {
-            style: layer_style(),
-            ..Block::default()
-        };
-        // SAFETY: the caller's contract.
-        let layer = unsafe { builders.block(&layer)? };
-        if !layer.styled {
-            continue;
-        }
-        let children = [Child::Ready(m.words), layer.element];
-        let wrapper = Block {
-            style: m.wrapper,
-            children: &children,
-            ..Block::default()
-        };
-        // SAFETY: the caller's contract; the picture is moved into the wrapper once, and the
-        // layer drawn for it is used once.
-        let built = unsafe { builders.block(&wrapper)? };
-        let Child::Ready(words) = built.element else {
-            return Err(ElementError::NotAnElement);
-        };
-        // SAFETY: the slot held the picture's `AnyElement` (checked above), in an element the
-        // client made in this draw and owns; the picture now lives in the wrapper, so it is
-        // written over without being dropped.
-        unsafe { (m.slot as *mut [usize; ANY_ELEMENT_WORDS]).write(words) };
-        done += 1;
-    }
-    Ok(done)
+    found
 }
 
 static SHAPE: OnceLock<Option<Shape>> = OnceLock::new();
 static SAID_SHAPE: AtomicBool = AtomicBool::new(false);
-static SAID_TINTED: AtomicBool = AtomicBool::new(false);
-static SAID_NONE: AtomicBool = AtomicBool::new(false);
-static SAID_SKIPPED: AtomicBool = AtomicBool::new(false);
-static SAID_FAILED: AtomicBool = AtomicBool::new(false);
+static SAID_COVERED: AtomicBool = AtomicBool::new(false);
 
 fn once(flag: &AtomicBool) -> bool {
     !flag.swap(true, Ordering::Relaxed)
 }
 
-/// Puts the red over the pictures in the element at `out` (`place` names it in the log), once
-/// the image element's [`Shape`] is read from `builders`' image functions (once per process).
-/// The number of pictures put under the red.
-///
-/// # Safety
-/// As [`tint`]: `out` holds the element the client has just made on this thread, in this draw.
-pub unsafe fn tint_in(
+/// Says once per run how many pictures the first deleted message with any has in the element at
+/// `out` (`place` names it in the log), and that they are under the row's red cover, not wrapped.
+/// Reads only, and stops reading once that line is written. The number counted (0 once said).
+pub fn note_in(
     builders: &Builders,
     mem: &dyn Memory,
     image: Image,
@@ -320,6 +164,9 @@ pub unsafe fn tint_in(
     place: &str,
     log: &dyn Fn(&str),
 ) -> usize {
+    if SAID_COVERED.load(Ordering::Relaxed) {
+        return 0;
+    }
     let shape = *SHAPE.get_or_init(|| {
         let into_any = builders.images.map(|images| images.into_any as usize)?;
         shape(mem, image, into_any)
@@ -327,46 +174,57 @@ pub unsafe fn tint_in(
     let Some(shape) = shape else {
         if once(&SAID_SHAPE) {
             log(
-                "message logger: media: the client's image element was not read on this build; a deleted message's media keep their look",
+                "message logger: media: the client's image element was not read on this build; a deleted message's pictures are still under the row's red cover",
             );
         }
         return 0;
     };
-    let (media, skipped) = find(mem, image, out, shape);
-    if skipped > 0 && once(&SAID_SKIPPED) {
+    let found = count(mem, image, out, shape);
+    if found > 0 && once(&SAID_COVERED) {
         log(&format!(
-            "message logger: media: {skipped} picture(s) in a deleted message's {place} left as drawn (placed absolutely, sized as a part of their parent, or their style not read as one)"
+            "message logger: media: {found} picture(s) of a deleted message's {place} under the row's red cover, not wrapped in place (image element vt+{:#x}, style +{:#x})",
+            shape.vtable.wrapping_sub(image.base),
+            shape.style_at
         ));
     }
-    if media.is_empty() {
-        if skipped == 0 && once(&SAID_NONE) {
-            log(&format!(
-                "message logger: media: no picture in a deleted message's {place} (image element vt+{:#x}, style +{:#x})",
-                shape.vtable.wrapping_sub(image.base),
-                shape.style_at
-            ));
-        }
-        return 0;
+    found
+}
+
+/// Whether a message's text links media the client plays with a player of its own: a GIF from
+/// the picker (Tenor, Giphy, which Discord shows as a looping video), or a link to an animated
+/// picture or a video file. Case is ignored.
+pub fn animated_link(content: &str) -> bool {
+    let lower = content.to_ascii_lowercase();
+    ["tenor.com/", "giphy.com/", "klipy.com/"]
+        .iter()
+        .any(|host| lower.contains(host))
+        || lower.split_whitespace().any(|word| {
+            let path = word.split(['?', '#']).next().unwrap_or(word);
+            (path.starts_with("http://") || path.starts_with("https://"))
+                && [".gif", ".gifv", ".mp4", ".webm", ".mov"]
+                    .iter()
+                    .any(|ext| path.ends_with(ext))
+        })
+}
+
+static SAID_ANIMATED: AtomicBool = AtomicBool::new(false);
+
+/// Says once per run that a deleted message's GIF or video is not under the red: its player
+/// draws it over the row's cover (seen live on Stable 2.0.101321, 2026-12-16: the row red, the
+/// GIF in its own colours). No layer PhoeCord can make paints after that player on this build,
+/// and wrapping the player's slot is what crashed the client (the module's doc). Whether it was
+/// said now.
+pub fn note_animated(content: &str, log: &dyn Fn(&str)) -> bool {
+    if SAID_ANIMATED.load(Ordering::Relaxed) || !animated_link(content) {
+        return false;
     }
-    // SAFETY: the caller's contract; `media` were found in `out` just now.
-    match unsafe { tint(builders, mem, &media) } {
-        Ok(done) => {
-            if done > 0 && once(&SAID_TINTED) {
-                log(&format!(
-                    "message logger: media: {done} picture(s) of a deleted message under red ({place}; image element vt+{:#x}, style +{:#x})",
-                    shape.vtable.wrapping_sub(image.base),
-                    shape.style_at
-                ));
-            }
-            done
-        }
-        Err(e) => {
-            if once(&SAID_FAILED) {
-                log(&format!("message logger: media: not tinted ({e:?})"));
-            }
-            0
-        }
+    if !once(&SAID_ANIMATED) {
+        return false;
     }
+    log(
+        "message logger: media: a deleted message's GIF or video is drawn by its own player over the row's red cover and keeps its colours (no later layer is known on this build; its slot is never wrapped)",
+    );
+    true
 }
 
 #[cfg(test)]
@@ -396,6 +254,31 @@ mod tests {
     ];
 
     #[test]
+    fn gifs_and_videos_are_told_from_other_links() {
+        assert!(animated_link("https://tenor.com/view/cat-dance-gif-123"));
+        assert!(animated_link(
+            "look https://media.giphy.com/media/x/giphy.GIF"
+        ));
+        assert!(animated_link(
+            "https://cdn.discordapp.com/a/b/clip.mp4?ex=1&is=2"
+        ));
+        assert!(!animated_link("https://example.com/page"));
+        assert!(!animated_link("a .gif in words"));
+        assert!(!animated_link(""));
+    }
+
+    #[test]
+    fn an_animated_deleted_message_is_said_once() {
+        let said = std::cell::RefCell::new(Vec::new());
+        let log = |line: &str| said.borrow_mut().push(line.to_owned());
+        assert!(!note_animated("no link", &log));
+        assert!(note_animated("https://tenor.com/view/x", &log));
+        assert!(!note_animated("https://tenor.com/view/y", &log));
+        assert_eq!(said.borrow().len(), 1);
+        assert!(said.borrow()[0].contains("own player"));
+    }
+
+    #[test]
     fn stables_image_element_is_read_from_its_into_any() {
         let ip = 0x1_499c_cf20;
         assert_eq!(
@@ -414,58 +297,6 @@ mod tests {
         let mut twice = STABLE_STORE.to_vec();
         twice.extend_from_slice(&STABLE_STORE);
         assert_eq!(decode_vtable(&twice, 0x1_4967_6b91), None);
-    }
-
-    /// A zeroed `StyleRefinement` with its lengths unset, as `StyleRefinement::default` leaves
-    /// them for the fields read here.
-    fn refinement() -> Vec<u8> {
-        let mut bytes = vec![0u8; style::REFINEMENT_LEN];
-        for at in [STYLE_WIDTH, STYLE_HEIGHT] {
-            bytes[at..at + 4].copy_from_slice(&NO_LENGTH.to_le_bytes());
-        }
-        bytes[POSITION] = 2;
-        bytes
-    }
-
-    fn set(bytes: &mut [u8], at: usize, tag: u32, value: f32) {
-        bytes[at..at + 4].copy_from_slice(&tag.to_le_bytes());
-        bytes[at + 4..at + 8].copy_from_slice(&value.to_le_bytes());
-    }
-
-    #[test]
-    fn the_wrapper_takes_the_pictures_size_or_leaves_it_alone() {
-        let mut bytes = refinement();
-        assert!(style::looks_like_refinement(&bytes));
-        let unset = wrapper_style(&bytes).unwrap();
-        assert_eq!(
-            (unset.width, unset.height, unset.shrink),
-            (None, None, None)
-        );
-        set(&mut bytes, STYLE_WIDTH, PIXELS, 320.0);
-        set(&mut bytes, STYLE_HEIGHT, PIXELS, 180.0);
-        let px = wrapper_style(&bytes).unwrap();
-        assert_eq!(px.width, Some(Length::Px(320.0)));
-        assert_eq!(px.height, Some(Length::Px(180.0)));
-        assert_eq!(px.shrink, Some(0.0));
-        set(&mut bytes, STYLE_HEIGHT, RELATIVE, 1.0);
-        assert_eq!(
-            wrapper_style(&bytes).unwrap().height,
-            Some(Length::Fraction(1.0))
-        );
-        // Half of the parent would be half of the wrapper: left alone.
-        set(&mut bytes, STYLE_HEIGHT, RELATIVE, 0.5);
-        assert_eq!(
-            wrapper_style(&bytes).unwrap().height,
-            Some(Length::Fraction(0.5))
-        );
-        set(&mut bytes, STYLE_HEIGHT, PIXELS, f32::NAN);
-        assert_eq!(wrapper_style(&bytes), None);
-        // Placed absolutely: left alone.
-        let mut absolute = refinement();
-        absolute[POSITION] = ABSOLUTE;
-        assert_eq!(wrapper_style(&absolute), None);
-        // Not a style.
-        assert_eq!(wrapper_style(&[b'a'; style::REFINEMENT_LEN]), None);
     }
 
     /// Stand-in memory: bytes at addresses.
@@ -513,78 +344,53 @@ mod tests {
         mem.word(at + 16, 8);
     }
 
-    /// A picture's data at `data`, its style sized `width` x `height` (as `(tag, value)`).
-    fn picture(mem: &Bytes, data: usize, width: (u32, f32), height: (u32, f32)) {
-        let mut style = refinement();
-        set(&mut style, STYLE_WIDTH, width.0, width.1);
-        set(&mut style, STYLE_HEIGHT, height.0, height.1);
-        mem.put(data, &[0u8; 0x10]);
-        mem.put(data + 0x10, &style);
+    /// A picture's data at `data`: an element of its own, nothing in it.
+    fn picture(mem: &Bytes, data: usize) {
+        mem.put(data, &[0u8; 0x10 + style::REFINEMENT_LEN]);
     }
 
+    /// A row whose parent holds two pictures it owns (one inline, one in its `Vec`) and points
+    /// at a third it does not: the owned two are counted, and not a byte of the tree changes.
     #[test]
-    fn only_owned_pictures_of_a_copyable_size_are_wrapped() {
+    fn pictures_are_counted_and_never_written() {
         let mem = Bytes::default();
         vtable(&mem, BOX, 0x80);
         vtable(&mem, PIC, 0x400);
-        // The parent's data is real: the wrapper is written into its slot.
-        let mut parent = [0usize; 16];
-        let (good, half, stray) = (0x60_0000, 0x61_0000, 0x62_0000);
-        picture(&mem, good, (PIXELS, 320.0), (PIXELS, 180.0));
-        picture(&mem, half, (RELATIVE, 0.5), (NO_LENGTH, 0.0));
-        picture(&mem, stray, (PIXELS, 10.0), (PIXELS, 10.0));
-        parent[..4].copy_from_slice(&[1, good, PIC, 0]);
-        parent[4..8].copy_from_slice(&[1, half, PIC, 0]);
+        let (inline, listed, stray) = (0x60_0000, 0x61_0000, 0x62_0000);
+        for data in [inline, listed, stray] {
+            picture(&mem, data);
+        }
+        let parent = 0x40_0000;
+        let list = 0x41_0000;
+        mem.put(parent, &[0u8; 0x80]);
+        for (i, w) in [1, inline, PIC, 0].into_iter().enumerate() {
+            mem.word(parent + 8 * i, w);
+        }
+        // A `Vec` (cap, ptr, len) of one picture.
+        for (i, w) in [1, list, 1].into_iter().enumerate() {
+            mem.word(parent + 0x20 + 8 * i, w);
+        }
+        for (i, w) in [1, listed, PIC, 0].into_iter().enumerate() {
+            mem.word(list + 8 * i, w);
+        }
         // A word pointing at a picture's slot elsewhere: not the parent's own.
         let elsewhere = 0x70_0000;
         for (i, w) in [1, stray, PIC, 0].into_iter().enumerate() {
             mem.word(elsewhere + 8 * i, w);
         }
-        parent[10] = elsewhere;
-        let at = parent.as_mut_ptr() as usize;
-        for (i, w) in parent.iter().enumerate() {
-            mem.word(at + 8 * i, *w);
-        }
+        mem.word(parent + 0x50, elsewhere);
         let out = 0x50_0000;
-        for (i, w) in [1, at, BOX, 0].into_iter().enumerate() {
+        for (i, w) in [1, parent, BOX, 0].into_iter().enumerate() {
             mem.word(out + 8 * i, w);
         }
-        let (media, skipped) = find(&mem, IMAGE, out, SHAPE);
-        assert_eq!(skipped, 0, "fractional sizes are supported");
-        assert_eq!(media.len(), 2);
-        assert_eq!(media[0].slot, at);
-        assert_eq!(media[0].wrapper.width, Some(Length::Px(320.0)));
-        assert_eq!(media[1].wrapper.width, Some(Length::Fraction(0.5)));
-        crate::hooks::element::stand_in::take();
-        // SAFETY: the stand-in builders; the slot is `parent`'s own memory.
-        let done = unsafe { tint(&crate::hooks::element::stand_in::BUILDERS, &mem, &media) };
-        assert_eq!(done, Ok(2));
-        assert_ne!(parent[..4], [1, good, PIC, 0], "the picture is wrapped");
-        assert_ne!(
-            parent[4..8],
-            [1, half, PIC, 0],
-            "the fractional picture is wrapped too"
-        );
-        // Without the style functions nothing is touched.
-        let mut unstyled = crate::hooks::element::stand_in::BUILDERS;
-        unstyled.styling = None;
-        // SAFETY: as above.
-        assert_eq!(unsafe { tint(&unstyled, &mem, &media) }, Ok(0));
-        crate::hooks::element::stand_in::take();
-    }
-
-    #[test]
-    fn the_layer_covers_its_wrapper_in_translucent_red() {
-        let s = layer_style();
-        assert_eq!(s.inset, Some([Some(0.0); 4]));
-        assert_eq!(s.radius, Some(CORNERS));
-        assert_eq!(s.background, Some(Hsla::rgb(0xF2_3F43, ALPHA)));
-        assert_eq!(
-            s.border,
-            Some(Border {
-                width: 2.0,
-                color: Hsla::rgb(0xF2_3F43, 1.0),
-            })
-        );
+        let before = mem.0.borrow().clone();
+        assert_eq!(count(&mem, IMAGE, out, SHAPE), 2);
+        assert_eq!(*mem.0.borrow(), before, "the walk only reads");
+        // The row's own element is never a picture of the row.
+        let lone = 0x51_0000;
+        for (i, w) in [1, inline, PIC, 0].into_iter().enumerate() {
+            mem.word(lone + 8 * i, w);
+        }
+        assert_eq!(count(&mem, IMAGE, lone, SHAPE), 0);
     }
 }
