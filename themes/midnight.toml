@@ -448,7 +448,7 @@ css = '''
    above its user panel, at the panel's height, which a rule cannot follow, so the island is drawn
    by #app-body::before, from the top bar to a gap above the window's bottom, and the rail is
    see-through on it. */
-#rail-nav { margin: 0 0 0 12px; background-tint: #00000000; border-width: 0; }
+#rail-nav { margin: 0 0 0 12px; background-tint: #00000000; border-width: 0; border-radius: 16px; overflow: hidden; }
 #rail, #rail-list { background-tint: #00000000; }
 #rail-list { padding-bottom: 12px; }
 /* The rail's own decorations: the line at its right edge (Phoenix's separator from the channel
@@ -510,7 +510,7 @@ css = '''
    height of the window, through the gap under the islands) is the list's surface fill, a
    component's div: hidden. The list starts 0.8px (logical) under the rail's top, below its
    column's top border, so its island reaches 1px up to line up with the server list's. */
-#sidebar-nav { margin: 0 0 0 6px; padding: 0 12px 20px 12px; background-tint: #00000000; border-width: 0; }
+#sidebar-nav { margin: 0 0 0 6px; padding: 0 12px 20px 24px; background-tint: #00000000; border-width: 0; border-radius: 16px; overflow: hidden; }
 #sidebar-nav > SurfaceFill > div { display: none; }
 /* The rail's scrollbar track: a 6.4px full-height strip at the rail's right edge, seen as a line in the island. */
 #rail-nav > div:nth-child(2) { display: none; }
@@ -521,7 +521,7 @@ css = '''
 #sidebar-nav::before {
     content: "";
     position: absolute;
-    inset: -1px 12px 12px 12px;
+    inset: 0 12px 12px 24px;
     background: var(--panel);
     border: var(--border-thickness) solid var(--border-subtle);
     border-radius: 16px;
@@ -577,11 +577,10 @@ css = '''
 #channel-header, #friends-header {
     height: 50px;
     min-height: 50px;
-    margin: 0 96px 12px 0;
+    margin: 0 12px 12px 0;
     background: var(--panel);
     border: var(--border-thickness) solid var(--border-subtle);
-    border-right-width: 0;
-    border-radius: 16px 0 0 16px;
+    border-radius: 16px;
 }
 
 /* Chat, member list, DM profile, friends: panels a gap apart and a gap from the window's
@@ -637,5 +636,6 @@ css = '''
 #member:hover, #dm-wrap:hover { margin-left: 18px; }
 
 /* User settings' sidebar on --bg-3. */
-#user-settings-sidebar { background: var(--app-frame-background); }
+#user-settings-sidebar { background: var(--panel); }
+#user-settings-sidebar-landmark { background: var(--panel); border-radius: 16px 0 0 16px; overflow: hidden; }
 '''

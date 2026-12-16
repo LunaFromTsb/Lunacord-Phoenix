@@ -2,6 +2,10 @@
 
 All notable changes to the project ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [SemVer](https://semver.org/)). Every PR adds its line under "Unreleased"; a release moves those lines under its version and date.
 
+## Unreleased
+
+- Midnight: clip the rail and sidebar contents to rounded edges, separate their panel borders, restore complete rounded header borders, and give the settings sidebar the same surface as its outer frame.
+
 ## [1.2.1] - 2026-12-16
 
 - Recover available profile and bot metadata for legacy archive records using unambiguous saved identities; hide empty entries from the viewer.
