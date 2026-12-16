@@ -1343,6 +1343,11 @@ impl MessageLogger {
         let mut row: serde_json::Value = serde_json::from_str(&serde_json_line(kind, msg, was))
             .expect("the log serializer produces JSON");
         row["message"] = slim(msg).to_json();
+        row["author_bot"] = msg
+            .get("author")
+            .and_then(|author| author.get("bot"))
+            .map(Val::to_json)
+            .unwrap_or(serde_json::Value::Null);
         row["account"] = host.self_id().map(|id| id.to_string()).into();
         row["ghost_pinged"] = host
             .self_id()
