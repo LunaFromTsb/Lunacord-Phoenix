@@ -4,6 +4,12 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## Unreleased
 
+- Reintegrate the saved-log viewer with upstream MessageLogger by preserving account IDs, author metadata and attachment details in archive records.
+- Preload the archive in one background pass, keep the open view stable, cache filter counts and reserve preview space so messages do not shift while loading.
+- Keep Message Logs open underneath profile dialogs and restore the viewer's bot filtering and navigation behavior.
+- Add padding inside Midnight's server rail while keeping its native navigation sizes.
+
+
 - Sync MessageLogger plugin logic, row/body/media rendering, proxy mark updates, and native deleted-message hooks with PhoeCord upstream 0b9c435f. Use upstream overlay behavior and remove the custom forced-overlay changes.
 - Recognize shipped Midnight theme versions during updates and restore missing theme labels.
 - Simplify Midnight to the native Phoenix layout with rounded surfaces, its existing palette, and Figtree fonts. Remove the duplicate rail island, forced navigation sizing, offsets, and hover shifts that caused overlapping icons and seams.

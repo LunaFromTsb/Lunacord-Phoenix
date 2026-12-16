@@ -322,6 +322,7 @@ css = '''
     border-radius: 16px;
     overflow: hidden;
 }
+#rail-nav { padding-top: 8px; padding-bottom: 8px; }
 #rail, #rail-list { background-tint: #00000000; border-width: 0; }
 #rail-nav > div:not([id]) { background-tint: #00000000; border-width: 0; }
 #rail-nav > SurfaceFill > div, #rail-nav > div:not([id]) > SurfaceFill > div, #sidebar-nav > SurfaceFill > div { display: none; }

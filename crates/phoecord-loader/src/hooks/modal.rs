@@ -263,6 +263,9 @@ pub const APP_CONTENT: usize = crate::hooks::overlay::APP_CONTENT;
 
 /// Registers the hook for every render of the root view.
 pub fn add<C: ModalClient>(hooks: &mut ViewHooks, surface: Surface<C>, log: LogFn) {
+    if !cfg!(test) {
+        crate::ui::message_archive::preload();
+    }
     hooks.add(View::App, ModalHook::new(surface, log));
 }
 
@@ -654,7 +657,11 @@ unsafe fn archive_scrim(
         if snapshot.rows.is_empty() {
             messages.extend(text(
                 builders,
-                "No saved messages in this view.",
+                if snapshot.loading {
+                    "Loading saved messages…"
+                } else {
+                    "No saved messages in this view."
+                },
                 text_style(14.0, 0xB5BAC1),
             ));
         }
@@ -713,28 +720,7 @@ unsafe fn archive_scrim(
                 &heading,
             ));
             if let Some(message) = row["content"].as_str().filter(|text| !text.is_empty()) {
-                if crate::hooks::selectable_text::available() {
-                    content.extend(archive_text(builders, message, color, row_index));
-                } else if let Some(input) = inputs.as_mut() {
-                    // When this client lacks selectable text locators, show a real field directly
-                    // instead of a hidden hover area. Edits never change the saved archive.
-                    if let Some(field) = builders.text_input(
-                        mem,
-                        &mut *input.fields,
-                        input.at,
-                        100_000 + row_index,
-                        message,
-                        "",
-                        |_| {},
-                    ) {
-                        content.extend(block(builders, text_style(14.0, color), None, &[field]));
-                    }
-                    if message.contains("https://") {
-                        content.extend(archive_text(builders, message, color, row_index));
-                    }
-                } else {
-                    content.extend(archive_text(builders, message, color, row_index));
-                }
+                content.extend(archive_text(builders, message, color, row_index));
             }
             if let Some(was) = row["was"].as_str() {
                 content.extend(archive_piece(
@@ -1001,8 +987,16 @@ unsafe fn archive_scrim(
                 "Load older 100 ↓",
             ));
         }
+        if snapshot.start_at_bottom {
+            messages.reverse();
+        }
         let scrolling = Block {
             style: Style {
+                flex: Some(if snapshot.start_at_bottom {
+                    Direction::ColumnReverse
+                } else {
+                    Direction::Column
+                }),
                 grow: Some(1.0),
                 height: Some(Length::Fraction(1.0)),
                 min_height: Some(Length::Px(0.0)),
@@ -1444,6 +1438,8 @@ unsafe fn archive_image(
             builders,
             Style {
                 pointer: true,
+                height: Some(Length::Px(h)),
+                min_height: Some(Length::Px(h)),
                 width: Some(Length::Fraction(1.0)),
                 ..Style::default()
             },

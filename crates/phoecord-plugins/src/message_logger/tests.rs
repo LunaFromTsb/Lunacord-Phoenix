@@ -1402,3 +1402,19 @@ fn edit_routes() {
     assert_eq!(edit_route("PATCH", "/channels/9/messages"), None);
     assert!(without_added("a", "-# b · edited <t:1:t>").is_none());
 }
+
+#[test]
+fn archive_records_include_profile_and_media_metadata() {
+    let msg = Val::from_json(serde_json::json!({
+        "id":"1580000000000000001", "channel_id":"1580000000000000002", "content":"saved text",
+        "author":{"id":"1580000000000000003", "username":"archive_user", "avatar":"avatar_hash", "bot":false},
+        "attachments":[{"id":"1580000000000000004", "filename":"image.png", "url":"https://example.com/image.png", "width":640, "height":480}]
+    }));
+    let saved: serde_json::Value =
+        serde_json::from_str(&serde_json_line("deleted", &msg, None)).unwrap();
+    assert_eq!(saved["author_id"], "1580000000000000003");
+    assert_eq!(saved["message"]["author"]["username"], "archive_user");
+    assert_eq!(saved["message"]["author"]["avatar"], "avatar_hash");
+    assert_eq!(saved["message"]["attachments"][0]["width"], 640);
+    assert_eq!(saved["content"], "saved text");
+}

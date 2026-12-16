@@ -2096,6 +2096,8 @@ fn serde_json_line(kind: &str, msg: &Val, was: Option<&str>) -> String {
                 .str_at(&["author", "global_name"])
                 .or_else(|| msg.str_at(&["author", "username"]))),
         ),
+        (V::Str("author_id".into()), id(msg.id_at(&["author", "id"]))),
+        (V::Str("message".into()), slim(msg)),
         (V::Str("content".into()), s(content_of(msg).as_deref())),
         (V::Str("was".into()), s(was)),
         (V::Str("attachments".into()), V::List(attachments)),

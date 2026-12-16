@@ -26,11 +26,15 @@ const VISIBLE_LIMIT: usize = 100;
 #[derive(Default)]
 struct Archive {
     rows: Vec<Value>,
+    loaded: bool,
+    snapshot_len: Option<usize>,
+    matched_total: usize,
     offset: u64,
     tab: usize,
     oldest: bool,
     page: usize,
     scroll_epoch: u64,
+    start_at_bottom: bool,
     filters_open: bool,
     file_type: usize,
     messages_only: bool,
@@ -41,7 +45,15 @@ struct Archive {
 }
 
 impl Archive {
+    fn visible_len(&mut self) -> usize {
+        if self.loaded && self.snapshot_len.is_none() {
+            self.snapshot_len = Some(self.rows.len());
+        }
+        self.snapshot_len.unwrap_or(0).min(self.rows.len())
+    }
+
     fn navigate(&mut self, older: bool) {
+        self.start_at_bottom = !older;
         self.page = if older {
             self.page.saturating_add(1)
         } else {
@@ -163,7 +175,6 @@ pub fn open_profile_click(id: usize) {
             saved.unwrap_or_else(|| serde_json::json!({"id":user})),
         );
     } else if let Some(author) = saved {
-        SharedSink.close(OWNER, ID);
         show_profile(&author, None);
     }
 }
@@ -172,6 +183,7 @@ pub fn open_profile_click(id: usize) {
 struct AuthorCache {
     by_id: HashMap<String, Value>,
     by_username: HashMap<String, Option<String>>,
+    by_alias: HashMap<String, Option<String>>,
 }
 
 fn author_cache() -> &'static Mutex<AuthorCache> {
@@ -209,10 +221,17 @@ fn raw_author(row: &Value) -> Value {
 fn author_identity(row: &Value) -> Value {
     let mut own = raw_author(row);
     let cache = author_cache().lock().unwrap_or_else(|e| e.into_inner());
-    let id = own["id"].as_str().map(str::to_owned).or_else(|| {
-        let username = own["username"].as_str()?.to_ascii_lowercase();
-        cache.by_username.get(&username)?.clone()
-    });
+    let id = own["id"]
+        .as_str()
+        .map(str::to_owned)
+        .or_else(|| {
+            let username = own["username"].as_str()?.to_ascii_lowercase();
+            cache.by_username.get(&username)?.clone()
+        })
+        .or_else(|| {
+            let alias = own["global_name"].as_str()?.to_lowercase();
+            cache.by_alias.get(&alias)?.clone()
+        });
     if let Some(cached) = id.and_then(|id| cache.by_id.get(&id)) {
         for (key, value) in cached.as_object().into_iter().flatten() {
             if own.get(key).is_none_or(Value::is_null) {
@@ -232,6 +251,20 @@ fn remember_authors(rows: &[Value]) {
                 cache
                     .by_username
                     .entry(username.to_ascii_lowercase())
+                    .and_modify(|saved| {
+                        if saved.as_deref() != Some(id) {
+                            *saved = None;
+                        }
+                    })
+                    .or_insert_with(|| Some(id.to_owned()));
+            }
+            for alias in [author["global_name"].as_str(), author["username"].as_str()]
+                .into_iter()
+                .flatten()
+            {
+                cache
+                    .by_alias
+                    .entry(alias.to_lowercase())
                     .and_modify(|saved| {
                         if saved.as_deref() != Some(id) {
                             *saved = None;
@@ -265,7 +298,6 @@ pub fn profile_for_click(id: usize) -> Option<String> {
 /// Shows the archived user inside Phoenix, without delegating to Windows URI handlers.
 fn open_profile(user_id: &str, saved: Value) {
     let user_id = user_id.to_owned();
-    SharedSink.close(OWNER, ID);
     show_profile(&saved, None);
     let opened_seq = crate::ui::modal::with_shared(|modals| modals.top().map(|top| top.seq));
     let _ = std::thread::Builder::new()
@@ -454,6 +486,10 @@ fn image_preview_url() -> &'static Mutex<Option<String>> {
 }
 
 pub fn open() {
+    {
+        let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
+        archive.snapshot_len = archive.loaded.then_some(archive.rows.len());
+    }
     let modal = Modal::new(ID, TITLE)
         .field("filter", "Filter Messages")
         .field("username", "Username (account username, not display name)")
@@ -546,6 +582,10 @@ pub fn consume(event: &Outgoing) -> bool {
 }
 
 /// Read new complete entries off the render thread. The viewer never rewrites the archive.
+pub fn preload() {
+    refresh();
+}
+
 fn refresh() {
     let offset = {
         let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
@@ -574,6 +614,7 @@ fn refresh() {
                     remember_authors(&rows);
                     archive.offset = offset;
                     archive.rows.extend(rows);
+                    archive.loaded = true;
                     archive.error = None;
                 }
                 Err(error) => archive.error = Some(error),
@@ -594,12 +635,13 @@ fn read_tail(path: &std::path::Path, mut offset: u64) -> Result<(u64, Vec<Value>
         }
         Err(error) => return Err(error.to_string()),
     };
+    let end = file.metadata().map_err(|e| e.to_string())?.len();
     let mut reader = BufReader::new(file);
     reader
         .seek(SeekFrom::Start(offset))
         .map_err(|e| e.to_string())?;
     let mut rows = Vec::new();
-    for _ in 0..2048 {
+    while offset < end {
         let mut line = String::new();
         let bytes = reader.read_line(&mut line).map_err(|e| e.to_string())?;
         if bytes == 0 || !line.ends_with('\n') {
@@ -615,6 +657,8 @@ fn read_tail(path: &std::path::Path, mut offset: u64) -> Result<(u64, Vec<Value>
 
 pub struct Snapshot {
     pub scroll_epoch: u64,
+    pub loading: bool,
+    pub start_at_bottom: bool,
     pub filters_open: bool,
     pub file_type: usize,
     pub messages_only: bool,
@@ -646,9 +690,10 @@ pub fn snapshot(filter: &str, username: &str) -> Snapshot {
         archive.page = 0;
         archive.scroll_epoch = archive.scroll_epoch.wrapping_add(1);
     }
+    let visible_len = archive.visible_len();
     let cache_is_current = archive.cached.as_ref().is_some_and(
         |(count, tab, oldest, cached_page, cached_filter, _)| {
-            *count == archive.rows.len()
+            *count == visible_len
                 && *tab == archive.tab
                 && *oldest == archive.oldest
                 && *cached_page == archive.page
@@ -656,18 +701,19 @@ pub fn snapshot(filter: &str, username: &str) -> Snapshot {
         },
     );
     if !cache_is_current {
-        let total = count_matches(&archive.rows, archive.tab, &filter);
+        let total = count_matches(&archive.rows[..visible_len], archive.tab, &filter);
+        archive.matched_total = total;
         let pages = total.div_ceil(VISIBLE_LIMIT).max(1);
         archive.page = archive.page.min(pages - 1);
         let rows = select(
-            &archive.rows,
+            &archive.rows[..visible_len],
             archive.tab,
             archive.oldest,
             &filter,
             archive.page,
         );
         archive.cached = Some((
-            archive.rows.len(),
+            visible_len,
             archive.tab,
             archive.oldest,
             archive.page,
@@ -680,7 +726,7 @@ pub fn snapshot(filter: &str, username: &str) -> Snapshot {
         .as_ref()
         .map(|cache| cache.5.clone())
         .unwrap_or_default();
-    let total = count_matches(&archive.rows, archive.tab, &filter);
+    let total = archive.matched_total;
     let first = if total == 0 {
         0
     } else {
@@ -688,6 +734,8 @@ pub fn snapshot(filter: &str, username: &str) -> Snapshot {
     };
     Snapshot {
         scroll_epoch: archive.scroll_epoch,
+        loading: !archive.loaded,
+        start_at_bottom: archive.start_at_bottom,
         filters_open: archive.filters_open,
         file_type: archive.file_type,
         messages_only: archive.messages_only,
@@ -710,7 +758,7 @@ fn count_matches(rows: &[Value], tab: usize, filter: &str) -> usize {
     let authors = author_cache().lock().unwrap_or_else(|e| e.into_inner());
     rows.iter()
         .filter(|row| {
-            if bot_author(row, &authors) {
+            if bot_author(row, &authors) || !has_visible_content(row) {
                 return false;
             }
             let selected = match tab {
@@ -732,7 +780,7 @@ fn select(rows: &[Value], tab: usize, oldest: bool, filter: &str, page: usize) -
         Box::new(rows.iter().rev())
     };
     iter.filter(|row| {
-        if bot_author(row, &authors) {
+        if bot_author(row, &authors) || !has_visible_content(row) {
             return false;
         }
         let selected = match tab {
@@ -751,16 +799,36 @@ fn select(rows: &[Value], tab: usize, oldest: bool, filter: &str, page: usize) -
 /// Filter only the viewer. The append-only file and deleted messages kept in DMs stay intact.
 /// Older sparse records can inherit a bot flag from another saved entry with the same ID.
 fn bot_author(row: &Value, authors: &AuthorCache) -> bool {
-    let author = &row["message"]["author"];
-    if let Some(bot) = author["bot"]
-        .as_bool()
-        .or_else(|| row["author_bot"].as_bool())
-    {
-        return bot;
-    }
-    let id = author["id"].as_str().or_else(|| row["author_id"].as_str());
-    let cached = id.and_then(|id| authors.by_id.get(id));
-    cached.is_some_and(|author| author["bot"].as_bool() == Some(true))
+    let author = raw_author(row);
+    let id = author["id"].as_str().map(str::to_owned).or_else(|| {
+        let alias = author["global_name"].as_str()?.to_lowercase();
+        authors.by_alias.get(&alias)?.clone()
+    });
+    author["bot"].as_bool() == Some(true)
+        || row["author_bot"].as_bool() == Some(true)
+        || row["message"]["webhook_id"].is_string()
+        || id
+            .and_then(|id| authors.by_id.get(&id))
+            .is_some_and(|a| a["bot"].as_bool() == Some(true))
+}
+
+fn has_visible_content(row: &Value) -> bool {
+    [
+        row["content"].as_str(),
+        row["was"].as_str(),
+        row["message"]["content"].as_str(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|text| !text.trim().is_empty())
+        || [
+            &row["attachments"],
+            &row["message"]["attachments"],
+            &row["message"]["embeds"],
+            &row["message"]["sticker_items"],
+        ]
+        .into_iter()
+        .any(|items| items.as_array().is_some_and(|a| !a.is_empty()))
 }
 
 fn matches_filter(row: &Value, needle: &str) -> bool {
@@ -942,6 +1010,73 @@ fn avatar_for_author(user: &Value, size: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_complete_initial_read_is_not_published_in_2048_record_batches() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("messages.jsonl");
+        let data = "{\"kind\":\"deleted\"}\n".repeat(3000);
+        std::fs::write(&path, &data).unwrap();
+        let (offset, rows) = read_tail(&path, 0).unwrap();
+        assert_eq!(rows.len(), 3000);
+        assert_eq!(offset, data.len() as u64);
+    }
+
+    #[test]
+    fn new_records_do_not_reorder_the_open_view() {
+        let mut archive = Archive::default();
+        archive.rows.push(serde_json::json!({"content":"first"}));
+        assert_eq!(archive.visible_len(), 0);
+        archive.loaded = true;
+        assert_eq!(archive.visible_len(), 1);
+        archive.rows.push(serde_json::json!({"content":"second"}));
+        assert_eq!(archive.visible_len(), 1);
+        archive.snapshot_len = None;
+        assert_eq!(archive.visible_len(), 2);
+    }
+
+    #[test]
+    fn closing_a_saved_profile_returns_to_the_same_archive_modal() {
+        crate::ui::modal::set_available(true);
+        SharedSink.open(OWNER, Modal::new(ID, TITLE)).unwrap();
+        let seq = crate::ui::modal::with_shared(|m| m.top().unwrap().seq);
+        let click =
+            register_archived_profile(&serde_json::json!({"author":"profile overlay regression"}));
+        open_profile_click(click);
+        assert_eq!(
+            crate::ui::modal::with_shared(|m| m.top().unwrap().title.clone()),
+            "profile overlay regression"
+        );
+        SharedSink.close(OWNER, "archive_profile");
+        assert_eq!(crate::ui::modal::with_shared(|m| m.top().unwrap().seq), seq);
+        SharedSink.close(OWNER, ID);
+        crate::ui::modal::set_available(false);
+    }
+
+    #[test]
+    fn newer_batches_start_at_bottom_and_older_batches_at_top() {
+        let mut archive = Archive::default();
+        archive.navigate(true);
+        assert!(!archive.start_at_bottom);
+        archive.navigate(false);
+        assert!(archive.start_at_bottom);
+    }
+
+    #[test]
+    fn legacy_bot_rows_and_empty_entries_are_hidden() {
+        remember_authors(&[
+            serde_json::json!({"message":{"author":{"id":"legacy-bot-test", "username":"unique_test_bot", "global_name":"Legacy Test Bot", "bot":true, "avatar":"saved-avatar"}}}),
+        ]);
+        let legacy = serde_json::json!({"kind":"deleted", "author":"Legacy Test Bot", "content":"saved bot text"});
+        assert!(select(&[legacy.clone()], 0, false, "", 0).is_empty());
+        assert_eq!(author_identity(&legacy)["id"], "legacy-bot-test");
+        assert_eq!(author_identity(&legacy)["avatar"], "saved-avatar");
+        assert!(!has_visible_content(
+            &serde_json::json!({"author":"Unknown", "content":"   "})
+        ));
+        assert!(has_visible_content(
+            &serde_json::json!({"message":{"attachments":[{"url":"https://example.com/image.png"}]}})
+        ));
+    }
     #[test]
     fn bots_stay_saved_but_never_appear_in_viewer_tabs_or_counts() {
         let rows = vec![
