@@ -288,4 +288,4 @@ Plugins that cannot work now (owner's ruling, 2026-12-09): not listed in Lunacor
 
 A new Vencord plugin appears? Add a row here in the same PR that adds it to a plan.
 
-MessageLogger: the pre-1.2.0 styling is restored. Deleted message text follows the selected Text or Overlay mode, without forced-overlay exceptions for standalone mentions or image messages. The custom archive viewer keeps the newer filtering and pagination fixes.
+MessageLogger is restored from Lunacord Phoenix v1.1.13 (cc75e549), including its saved-log viewer and rendering. Later forced-overlay, archive, and redraw changes are removed.

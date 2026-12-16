@@ -4,9 +4,9 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## Unreleased
 
-- Restore the pre-1.2.0 MessageLogger styling and remove the forced-overlay exceptions. Keep the newer archive filtering and navigation fixes.
+- Restore MessageLogger from release v1.1.13 (cc75e549), including the plugin, archive viewer, modal rendering, and original mark updates. Remove the later forced-overlay, archive, and redraw changes.
 - Recognize shipped Midnight theme versions during updates and restore missing theme labels.
-- Midnight: use a single native rounded server rail, restore the home icon's original slot so it does not overlap Favorites, round server headers, separate the sidebar borders, and match the settings sidebar to its frame.
+- Simplify Midnight to the native Phoenix layout with rounded surfaces, its existing palette, and Figtree fonts. Remove the duplicate rail island, forced navigation sizing, offsets, and hover shifts that caused overlapping icons and seams.
 
 ## [1.2.1] - 2026-12-16
 

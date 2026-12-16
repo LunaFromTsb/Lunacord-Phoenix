@@ -729,7 +729,7 @@ unsafe fn archive_scrim(
                     ) {
                         content.extend(block(builders, text_style(14.0, color), None, &[field]));
                     }
-                    if content.len() == 1 || message.contains("https://") {
+                    if message.contains("https://") {
                         content.extend(archive_text(builders, message, color, row_index));
                     }
                 } else {
@@ -1001,16 +1001,8 @@ unsafe fn archive_scrim(
                 "Load older 100 ↓",
             ));
         }
-        if snapshot.start_at_bottom {
-            messages.reverse();
-        }
         let scrolling = Block {
             style: Style {
-                flex: Some(if snapshot.start_at_bottom {
-                    Direction::ColumnReverse
-                } else {
-                    Direction::Column
-                }),
                 grow: Some(1.0),
                 height: Some(Length::Fraction(1.0)),
                 min_height: Some(Length::Px(0.0)),
