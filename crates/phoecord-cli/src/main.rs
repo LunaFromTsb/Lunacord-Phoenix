@@ -2549,7 +2549,11 @@ mod tests {
                     && part
                         .chars()
                         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-                if ok {
+                // Raw source scanning also sees cfg-disabled platform branches.
+                let active_platform = (!part.starts_with("cli-phoenix-mac-")
+                    || cfg!(target_os = "macos"))
+                    && (!part.starts_with("cli-phoenix-linux-") || cfg!(target_os = "linux"));
+                if ok && active_platform {
                     keys.push(part.to_string());
                 }
             }

@@ -1502,3 +1502,11 @@ cli-upgrade-portable = Portable mode: Lunacord Phoenix does not update itself. U
 phoenix-themes-note = Lunacord Phoenix themes need Discord's Dark or Light theme (Settings → Appearance), not a Nitro colour theme.
 phoenix-themes-conflict = Discord's colour theme is on and paints its own backgrounds over Lunacord Phoenix's theme. Switch Discord to Dark or Light in Settings → Appearance to see it.
 gui-credits-midnight = Midnight theme: Midnight by refact0r (MIT)
+
+plugin-desc-greet_sticker_picker = Choose the sticker used for greeting people
+
+plugin-desc-better_gif_picker = Open the GIF picker on favourites
+plugin-desc-hide_nitro_clutter = Hide Nitro promotions
+plugin-desc-irc_colors = Show IRC-style name colours
+plugin-desc-mention_avatars = Show avatars in user mentions
+plugin-desc-no_system_badge = Hide the system taskbar badge

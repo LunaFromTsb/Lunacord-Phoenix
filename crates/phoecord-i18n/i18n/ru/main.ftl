@@ -1498,3 +1498,11 @@ cli-upgrade-portable = Портативный режим: Lunacord Phoenix са�
 phoenix-themes-note = Темы Lunacord Phoenix работают с темой Discord «Тёмная» или «Светлая» (Настройки → Внешний вид), а не с цветной темой Nitro.
 phoenix-themes-conflict = Цветная тема Discord включена и рисует свои фоны поверх темы Lunacord Phoenix. Переключите Discord на «Тёмную» или «Светлую» в Настройки → Внешний вид, чтобы увидеть её.
 gui-credits-midnight = Тема Midnight: Midnight от refact0r (MIT)
+
+plugin-desc-greet_sticker_picker = Выбор стикера для приветствия пользователей
+
+plugin-desc-better_gif_picker = Открывать избранное в панели GIF
+plugin-desc-hide_nitro_clutter = Скрывать рекламу Nitro
+plugin-desc-irc_colors = Показывать цвета имён в стиле IRC
+plugin-desc-mention_avatars = Показывать аватары в упоминаниях
+plugin-desc-no_system_badge = Скрывать значок уведомлений на панели задач
