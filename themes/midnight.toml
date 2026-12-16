@@ -9,7 +9,7 @@
 # [colors]: every colour the module's `--colors: on` rules give to a variable that Phoenix has a
 # palette token for, with Midnight's default values (themes/midnight.theme.css, hsl and oklch
 # resolved to hex). Generated: `phoecord theme import midnight.theme.css` makes the same
-# `[colors]` (a test checks it; PHOECORD_REGEN_MIDNIGHT=1 cargo test rewrites it and keeps the
+# `[colors]` before Lunacord readability overrides (a test checks those too; PHOECORD_REGEN_MIDNIGHT=1 cargo test rewrites it and keeps the
 # header and [elements]).
 # [elements]: Midnight's panels, borders, corners, top bar, window controls, moon and font, as
 # element rules, written by hand (below, with a table of every Midnight option).
@@ -57,12 +57,12 @@ border-subtle = "hsla(220, 19%, 40%, 0.2)"
 button-outline-primary-text = "hsl(220, 45%, 95%)"
 card-background-default = "hsla(220, 15%, 13%, 1)"
 card-secondary-bg = "hsla(220, 15%, 16%, 1)"
-channel-icon = "hsl(220, 15%, 40%)"
-channel-text-area-placeholder = "hsl(220, 15%, 25%)"
-channels-default = "hsl(220, 15%, 40%)"
+channel-icon = "hsl(220, 20%, 65%)"
+channel-text-area-placeholder = "hsl(220, 15%, 60%)"
+channels-default = "hsl(220, 20%, 65%)"
 channeltextarea-background = "hsla(220, 19%, 40%, 0.2)"
 chat-background-default = "hsla(220, 15%, 13%, 1)"
-chat-text-muted = "hsl(220, 15%, 25%)"
+chat-text-muted = "hsl(220, 15%, 60%)"
 checkbox-background-default = "hsla(220, 15%, 16%, 1)"
 checkbox-background-hover = "hsla(220, 15%, 20%, 1)"
 checkbox-background-selected-default = "#46aec5"
@@ -171,19 +171,19 @@ control-secondary-text-default = "hsl(220, 20%, 60%)"
 control-secondary-text-hover = "hsl(220, 20%, 60%)"
 gradient-progress-pill-background = "hsl(220, 15%, 25%)"
 home-background = "hsla(220, 15%, 10%, 1)"
-icon-default = "hsl(220, 15%, 40%)"
+icon-default = "hsl(220, 20%, 65%)"
 icon-feedback-critical = "#ec8dab"
 icon-feedback-info = "#58bed5"
 icon-feedback-positive = "#5bc4a3"
 icon-feedback-warning = "#d9bb66"
-icon-link = "hsl(220, 15%, 40%)"
-icon-muted = "hsl(220, 15%, 25%)"
+icon-link = "hsl(220, 20%, 65%)"
+icon-muted = "hsl(220, 15%, 60%)"
 icon-status-dnd = "#da7d9b"
 icon-status-idle = "#c9ab56"
 icon-status-offline = "hsl(220, 15%, 40%)"
 icon-status-online = "#4ab494"
 icon-strong = "hsl(220, 20%, 60%)"
-icon-subtle = "hsl(220, 15%, 40%)"
+icon-subtle = "hsl(220, 20%, 65%)"
 icon-voice-muted = "#46aec5"
 input-background-default = "hsla(220, 15%, 13%, 1)"
 input-background-error-default = "#da7d9b1a"
@@ -199,11 +199,11 @@ interactive-background-active = "hsla(220, 19%, 40%, 0.2)"
 interactive-background-hover = "hsla(221, 19%, 40%, 0.1)"
 interactive-background-selected = "hsla(220, 19%, 40%, 0.2)"
 interactive-icon-active = "hsl(220, 20%, 60%)"
-interactive-icon-default = "hsl(220, 15%, 40%)"
+interactive-icon-default = "hsl(220, 20%, 65%)"
 interactive-icon-hover = "hsl(220, 20%, 60%)"
-interactive-muted = "hsl(220, 15%, 25%)"
+interactive-muted = "hsl(220, 15%, 60%)"
 interactive-text-active = "hsl(220, 20%, 60%)"
-interactive-text-default = "hsl(220, 15%, 40%)"
+interactive-text-default = "hsl(220, 20%, 65%)"
 interactive-text-hover = "hsl(220, 20%, 60%)"
 mention-background = "#46aec51a"
 mention-foreground = "#58bed5"
@@ -276,14 +276,14 @@ text-feedback-info = "#58bed5"
 text-feedback-positive = "#5bc4a3"
 text-feedback-warning = "#d9bb66"
 text-link = "#58bed5"
-text-muted = "hsl(220, 15%, 25%)"
+text-muted = "hsl(220, 15%, 60%)"
 text-overlay-light = "hsla(220, 15%, 10%, 1)"
 text-status-dnd = "#da7d9b"
 text-status-idle = "#c9ab56"
 text-status-offline = "hsl(220, 15%, 40%)"
 text-status-online = "#4ab494"
 text-strong = "hsl(220, 25%, 70%)"
-text-subtle = "hsl(220, 15%, 40%)"
+text-subtle = "hsl(220, 20%, 65%)"
 textbox-markdown-syntax = "hsl(220, 15%, 40%)"
 user-profile-background-hover = "hsla(221, 19%, 40%, 0.1)"
 user-profile-border = "hsla(220, 19%, 40%, 0.2)"
@@ -398,36 +398,28 @@ css = '''
    server list island once the channel list took its own gap, and through the gap under it). */
 #app-body > div:not([id]) > div:nth-child(1) > SurfaceFill > div { display: none; }
 
-/* Top bar: 32px, Phoenix's own title bar height, not Midnight's 12px (--top-bar-height:
-   var(--gap)): Phoenix's window controls must stay where Phoenix puts them, in the window's top
-   right corner, 32px high (below). The inbox and help buttons move to the channel header
-   (--top-bar-button-position: titlebar): the title bar becomes the right end of the header's
-   panel, 84px wide; back/forward and the title are hidden. */
+/* Keep the native 32px toolbar beside the Windows controls. The 108px band fits
+   MessageLogger, inbox and help with equal spacing instead of clipping the third button. */
 #workspace > #app-title { height: 32px; min-height: 32px; max-height: 32px; padding: 0; background: var(--app-frame-background); }
 #app-title > #title-bar-strip { display: none; }
 #title-bar {
     position: absolute;
-    top: 32px;
-    right: 12px;
-    width: 84px;
-    height: 50px;
-    padding: 0 0 0 5px;
+    top: 0;
+    right: 103px;
+    width: 108px;
+    height: 32px;
+    padding: 0;
     gap: 8px;
     align-items: center;
-    justify-content: flex-start;
-    overflow: hidden;
-    background: var(--panel);
-    border: var(--border-thickness) solid var(--border-subtle);
-    border-left-width: 0;
-    border-radius: 0 16px 16px 0;
+    justify-content: flex-end;
+    overflow: visible;
+    background-tint: #00000000;
+    border-width: 0;
+    border-radius: 0;
 }
 #title-bar #app-title, #nav-back, #nav-forward { display: none; }
-/* The inbox and help buttons: Phoenix pins their row 103px (logical) from the title bar's right
-   end, room for its own window controls, which would put it outside this bar. The row (60px
-   wide, 32px high) sits 12px from the bar's right end, centred in the 50px band, 12px left of
-   it. The title bar's two other pinned rows (the hidden title, back and forward) take the same
-   place with nothing in them shown. */
-#title-bar > div:not([id]) { top: 9px; right: 12px; }
+/* Keep the toolbar row aligned in the native title bar. */
+#title-bar > div:not([id]) { top: 0; right: 0; }
 
 /* Window controls (--custom-window-controls: on, --window-control-size: 14px): a dot in each of
    Phoenix's own buttons, which stay exactly where Phoenix puts them: absolute in the window's

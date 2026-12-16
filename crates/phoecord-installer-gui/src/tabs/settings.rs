@@ -10,12 +10,7 @@ use eframe::egui::{self, Id, Rect, Sense, vec2};
 use egui_phosphor::regular as icon;
 use phoecord_proxy::config::Config;
 
-const REPO: &str = "https://github.com/LunaFromTsb/Lunacord-Phoenix";
-/// PDSTheme, whose theme core the setup carries (3.1.1, 3.1.5).
-const PDSTHEME: &str = "https://github.com/PrikolProvider/PDSTheme";
-/// Midnight, whose palette is a built-in theme.
-const MIDNIGHT: &str = "https://github.com/refact0r/midnight-discord";
-const SIMPLE_ICONS: &str = "https://github.com/simple-icons/simple-icons";
+const SUPPORT_DISCORD: &str = "https://discord.gg/shMmM2uS86";
 
 impl App {
     /// A settings group: title and hint on the left, the control below on narrow windows.
@@ -388,70 +383,21 @@ impl App {
             widgets::body(ui, self.tr.t("gui-about-body"));
         });
         ui.add_space(theme::S5);
-        let source = self.tr.t("gui-about-source");
         let issue = self.tr.t("gui-about-report");
         let terms = self.tr.t("gui-about-terms");
         match button_row(
             ui,
             vec![
-                Button::new(&source, Kind::Secondary).icon(icon::GITHUB_LOGO),
                 Button::new(&issue, Kind::Secondary).icon(icon::BUG),
                 Button::new(&terms, Kind::Secondary).icon(icon::FILE_TEXT),
             ],
         ) {
-            Some(0) => ui.ctx().open_url(egui::OpenUrl::new_tab(REPO)),
-            Some(1) => ui
-                .ctx()
-                .open_url(egui::OpenUrl::new_tab(format!("{REPO}/issues"))),
-            Some(2) => {
+            Some(0) => ui.ctx().open_url(egui::OpenUrl::new_tab(SUPPORT_DISCORD)),
+            Some(1) => {
                 self.terms_viewing = true;
                 self.terms_at_end = false;
             }
             _ => {}
-        }
-        ui.add_space(theme::S6);
-        let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-        ui.painter().rect_filled(line, 0.0, color::LINE);
-        ui.add_space(theme::S5);
-        self.credits(ui);
-    }
-
-    /// Credits: the repository link, PDSTheme (whose theme core the setup carries, 3.1.5) and Midnight. The
-    /// licences ship as files in the installers instead of being listed here.
-    fn credits(&mut self, ui: &mut egui::Ui) {
-        widgets::title(ui, self.tr.t("gui-credits"));
-        ui.add_space(theme::S2);
-        let repo = REPO.trim_start_matches("https://");
-        if Button::new(repo, Kind::Ghost)
-            .icon(icon::GITHUB_LOGO)
-            .show(ui)
-            .clicked()
-        {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(REPO));
-        }
-        ui.add_space(theme::S1);
-        if Button::new(&self.tr.t("gui-credits-pdstheme"), Kind::Ghost)
-            .icon(icon::GITHUB_LOGO)
-            .show(ui)
-            .clicked()
-        {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(PDSTHEME));
-        }
-        ui.add_space(theme::S1);
-        if Button::new(&self.tr.t("gui-credits-midnight"), Kind::Ghost)
-            .icon(icon::GITHUB_LOGO)
-            .show(ui)
-            .clicked()
-        {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(MIDNIGHT));
-        }
-        ui.add_space(theme::S1);
-        if Button::new(&self.tr.t("gui-credits-simple-icons"), Kind::Ghost)
-            .icon(icon::GITHUB_LOGO)
-            .show(ui)
-            .clicked()
-        {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(SIMPLE_ICONS));
         }
     }
 

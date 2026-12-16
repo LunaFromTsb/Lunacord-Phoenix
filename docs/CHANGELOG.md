@@ -2,6 +2,11 @@
 
 All notable changes to the project ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [SemVer](https://semver.org/)). Every PR adds its line under "Unreleased"; a release moves those lines under its version and date.
 
+## Unreleased
+
+- Simplify About: remove the source button and credits panel, describe the app as a mod loader, and send problem reports to the community Discord invite.
+- Improve Midnight secondary text and icon contrast, and keep all three toolbar buttons inside the native Windows title bar.
+
 ## [1.2.0] - 2026-12-16
 
 ### Changed

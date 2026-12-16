@@ -391,7 +391,50 @@ mod tests {
 
     /// The `[colors]` text `phoecord theme import midnight.theme.css` makes.
     fn midnight_import_toml() -> String {
-        import(MIDNIGHT_THEME).to_toml("Midnight")
+        // Lunacord's built-in variant keeps secondary text readable on the native client.
+        let mut theme = import(MIDNIGHT_THEME).to_toml("Midnight");
+        for (keys, value) in [
+            (
+                &[
+                    "channel-text-area-placeholder",
+                    "chat-text-muted",
+                    "icon-muted",
+                    "interactive-muted",
+                    "text-muted",
+                ][..],
+                "hsl(220, 15%, 60%)",
+            ),
+            (
+                &[
+                    "channels-default",
+                    "channel-icon",
+                    "icon-default",
+                    "icon-link",
+                    "icon-subtle",
+                    "interactive-icon-default",
+                    "interactive-text-default",
+                    "text-subtle",
+                ][..],
+                "hsl(220, 20%, 65%)",
+            ),
+        ] {
+            theme = theme
+                .lines()
+                .map(|line| {
+                    if keys
+                        .iter()
+                        .any(|key| line.starts_with(&format!("{key} = ")))
+                    {
+                        format!("{} = \"{value}\"", line.split(" = ").next().unwrap())
+                    } else {
+                        line.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n";
+        }
+        theme
     }
 
     /// `text` without its leading `#` comment lines.
@@ -490,7 +533,8 @@ mod tests {
     #[test]
     fn the_shipped_midnight_theme_is_what_the_import_makes() {
         let want = midnight_import_toml();
-        let (generated, elements) = split_elements(MIDNIGHT_TOML);
+        let normalized = MIDNIGHT_TOML.replace("\r\n", "\n");
+        let (generated, elements) = split_elements(&normalized);
         if std::env::var_os("PHOECORD_REGEN_MIDNIGHT").is_some() {
             let header = generated
                 .lines()
