@@ -406,6 +406,8 @@ impl<M: Memory + Send + Sync + 'static, S: ToolboxSource> ToolboxHook<M, S> {
     }
 }
 
+const ID: &str = "lunacord-toolbox";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -657,5 +659,3 @@ mod tests {
         assert_eq!(lines.lock().unwrap().len(), 1);
     }
 }
-
-const ID: &str = "lunacord-toolbox";

@@ -2961,7 +2961,7 @@ mod tests {
 
     /// The cover is a layer after the content and before the pinned children: the pictures the
     /// client draws are under it, the hover button over it.
-
+    ///
     /// MessageLogger's overlay (live on 2.0.101321, 2026-12-13: a background behind the row was
     /// hidden by the row's own; then the tint over the row dimmed the hover toolbar): a `div` placed
     /// at every edge of the root, pushed before the element and the lines below, so they are
@@ -4218,6 +4218,9 @@ mod push_first_tests {
 }
 
 impl Builders {
+    /// Replaces the current render output with an empty native element.
+    /// # Safety
+    /// Native builders and `out` must belong to the current client render thread.
     pub unsafe fn blank(&self, mem: &dyn Memory, out: usize) -> Result<(), ElementError> {
         if !holds_element(mem, out) {
             return Err(ElementError::NotAnElement);

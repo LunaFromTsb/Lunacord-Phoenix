@@ -376,7 +376,21 @@ pub unsafe fn scrim(
     // The title, and a Corner button (the ✕) at its right.
     let mut head: Vec<Child> = Vec::new();
     // SAFETY (every call below): forwarded from the caller's contract.
-    head.extend(unsafe { text(builders, &view.title, title_style()) });
+    head.extend(unsafe {
+        if crate::hooks::selectable_text::profile_active() {
+            copyable_value(
+                builders,
+                mem,
+                inputs.as_mut(),
+                &view.title,
+                2_000_000,
+                title_style(),
+            )
+            .or_else(|| text(builders, &view.title, title_style()))
+        } else {
+            text(builders, &view.title, title_style())
+        }
+    });
     for (n, button) in view.buttons.iter().enumerate() {
         if button.tone == ButtonTone::Corner {
             head.extend(unsafe { button_block(builders, view.seq, n, button) });
@@ -490,6 +504,7 @@ pub unsafe fn scrim(
     };
     let parts = if crate::hooks::selectable_text::profile_active()
         && crate::hooks::selectable_text::available()
+        && !crate::hooks::selectable_text::native_fields_active()
     {
         // SAFETY: the native selection region must be a child of the occluding panel,
         // so the panel's mouse-blocking hitbox is painted beneath the selection hitbox.
@@ -720,7 +735,21 @@ unsafe fn archive_scrim(
                 &heading,
             ));
             if let Some(message) = row["content"].as_str().filter(|text| !text.is_empty()) {
-                content.extend(archive_text(builders, message, color, row_index));
+                if let Some(field) = copyable_value(
+                    builders,
+                    mem,
+                    inputs.as_mut(),
+                    message,
+                    1_000_000 + row_index,
+                    text_style(14.0, color),
+                ) {
+                    content.push(field);
+                    if message.contains("http://") || message.contains("https://") {
+                        content.extend(archive_text(builders, message, color, row_index, true));
+                    }
+                } else {
+                    content.extend(archive_text(builders, message, color, row_index, false));
+                }
             }
             if let Some(was) = row["was"].as_str() {
                 content.extend(archive_piece(
@@ -1031,7 +1060,9 @@ unsafe fn archive_scrim(
             }),
             &label,
         ));
-        let parts = if crate::hooks::selectable_text::available() {
+        let parts = if crate::hooks::selectable_text::available()
+            && !crate::hooks::selectable_text::native_fields_active()
+        {
             vec![selection_content(builders, &parts, true)?]
         } else {
             parts
@@ -1145,11 +1176,14 @@ unsafe fn items(
     clickable: &mut usize,
 ) -> Vec<Child> {
     let mut out: Vec<Child> = Vec::new();
-    for DrawnItem {
-        item,
-        typed,
-        field_key,
-    } in items
+    for (
+        item_index,
+        DrawnItem {
+            item,
+            typed,
+            field_key,
+        },
+    ) in items.iter().enumerate()
     {
         // The slot this item's click names, when it takes one.
         let slot = item.click_action().map(|_| {
@@ -1158,7 +1192,21 @@ unsafe fn items(
         });
         // SAFETY (every call below): forwarded from the caller's contract.
         let part = match item {
-            ModalItem::Text(t) => unsafe { text(builders, t, text_style(14.0, PANEL_TEXT)) },
+            ModalItem::Text(t) => unsafe {
+                if crate::hooks::selectable_text::profile_active() {
+                    copyable_value(
+                        builders,
+                        mem,
+                        inputs.as_mut(),
+                        t,
+                        2_000_001 + item_index,
+                        text_style(14.0, PANEL_TEXT),
+                    )
+                    .or_else(|| text(builders, t, text_style(14.0, PANEL_TEXT)))
+                } else {
+                    text(builders, t, text_style(14.0, PANEL_TEXT))
+                }
+            },
             ModalItem::Muted(t) => unsafe { text(builders, t, text_style(13.0, MUTED_TEXT)) },
             ModalItem::Alert(t) => unsafe { text(builders, t, text_style(14.0, ALERT_TEXT)) },
             ModalItem::Field { id, label } => unsafe {
@@ -1458,6 +1506,7 @@ unsafe fn archive_text(
     value: &str,
     color: u32,
     row_index: usize,
+    links_only: bool,
 ) -> Vec<Child> {
     use crate::ui::message_archive as archive;
     let mut parts = Vec::new();
@@ -1470,6 +1519,9 @@ unsafe fn archive_text(
             .filter_map(|prefix| tail.find(prefix).map(|at| cursor + at))
             .min();
         let Some(start) = next else {
+            if links_only {
+                break;
+            }
             parts.extend(unsafe {
                 archive_piece(
                     builders,
@@ -1480,7 +1532,7 @@ unsafe fn archive_text(
             });
             break;
         };
-        if start > cursor {
+        if start > cursor && !links_only {
             parts.extend(unsafe {
                 archive_piece(
                     builders,
@@ -1553,7 +1605,7 @@ unsafe fn archive_text(
             cursor = end;
         }
     }
-    if parts.is_empty() {
+    if parts.is_empty() && !links_only {
         parts.extend(unsafe { archive_piece(builders, value, color, row_index * (1usize << 32)) });
     }
     let row = unsafe {
@@ -1581,6 +1633,25 @@ unsafe fn archive_piece(builders: &Builders, value: &str, color: u32, key: usize
     }
     // SAFETY: plain text uses the same current native builders.
     unsafe { text(builders, value, text_style(14.0, color)) }
+}
+
+/// # Safety
+/// As `scrim`: the builders, fields, App and window are from the current native draw.
+unsafe fn copyable_value(
+    builders: &Builders,
+    mem: &dyn Memory,
+    input: Option<&mut InputDraw<'_>>,
+    value: &str,
+    key: usize,
+    style: Style,
+) -> Option<Child> {
+    let input = input?;
+    let kit = builders.inputs?;
+    // SAFETY: forwarded from this function's contract.
+    let field = unsafe { kit.display(mem, input.fields, input.at, key, value) }?;
+    crate::hooks::selectable_text::native_fields_mode(true);
+    // SAFETY: the native field is moved into this container once.
+    unsafe { block(builders, style, None, &[Child::Ready(field)]) }
 }
 
 /// A page control at the edge of the scrolling archive window.
@@ -1770,6 +1841,7 @@ impl<M: Memory + Send + Sync + 'static, R: Redraw> WrapClient<M, R> {
         view: Option<&ModalView>,
         typed: &mut Vec<(String, String)>,
     ) -> Result<(), String> {
+        crate::hooks::selectable_text::native_fields_mode(false);
         crate::hooks::selectable_text::profile_mode(false);
         let profile = crate::ui::modal::with_shared(|modals| {
             modals.top_matches(crate::ui::message_archive::OWNER, "archive_profile")
@@ -1800,8 +1872,9 @@ impl<M: Memory + Send + Sync + 'static, R: Redraw> WrapClient<M, R> {
             let archive_child = unsafe { scrim(&self.builders, &self.memory, archive, inputs) }
                 .ok_or("archive could not be built")?;
             // Preserve the same element path and viewport while hidden, outside the hit area.
-            let hidden =
-                !view.is_some_and(|view| view.seq == archive.seq || view.title == "Image Preview");
+            let hidden = !view.is_some_and(|view| {
+                view.seq == archive.seq || view.title == "Image Preview" || profile
+            });
             let host = Block {
                 id: Some("lunacord-retained-archive"),
                 style: Style {

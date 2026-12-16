@@ -316,6 +316,7 @@ css = '''
 @font-face { font-family: "Midnight Moon"; src: url("fonts/MidnightMoon.ttf"); }
 #workspace, #app-body { background: var(--app-frame-background); }
 #app-body > div:not([id]), #app-body > div:not([id]) > div:not([id]) { background-tint: #00000000; border-width: 0; }
+#app-body > div:not([id]) > div:nth-child(1) > SurfaceFill > div { display: none; }
 #rail-nav, #sidebar-nav {
     background: var(--background-base-lower);
     border: 1px solid var(--border-subtle);
@@ -340,6 +341,7 @@ css = '''
     overflow: hidden;
 }
 #chat-messages-document, #chat-messages-section, #chat-messages, #member-list, #friends-main { background-tint: #00000000; }
+#dm-profile-aside > SurfaceFill > div { display: none; }
 #user-panels { background: var(--background-base-lower); border: 1px solid var(--border-subtle); border-radius: 12px; overflow: hidden; }
 #user-panels > SurfaceFill > div { display: none; }
 #composer-backing, #composer-area > div:not([id]), #embed-article-* { border-radius: 12px; }

@@ -2,7 +2,13 @@
 
 All notable changes to the project ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [SemVer](https://semver.org/)). Every PR adds its line under "Unreleased"; a release moves those lines under its version and date.
 
-## Unreleased
+## [1.2.2] - 2026-12-16
+
+- Preserve cached and saved profile identities when the proxy returns partial profile data.
+- Render Message Logs behind profile dialogs as well as image previews.
+- Use focusable native text controls for selecting and copying archived messages and profile text, and retain their states when paging.
+- Hide native backing surfaces that filled Midnight's rounded navigation and profile corners.
+
 
 - Reintegrate the saved-log viewer with upstream MessageLogger by preserving account IDs, author metadata and attachment details in archive records.
 - Preload the archive in one background pass, keep the open view stable, cache filter counts and reserve preview space so messages do not shift while loading.

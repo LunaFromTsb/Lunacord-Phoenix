@@ -314,18 +314,24 @@ fn open_profile(user_id: &str, saved: Value) {
             }) = crate::pipe::request(&pipe, &crate::ipc::Msg::ProfileGet { id: 1, user })
                 && let Ok(profile) = serde_json::from_str::<Value>(&body)
             {
-                let user = if profile["user"].is_object() {
-                    &profile["user"]
-                } else {
-                    &saved
-                };
+                let user = merged_profile_user(&saved, &profile["user"]);
                 if crate::ui::modal::with_shared(|modals| modals.top().map(|top| top.seq))
                     == opened_seq
                 {
-                    show_profile(user, Some(&profile));
+                    show_profile(&user, Some(&profile));
                 }
             }
         });
+}
+
+fn merged_profile_user(saved: &Value, fetched: &Value) -> Value {
+    let mut user = saved.as_object().cloned().unwrap_or_default();
+    for (key, value) in fetched.as_object().into_iter().flatten() {
+        if !value.is_null() && value.as_str().is_none_or(|s| !s.is_empty()) {
+            user.insert(key.clone(), value.clone());
+        }
+    }
+    Value::Object(user)
 }
 
 fn show_profile(user: &Value, profile: Option<&Value>) {
@@ -1011,6 +1017,19 @@ fn avatar_for_author(user: &Value, size: usize) -> String {
 mod tests {
     use super::*;
     #[test]
+    fn an_id_only_profile_response_keeps_saved_identity() {
+        let saved = serde_json::json!({"id":"123", "username":"actual_username", "global_name":"Display", "avatar":"hash"});
+        let merged = merged_profile_user(
+            &saved,
+            &serde_json::json!({"id":"123", "username":"", "avatar":null}),
+        );
+        assert_eq!(merged, saved);
+        let updated = merged_profile_user(&saved, &serde_json::json!({"username":"new_username"}));
+        assert_eq!(updated["username"], "new_username");
+        assert_eq!(updated["avatar"], "hash");
+    }
+
+    #[test]
     fn a_complete_initial_read_is_not_published_in_2048_record_batches() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("messages.jsonl");
@@ -1067,7 +1086,7 @@ mod tests {
             serde_json::json!({"message":{"author":{"id":"legacy-bot-test", "username":"unique_test_bot", "global_name":"Legacy Test Bot", "bot":true, "avatar":"saved-avatar"}}}),
         ]);
         let legacy = serde_json::json!({"kind":"deleted", "author":"Legacy Test Bot", "content":"saved bot text"});
-        assert!(select(&[legacy.clone()], 0, false, "", 0).is_empty());
+        assert!(select(std::slice::from_ref(&legacy), 0, false, "", 0).is_empty());
         assert_eq!(author_identity(&legacy)["id"], "legacy-bot-test");
         assert_eq!(author_identity(&legacy)["avatar"], "saved-avatar");
         assert!(!has_visible_content(

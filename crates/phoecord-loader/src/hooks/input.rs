@@ -32,6 +32,28 @@ use crate::hooks::abi::Memory;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering, fence};
 
+// Native pending values keep their static pointer. Deduplicate repeated page values and
+// cap retained storage so browsing the archive cannot allocate without a limit.
+fn retained_display_value(value: &str) -> Option<&'static str> {
+    static VALUES: std::sync::OnceLock<
+        std::sync::Mutex<(std::collections::HashSet<&'static str>, usize)>,
+    > = std::sync::OnceLock::new();
+    let mut values = VALUES
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(saved) = values.0.get(value) {
+        return Some(*saved);
+    }
+    if values.1.saturating_add(value.len()) > 16 * 1024 * 1024 {
+        return None;
+    }
+    let saved: &'static str = Box::leak(Box::from(value));
+    values.1 += saved.len();
+    values.0.insert(saved);
+    Some(saved)
+}
+
 /// The most bytes of element any checked build's constructor writes: the buffer's size
 /// (`TextInput` on 2.0.101321 and 2.0.101329).
 const BAR_MAX: usize = 0x310;
@@ -206,6 +228,35 @@ impl Inputs {
         text_input_offsets(self.bar_len).is_some()
     }
 
+    /// Displays a value in the client's focusable text control. Its entity is reused as pages
+    /// change; changes typed into this display are discarded on the following draw.
+    /// # Safety
+    /// As `draw`; the field state and App must belong to this render thread.
+    pub unsafe fn display(
+        &self,
+        mem: &dyn Memory,
+        fields: &mut Fields,
+        at: Draw,
+        key: usize,
+        value: &str,
+    ) -> Option<[usize; 4]> {
+        if !self.holds_value() {
+            return None;
+        }
+        if let Some(field) = fields.fields.get_mut(&key)
+            && field.window == at.window
+            && (field.given != value || (!field.awaiting && field.text != value))
+        {
+            // SAFETY: this is the retained field entity of the same window.
+            unsafe { self.set_value(&field.entity, at.app, value) }?;
+            field.given = value.to_owned();
+            field.text = value.to_owned();
+            field.awaiting = !value.is_empty();
+        }
+        // SAFETY: forwarded; native focus, drag selection and clipboard actions stay native.
+        unsafe { self.draw(mem, fields, at, key, value, "", |_| {}) }
+    }
+
     /// The field `key` as an `AnyElement`, holding `value` when it is new and
     /// [`Inputs::holds_value`], with `placeholder` shown while it is empty. `on_change` is told
     /// the text when it is not what the last draw saw. `value` is what the caller keeps: give back
@@ -318,7 +369,8 @@ impl Inputs {
     /// Gives the new state `entity` the text `value`, which `TextInput` applies when it draws.
     ///
     /// # Safety
-    /// As [`Inputs::draw`], on a build where [`Inputs::holds_value`]; `entity` was just made.
+    /// As [`Inputs::draw`], on a build where [`Inputs::holds_value`]; `entity` is a retained
+    /// field whose pending value is empty or a static string supplied by this module.
     unsafe fn set_value(&self, entity: &Entity, app: usize, value: &str) -> Option<()> {
         let (_, pending) = text_input_offsets(self.bar_len)?;
         let mut entity = *entity;
@@ -327,10 +379,10 @@ impl Inputs {
         if state == 0 {
             return None;
         }
-        // The client keeps the pointer, so the text is never freed; [`STATES`] bounds how many.
-        let text: &'static str = Box::leak(Box::from(value));
-        // SAFETY: the state is a live `FieldState` whose `pending_value` is `None` while new,
-        // which owns nothing.
+        // The client keeps the pointer; retained_display_value deduplicates and bounds storage.
+        let text = retained_display_value(value)?;
+        // SAFETY: this live FieldState has an empty or static pending value supplied here,
+        // so replacing it cannot drop an owned allocation.
         unsafe {
             ((state + pending) as *mut crate::hooks::element::SharedString)
                 .write_unaligned(crate::hooks::element::SharedString::of(text));
@@ -1224,6 +1276,37 @@ mod tests {
                     String::from_utf8_lossy(text).into_owned()
                 }
             })
+        }
+
+        #[test]
+        fn display_fields_reuse_the_entity_and_discard_local_edits() {
+            STATES_2498.with(|s| s.borrow_mut().clear());
+            COMMITTED.with(|s| s.borrow_mut().clear());
+            let inputs = Inputs {
+                read,
+                value,
+                bar,
+                into_any,
+                bar_len: TEXT_INPUT_LEN,
+                ..INPUTS
+            };
+            let mut fields = Fields::default();
+            // SAFETY: the native entry points are the stand-ins over these retained buffers.
+            unsafe {
+                assert!(inputs.display(&All, &mut fields, AT, 77, "first").is_some());
+                COMMITTED.with(|s| *s.borrow_mut() = "first".into());
+                inputs.display(&All, &mut fields, AT, 77, "first").unwrap();
+                inputs.display(&All, &mut fields, AT, 77, "second").unwrap();
+                assert_eq!(pending(), "second");
+                assert_eq!(fields.made, 1);
+                COMMITTED.with(|s| *s.borrow_mut() = "second".into());
+                inputs.display(&All, &mut fields, AT, 77, "second").unwrap();
+                COMMITTED.with(|s| *s.borrow_mut() = "local edit".into());
+                inputs.display(&All, &mut fields, AT, 77, "second").unwrap();
+                inputs.display(&All, &mut fields, AT, 77, "second").unwrap();
+                assert_eq!(pending(), "second");
+                assert_eq!(fields.made, 1);
+            }
         }
 
         #[test]

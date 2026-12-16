@@ -374,6 +374,10 @@ const PREVIOUS: &[(&str, &[&str])] = &[
     (
         "midnight",
         &[
+            "5633f852949aa74780292d0e1fd4e53fe0e4e2b0818b2a82cf5f013c1ddbca19",
+            "5a7fca96d7046103636e3f150873581e67ca8c19195207db733989b0274d1a17",
+            "ae766b89a6b878cb0f711dddad258caa1d786a1e506a47b387fa0e730f0a2ff6",
+            "ff40773f3662d9bdc711cc53ff05c22ec6998a0428817870de8a180d215c67b6",
             "be1d5d633278e5f9cad12bfdff3b6ae28e2ab7eefde35bc6474a5441c391ddd9",
             "3e39870cb44f86020d64e50b4bb3864ef75f96f075a261661b7fb12b62e98a38",
             "c7fabc08b559cc5d8d64f39bc8ec133b62a7723296340dede1eca6ac6780273c",

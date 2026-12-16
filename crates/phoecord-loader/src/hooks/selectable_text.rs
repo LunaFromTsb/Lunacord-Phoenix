@@ -10,12 +10,21 @@ struct Kit {
 }
 static KIT: OnceLock<Kit> = OnceLock::new();
 thread_local! {
+    static NATIVE_FIELDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static PROFILE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static PROFILE_KEY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static HANDLE: std::cell::RefCell<Option<[usize; 3]>> = const { std::cell::RefCell::new(None) };
 }
 #[repr(C, align(16))]
 struct Slot([u8; 4096]);
+
+pub fn native_fields_active() -> bool {
+    NATIVE_FIELDS.with(|mode| mode.get())
+}
+
+pub fn native_fields_mode(enabled: bool) {
+    NATIVE_FIELDS.with(|mode| mode.set(enabled));
+}
 
 pub fn profile_mode(enabled: bool) {
     PROFILE.with(|mode| mode.set(enabled));
@@ -56,7 +65,7 @@ pub unsafe fn copy(app: usize) -> bool {
             crate::ui::message_archive::ID,
         ) || modals.top_matches(crate::ui::message_archive::OWNER, "archive_profile")
     });
-    if !active || app == 0 {
+    if !active || app == 0 || NATIVE_FIELDS.with(|mode| mode.get()) {
         return false;
     }
     let Some(kit) = KIT.get() else {

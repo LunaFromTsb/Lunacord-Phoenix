@@ -39,12 +39,21 @@ pub fn remember(path: &str, query: Option<&str>, answer: &Val) {
             kept.set(key, value.clone());
         }
     }
-    // The `user` object only has to say whose it is.
-    let mut only_id = Val::map();
-    if let Some(id) = answer.str_at(&["user", "id"]) {
-        only_id.set("id", Val::Str(id.to_string()));
+    // Preserve public identity fields for the archive profile card as well as section IDs.
+    let mut identity = Val::map();
+    for key in [
+        "id",
+        "username",
+        "global_name",
+        "avatar",
+        "discriminator",
+        "bot",
+    ] {
+        if let Some(value) = answer.get("user").and_then(|user| user.get(key)) {
+            identity.set(key, value.clone());
+        }
     }
-    kept.set("user", only_id);
+    kept.set("user", identity);
     let query = query.map(|q| format!("?{q}")).unwrap_or_default();
     let entry = Entry {
         user,
@@ -87,7 +96,7 @@ mod tests {
         );
         assert_eq!(
             val(&kept),
-            val(r#"{"user":{"id":"918273"},"connected_accounts":[1]}"#)
+            val(r#"{"user":{"id":"918273","username":"x"},"connected_accounts":[1]}"#)
         );
         remember("/api/v9/users/918274/notes", None, &body);
         assert_eq!(get(918274), None);

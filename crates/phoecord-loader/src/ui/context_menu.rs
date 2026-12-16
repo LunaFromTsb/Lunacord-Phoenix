@@ -692,6 +692,8 @@ pub fn build_record(
         .build(template, (rc, vtable), label_ptr, label_len, id)
 }
 
+pub const USER_GROW_ANCHORS: &[&str] = &[USER_SECTION_ANCHOR_ID, "message-user", "user-profile"];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1204,5 +1206,3 @@ mod tests {
         assert_eq!(USER_GROW_ANCHORS[0], USER_SECTION_ANCHOR_ID);
     }
 }
-
-pub const USER_GROW_ANCHORS: &[&str] = &[USER_SECTION_ANCHOR_ID, "message-user", "user-profile"];
