@@ -1494,3 +1494,7 @@ gui-settings-discord-autostart-switch = Открывать Discord с Lunacord P
 cli-autostart-portable = Автозапуск недоступен в портативном режиме: Lunacord Phoenix Portable ничего не пишет на этот компьютер, поэтому при входе в систему не запускается.
 cli-uninstall-portable = Портативный режим: на этот компьютер ничего не устанавливалось, удалять нечего. Чтобы убрать Lunacord Phoenix Portable, закройте Discord и удалите его папку.
 cli-upgrade-portable = Портативный режим: Lunacord Phoenix сам не обновляется. Обновления приходят из лаунчера Lunacord Phoenix Portable.
+
+phoenix-themes-note = Темы Lunacord Phoenix работают с темой Discord «Тёмная» или «Светлая» (Настройки → Внешний вид), а не с цветной темой Nitro.
+phoenix-themes-conflict = Цветная тема Discord включена и рисует свои фоны поверх темы Lunacord Phoenix. Переключите Discord на «Тёмную» или «Светлую» в Настройки → Внешний вид, чтобы увидеть её.
+gui-credits-midnight = Тема Midnight: Midnight от refact0r (MIT)

@@ -926,6 +926,21 @@ mod tests {
         assert!(texts(&plan).is_empty());
     }
 
+    #[test]
+    fn forced_overlay_keeps_red_text_and_adds_a_red_wash_in_text_mode() {
+        let mut f = Fixture::new(false);
+        let mut mark = deleted();
+        mark.force_overlay = true;
+        let settings = RowSettings {
+            delete_style: DeleteStyle::Text,
+            ..RowSettings::default()
+        };
+        let plan = f.plan(&row(Some(&mark), None), &settings, &RowState::default());
+        let around = plan.around.unwrap();
+        assert_eq!(around.text, Some(DELETED_RED));
+        assert_eq!(around.wash, Some((DELETED_RED, WASH)));
+    }
+
     /// Sunbird's keys and values still read; anything but `text` is the overlay.
     #[test]
     fn delete_style_parses_vencords_values_with_the_overlay_as_default() {

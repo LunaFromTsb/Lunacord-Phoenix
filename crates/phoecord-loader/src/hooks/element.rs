@@ -1341,7 +1341,10 @@ impl Builders {
             .pinned
             .filter(|(children, _)| styling.is_some() && !children.is_empty());
         let hide = composed.hide && styling.is_some();
-        let tint = composed.tint.filter(|_| styling.is_some());
+        let tint = composed
+            .cover
+            .or(composed.tint)
+            .filter(|_| styling.is_some());
         let cover = composed.cover.filter(|_| styling.is_some());
         if around.is_none()
             && pinned.is_none()
@@ -1432,7 +1435,7 @@ impl Builders {
                 (self.into_any)(address(&mut element), address(&mut layer));
                 // First in the root, so everything after it (the client's element with its hover
                 // toolbar, the lines) is painted over it.
-                if composed.tint_over_content {
+                if composed.tint_over_content || composed.cover.is_some() {
                     front_tint = Some(element);
                 } else {
                     (self.push_child)(list, address(&mut element));
