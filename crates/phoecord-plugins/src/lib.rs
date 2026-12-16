@@ -14,6 +14,7 @@ pub mod anonymise_file_names;
 pub mod anti_rickroll;
 pub mod better_activities;
 pub mod better_gif_alt_text;
+pub mod better_gif_picker;
 pub mod better_role_dot;
 pub mod better_search;
 pub mod better_sessions;
@@ -60,18 +61,22 @@ pub mod gif_names;
 pub mod gif_paste;
 pub mod gif_provider_switcher;
 pub mod global_badges;
+pub mod greet_sticker_picker;
 pub mod header_marks;
 pub mod hide_composer_buttons;
 pub mod hide_media;
+pub mod hide_nitro_clutter;
 mod history;
 pub mod i_love_spam;
 pub mod image_filename;
 pub mod image_link;
 pub mod image_zoom;
 pub mod implicit_relationships;
+pub mod irc_colors;
 pub mod jump_to_top;
 pub mod keyword_notify;
 pub mod member_count;
+pub mod mention_avatars;
 pub mod menu_gate;
 pub mod message_click_actions;
 pub mod message_latency;
@@ -91,6 +96,7 @@ pub mod no_onboarding_delay;
 pub mod no_pending_count;
 pub mod no_profile_themes;
 pub mod no_reply_mention;
+pub mod no_system_badge;
 pub mod no_track;
 pub mod no_typing_animation;
 pub mod one_ping_per_dm;
@@ -1003,6 +1009,21 @@ pub const I18N: &[(&str, &str, &str)] = &[
         include_str!("../i18n/pl/quick_reply.ftl"),
     ),
     (
+        "irc_colors",
+        "en",
+        include_str!("../i18n/en/irc_colors.ftl"),
+    ),
+    (
+        "irc_colors",
+        "ru",
+        include_str!("../i18n/ru/irc_colors.ftl"),
+    ),
+    (
+        "irc_colors",
+        "pl",
+        include_str!("../i18n/pl/irc_colors.ftl"),
+    ),
+    (
         "role_color_everywhere",
         "en",
         include_str!("../i18n/en/role_color_everywhere.ftl"),
@@ -1188,6 +1209,21 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "gif_provider_switcher",
         "pl",
         include_str!("../i18n/pl/gif_provider_switcher.ftl"),
+    ),
+    (
+        "greet_sticker_picker",
+        "en",
+        include_str!("../i18n/en/greet_sticker_picker.ftl"),
+    ),
+    (
+        "greet_sticker_picker",
+        "ru",
+        include_str!("../i18n/ru/greet_sticker_picker.ftl"),
+    ),
+    (
+        "greet_sticker_picker",
+        "pl",
+        include_str!("../i18n/pl/greet_sticker_picker.ftl"),
     ),
     (
         "implicit_relationships",
@@ -1676,6 +1712,21 @@ pub const I18N: &[(&str, &str, &str)] = &[
         include_str!("../i18n/pl/hide_composer_buttons.ftl"),
     ),
     (
+        "hide_nitro_clutter",
+        "en",
+        include_str!("../i18n/en/hide_nitro_clutter.ftl"),
+    ),
+    (
+        "hide_nitro_clutter",
+        "ru",
+        include_str!("../i18n/ru/hide_nitro_clutter.ftl"),
+    ),
+    (
+        "hide_nitro_clutter",
+        "pl",
+        include_str!("../i18n/pl/hide_nitro_clutter.ftl"),
+    ),
+    (
         "character_counter",
         "en",
         include_str!("../i18n/en/character_counter.ftl"),
@@ -1782,6 +1833,7 @@ pub const OBSERVER_PLUGINS: &[&str] = &[
     "server_list_indicators",
     "force_owner_crown",
     "role_color_everywhere",
+    "irc_colors",
     "better_role_dot",
     "show_me_your_name",
     "reply_timestamp",
@@ -1794,6 +1846,7 @@ pub const OBSERVER_PLUGINS: &[&str] = &[
     "better_activities",
     "streamer_mode_on_stream",
     "spotify_controls",
+    "mention_avatars",
 ];
 
 /// Observer plugins that declare fetch hosts but reach them only on a click, which on a proxy
@@ -1913,6 +1966,7 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(dearrow::Dearrow::new()),
         Box::new(fix_images_quality::FixImagesQuality::new()),
         Box::new(gif_provider_switcher::GifProviderSwitcher::new()),
+        Box::new(greet_sticker_picker::GreetStickerPicker::new()),
         Box::new(silent_typing::SilentTyping::with_on(
             silent_typing::shared_on(),
         )),
@@ -1976,6 +2030,7 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(permission_free_will::PermissionFreeWill::new()),
         Box::new(full_search_context::FullSearchContext::new()),
         Box::new(better_gif_alt_text::BetterGifAltText::new()),
+        Box::new(better_gif_picker::BetterGifPicker::new()),
         Box::new(replace_google_search::ReplaceGoogleSearch::new()),
         Box::new(direct_file_download::DirectFileDownload::new()),
         Box::new(always_animate::AlwaysAnimate::new()),
@@ -2007,11 +2062,14 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(rmcord),
         Box::new(silent_delete),
         Box::new(hide_composer_buttons::HideComposerButtons::new()),
+        Box::new(hide_nitro_clutter::HideNitroClutter::new()),
         Box::new(client_theme::ClientTheme::new()),
         Box::new(fix_codeblock_gap::FixCodeblockGap::new()),
         Box::new(image_link::ImageLink::new()),
         Box::new(no_mosaic::NoMosaic::new()),
         Box::new(plain_folder_icon::PlainFolderIcon::new()),
+        Box::new(no_system_badge::NoSystemBadge::new()),
+        Box::new(mention_avatars::MentionAvatars::new()),
         Box::new(no_accidental_calls::NoAccidentalCalls::new()),
         Box::new(send_and_forget::SendAndForget::new()),
         Box::new(no_onboarding_delay::NoOnboardingDelay::new()),
@@ -2065,6 +2123,7 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         }),
         Box::new(force_owner_crown::ForceOwnerCrown::new()),
         Box::new(role_color_everywhere::RoleColorEverywhere::new()),
+        Box::new(irc_colors::IrcColors::new()),
         Box::new(call_timer::CallTimer::with_call(call_timer::shared_call())),
         Box::new(character_counter::CharacterCounter::new()),
         Box::new(spotify_controls::SpotifyControls::with_player(

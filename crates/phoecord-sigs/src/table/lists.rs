@@ -49,42 +49,58 @@ pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found
 /// first sync's selection): what tells it from the list's other readers (one or two calls).
 const SYNC_IDS_CALLS: usize = 3;
 
-/// The only caller of the one function that calls `ids` [`SYNC_IDS_CALLS`] times or more, when
-/// it hands that function its fifth argument, a byte, as the third ([`force_forwarded`]).
+/// Among the functions that call `ids` [`SYNC_IDS_CALLS`] times or more, the only one whose own
+/// only caller hands it its fifth argument, a byte, as the third ([`force_forwarded`]) and tests
+/// the idle word ([`idle_tested`]): more than one such caller of `ids` can exist (2.0.101652
+/// has two), but only the real sync's caller is shaped like the sync step, so that shape, not
+/// the raw call count, is what picks the one.
 fn dm_list_sync(ix: &Index<'_>, ids: usize) -> Found<usize> {
     let ids_func = ix.func(ids)?;
     let syncs = ids_func
         .callers()
         .filter(|f| f.calls().iter().filter(|&&c| c == ids).count() >= SYNC_IDS_CALLS);
-    let sync = syncs.one("dm list sync")?;
-    let wrapper = sync.callers().one("dm list sync step")?;
-    if !force_forwarded(ix, &wrapper, sync.start) {
-        return Err(format!(
-            "{wrapper:?} does not hand {sync:?} its fifth argument as the third"
-        ));
-    }
-    if !idle_tested(ix, &wrapper) {
-        return Err(format!(
-            "{wrapper:?} does not test the first word at its third argument against 0"
-        ));
-    }
-    Ok(wrapper.start)
+    let wrappers = syncs
+        .iter()
+        .filter_map(|sync| {
+            let wrapper = sync.callers().one("dm list sync step").ok()?;
+            (force_forwarded(ix, &wrapper, sync.start) && idle_tested(ix, &wrapper))
+                .then_some(wrapper.start)
+        })
+        .collect::<Vec<_>>();
+    crate::only(wrappers, "dm list sync step")
 }
 
-/// How many steps open the sync step before its idle test.
-const IDLE_HEAD: usize = 24;
+/// How many steps open the sync step before its idle test (2.0.101652 makes an early call ahead
+/// of the test and caches the third argument across it first, pushing the test further out than
+/// a build that tests it right away).
+const IDLE_HEAD: usize = 48;
 
 /// Whether `func` opens with `cmp qword ptr [third argument], 0`: the "shown and idle" test the
 /// loader's stub repeats before it forces a sync (with its `visible` byte, the fourth argument).
+/// The argument may be tested in a register it was moved to (2.0.101652 keeps it across an earlier
+/// call); a register written since no longer holds it.
 fn idle_tested(ix: &Index<'_>, func: &Func<'_>) -> bool {
     let Some(third) = ix.isa.arg(2) else {
         return false;
     };
+    let mut holds = 1_u32 << third;
     func.head(IDLE_HEAD).iter().any(|step| {
-        matches!(
-            step.op,
-            Op::CmpMem { base, offset: 0, size: 8, value: 0 } if base == third
-        )
+        if let Op::CmpMem {
+            base,
+            offset: 0,
+            size: 8,
+            value: 0,
+        } = step.op
+            && holds & 1 << base != 0
+        {
+            return true;
+        }
+        let moved = match step.op {
+            Op::Move { dst, src } if holds & 1 << src != 0 => 1 << dst,
+            _ => 0,
+        };
+        holds = holds & !step.writes | moved;
+        false
     })
 }
 

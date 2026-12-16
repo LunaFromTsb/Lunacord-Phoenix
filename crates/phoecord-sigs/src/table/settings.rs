@@ -25,6 +25,14 @@ pub struct Captures {
     pub page: usize,
     /// The context's counted pointers, the ones its clone increments.
     pub counted: Vec<usize>,
+    /// Whether the render clones the context in its own loop body (2.0.101652), so that there is
+    /// no `settings_sidebar_clone_context` to call: the loader then copies the context itself.
+    #[serde(default)]
+    pub inlined: bool,
+    /// Whether `settings_sidebar_push` only grows the list's buffer (2.0.101652): the render then
+    /// calls it on a full list alone, and copies the item and counts it in its own code.
+    #[serde(default)]
+    pub push_grows: bool,
 }
 
 /// The largest closure a page row builder copies.
@@ -41,10 +49,14 @@ struct PageLoop {
     row: usize,
     vtable: usize,
     closure_len: usize,
-    clone_context: usize,
+    /// The function that clones the context, or why there is none to call.
+    clone_context: Found<usize>,
+    /// What the clone writes, outlined or not ([`context_clone`], [`inlined_clone`]).
+    context: Found<(usize, Vec<usize>)>,
     clone_weak: usize,
     weak: usize,
     page: usize,
+    push_grows: bool,
 }
 
 /// `settings_sidebar_row`, `settings_sidebar_row_vtable`, `settings_sidebar_clone_context` and
@@ -59,7 +71,11 @@ pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found
         ("settings_sidebar_row_vtable".to_owned(), pick(|l| l.vtable)),
         (
             "settings_sidebar_clone_context".to_owned(),
-            pick(|l| l.clone_context),
+            found
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|l| l.clone_context.clone())
+                .map(rva),
         ),
         (
             "settings_sidebar_clone_weak".to_owned(),
@@ -72,7 +88,7 @@ pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found
 /// The layout of a page row's click closure.
 pub fn captures(ix: &Index<'_>) -> Found<Captures> {
     let found = page_loop(ix)?;
-    let (size, counted) = context_clone(ix, found.clone_context)?;
+    let (size, counted) = found.context?;
     if size != found.weak {
         return Err(format!(
             "the context clone writes {size:#x} bytes, the weak handle is at +{:#x}",
@@ -90,6 +106,8 @@ pub fn captures(ix: &Index<'_>) -> Found<Captures> {
         weak: found.weak,
         page: found.page,
         counted,
+        inlined: found.clone_context.is_err(),
+        push_grows: found.push_grows,
     })
 }
 
@@ -148,8 +166,21 @@ fn dyn_call(ix: &Index<'_>, func: &Func<'_>) -> bool {
     reads(0) && reads(0x10) && method && !indirect_calls(ix, &steps).is_empty()
 }
 
-/// The `call [mem]` and `call reg` among `steps`, Control Flow Guard's dispatch included.
+/// The `call [mem]` and `call reg` among `steps`, Control Flow Guard's dispatch included, or
+/// arm64's `blr`.
 fn indirect_calls(ix: &Index<'_>, steps: &[Step]) -> Vec<usize> {
+    if ix.isa == crate::index::Isa::Aarch64 {
+        return steps
+            .iter()
+            .filter(|step| {
+                matches!(
+                    step.native,
+                    crate::index::Native::Arm64(crate::arm64::Insn::Blr { .. })
+                )
+            })
+            .map(|step| step.at)
+            .collect();
+    }
     steps
         .iter()
         .filter(|step| {
@@ -195,8 +226,10 @@ pub fn list_call(ix: &Index<'_>) -> Found<usize> {
             .any(|&(into, from)| into == frame && from == items)
     };
     let sp = ix.isa.sp();
-    // System V: the fifth argument's register (Win64 has four).
-    let fifth = ix.isa.arg(4);
+    // System V: the fifth argument's register (Win64 has four). arm64 passes the output in `x8`,
+    // so the list is the fourth register argument, `x3` (macOS 2.0.101321: `blr x9` at
+    // 0x10033cfcc, the list copied to `sp + 0x10c0`).
+    let fifth = ix.isa.slot_arg(3);
     let sites = indirect_calls(ix, &steps[last + 1..])
         .into_iter()
         .filter(|&site| {
@@ -276,8 +309,28 @@ fn page_loop(ix: &Index<'_>) -> Found<PageLoop> {
         .collect::<Vec<_>>();
     let site = crate::one("the page row builder call", &sites)?;
     let closure = closure_arg(ix, &steps, &regs, site)?;
-    let (clone_context, context_at) = clone_into(ix, &steps, &regs, site, closure)
-        .ok_or_else(|| format!("no call clones the context into the closure at {closure:#x}"))?;
+    // The closure's slot is reused: the last call that fills it is the context's clone only when
+    // it counts what it stores. 2.0.101652 clones the context in the loop body, and the call
+    // found there makes an element; the loader must never be given that one to call.
+    let outlined = clone_into(ix, &steps, &regs, site, closure)
+        .ok_or_else(|| format!("no call clones the context into the closure at {closure:#x}"))
+        .and_then(|(callee, at)| Ok((callee, at, context_clone(ix, callee)?)));
+    let (clone_context, context_at, context) = match outlined {
+        Ok((callee, at, context)) => (Ok(callee), at, Ok(context)),
+        Err(why) => {
+            let from = steps[..site]
+                .iter()
+                .rposition(|step| matches!(step.op, Op::Call(_)))
+                .ok_or("no call before the page row builder's")?;
+            let context = inlined_clone(&steps, &regs, from, site, closure)
+                .map_err(|inlined| format!("{why}; not inlined either: {inlined}"));
+            let why = match context {
+                Ok(_) => "the render clones the context itself: no function to call".to_owned(),
+                Err(ref why) => why.clone(),
+            };
+            (Err(why), from, context)
+        }
+    };
     let (weak, source) = weak_copy(ix, &steps, &regs, context_at, site, closure)
         .ok_or("no weak handle is copied into the closure")?;
     let clone_weak = clone_into(ix, &steps, &regs, context_at, source)
@@ -290,10 +343,27 @@ fn page_loop(ix: &Index<'_>) -> Found<PageLoop> {
         vtable,
         closure_len,
         clone_context,
+        context,
         clone_weak,
         weak: usize::try_from(weak).map_err(|_| "negative weak offset")?,
         page: usize::try_from(page).map_err(|_| "negative page offset")?,
+        push_grows: !counts_item(ix, rows.push)?,
     })
+}
+
+/// Whether the list's push at `push` writes the list's new length itself, the third word of the
+/// `Vec` header in its first argument; a function that only grows the buffer leaves it. Read on
+/// x86-64 only: no arm64 build was seen to inline the push.
+fn counts_item(ix: &Index<'_>, push: usize) -> Found<bool> {
+    if !matches!(ix.isa, crate::index::Isa::X86_64 { .. }) {
+        return Ok(true);
+    }
+    let list = ix.isa.arg(0).ok_or("no first argument register")?;
+    let mut counts = false;
+    crate::index::flow::follow(ix.isa, &ix.func(push)?.steps(), list, |step, holds| {
+        counts |= matches!(step.op, Op::Store { base, offset: 0x10, size: 8, .. } if holds(base));
+    });
+    Ok(counts)
 }
 
 /// `(vtable, closure size)` of a page row builder: it copies a closure of a constant size and
@@ -304,19 +374,37 @@ fn row_builder(ix: &Index<'_>, func: &Func<'_>, click_offset: usize) -> Option<(
     let mut addrs = [None::<usize>; 32];
     let mut stored = Vec::new();
     crate::index::flow::follow(ix.isa, &steps, out, |step, holds| {
-        match step.op {
-            Op::Addr { reg, target } => addrs[usize::from(reg)] = Some(target),
+        // arm64 stores the vtable with its neighbour in one `stp`.
+        let pair = match step.op {
             Op::Store {
                 value: Value::Reg(value),
                 base,
                 offset,
                 size: 8,
-            } if holds(base) && usize::try_from(offset).ok() == Some(click_offset) => {
-                if let Some(target) = addrs[usize::from(value)] {
+            } => Some(([Some(value), None], base, offset)),
+            Op::StorePair {
+                values: [first, second],
+                base,
+                offset,
+                size: 8,
+            } => Some(([Some(first), Some(second)], base, offset)),
+            _ => None,
+        };
+        if let Op::Addr { reg, target } = step.op {
+            addrs[usize::from(reg)] = Some(target);
+        }
+        if let Some((values, base, offset)) = pair
+            && holds(base)
+        {
+            for (at, value) in values.into_iter().enumerate() {
+                let here = offset + 8 * at as isize;
+                if let Some(value) = value
+                    && usize::try_from(here).ok() == Some(click_offset)
+                    && let Some(target) = addrs[usize::from(value)]
+                {
                     stored.push(target);
                 }
             }
-            _ => {}
         }
         for reg in 0..32_u8 {
             if step.writes & 1 << reg != 0
@@ -354,6 +442,23 @@ fn closure_arg(
     regs: &[crate::index::flow::Regs],
     site: usize,
 ) -> Found<isize> {
+    // arm64 (macOS, P.89): the closure is the last argument register holding a frame address
+    // (`x5`, the return slot being `x8`).
+    if ix.isa == crate::index::Isa::Aarch64 {
+        return (0..8)
+            .filter_map(|index| ix.isa.arg(index))
+            .filter_map(|reg| match regs[site][usize::from(reg)] {
+                Val::Stack(frame) => Some(frame),
+                _ => None,
+            })
+            .next_back()
+            .ok_or_else(|| {
+                format!(
+                    "the row builder call at {:#x} takes no frame address",
+                    steps[site].at
+                )
+            });
+    }
     let sp = ix.isa.sp();
     let from = steps[..site]
         .iter()
@@ -418,7 +523,8 @@ fn clone_into(
     before: usize,
     frame: isize,
 ) -> Option<(usize, usize)> {
-    let first: Reg = ix.isa.arg(0)?;
+    // The clone's output: its first argument, or arm64's return slot (`x8`).
+    let first: Reg = ix.isa.slot()?;
     let from = before.saturating_sub(LOOP_CALLS * 16);
     (from..before).rev().find_map(|at| match steps[at].op {
         Op::Call(callee) if regs[at][usize::from(first)] == Val::Stack(frame) => ix
@@ -455,6 +561,9 @@ fn xmm_copies(
     from: usize,
     to: usize,
 ) -> Vec<(isize, isize)> {
+    if ix.isa == crate::index::Isa::Aarch64 {
+        return q_copies(ix, steps, regs, from, to);
+    }
     use iced_x86::{OpKind, Register};
     let frame_of = |at: usize, insn: &iced_x86::Instruction| {
         let base = insn.memory_base().full_register();
@@ -493,6 +602,95 @@ fn xmm_copies(
     found
 }
 
+/// [`xmm_copies`] on arm64: the `q` register loads and stores (`ldr`/`ldur`/`ldp` and their
+/// stores, an offset or a pre-index) through a frame address.
+fn q_copies(
+    ix: &Index<'_>,
+    steps: &[Step],
+    regs: &[crate::index::flow::Regs],
+    from: usize,
+    to: usize,
+) -> Vec<(isize, isize)> {
+    let mut loaded = [None::<isize>; 32];
+    let mut found = Vec::new();
+    for (at, step) in steps.iter().enumerate().take(to).skip(from) {
+        let Some(&[a, b, c, d]) = ix.image.read(step.at, 4) else {
+            continue;
+        };
+        let Some(access) = q_access(u32::from_le_bytes([a, b, c, d])) else {
+            continue;
+        };
+        let Val::Stack(frame) = regs[at][usize::from(access.base)] else {
+            for &reg in access.regs.iter().flatten() {
+                if access.load {
+                    loaded[usize::from(reg)] = None;
+                }
+            }
+            continue;
+        };
+        for (index, reg) in access.regs.into_iter().enumerate() {
+            let Some(reg) = reg else { continue };
+            let slot = frame + access.offset + 16 * index as isize;
+            if access.load {
+                loaded[usize::from(reg)] = Some(slot);
+            } else if let Some(source) = loaded[usize::from(reg)] {
+                found.push((slot, source));
+            }
+        }
+    }
+    found
+}
+
+/// A 16-byte SIMD load or store: its registers, base and offset.
+#[derive(Debug, PartialEq, Eq)]
+struct QAccess {
+    load: bool,
+    regs: [Option<Reg>; 2],
+    base: Reg,
+    offset: isize,
+}
+
+/// Decodes `ldr`/`str q` (unsigned offset, unscaled, pre-index) and `ldp`/`stp q` (signed offset,
+/// pre-index). Post-index forms address the base itself.
+fn q_access(word: u32) -> Option<QAccess> {
+    let rt = (word & 0x1F) as Reg;
+    let base = ((word >> 5) & 0x1F) as Reg;
+    let single = |load: bool, offset: isize| {
+        Some(QAccess {
+            load,
+            regs: [Some(rt), None],
+            base,
+            offset,
+        })
+    };
+    let imm9 = || (((word >> 12) & 0x1FF) as i32) << 23 >> 23;
+    match word & 0xFFC0_0000 {
+        0x3DC0_0000 => return single(true, ((word >> 10) & 0xFFF) as isize * 16),
+        0x3D80_0000 => return single(false, ((word >> 10) & 0xFFF) as isize * 16),
+        // `ldp`/`stp q`: signed offset (`0xAD..`), pre-index (`0xAD8.`/`0xADC.`), post-index.
+        0xAD40_0000 | 0xAD00_0000 | 0xADC0_0000 | 0xAD80_0000 | 0xACC0_0000 | 0xAC80_0000 => {
+            let load = word & 0x0040_0000 != 0;
+            let post = word & 0xFF00_0000 == 0xAC00_0000;
+            let imm7 = ((((word >> 15) & 0x7F) as i32) << 25 >> 25) as isize * 16;
+            return Some(QAccess {
+                load,
+                regs: [Some(rt), Some(((word >> 10) & 0x1F) as Reg)],
+                base,
+                offset: if post { 0 } else { imm7 },
+            });
+        }
+        _ => {}
+    }
+    // `ldur`/`stur q` and the pre/post-indexed `ldr`/`str q`.
+    match word & 0xFFE0_0C00 {
+        0x3CC0_0000 | 0x3CC0_0C00 => single(true, imm9() as isize),
+        0x3C80_0000 | 0x3C80_0C00 => single(false, imm9() as isize),
+        0x3CC0_0400 => single(true, 0),
+        0x3C80_0400 => single(false, 0),
+        _ => None,
+    }
+}
+
 /// The offset of the page byte: a byte store into the closure between the context's clone and
 /// the row builder call.
 fn page_store(
@@ -525,30 +723,87 @@ fn page_store(
     }
 }
 
+/// [`context_clone`] for a render that clones the context in its own loop body, between the call
+/// at step `from` and the row builder's at `to` (2.0.101652).
+fn inlined_clone(
+    steps: &[Step],
+    regs: &[crate::index::flow::Regs],
+    from: usize,
+    to: usize,
+    closure: isize,
+) -> Found<(usize, Vec<usize>)> {
+    let mut counted_regs = 0_u32;
+    let mut size = 0;
+    let mut counted = Vec::new();
+    for at in from + 1..to {
+        match steps[at].op {
+            Op::Atomic { base, offset: 0 } => counted_regs |= 1 << base,
+            Op::Store {
+                value: Value::Reg(value),
+                base,
+                offset,
+                size: 8,
+            } => {
+                if let Val::Stack(frame) = regs[at][usize::from(base)]
+                    && let Ok(into) = usize::try_from(frame + offset - closure)
+                    && into < MAX_CLOSURE
+                {
+                    size = size.max(into + 8);
+                    if counted_regs & 1 << value != 0 {
+                        counted.push(into);
+                    }
+                }
+            }
+            _ => {}
+        }
+        // A register loaded anew no longer holds the pointer that was counted.
+        counted_regs &= !steps[at].writes;
+    }
+    counted.sort_unstable();
+    counted.dedup();
+    if counted.is_empty() {
+        return Err("the loop body increments no pointer it stores into the closure".to_owned());
+    }
+    Ok((size, counted))
+}
+
 /// `(size, counted pointers)` the context clone writes: the size is the end of its last 8-byte
 /// store into its output, the counted pointers the stores of a register it increments with a
 /// `lock inc`.
 fn context_clone(ix: &Index<'_>, clone: usize) -> Found<(usize, Vec<usize>)> {
     let func = ix.func(clone)?;
-    let out = ix.isa.arg(0).ok_or("no first argument register")?;
+    let out = ix.isa.slot().ok_or("no first argument register")?;
     let steps = func.steps();
     let mut counted_regs = 0_u32;
     let mut end = 0_isize;
     let mut counted = Vec::new();
-    crate::index::flow::follow(ix.isa, &steps, out, |step, holds| match step.op {
-        Op::Atomic { base, offset: 0 } => counted_regs |= 1 << base,
-        Op::Store {
-            value: Value::Reg(value),
-            base,
-            offset,
-            size: 8,
-        } if holds(base) => {
+    crate::index::flow::follow(ix.isa, &steps, out, |step, holds| {
+        let stored: &[(Reg, isize)] = match step.op {
+            Op::Atomic { base, offset: 0 } => {
+                counted_regs |= 1 << base;
+                &[]
+            }
+            Op::Store {
+                value: Value::Reg(value),
+                base,
+                offset,
+                size: 8,
+            } if holds(base) => &[(value, offset)],
+            // arm64 stores the clone's words in pairs.
+            Op::StorePair {
+                values: [first, second],
+                base,
+                offset,
+                size: 8,
+            } if holds(base) => &[(first, offset), (second, offset + 8)],
+            _ => &[],
+        };
+        for &(value, offset) in stored {
             end = end.max(offset + 8);
             if counted_regs & 1 << value != 0 {
                 counted.push(offset);
             }
         }
-        _ => {}
     });
     let size = usize::try_from(end).map_err(|_| "the context clone stores nothing".to_owned())?;
     let mut counted = counted
@@ -563,4 +818,50 @@ fn context_clone(ix: &Index<'_>, clone: usize) -> Found<(usize, Vec<usize>)> {
         ));
     }
     Ok((size, counted))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn access(load: bool, regs: [Option<Reg>; 2], base: Reg, offset: isize) -> Option<QAccess> {
+        Some(QAccess {
+            load,
+            regs,
+            base,
+            offset,
+        })
+    }
+
+    /// Words from macOS Phoenix 2.0.101321's settings sidebar render.
+    #[test]
+    fn q_accesses_decode() {
+        // ldp q0, q1, [x19, #0xf0]
+        assert_eq!(
+            q_access(0xAD47_8660),
+            access(true, [Some(0), Some(1)], 19, 0xf0)
+        );
+        // stur q0, [x22, #0x38]
+        assert_eq!(
+            q_access(0x3C83_82C0),
+            access(false, [Some(0), None], 22, 0x38)
+        );
+        // str q0, [x8, #0xc0]!
+        assert_eq!(
+            q_access(0x3C8C_0D00),
+            access(false, [Some(0), None], 8, 0xc0)
+        );
+        // ldr q0, [x8, #0x700]
+        assert_eq!(
+            q_access(0x3DC1_C100),
+            access(true, [Some(0), None], 8, 0x700)
+        );
+        // stp q0, q1, [x8]
+        assert_eq!(
+            q_access(0xAD00_0500),
+            access(false, [Some(0), Some(1)], 8, 0)
+        );
+        // add x28, sp, #0x6b0
+        assert_eq!(q_access(0x911A_C3FC), None);
+    }
 }

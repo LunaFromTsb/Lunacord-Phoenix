@@ -186,18 +186,21 @@ impl PhoeCordPage {
         }
     }
 
-    /// The client page whose row lends its icon: developer, developer options, appearance, data
-    /// and privacy, account, messaging permissions. No icon number is assumed.
-    fn icon_of(self) -> u8 {
+    /// The client pages whose rows lend their icon, the first one the client lists wins: the
+    /// developer pages, appearance, data and privacy, account, messaging permissions. The
+    /// developer pages are listed only to some accounts, so a plain account falls back to the
+    /// later ones (Phoenix 2.0.101321 on macOS lists 17 and 21 for every account). No icon number
+    /// is assumed.
+    fn icon_of(self) -> &'static [u8] {
         match self {
-            PhoeCordPage::Main => CARRIER,
-            PhoeCordPage::Plugins => 23,
-            PhoeCordPage::Themes => 11,
-            PhoeCordPage::Backup => 2,
-            PhoeCordPage::Experiments => CARRIER,
-            PhoeCordPage::Sessions => 1,
-            PhoeCordPage::Implicit => 3,
-            PhoeCordPage::Quests => 11,
+            PhoeCordPage::Main => &[CARRIER, 17],
+            PhoeCordPage::Plugins => &[23, 21],
+            PhoeCordPage::Themes => &[11],
+            PhoeCordPage::Backup => &[2],
+            PhoeCordPage::Experiments => &[CARRIER, 17],
+            PhoeCordPage::Sessions => &[1],
+            PhoeCordPage::Implicit => &[3],
+            PhoeCordPage::Quests => &[11],
         }
     }
 
@@ -302,10 +305,15 @@ pub type RowFn = unsafe extern "C-unwind" fn(usize, usize, usize, usize, usize, 
 #[derive(Clone, Copy)]
 pub struct Functions {
     pub row: RowFn,
-    /// `Vec<Item>::push(list, item)`; the item is moved.
+    /// `Vec<Item>::push(list, item)`; the item is moved. Where `push_grows`, only the growth of a
+    /// full list's buffer.
     pub push: Two,
-    /// `(out, captures)`: a copy of the captures' first `0x30` bytes, with its own counts.
-    pub clone_context: Two,
+    /// Whether the client copies and counts a pushed item in its render's own code (2.0.101652):
+    /// [`Sidebar::push`] then does.
+    pub push_grows: bool,
+    /// `(out, captures)`: a copy of the captures' context, with its own counts. `None` where the
+    /// client's render makes that copy in its own code: [`clone_counted`] then does.
+    pub clone_context: Option<Two>,
     /// `(out, weak)`: a copy of the weak handle, with its own count.
     pub clone_weak: Two,
 }
@@ -379,6 +387,16 @@ impl Sidebar {
         // Everything is read and checked before anything is written or called.
         trace(|| format!("list {list:#x}: cap/ptr/len {}", words(list, 3)));
         let rows = self.page_rows(mem, list)?;
+        if let Some(log) = LOG.get()
+            && !ROWS_LOGGED.swap(true, Ordering::Relaxed)
+        {
+            let held = rows
+                .iter()
+                .map(|r| format!("{}:{}", r.page, r.icon))
+                .collect::<Vec<_>>()
+                .join(" ");
+            log(&format!("settings sidebar: client rows (page:icon) {held}"));
+        }
         trace(|| {
             format!(
                 "{} client rows; row vtable {:#x}: {}; captures layout {:?}",
@@ -428,13 +446,14 @@ impl Sidebar {
                 )
             });
             // SAFETY: forwarded from the caller's contract; each item is moved once.
-            unsafe { (self.functions.push)(list, item.address()) };
+            unsafe { self.push(list, item.address()) };
             trace(|| format!("pushed: list {}", words(list, 3)));
         }
         for &page in pages {
-            let icon = rows
+            let icon = page
+                .icon_of()
                 .iter()
-                .find(|row| row.page == page.icon_of())
+                .find_map(|wanted| rows.iter().find(|row| row.page == *wanted))
                 .map_or(donor_icon, |row| row.icon);
             // SAFETY: forwarded from the caller's contract; `captures` is a box that passed
             // `looks_like_captures`, and its owner, the client's row, is still in the list.
@@ -463,11 +482,35 @@ impl Sidebar {
                         words(item.address() + ROW_VTABLE, 1)
                     )
                 });
-                (self.functions.push)(list, item.address());
+                self.push(list, item.address());
             }
         }
         trace(|| "section added".to_owned());
         Ok(())
+    }
+
+    /// Moves the item at `item` to the end of `list`.
+    ///
+    /// # Safety
+    /// `list` must be a live `Vec<Item>` header of the client's, on its UI thread, and `item` an
+    /// item's bytes, not used again.
+    unsafe fn push(&self, list: usize, item: usize) {
+        if !self.functions.push_grows {
+            // SAFETY: forwarded from the caller's contract.
+            return unsafe { (self.functions.push)(list, item) };
+        }
+        let header = list as *mut usize;
+        // SAFETY: the header is `{cap, ptr, len}`. The client grows it as its render does, only
+        // when it is full, so the buffer read after that has room for one more item.
+        unsafe {
+            let len = *header.add(2);
+            if len == *header {
+                (self.functions.push)(list, item);
+            }
+            let end = (*header.add(1) + len * ITEM_LEN) as *mut u8;
+            std::ptr::copy_nonoverlapping(item as *const u8, end, ITEM_LEN);
+            *header.add(2) = len + 1;
+        }
     }
 
     /// The client's page rows of `list`, in order.
@@ -535,10 +578,13 @@ impl Sidebar {
             trace(|| {
                 format!(
                     "clone_context {:#x} (to, {captures:#x})",
-                    self.functions.clone_context as usize
+                    self.functions.clone_context.map_or(0, |f| f as usize)
                 )
             });
-            (self.functions.clone_context)(to, captures);
+            match self.functions.clone_context {
+                Some(clone) => clone(to, captures),
+                None => clone_counted(to, captures, &layout),
+            }
             trace(|| {
                 format!(
                     "clone_weak {:#x}: weak {}",
@@ -568,6 +614,29 @@ impl Sidebar {
         trace(|| format!("row built: item {}", words(item.address(), 22)));
         item
     }
+}
+
+/// What the client's context clone does, for a build whose render does it in its own code
+/// (2.0.101652): counts each of the context's `Arc`s once more, then copies its words. Like
+/// `Arc::clone`, it aborts on a count that overflowed.
+///
+/// # Safety
+/// `from` must be a live context of `layout`, and `to` have room for `layout.weak` bytes; both
+/// aligned to 8. The counts pass to the copy.
+unsafe fn clone_counted(to: usize, from: usize, layout: &CaptureLayout) {
+    for offset in layout.counted {
+        // SAFETY: each counted pointer is a live `Arc`'s inner block, which starts with its
+        // strong count; the client's own code changes it atomically too.
+        let before = unsafe {
+            let strong = *((from + offset) as *const *const AtomicUsize);
+            (*strong).fetch_add(1, Ordering::Relaxed)
+        };
+        if before > isize::MAX as usize {
+            std::process::abort();
+        }
+    }
+    // SAFETY: from the caller's contract; the two do not overlap, `to` is PhoeCord's own buffer.
+    unsafe { std::ptr::copy_nonoverlapping(from as *const u8, to as *mut u8, layout.weak) };
 }
 
 /// A page row of the client's, as read from the list.
@@ -948,6 +1017,10 @@ static ENTERED: AtomicBool = AtomicBool::new(false);
 /// uses is written just before it is used, so a crash leaves the last thing tried.
 static TRACE: OnceLock<LogFn> = OnceLock::new();
 
+/// The log, always: the few lines that say what the client's sidebar held.
+static LOG: OnceLock<LogFn> = OnceLock::new();
+static ROWS_LOGGED: AtomicBool = AtomicBool::new(false);
+
 fn trace(line: impl FnOnce() -> String) {
     if let Some(log) = TRACE.get() {
         log(&format!("settings trace: {}", line()));
@@ -967,6 +1040,7 @@ fn words(at: usize, count: usize) -> String {
 /// Called with the sidebar's finished list, before the original takes it.
 extern "C" fn on_entry(list: usize) {
     let Some(state) = STATE.get() else { return };
+    let _ = LOG.set(state.log.clone());
     if std::env::var_os("PHOECORD_DIAG_TRACE").is_some() {
         let _ = TRACE.set(state.log.clone());
     }
@@ -1001,9 +1075,97 @@ fn add_section(state: &State, list: usize) {
     }
 }
 
-/// The method the render's `call reg` was to reach, kept by the stub that loads it (Linux).
-#[cfg(target_os = "linux")]
+/// The method the render's `call reg` was to reach, kept by the stub that loads it (Linux), or by
+/// the stub its `blr` calls (macOS).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 static LIST_TARGET: AtomicUsize = AtomicUsize::new(0);
+
+/// How far around the render's `blr` the branches are read: none may land on it, since it becomes
+/// the second word of the redirect.
+#[cfg(target_os = "macos")]
+const BRANCH_WINDOW: usize = 0x4_0000;
+
+/// Whether a branch in the `code` read at `at` lands on `site`.
+#[cfg(target_os = "macos")]
+pub fn lands_on(code: &[u8], at: usize, site: usize) -> bool {
+    use phoecord_sigs::arm64::{Insn, decode_all};
+    decode_all(code, at).any(|(_, insn)| match insn {
+        Insn::B { target }
+        | Insn::Bl { target }
+        | Insn::BCond { target, .. }
+        | Insn::Cbz { target, .. }
+        | Insn::Tbz { target, .. } => target == site,
+        _ => false,
+    })
+}
+
+/// The stub's observer: the list is the call's fourth argument (`x3`).
+#[cfg(target_os = "macos")]
+extern "C" fn list_observed(_ctx: usize, regs: &phoecord_sigs::arm64::Regs) {
+    on_entry(regs.x[3] as usize);
+}
+
+/// Points the render's list call (macOS, `blr xN` at `site`, the list in `x3`) at PhoeCord's
+/// section: the call and the instruction before it become `adrp x16, stub; blr x16`, and the stub
+/// runs that instruction, keeps the method, lets [`on_entry`] see the list and jumps on with every
+/// argument register as the call had them. `image_end` is where the client's image ends: the stub
+/// is placed after it, within `adrp`'s reach. Called after [`prepare_list_call`], once every other
+/// hook of the section is installed.
+///
+/// # Safety
+/// `site` must be that call of this running client's sidebar render
+/// (`crate::found::SidebarList::Register`), and [`prepare_list_call`] done.
+#[cfg(target_os = "macos")]
+pub unsafe fn redirect_blr(site: usize, image_end: usize) -> Result<(), HookError> {
+    use crate::macos::{detour, suspend::Suspended};
+    use phoecord_sigs::arm64::{Insn, call_site_patch, call_site_stub, decode};
+    let fail = |why: &str| Err(HookError::Detour(why.to_owned()));
+    if STATE.get().is_none() {
+        return fail("the settings sidebar list call has no state");
+    }
+    let displaced_at = site - 4;
+    let mut words = [0u8; 8];
+    if !ProcessMemory.read(displaced_at, &mut words) {
+        return fail("the list call is not readable");
+    }
+    let displaced = u32::from_le_bytes([words[0], words[1], words[2], words[3]]);
+    let call = u32::from_le_bytes([words[4], words[5], words[6], words[7]]);
+    let Insn::Blr { rn } = decode(call, site) else {
+        return fail("the list call is not a blr");
+    };
+    let mut around = vec![0u8; 2 * BRANCH_WINDOW];
+    let from = site - BRANCH_WINDOW;
+    if !ProcessMemory.read(from, &mut around) {
+        return fail("the code around the list call is not readable");
+    }
+    if lands_on(&around, from, site) {
+        return fail("a branch lands on the list call");
+    }
+    let Some(stub) = call_site_stub(
+        displaced,
+        u32::from(rn),
+        (&raw const LIST_TARGET) as usize,
+        list_observed as *const () as usize,
+        0,
+    ) else {
+        return fail("the instruction before the list call cannot move");
+    };
+    let stub = detour::place_code_near(displaced_at, image_end, &stub)
+        .map_err(|e| HookError::Detour(format!("{e:?}")))?;
+    let Some(patch) = call_site_patch(displaced_at, stub) else {
+        return fail("the stub is out of adrp's reach");
+    };
+    let Some(held) = Suspended::all_other_threads() else {
+        return fail("cannot hold the other threads");
+    };
+    if held.any_inside(&[displaced_at], 8) {
+        return fail("a thread is at the list call; try again");
+    }
+    // SAFETY: the two words are this client's own code, every other thread is held and none is
+    // between them, and no branch lands on the second (`lands_on`).
+    unsafe { detour::write_code(displaced_at, &patch) }
+        .map_err(|e| HookError::Detour(format!("{e:?}")))
+}
 
 /// The 64-bit register number (0 = `rax` .. 15 = `r15`) of `reg`, or `None`.
 #[cfg(target_os = "linux")]
@@ -1221,6 +1383,22 @@ mod list_call_tests {
 mod stand_in;
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, target_os = "macos"))]
+mod macos_tests {
+    use super::lands_on;
+
+    #[test]
+    fn a_branch_onto_the_call_is_seen() {
+        // b #8 at 0x1000 lands on 0x1008; cbz x0, #4 at 0x1004 lands on 0x1008 too.
+        let b = 0x1400_0002u32.to_le_bytes();
+        let cbz = 0xB400_0020u32.to_le_bytes();
+        let nop = 0xD503_201Fu32.to_le_bytes();
+        assert!(lands_on(&[b, nop].concat(), 0x1000, 0x1008));
+        assert!(lands_on(&[nop, cbz].concat(), 0x1000, 0x1008));
+        assert!(!lands_on(&[nop, nop].concat(), 0x1000, 0x1008));
+    }
+}
 
 #[cfg(all(test, target_os = "linux"))]
 mod dyn_call_tests {

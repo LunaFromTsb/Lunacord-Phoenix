@@ -127,6 +127,10 @@ fn signatures() -> PathBuf {
 /// Whether Lunacord has a signature table for `version` (2.4.30): a build without one starts
 /// gate-only (`[phoenix] gate_only = "auto"`).
 pub fn has_table(version: &str) -> bool {
+    // Signature tables are for Windows builds; elsewhere no build is "gate-only".
+    if !cfg!(windows) {
+        return true;
+    }
     static SET: std::sync::OnceLock<phoecord_loader::signatures::SignatureSet> =
         std::sync::OnceLock::new();
     let set = SET.get_or_init(|| {

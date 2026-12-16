@@ -13,7 +13,8 @@
 //! after. Links, mentions and code keep their own
 //! colours (they are not the body's default text colour), as in Sunbird.
 //!
-//! On Stable 2.0.101321 the builder is the one function `MessageRow::render` calls with the
+//! Windows x64 and Linux (System V) alike; the same layout was decoded on both. On Stable
+//! 2.0.101321 the builder is the one function `MessageRow::render` calls with the
 //! config (the message id at `+0x1f8`, the colours at `config + 0xd0`), and the caller fills the
 //! colours by copying 0x48 bytes (18 colours) out of a theme global.
 //!
@@ -27,6 +28,12 @@
 //!
 //! Nothing but the config the builder is handed is written, at offsets decoded from this image,
 //! and only when the default colour read there is not a transparent one.
+//!
+//! The same builder builds the message's header (its name producer and name calls are called
+//! from it), so the hook also tells [`super::header_nodes`] which message is being built, its
+//! author read off the message ([`super::header_nodes::message_at`]): IrcColors, the pronouns
+//! and the header marks on 2.0.x. The hook is then in without MessageLogger's red text, which is
+//! [`prepare`]'s `red` (`None`: nothing is written).
 
 /// The body text's colour in `row_colors`.
 pub const TEXT: usize = 0;
@@ -97,19 +104,32 @@ pub unsafe fn tinting<R>(
     }
 }
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
 pub use install::prepare;
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
 mod install {
     use super::*;
     use crate::hook::{HookError, HookSet};
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    /// Windows x64: the builder takes the message and the config, then up to five more words
-    /// (Sunbird passes seven). Twelve words are passed on; the spare ones are the caller's own
-    /// stack, which the builder never looks at.
+    /// What the builder hands back: `rax` on Windows x64 (a larger value goes through a pointer
+    /// argument), and `rax:rdx` on System V, where a two-word value comes back in both, so both
+    /// are passed back as they were.
+    #[cfg(windows)]
+    type Ret = usize;
+    /// Two integer words: System V returns this `repr(C)` pair in `rax:rdx`, as it would a
+    /// `u128`, which `improper_ctypes` refuses in an `extern` fn on Rust 1.88 (the MSRV).
+    #[cfg(target_os = "linux")]
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Ret(u64, u64);
+
+    /// The builder takes the message and the config, then up to five more words (Sunbird passes
+    /// seven), on Windows x64 and on System V alike (the locator reads its first two arguments
+    /// per ABI). Twelve words are passed on; the spare ones are the caller's own stack (or, on
+    /// System V, registers the builder does not read), which the builder never looks at.
     type BuildFn = unsafe extern "C-unwind" fn(
         usize,
         usize,
@@ -123,15 +143,16 @@ mod install {
         usize,
         usize,
         usize,
-    ) -> usize;
+    ) -> Ret;
 
     type Red = Box<dyn Fn(u64) -> bool + Send + Sync>;
 
     static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
-    static STATE: OnceLock<(Layout, Red)> = OnceLock::new();
+    static STATE: OnceLock<(Layout, Option<Red>)> = OnceLock::new();
 
     /// Prepares the hook over the body builder at `target`; the caller installs the set. `red`
-    /// says whether a message's body is drawn in red.
+    /// says whether a message's body is drawn in red (`None`: the hook only names the message
+    /// to the header hooks).
     ///
     /// # Safety
     /// `target` must be the entry of the message body builder located in this image, `layout`
@@ -140,7 +161,7 @@ mod install {
         set: &mut HookSet,
         target: usize,
         layout: Layout,
-        red: Red,
+        red: Option<Red>,
     ) -> Result<(), HookError> {
         if STATE.set((layout, red)).is_err() {
             return Ok(());
@@ -164,7 +185,7 @@ mod install {
         j: usize,
         k: usize,
         l: usize,
-    ) -> usize {
+    ) -> Ret {
         // SAFETY: stored before the hook was enabled, so it is the trampoline.
         let original: BuildFn = unsafe { std::mem::transmute(ORIGINAL.load(Ordering::Acquire)) };
         // SAFETY: the client's own arguments, unchanged.
@@ -172,21 +193,37 @@ mod install {
         let Some((layout, red)) = STATE.get() else {
             return build();
         };
-        // A panic must not reach the client: asking is done before the build, outside of it.
-        let red = |id| {
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| red(id))).unwrap_or(false)
+        let tinted = || {
+            let Some(red) = red else {
+                return build();
+            };
+            // A panic must not reach the client: asking is done before the build, outside of it.
+            let red = |id| {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| red(id))).unwrap_or(false)
+            };
+            // SAFETY: the builder's own first two arguments, at offsets decoded from this
+            // image's builder.
+            unsafe {
+                tinting(
+                    message as *const u8,
+                    config as *mut u8,
+                    *layout,
+                    RED_RGBA,
+                    red,
+                    build,
+                )
+            }
         };
-        // SAFETY: the builder's own first two arguments, at offsets decoded from this image's
-        // builder.
-        unsafe {
-            tinting(
-                message as *const u8,
-                config as *mut u8,
-                *layout,
-                RED_RGBA,
-                red,
-                build,
-            )
+        // The header is built inside: its hooks learn which message (read failures leave it
+        // out; nothing is written). A panic here must not reach the client either.
+        let memory = crate::hooks::ProcessMemory;
+        let message =
+            std::panic::catch_unwind(|| crate::hooks::header_nodes::message_at(&memory, message))
+                .ok()
+                .flatten();
+        match message {
+            Some(message) => crate::hooks::header_nodes::building(message, tinted),
+            None => tinted(),
         }
     }
 }

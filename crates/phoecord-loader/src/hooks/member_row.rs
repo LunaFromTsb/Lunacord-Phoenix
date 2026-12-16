@@ -18,7 +18,7 @@ use crate::hooks::element::{Builders, Composed, Placement};
 use crate::hooks::kit_draw::KitDraw;
 use crate::hooks::view_wrap::{RenderCall, ViewHook, ViewHooks};
 use crate::ui::context_menu::plausible_user_id;
-use crate::ui::kit::{Axis, Node, Size, Surface, Tone};
+use crate::ui::kit::{Axis, Node, Surface, Tone};
 use phoecord_plugins::platform_indicators::{Indicator, Platform, Status};
 
 /// Where `MemberRowView` (render's self, [`RenderCall::state`]) keeps the member's user id, a
@@ -68,6 +68,18 @@ pub fn platform_glyph(platform: Platform) -> &'static str {
     glyph(platform)
 }
 
+/// The client's bundled icon for a platform (gray vectors, as Vencord's; issue from the users'
+/// chat, 2026-12-14). The glyph is drawn where the icon cannot be built.
+pub fn platform_icon(platform: Platform) -> &'static str {
+    match platform {
+        Platform::Desktop => "icons/Screen.svg",
+        Platform::Mobile => "icons/MobilePhone.svg",
+        Platform::Web => "icons/GlobeEarth.svg",
+        Platform::Embedded => "icons/GameController.svg",
+        Platform::Vr => "icons/VrHeadset.svg",
+    }
+}
+
 fn glyph(platform: Platform) -> &'static str {
     match platform {
         Platform::Desktop => "🖥",
@@ -87,10 +99,12 @@ pub fn pills(indicators: &[Indicator]) -> Node {
             let tone = status_tone(ind.status);
             Node::row(
                 3.0,
-                vec![
-                    Node::dot(tone, 6.0),
-                    Node::text(glyph(ind.platform), Tone::Muted, Size::Caption),
-                ],
+                vec![Node::Icon {
+                    path: platform_icon(ind.platform),
+                    size: 12.0,
+                    color: tone.rgb().unwrap_or(0x949BA4),
+                    text: glyph(ind.platform).to_owned(),
+                }],
             )
             .surface(Surface::Pill(tone))
         })

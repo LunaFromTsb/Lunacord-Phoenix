@@ -26,17 +26,20 @@ pub fn composer_buttons(ix: &Index<'_>) -> Found<usize> {
 ///
 /// After the `gift-button.wrap` id, the button's block stores `Some` (`1`) in
 /// an `Option` and jumps past the `None` store, a zero stored to the stack
-/// (build 2383 reloads a register between the store and the jump). The first
-/// branch to just before that store skips the button. On x86 it is a `jne
-/// rel32`, patched to `nop; jmp` with the same displacement, its two opcode
-/// bytes in one word so the rewrite is one atomic store.
+/// (build 2383 reloads a register between the store and the jump; Stable
+/// 2.0.101652 reloads two registers and zeroes an unrelated field there
+/// instead). The first branch to just before that store skips the button. On
+/// x86 it is a `jne rel32`, patched to `nop; jmp` with the same displacement,
+/// its two opcode bytes in one word so the rewrite is one atomic store.
 pub fn composer_gift(ix: &Index<'_>) -> Found<CodePatch> {
     /// How many steps after the id the `Some` store comes.
     const BLOCK: usize = 128;
     /// How far before the `None` store the skipped button may end.
     const SKIP: usize = 0x20;
-    /// How many steps after the `Some` store its jump may come.
-    const GAP: usize = 3;
+    /// How many steps after the `Some` store its jump may come: Stable
+    /// 2.0.101652 reloads two registers and zeroes an unrelated field between
+    /// the store and the jump, one more step than build 2383's single reload.
+    const GAP: usize = 6;
     // Windows build gb71ec80 pools the id without a NUL, so `literal` misses it.
     let ids = ix
         .text(b"gift-button.wrap")
@@ -115,11 +118,15 @@ pub fn composer_gift(ix: &Index<'_>) -> Found<CodePatch> {
 /// The `None` store, a zero stored to the stack, that ends just before the
 /// `Some` branch's jump target `after`.
 fn none_store(ix: &Index<'_>, steps: &[Step], regs: &[Regs], after: usize) -> Found<usize> {
-    /// How many loads may sit between the store and the jump's target, where
-    /// Windows 2.0.100825 reloads a register (2.0.101321 zeroes one there),
-    /// and Canary 2.0.101441 sets an unrelated register to a flag value
-    /// between the store and the zeroing of another one it also reloads.
-    const RELOADS: usize = 2;
+    /// How many loads, immediates or unrelated stores may sit between the
+    /// store and the jump's target, where Windows 2.0.100825 reloads a
+    /// register (2.0.101321 zeroes one there), Canary 2.0.101441 sets an
+    /// unrelated register to a flag value between the store and the zeroing
+    /// of another one it also reloads, and Stable 2.0.101652 reloads one
+    /// register, stores it to an unrelated field (`size != 8`, so the store
+    /// match below still only picks the real `None` store), then zeroes a
+    /// second register for something past the jump.
+    const RELOADS: usize = 3;
     let end = steps
         .iter()
         .position(|step| step.at + usize::from(step.len) == after)
@@ -128,9 +135,10 @@ fn none_store(ix: &Index<'_>, steps: &[Step], regs: &[Regs], after: usize) -> Fo
         .rev()
         .take_while(|&index| {
             index == end
-                || steps[index + 1..=end]
-                    .iter()
-                    .all(|step| matches!(step.op, Op::Load { .. } | Op::Imm { .. }))
+                || steps[index + 1..=end].iter().all(|step| {
+                    matches!(step.op, Op::Load { .. } | Op::Imm { .. })
+                        || matches!(step.op, Op::Store { size, .. } if size != 8)
+                })
         })
         .find(|&index| {
             let (base, size) = match steps[index].op {

@@ -9,7 +9,7 @@ mod detach;
 mod dev;
 mod early_access;
 mod help;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 mod linux_launch;
 mod log;
 mod phoenix_release;
@@ -556,7 +556,7 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
         Cmd::ImportVencord { path } => import_vencord(&paths, path, l10n),
         Cmd::Dev { cmd } => dev::run(cmd, &paths, l10n),
         Cmd::Signatures { cmd } => signatures::run(cmd, l10n),
-        Cmd::Theme { cmd } => theme::run(cmd, l10n),
+        Cmd::Theme { cmd } => theme::run(cmd, &paths, l10n),
         Cmd::Selftest => runtime()?.block_on(selftest::run(paths, l10n)),
         Cmd::Check {
             exe,
@@ -948,8 +948,8 @@ async fn run(
     proxy.shared.set_language_flag(lang_flag);
     phoecord_plugins::register_strings(&proxy.shared.strings);
     // On the proxy transport the client's menus run plugins here, so this process opens links,
-    // writes the clipboard, saves files and plays videos for them (on Windows; elsewhere the
-    // text is shown as a notification).
+    // writes the clipboard, saves files and plays videos for them (a text the clipboard does not
+    // take is shown as a notification).
     phoecord_loader::shell::register_outside();
     if !ca_known_trusted && let Some(w) = ca_warning(&proxy.ca.ca_pem_path, l10n) {
         eprintln!("{w}");
@@ -1207,9 +1207,9 @@ fn poll_until(limit: Duration, step: Duration, mut done: impl FnMut() -> bool) -
 /// Blocks until the Phoenix process `pid` ends: through its handle on Windows, as our child or
 /// through `/proc` on Linux.
 fn wait_exit(pid: u32) -> Result<u32> {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     return linux_launch::wait_exit(pid);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     phoecord_installer::phoenix::wait_exit(pid)
 }
 
@@ -1452,7 +1452,7 @@ fn build_env(build: Option<&str>, data: Option<&Path>) -> Vec<(String, String)> 
 }
 
 /// The start of the Phoenix in `client`: gate-only, or the transport [`phoenix::choose`] picks.
-#[cfg(windows)]
+#[cfg(not(unix))]
 fn phoenix_start(
     l: &Launch,
     asked: Option<bool>,
@@ -1463,6 +1463,10 @@ fn phoenix_start(
     l10n: &Localizer,
 ) -> Result<ClientStart> {
     use phoecord_installer::phoenix;
+    // The first start after a Discord update reads the exe for seconds (the gate-only check, the
+    // structural read, the transport plan): if getting the client ready takes long, the splash
+    // says so. Disarmed once the transport is chosen.
+    let slow_start = SlowStartSplash::arm(paths, l10n);
     let env = phoecord_installer::system::Env::system()?;
     let loader = phoecord_installer::loader::default_source(&env);
     let signatures = cfg!(windows)
@@ -1496,6 +1500,7 @@ fn phoenix_start(
     };
     let choice = phoenix::choose(&inputs, &mut phoenix::DiskProbe::default())
         .map_err(|e| anyhow::anyhow!(unavailable_line(l10n, &e)))?;
+    drop(slow_start);
     println!("{}", choice_line(l10n, &choice));
     if let Some(e) = &choice.cache_error {
         eprintln!("{}", tf(l10n, "cli-phoenix-cache-failed", &[("why", e)]));
@@ -1529,61 +1534,9 @@ fn phoenix_start(
     )
 }
 
-/// The start of the Phoenix in `client` on macOS (P.93): proxy-only, as Linux starts it without
-/// its loader. Discord's Phoenix is started in place through LaunchServices with the proxy in its
-/// environment (`launch::client_command`). The loader (PhoeCord's on-screen layer, P.89) is not
-/// put in yet, so the plugins that work on traffic run and the ones that draw in the client do
-/// not, and there is no gate-only start: Discord's own access screen shows for an account that
-/// has no access, with or without PhoeCord (seen on Stable 2.0.101321). With PhoeCord's CA not
-/// trusted in the keychain every connection would fail: then nothing starts.
-#[cfg(target_os = "macos")]
-fn phoenix_start(
-    l: &Launch,
-    asked: Option<bool>,
-    cfg: &Config,
-    client: &phoecord_installer::discover::Client,
-    listen: &str,
-    paths: &Paths,
-    l10n: &Localizer,
-) -> Result<ClientStart> {
-    use phoecord_proxy::config::GateOnly;
-    if l.transport.unwrap_or(cfg.phoenix.transport) == PhoenixTransport::InProcess {
-        anyhow::bail!(l10n.t("cli-err-in-process-windows-only"));
-    }
-    let gate_only = asked == Some(true)
-        || phoecord_loader::choice::gate_only_from_env()
-        || cfg.phoenix.gate_only == GateOnly::On;
-    if gate_only {
-        println!("{}", l10n.t("cli-phoenix-mac-no-gate"));
-    }
-    let also = if l.also_inject.is_empty() {
-        &cfg.phoenix.also_inject
-    } else {
-        &l.also_inject
-    };
-    if !also.is_empty() {
-        println!("{}", l10n.t("cli-phoenix-mac-no-inject"));
-    }
-    // No CA yet: the proxy would make one now, and macOS would not trust it either.
-    let ca_pem = paths.data.join("ca.pem");
-    if !ca_pem.is_file()
-        || phoecord_installer::ca::is_untrusted(&phoecord_installer::system::RealSystem, &ca_pem)
-    {
-        anyhow::bail!(tf(
-            l10n,
-            "cli-err-phoenix-mac-ca-untrusted",
-            &[("path", &ca_pem.display().to_string())],
-        ));
-    }
-    println!("{}", l10n.t("cli-phoenix-mac-proxy"));
-    Ok(ClientStart::Command(
-        phoecord_installer::launch::client_command(client, listen),
-    ))
-}
-
 /// The start of the Phoenix in `client` on Linux (3.4.3): the loader preloaded with the transport
 /// [`linux_launch::mode`] picks, gate-only when asked, a plain proxy start without the loader.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn phoenix_start(
     l: &Launch,
     asked: Option<bool>,
@@ -1594,6 +1547,24 @@ fn phoenix_start(
     l10n: &Localizer,
 ) -> Result<ClientStart> {
     use phoecord_proxy::config::GateOnly;
+    // macOS: with PhoeCord's CA not trusted in the keychain every connection would fail, so nothing
+    // starts (no CA yet: the proxy would make one now, and macOS would not trust it either).
+    #[cfg(target_os = "macos")]
+    {
+        let ca_pem = paths.data.join("ca.pem");
+        if !ca_pem.is_file()
+            || phoecord_installer::ca::is_untrusted(
+                &phoecord_installer::system::RealSystem,
+                &ca_pem,
+            )
+        {
+            anyhow::bail!(tf(
+                l10n,
+                "cli-err-phoenix-mac-ca-untrusted",
+                &[("path", &ca_pem.display().to_string())],
+            ));
+        }
+    }
     let env = phoecord_installer::system::Env::system()?;
     let loader = phoecord_installer::loader::default_source(&env);
     let has_loader = loader.is_file();
@@ -1614,7 +1585,7 @@ fn phoenix_start(
         || phoecord_loader::choice::gate_only_from_env()
         || cfg.phoenix.gate_only == GateOnly::On;
     if gate_only {
-        println!("{}", l10n.t("cli-phoenix-linux-no-gate"));
+        println!("{}", l10n.t(unix_key("no-gate")));
     }
     let requested = l.transport.unwrap_or(cfg.phoenix.transport);
     let Some(mode) = linux_launch::mode(requested, has_loader) else {
@@ -1629,7 +1600,7 @@ fn phoenix_start(
             "{}",
             tf(
                 l10n,
-                "cli-phoenix-linux-no-loader",
+                unix_key("no-loader"),
                 &[("path", &loader.display().to_string())]
             )
         );
@@ -1637,15 +1608,54 @@ fn phoenix_start(
             phoecord_installer::launch::client_command(client, listen),
         ));
     }
+    #[cfg(target_os = "linux")]
     warm_linux_locators(client, paths, l10n);
+    // macOS (P.89): Discord's own Phoenix keeps the hardened runtime, which ignores
+    // `DYLD_INSERT_LIBRARIES`; the loader goes into PhoeCord's re-signed copy of it.
+    #[cfg(target_os = "macos")]
+    let copied;
+    #[cfg(target_os = "macos")]
+    let client = {
+        match phoecord_installer::mac_copy::ensure(&paths.data, &client.exe) {
+            Ok(exe) => {
+                println!(
+                    "{}",
+                    tf(
+                        l10n,
+                        "cli-phoenix-mac-copy",
+                        &[("path", &exe.display().to_string())]
+                    )
+                );
+                copied = phoecord_installer::discover::Client {
+                    exe,
+                    ..client.clone()
+                };
+                &copied
+            }
+            Err(e) => {
+                eprintln!(
+                    "{}",
+                    tf(
+                        l10n,
+                        "cli-phoenix-mac-copy-failed",
+                        &[("why", &format!("{e:#}"))]
+                    )
+                );
+                return Ok(ClientStart::Command(
+                    phoecord_installer::launch::client_command(client, listen),
+                ));
+            }
+        }
+    };
+    // The copy's locators run here, before it starts, when this build has no cached result: the
+    // loader would otherwise take seconds after Discord's window is up, and Discord's "No Access"
+    // screen shows until then.
+    #[cfg(target_os = "macos")]
+    warm_mac_locators(client, paths, l10n);
     let in_process = mode == phoecord_loader::choice::Mode::InProcess;
     println!(
         "{}",
-        l10n.t(if in_process {
-            "cli-phoenix-linux-in-process"
-        } else {
-            "cli-phoenix-linux-proxy"
-        })
+        l10n.t(unix_key(if in_process { "in-process" } else { "proxy" }))
     );
     let cache = paths.data.join(phoecord_installer::phoenix::CACHE_FILE);
     let proxy = (!in_process).then_some(listen);
@@ -1656,6 +1666,23 @@ fn phoenix_start(
     } else {
         ClientStart::Injected(start)
     })
+}
+
+/// The message id of a Linux or macOS Phoenix start: `cli-phoenix-linux-<what>` or
+/// `cli-phoenix-mac-<what>`.
+#[cfg(unix)]
+fn unix_key(what: &str) -> &'static str {
+    let mac = cfg!(target_os = "macos");
+    match (what, mac) {
+        ("no-gate", false) => "cli-phoenix-linux-no-gate",
+        ("no-gate", true) => "cli-phoenix-mac-no-gate",
+        ("no-loader", false) => "cli-phoenix-linux-no-loader",
+        ("no-loader", true) => "cli-phoenix-mac-no-loader",
+        ("in-process", false) => "cli-phoenix-linux-in-process",
+        ("in-process", true) => "cli-phoenix-mac-in-process",
+        (_, false) => "cli-phoenix-linux-proxy",
+        (_, true) => "cli-phoenix-mac-proxy",
+    }
 }
 
 /// Runs the structural locators on the client's ELF before it starts, when this build has no
@@ -1691,6 +1718,99 @@ fn warm_linux_locators(
     }
     #[cfg(not(target_arch = "x86_64"))]
     let _ = (client, paths, l10n);
+}
+
+/// Runs the structural locators on the macOS Phoenix copy before it starts, when this build has no
+/// cached result yet, so the loader's worker finds its targets at once (as `warm_linux_locators`
+/// does on Linux). About ten seconds the first time after an update; a failure is a line and the
+/// start goes on.
+#[cfg(target_os = "macos")]
+fn warm_mac_locators(
+    client: &phoecord_installer::discover::Client,
+    paths: &Paths,
+    l10n: &Localizer,
+) {
+    use phoecord_loader::macos::locate;
+    let cache = paths.data.join(locate::CACHE_FILE);
+    // A wait of seconds starts: a small window says so, and closes when the client has started.
+    let slow = || first_start_splash(paths, l10n);
+    match locate::cached_or_located_with(Some(&cache), &client.exe, slow) {
+        Ok((_, targets, _)) => println!(
+            "{}",
+            l10n.t(if targets.core_found() {
+                "cli-phoenix-structural-ready"
+            } else {
+                "cli-phoenix-structural-partial"
+            })
+        ),
+        Err(why) => eprintln!(
+            "{}",
+            tf(l10n, "cli-phoenix-mac-locate-failed", &[("why", &why)])
+        ),
+    }
+}
+
+/// The first start after a Discord update: the locators read the client for seconds before it
+/// starts, so PhoeCord's splash says it is preparing; it closes when the client has started
+/// ([`upgrade::splash_done`]). One window only: an open PhoeCord window shows the splash itself,
+/// else a small one opens. A failure is only logged and the start goes on.
+#[cfg(target_os = "macos")]
+fn first_start_splash(paths: &Paths, l10n: &Localizer) {
+    first_start_splash_at(&paths.data, l10n.language());
+}
+
+/// [`first_start_splash`] with what it needs owned, for the timer thread of [`SlowStartSplash`].
+#[cfg(any(windows, target_os = "macos"))]
+fn first_start_splash_at(data: &std::path::Path, lang: &str) {
+    use phoecord_installer::update_splash as splash;
+    let now = phoecord_installer::update::now();
+    let shown = if splash::window_open(data, now) {
+        splash::mark_started(data, splash::PREPARING, now)
+    } else {
+        splash::start(data, &upgrade::window_exe(), splash::PREPARING, lang, now)
+    };
+    match shown {
+        Ok(()) => tracing::info!("first-start splash shown: the client takes a while to prepare"),
+        Err(e) => tracing::warn!("no first-start splash: {e:#}"),
+    }
+}
+
+/// The splash for a slow start, whatever makes it slow (Windows): armed before the client and
+/// the transport are chosen, it shows the splash if that takes longer than [`Self::AFTER`] (the
+/// structural read, the transport plan or the `.text` hash of a build seen for the first time),
+/// and nothing when the caches answer at once. Dropping it disarms the timer; a splash that was
+/// shown closes when the client starts ([`upgrade::splash_done`]).
+#[cfg(windows)]
+struct SlowStartSplash(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+#[cfg(windows)]
+impl SlowStartSplash {
+    const AFTER: std::time::Duration = std::time::Duration::from_millis(1500);
+
+    fn arm(paths: &Paths, l10n: &Localizer) -> Self {
+        use std::sync::atomic::Ordering;
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (flag, data, lang) = (done.clone(), paths.data.clone(), l10n.language().to_owned());
+        let spawned = std::thread::Builder::new()
+            .name("phoecord-slow-start".into())
+            .spawn(move || {
+                std::thread::sleep(Self::AFTER);
+                if !flag.load(Ordering::Acquire) {
+                    first_start_splash_at(&data, &lang);
+                }
+            });
+        if let Err(e) = spawned {
+            tracing::warn!("no first-start splash timer: {e}");
+        }
+        Self(done)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for SlowStartSplash {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+    }
 }
 
 /// Before a Phoenix 0.x build starts, puts back the account files a Discord 2.0.x build moved
@@ -1739,7 +1859,7 @@ fn restore_moved_data(client: &phoecord_installer::discover::Client, l10n: &Loca
 /// else, when `--gate-only`, a gate-only start before this one (Phoenix's own restart passes
 /// [`phoecord_loader::choice::ENV_GATE_ONLY`] on), `[phoenix] gate_only = "on"`, or `"auto"` on a
 /// build no signature table names. `None`: a full start. `--full` and `"off"` never go gate-only.
-#[cfg(windows)]
+#[cfg(not(unix))]
 fn gate_only_start(
     l: &Launch,
     asked: Option<bool>,
@@ -1822,7 +1942,7 @@ fn apply_staged_build(data: &Path, app: &Path, l10n: &Localizer) -> bool {
 }
 
 /// The line `launch` prints about Phoenix's transport.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(unix, allow(dead_code))]
 fn choice_line(l10n: &Localizer, c: &phoecord_installer::phoenix::Choice) -> String {
     use phoecord_installer::phoenix::Why;
     let why = match &c.why {
@@ -1855,7 +1975,7 @@ fn choice_line(l10n: &Localizer, c: &phoecord_installer::phoenix::Choice) -> Str
 }
 
 /// Why `--transport in-process` cannot run here, in words.
-#[cfg(windows)]
+#[cfg(not(unix))]
 fn unavailable_line(l10n: &Localizer, e: &phoecord_installer::phoenix::Unavailable) -> String {
     use phoecord_installer::phoenix::Why;
     match &e.0 {
@@ -1872,9 +1992,9 @@ fn unavailable_line(l10n: &Localizer, e: &phoecord_installer::phoenix::Unavailab
 /// Starts Phoenix with the loader injected; returns its process id.
 fn start_injected(s: &phoecord_installer::phoenix::Injected, l10n: &Localizer) -> Result<u32> {
     // Linux (3.4.3): the loader is preloaded, not injected.
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     let spawned = linux_launch::spawn(s);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     let spawned = phoecord_installer::phoenix::spawn(s);
     let pid = spawned.with_context(|| l10n.t("cli-err-start-discord"))?;
     println!(

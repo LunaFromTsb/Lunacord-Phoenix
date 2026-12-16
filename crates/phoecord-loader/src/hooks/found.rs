@@ -562,10 +562,12 @@ pub enum View {
     Avatar4,
     /// `features_ui::profile_banner::BaseUserProfileBanner`, a profile's or a popout's banner
     /// (P.1): a component like [`View::Avatar`], whose cell the closure gets through a pointer.
-    /// The client compiles three copies of the closure; each is a view of its own.
+    /// The client compiles up to four copies of the closure (four on Linux 2.0.101652); each is a
+    /// view of its own.
     Banner,
     Banner2,
     Banner3,
+    Banner4,
     /// The builder of a profile's roles section, the one function loading "Collapse Roles"
     /// (P.1): no view render, but its first arguments are a render's (`out`, then the
     /// `ProfileView`), and it writes the section's element to `out`. Stable 2.0.101321's takes 13
@@ -605,10 +607,16 @@ pub enum View {
     /// `discord_desktop_features_ui::features_ui::discord_video_player::DiscordVideoPlayer`, the
     /// player of a video in the chat (P.83; media probe v11). Found structurally only.
     VideoPlayer,
+    /// `discord_desktop_quests::nav::quest_bar::QuestBar`, the quest card above the account panel
+    /// (HideNitroClutter). Found structurally only.
+    QuestBar,
+    /// `discord_desktop_quests::nav::quest_bar_bounty::QuestBarBountyView`, the other form of
+    /// that card (HideNitroClutter). Found structurally only.
+    QuestBarBounty,
 }
 
 impl View {
-    pub const ALL: [View; 38] = [
+    pub const ALL: [View; 41] = [
         View::Composer,
         View::AccountPanel,
         View::MediaViewer,
@@ -635,6 +643,7 @@ impl View {
         View::Banner,
         View::Banner2,
         View::Banner3,
+        View::Banner4,
         View::ProfileRoles,
         View::Typing,
         View::ComposerButtons,
@@ -647,6 +656,8 @@ impl View {
         View::GifPicker,
         View::VoiceMessage,
         View::VideoPlayer,
+        View::QuestBar,
+        View::QuestBarBounty,
     ];
 
     /// The name of the signature that finds this view's render function.
@@ -678,6 +689,7 @@ impl View {
             View::Banner => "banner_render",
             View::Banner2 => "banner_render_2",
             View::Banner3 => "banner_render_3",
+            View::Banner4 => "banner_render_4",
             View::ProfileRoles => "profile_roles_render",
             View::Typing => "typing_render",
             View::ComposerButtons => "composer_buttons_render",
@@ -690,6 +702,8 @@ impl View {
             View::GifPicker => "gif_picker_render",
             View::VoiceMessage => "voice_message_render",
             View::VideoPlayer => "video_player_render",
+            View::QuestBar => "quest_bar_render",
+            View::QuestBarBounty => "quest_bar_bounty_render",
         }
     }
 }
@@ -730,14 +744,28 @@ pub struct SettingsSidebar {
     pub row_rva: u32,
     /// The vtable of a page row's click, in the read-only data.
     pub row_vtable_rva: u32,
-    /// `Vec<Item>::push`.
+    /// `Vec<Item>::push`, or only the growth of the list's buffer where `push_grows`.
     pub push_rva: u32,
-    /// The copies of a row's click: its context and its weak handle.
-    pub clone_context_rva: u32,
+    /// Whether the build's render copies and counts a pushed item itself (2.0.101652).
+    pub push_grows: bool,
+    /// The copies of a row's click: its context and its weak handle. No context clone where the
+    /// render makes that copy itself (2.0.101652): PhoeCord then makes it too
+    /// (`hooks::settings_sidebar::clone_counted`).
+    pub clone_context_rva: Option<u32>,
     pub clone_weak_rva: u32,
     /// What the `Found` RVA is: the list's function, or the render's own call of the list's
     /// method where the build inlines that function (2.0.x).
     pub list: SidebarList,
+}
+
+/// What a build's sidebar render does in its own code instead of calling a function, as the
+/// structural locators read it (`phoecord_sigs::table::settings::Captures`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SidebarInlined {
+    /// The clone of a row's context.
+    pub context: bool,
+    /// The copy and the count of a pushed item.
+    pub push: bool,
 }
 
 /// Where the settings sidebar's finished list is caught.
@@ -752,7 +780,9 @@ pub enum SidebarList {
     Call,
     /// System V (Linux 2.0.x, 3.4.4): the render's `call reg` to the list's method, the list in
     /// `r8`; the instruction that loads the register is redirected
-    /// (`hooks::settings_sidebar::redirect_dyn_call`).
+    /// (`hooks::settings_sidebar::redirect_dyn_call`). On arm64 (macOS, P.89) the render's
+    /// `blr xN`, the list in `x3`: it and the instruction before it are redirected
+    /// (`hooks::settings_sidebar::redirect_blr`).
     Register,
 }
 
@@ -1164,15 +1194,28 @@ impl Scan<'_> {
     /// at the render's call of the list's method, found structurally
     /// ([`crate::structural::layouts`]'s `sidebar_list_call`).
     pub fn settings_sidebar(&self) -> Result<Found<SettingsSidebar>, LocatorError> {
-        let list_call = crate::structural::layouts().map(|l| l.sidebar_list_call.clone());
-        self.settings_sidebar_with(list_call)
+        let layouts = crate::structural::layouts();
+        let inlined = layouts
+            .and_then(|l| l.sidebar_captures.as_ref().ok())
+            .map_or_else(SidebarInlined::default, |c| SidebarInlined {
+                context: c.inlined,
+                push: c.push_grows,
+            });
+        self.settings_sidebar_with(layouts.map(|l| l.sidebar_list_call.clone()), inlined)
     }
 
-    /// [`Scan::settings_sidebar`] with the structural list call (an RVA, or why it missed) given.
+    /// [`Scan::settings_sidebar`] with the structural list call (an RVA, or why it missed) given,
+    /// and what the render was read to do itself.
     fn settings_sidebar_with(
         &self,
         list_call: Option<Result<usize, String>>,
+        inlined: SidebarInlined,
     ) -> Result<Found<SettingsSidebar>, LocatorError> {
+        let clone_context_rva = match self.rva(SIDEBAR_CLONE_CONTEXT) {
+            Ok(rva) => Some(rva),
+            Err(_) if inlined.context => None,
+            Err(missed) => return Err(missed),
+        };
         let (rva, list) = match self.rva(SIDEBAR_LIST) {
             Ok(rva) => (rva, SidebarList::Function),
             Err(missed) => match list_call {
@@ -1196,7 +1239,8 @@ impl Scan<'_> {
                 row_rva: self.rva(SIDEBAR_ROW)?,
                 row_vtable_rva: self.rva(SIDEBAR_ROW_VTABLE)?,
                 push_rva: self.rva(SIDEBAR_PUSH)?,
-                clone_context_rva: self.rva(SIDEBAR_CLONE_CONTEXT)?,
+                push_grows: inlined.push,
+                clone_context_rva,
                 clone_weak_rva: self.rva(SIDEBAR_CLONE_WEAK)?,
                 list,
             },
@@ -1206,6 +1250,17 @@ impl Scan<'_> {
     /// Whether a `call qword ptr [rip + disp32]` is at `rva`, inside `.text`.
     /// Whether a `call r64` (`FF D0+r`, or `41 FF D0+r` for `r8`..`r15`) is at `rva`.
     fn calls_register(&self, rva: u32) -> bool {
+        // arm64 (macOS, P.89): `blr xN`.
+        if cfg!(target_arch = "aarch64") {
+            return rva
+                .checked_sub(self.text_rva)
+                .map(|at| at as usize)
+                .and_then(|at| self.text.get(at..at.checked_add(4)?))
+                .is_some_and(|code| {
+                    let word = u32::from_le_bytes([code[0], code[1], code[2], code[3]]);
+                    word & 0xFFFF_FC1F == 0xD63F_0000
+                });
+        }
         rva.checked_sub(self.text_rva)
             .map(|at| at as usize)
             .and_then(|at| self.text.get(at..at.checked_add(3)?))
@@ -2240,7 +2295,8 @@ mod sidebar_tests {
                     row_rva: 0x1020,
                     row_vtable_rva: 0x1800,
                     push_rva: 0x1090,
-                    clone_context_rva: 0x1050,
+                    push_grows: false,
+                    clone_context_rva: Some(0x1050),
                     clone_weak_rva: 0x1060,
                     list: SidebarList::Function,
                 },
@@ -2252,7 +2308,9 @@ mod sidebar_tests {
         }
     }
 
+    /// x86-64 encodings; an arm64 client's call is a `blr` (`calls_register`).
     #[test]
+    #[cfg(target_arch = "x86_64")]
     fn the_settings_sidebar_takes_the_list_call_where_the_list_function_is_inlined() {
         // As above, without `settings_sidebar_list`, and a `call [rip + slot]` at 0x1070.
         let mut text = vec![0xCCu8; 0x100];
@@ -2282,25 +2340,55 @@ mod sidebar_tests {
             structural: None,
             build: "",
         };
-        let found = scan.settings_sidebar_with(Some(Ok(0x1070))).unwrap();
+        let found = scan
+            .settings_sidebar_with(Some(Ok(0x1070)), SidebarInlined::default())
+            .unwrap();
         assert_eq!(found.rva, 0x1070);
         assert_eq!(found.target.list, SidebarList::Call);
         assert_eq!(found.target.row_rva, 0x1020);
-        let dynamic = scan.settings_sidebar_with(Some(Ok(0x1080))).unwrap();
+        let dynamic = scan
+            .settings_sidebar_with(Some(Ok(0x1080)), SidebarInlined::default())
+            .unwrap();
         assert_eq!(dynamic.target.list, SidebarList::Register);
         // Not a `call [rip + slot]` there: refused, never patched.
         assert_eq!(
-            scan.settings_sidebar_with(Some(Ok(0x1060))),
+            scan.settings_sidebar_with(Some(Ok(0x1060)), SidebarInlined::default()),
             Err(LocatorError::NotACall(SIDEBAR_LIST, 0x1060))
         );
         // No list call either: the list's own miss.
         assert_eq!(
-            scan.settings_sidebar_with(Some(Err("inlined".into()))),
+            scan.settings_sidebar_with(Some(Err("inlined".into())), SidebarInlined::default()),
             Err(LocatorError::Missing(SIDEBAR_LIST))
         );
         assert_eq!(
-            scan.settings_sidebar_with(None),
+            scan.settings_sidebar_with(None, SidebarInlined::default()),
             Err(LocatorError::Missing(SIDEBAR_LIST))
+        );
+        // The context's clone may be missing only where the render was read to inline it.
+        assert_eq!(found.target.clone_context_rva, Some(0x1050));
+        let fewer: Vec<_> = sigs
+            .iter()
+            .filter(|s| s.name != SIDEBAR_CLONE_CONTEXT)
+            .cloned()
+            .collect();
+        let scan = Scan {
+            sigs: &fewer,
+            ..scan
+        };
+        let inlined = scan
+            .settings_sidebar_with(
+                Some(Ok(0x1070)),
+                SidebarInlined {
+                    context: true,
+                    push: true,
+                },
+            )
+            .unwrap();
+        assert_eq!(inlined.target.clone_context_rva, None);
+        assert!(inlined.target.push_grows && !found.target.push_grows);
+        assert_eq!(
+            scan.settings_sidebar_with(Some(Ok(0x1070)), SidebarInlined::default()),
+            Err(LocatorError::Missing(SIDEBAR_CLONE_CONTEXT))
         );
     }
 
@@ -2499,7 +2587,8 @@ mod view_tests {
         // The chat input's button row, the server tooltip and the chat's voice and video players are
         // found structurally only (2.0.x);
         // on 0.1.0.x the chat bar keeps its place over the whole composer. The avatar closure's twin exists only
-        // where the client compiles a second copy (Linux 2.0.101321).
+        // where the client compiles a second copy (Linux 2.0.101321), the banner's fourth only where
+        // it compiles four (Linux 2.0.101652).
         for view in View::ALL.into_iter().filter(|v| {
             !matches!(
                 v,
@@ -2513,9 +2602,12 @@ mod view_tests {
                     | View::Avatar2
                     | View::Avatar3
                     | View::Avatar4
+                    | View::Banner4
                     | View::GifPicker
                     | View::VoiceMessage
                     | View::VideoPlayer
+                    | View::QuestBar
+                    | View::QuestBarBounty
             )
         }) {
             assert!(

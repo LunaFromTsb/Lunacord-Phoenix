@@ -3,17 +3,53 @@
 //! P.42). `user32` is already imported by the loader; nothing is loaded for it.
 
 /// Puts `text` on the clipboard as Unicode text. `false` when the clipboard is held by another
-/// window or the copy failed; elsewhere than on Windows, always `false`.
+/// window or the copy failed (on macOS and Linux: when no clipboard tool could take it).
 pub fn copy_text(text: &str) -> bool {
     #[cfg(windows)]
     {
         windows::copy(text)
     }
-    #[cfg(not(windows))]
+    // macOS (P.89): `pbcopy` reads the text on its input and puts it on the general pasteboard.
+    #[cfg(target_os = "macos")]
+    {
+        piped("pbcopy", &[], text)
+    }
+    // Linux: the desktop's clipboard tool, which reads the text on its input and keeps serving it
+    // from a process of its own: `wl-copy` on Wayland, else `xclip` or `xsel` on X11.
+    #[cfg(target_os = "linux")]
+    {
+        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        (wayland && piped("wl-copy", &[], text))
+            || piped("xclip", &["-selection", "clipboard"], text)
+            || piped("xsel", &["--clipboard", "--input"], text)
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         let _ = text;
         false
     }
+}
+
+/// Hands `text` to `program`'s input; `false` when it could not be run or failed.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn piped(program: &str, args: &[&str], text: &str) -> bool {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let Ok(mut child) = Command::new(program)
+        .args(args)
+        .env("LANG", "en_US.UTF-8")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let wrote = child
+        .stdin
+        .take()
+        .is_some_and(|mut stdin| stdin.write_all(text.as_bytes()).is_ok());
+    child.wait().is_ok_and(|s| s.success()) && wrote
 }
 
 use std::sync::atomic::{AtomicU32, Ordering};

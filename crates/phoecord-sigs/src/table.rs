@@ -42,6 +42,9 @@ pub const NAMES: &[&str] = &[
     "server_menu_dispatch",
     "server_menu_submenu",
     "server_menu_records",
+    "user_menu_rows",
+    "channel_menu_rows",
+    "channel_menu_anchor",
     "voice_user_row",
     "user_panel_render",
     "user_panel_wrap",
@@ -95,6 +98,7 @@ pub const NAMES: &[&str] = &[
     "banner_render",
     "banner_render_2",
     "banner_render_3",
+    "banner_render_4",
     "profile_roles_render",
     "composer_buttons_render",
     "gif_picker_render",
@@ -173,7 +177,15 @@ pub fn locate(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Foun
         "message_menu_after_anchor",
         menu.as_ref()
             .map_err(Clone::clone)
-            .and_then(|m| menus::after_anchor(ix, m)),
+            .and_then(|m| match m.push_grows {
+                // The call after `with_id("copy-link")` would be the grow, not a push.
+                true => Err(
+                    "the builder inlines Vec<MenuItem>::push: no anchor push, the hook \
+                             finds copy-link in the built Vec"
+                        .to_owned(),
+                ),
+                false => menus::after_anchor(ix, m),
+            }),
     );
     put(
         "message_menu_build_call",
@@ -263,6 +275,7 @@ pub struct SwitchRow {
 pub const LAYOUT_NAMES: &[&str] = &[
     "switch row layout",
     "settings page byte",
+    "settings captures",
     "text input size",
     "menu item size",
     "menu icon",
@@ -279,7 +292,9 @@ pub const LAYOUT_NAMES: &[&str] = &[
     "message row",
     "message row body",
     "message body colors",
+    "message author",
     "pending delete",
+    "gif picker start",
 ];
 
 /// The struct layouts the loader's hooks read, decoded from the code of a build without a
@@ -291,11 +306,20 @@ pub struct Layouts {
     pub switch_row: Found<SwitchRow>,
     /// The byte of the client state that holds the open settings page.
     pub settings_page_byte: Found<usize>,
+    /// Where the settings render takes `self`, the window and the context from: `None` as
+    /// arguments, `Some` from the captures struct in its third argument (Linux 2.0.101652).
+    #[serde(default = "not_decoded")]
+    pub settings_render_captures: Found<Option<locate::settings::RenderCaptures>>,
     /// `TextInput`'s size, which the settings search bar is built with.
     pub text_input_len: Found<usize>,
     /// One message menu entry record's size.
     #[serde(default = "not_decoded")]
     pub menu_item_size: Found<usize>,
+    /// Whether the menu builders inline `Vec<MenuItem>::push` (2.0.101652): the push names are
+    /// then the grow of a full Vec, and the hook appends to the finished Vec instead
+    /// (`hooks::context_menu`'s grow mode, task 2.4.34).
+    #[serde(default = "not_decoded")]
+    pub menu_push_grows: Found<bool>,
     /// Where a menu entry record keeps its icon, and the client's icon names by id
     /// (`hooks::context_menu`, issue #497).
     #[serde(default = "not_decoded")]
@@ -335,6 +359,10 @@ pub struct Layouts {
     /// `hooks::member_nodes`).
     #[serde(default = "not_decoded")]
     pub member_nodes: Found<views::MemberNodes>,
+    /// The message header's name calls, text functions and name colour producers where headers
+    /// are UI nodes (2.0.x, `hooks::header_nodes`).
+    #[serde(default = "not_decoded")]
+    pub header_nodes: Found<views::HeaderNodes>,
     /// Sunbird's `MessageRow::render` (`locate::message::message_row`) as the message row hooks
     /// wrap it on 2.0.x: its RVA, where the row keeps the message id, and which arguments are the
     /// window and the app.
@@ -349,11 +377,20 @@ pub struct Layouts {
     /// message keeps its id and where the config it is given keeps the body text's colours.
     #[serde(default = "not_decoded")]
     pub body_colors: Found<BodyColorsLayout>,
+    /// Where a message keeps its id, server and author (`locate::message_author`), from the
+    /// client's own message serializer (its RVA): IrcColors reads the author off the message the
+    /// header is built for (`hooks::header_nodes`), as the loader never sees a REST history.
+    #[serde(default = "not_decoded")]
+    pub message_author: Found<locate::message_author::MessageAuthor>,
     /// Sunbird's pending message actions (`locate::pending::pending_delete`) as
     /// `hooks::pending_delete` hooks them: the record of your own message's delete and the
     /// removal once the server confirms it, as RVAs.
     #[serde(default = "not_decoded")]
     pub pending_delete: Found<locate::pending::PendingDelete>,
+    /// The GIF picker's constructor and the mode byte BetterGifPicker sets on its result
+    /// (`locate::gif_picker_start`, `hooks::gif_picker_start`), the constructor as an RVA.
+    #[serde(default = "not_decoded")]
+    pub gif_picker_start: Found<locate::gif_picker_start::GifPickerStart>,
 }
 
 /// The message body's builder as `hooks::body_tint` hooks it: `build` an RVA (its first argument
@@ -386,6 +423,15 @@ pub struct MessageRowLayout {
     pub id: usize,
     pub window: usize,
     pub app: usize,
+    /// The row's message `Rc` pointer (offset in the row), the `Message` inside that allocation
+    /// and its id in it: Sunbird's path to the message its JSON is written from. `0`: not
+    /// decoded (a layout cached before these were added).
+    #[serde(default)]
+    pub rc: usize,
+    #[serde(default)]
+    pub value: usize,
+    #[serde(default)]
+    pub message_id: usize,
 }
 
 /// [`MessageRowLayout`] from Sunbird's locator: only a render that hands back an `AnyElement`
@@ -402,6 +448,9 @@ fn message_row(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<MessageRow
         id: row.id,
         window: args.window,
         app,
+        rc: row.rc,
+        value: row.value,
+        message_id: row.message_id,
     })
 }
 
@@ -417,8 +466,10 @@ impl Layouts {
             selectable_text: Err(why.to_owned()),
             switch_row: Err(why.to_owned()),
             settings_page_byte: Err(why.to_owned()),
+            settings_render_captures: Err(why.to_owned()),
             text_input_len: Err(why.to_owned()),
             menu_item_size: Err(why.to_owned()),
+            menu_push_grows: Err(why.to_owned()),
             menu_icon: Err(why.to_owned()),
             menu_submenu: Err(why.to_owned()),
             sidebar_captures: Err(why.to_owned()),
@@ -430,16 +481,20 @@ impl Layouts {
             modifier_state: Err(why.to_owned()),
             avatar: Err(why.to_owned()),
             member_nodes: Err(why.to_owned()),
+            header_nodes: Err(why.to_owned()),
             message_row: Err(why.to_owned()),
             message_body: Err(why.to_owned()),
             body_colors: Err(why.to_owned()),
+            message_author: Err(why.to_owned()),
             pending_delete: Err(why.to_owned()),
+            gif_picker_start: Err(why.to_owned()),
         }
     }
 
     /// Decodes every layout on `ix`; `rva` turns an address into an RVA.
     pub fn locate(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Layouts {
         let menu = locate::menu::message_context_menu(ix);
+        let section = locate::settings::settings_section(ix);
         Layouts {
             selectable_text: locate::selectable::selectable(ix).map(|mut found| {
                 found.text_into_any = rva(found.text_into_any);
@@ -452,9 +507,14 @@ impl Layouts {
                 found
             }),
             switch_row: switch_row(ix),
-            settings_page_byte: locate::settings::settings_section(ix).map(|s| s.page_offset),
+            settings_page_byte: section
+                .as_ref()
+                .map(|s| s.page_offset)
+                .map_err(Clone::clone),
+            settings_render_captures: section.map(|s| s.captures),
             text_input_len: locate::fields::text_fields(ix).map(|f| f.layout.text_input_size),
             menu_item_size: menu.as_ref().map(|m| m.layout.size).map_err(Clone::clone),
+            menu_push_grows: menu.as_ref().map(|m| m.push_grows).map_err(Clone::clone),
             menu_submenu: menu.as_ref().map_err(Clone::clone).and_then(|m| {
                 locate::menu::submenu_item(
                     m.layout.size,
@@ -474,14 +534,28 @@ impl Layouts {
             modifier_state: elements::modifier_update(ix).map(|update| update.state),
             avatar: elements::avatar_layout(ix),
             member_nodes: views::member_nodes(ix, rva),
+            header_nodes: views::header_nodes(ix, rva),
             message_row: message_row(ix, rva),
             message_body: body::message_body(ix, rva),
             body_colors: body_colors(ix, rva),
+            message_author: locate::message_author::message_author(ix).map(|found| {
+                locate::message_author::MessageAuthor {
+                    serialize: rva(found.serialize),
+                    ..found
+                }
+            }),
             pending_delete: locate::pending::pending_delete(ix).map(|p| {
                 locate::pending::PendingDelete {
                     record: rva(p.record),
-                    remove: rva(p.remove),
+                    // 0: inlined, only the record is found.
+                    remove: if p.remove == 0 { 0 } else { rva(p.remove) },
                     replay_remove: p.replay_remove.map(rva),
+                }
+            }),
+            gif_picker_start: locate::gif_picker_start::gif_picker_start(ix).map(|start| {
+                locate::gif_picker_start::GifPickerStart {
+                    new: rva(start.new),
+                    ..start
                 }
             }),
         }
@@ -500,8 +574,21 @@ impl Layouts {
                     .map_err(Clone::clone),
             ),
             ("settings page byte", hex(&self.settings_page_byte)),
+            (
+                "settings captures",
+                self.settings_render_captures
+                    .as_ref()
+                    .map(|c| c.map_or_else(|| "none (arguments)".to_owned(), |c| format!("{c:x?}")))
+                    .map_err(Clone::clone),
+            ),
             ("text input size", hex(&self.text_input_len)),
-            ("menu item size", hex(&self.menu_item_size)),
+            (
+                "menu item size",
+                hex(&self.menu_item_size).map(|size| match self.menu_push_grows {
+                    Ok(true) => format!("{size}, push inlined (the hook appends to the built Vec)"),
+                    _ => size,
+                }),
+            ),
             (
                 "menu icon",
                 self.menu_icon
@@ -581,6 +668,13 @@ impl Layouts {
                     .map_err(Clone::clone),
             ),
             (
+                "header nodes",
+                self.header_nodes
+                    .as_ref()
+                    .map(|v| format!("{v:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            (
                 "message row",
                 self.message_row
                     .as_ref()
@@ -602,8 +696,22 @@ impl Layouts {
                     .map_err(Clone::clone),
             ),
             (
+                "message author",
+                self.message_author
+                    .as_ref()
+                    .map(|v| format!("{v:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            (
                 "pending delete",
                 self.pending_delete
+                    .as_ref()
+                    .map(|v| format!("{v:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "gif picker start",
+                self.gif_picker_start
                     .as_ref()
                     .map(|v| format!("{v:x?}"))
                     .map_err(Clone::clone),

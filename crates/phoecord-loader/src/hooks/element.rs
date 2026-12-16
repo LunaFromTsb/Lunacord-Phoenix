@@ -618,6 +618,7 @@ pub struct Composed<'a> {
     /// painted last: live on 2.0.101321, 2026-12-13) are drawn over it. It has no handler, so
     /// GPUI gives it no hitbox and the pointer goes through to the row.
     pub tint: Option<style::Hsla>,
+    pub cover: Option<style::Hsla>,
     /// Paint the tint over the content, including images rendered by deferred child views.
     /// The layer has no hitbox, and our pinned controls are still painted above it.
     pub tint_over_content: bool,
@@ -780,11 +781,25 @@ impl Interner {
 /// [`INTERNED_STRINGS`] strings or [`INTERNED_BYTES`] bytes are kept a new string gets `None`
 /// (leave that text out). Do not give it text that changes every frame, such as a running timer.
 pub fn intern(text: &str) -> Option<&'static str> {
-    static KEPT: OnceLock<Mutex<Interner>> = OnceLock::new();
     KEPT.get_or_init(Mutex::default)
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .intern(text)
+}
+
+/// The strings [`intern`] keeps.
+static KEPT: OnceLock<Mutex<Interner>> = OnceLock::new();
+
+/// Whether the `len` bytes at `ptr` are a string [`intern`] keeps: the element rules engine reads
+/// such a name off the window's ID stack, though it lies outside Discord's image.
+pub fn interned_at(ptr: usize, len: usize) -> bool {
+    KEPT.get().is_some_and(|kept| {
+        kept.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .kept
+            .iter()
+            .any(|text| text.as_ptr() as usize == ptr && text.len() == len)
+    })
 }
 
 /// Why nothing was added; the element is as the client left it.
@@ -819,6 +834,22 @@ pub fn holds_nothing(mem: &dyn Memory, out: usize) -> bool {
     mem.word(out) == Some(0)
 }
 
+/// How the hooks call a client function that returns a large value, given as `(out, args...)`
+/// the x86-64 way: the function itself on x86-64; on arm64 (macOS, P.89), where the slot goes in
+/// `x8`, a thunk that moves it there (`crate::macos::call::x86_shaped`).
+#[cfg(target_os = "macos")]
+pub fn returns_through_slot(function: usize) -> usize {
+    crate::macos::call::x86_shaped(function)
+}
+
+/// How the hooks call a client function that returns a large value, given as `(out, args...)`
+/// the x86-64 way: the function itself on x86-64; on arm64 (macOS, P.89), where the slot goes in
+/// `x8`, a thunk that moves it there (`crate::macos::call::x86_shaped`).
+#[cfg(not(target_os = "macos"))]
+pub fn returns_through_slot(function: usize) -> usize {
+    function
+}
+
 impl Builders {
     /// The builders at these addresses, without the text element ([`Builders::with_text`]).
     ///
@@ -829,9 +860,9 @@ impl Builders {
         // SAFETY: forwarded from the caller's contract; a function pointer is one address.
         let function = |at: usize| unsafe { std::mem::transmute::<usize, Two>(at) };
         Builders {
-            div: function(div),
+            div: function(returns_through_slot(div)),
             push_child: function(push_child),
-            into_any: function(into_any),
+            into_any: function(returns_through_slot(into_any)),
             text: None,
             styling: None,
             layout: false,
@@ -983,7 +1014,7 @@ impl Builders {
     #[cfg(target_pointer_width = "64")]
     pub unsafe fn with_text(self, text: usize) -> Builders {
         // SAFETY: forwarded from the caller's contract; a function pointer is one address.
-        let text = unsafe { std::mem::transmute::<usize, Two>(text) };
+        let text = unsafe { std::mem::transmute::<usize, Two>(returns_through_slot(text)) };
         Builders {
             text: Some(text),
             ..self
@@ -1023,6 +1054,68 @@ impl Builders {
             (self.push_child)(div + CHILDREN, address(&mut element));
         }
         Ok(())
+    }
+
+    /// Where a `Div` element keeps its `Div`: the element vtable of a `Div` and how far into the
+    /// element's data the `Div` lies, learnt from one empty `div` made here and found again, by
+    /// its boxed `Interactivity` at `interactivity`, within four `Div` sizes (`size`) of the data.
+    ///
+    /// # Safety
+    /// As [`Builders::styled_div`]: during a draw, on the client's UI thread.
+    pub unsafe fn div_shape(&self, interactivity: usize, size: usize) -> Option<(usize, usize)> {
+        let mut div = DivSlot([0; 0x90]);
+        let mut element = AnySlot([0; 4]);
+        // SAFETY: forwarded from the caller's contract; the `Div` is made, read and consumed once,
+        // and its element's data is read within the allocation that holds the moved `Div`.
+        unsafe {
+            (self.div)(address(&mut div), (&raw const LOCATION) as usize);
+            let boxed = (address(&mut div) + interactivity) as *const usize;
+            let boxed = boxed.read_unaligned();
+            (self.into_any)(address(&mut element), address(&mut div));
+            let [_, data, vtable, _] = element.0;
+            if data == 0 || boxed == 0 {
+                return None;
+            }
+            let at = (0..size * 4 / 8)
+                .find(|word| ((data + word * 8) as *const usize).read_unaligned() == boxed)?;
+            Some((vtable, (at * 8).checked_sub(interactivity)?))
+        }
+    }
+
+    /// A new `div` of the client's own whose base `StyleRefinement` `style` writes, holding
+    /// `text` when given, as an element: the element rules' `::before` and `::after`. `None`
+    /// without the style functions, or text asked for without the text element.
+    ///
+    /// # Safety
+    /// As [`Builders::push_into`]: the functions are the client's own and the call is made on its
+    /// UI thread during a layout. `style` writes only inside the refinement it is given.
+    pub unsafe fn styled_div(
+        &self,
+        style: impl FnOnce(*mut u8),
+        text: Option<&'static str>,
+    ) -> Option<[usize; ANY_ELEMENT_WORDS]> {
+        let styling = self.styling?;
+        if text.is_some() && self.text.is_none() {
+            return None;
+        }
+        let mut div = DivSlot([0; 0x90]);
+        let mut element = AnySlot([0; 4]);
+        // SAFETY: forwarded from the caller's contract. The `Div` has just been made, so its
+        // style is the client's default; the text element is moved once onto its children and
+        // the `Div` is consumed once.
+        unsafe {
+            (self.div)(address(&mut div), (&raw const LOCATION) as usize);
+            let refinement = (styling.style)(address(&mut div)) as *mut u8;
+            if !refinement.is_null() {
+                style(refinement);
+            }
+            if let Some(text) = text {
+                let mut child = self.make(Child::Text(text)).ok()?;
+                (self.push_child)(address(&mut div) + CHILDREN, address(&mut child));
+            }
+            (self.into_any)(address(&mut element), address(&mut div));
+        }
+        Some(element.0)
     }
 
     /// Pushes onto the children of the `Div` at `div`, which is not yet an element, a new `div`
@@ -1249,9 +1342,11 @@ impl Builders {
             .filter(|(children, _)| styling.is_some() && !children.is_empty());
         let hide = composed.hide && styling.is_some();
         let tint = composed.tint.filter(|_| styling.is_some());
+        let cover = composed.cover.filter(|_| styling.is_some());
         if around.is_none()
             && pinned.is_none()
             && tint.is_none()
+            && cover.is_none()
             && !hide
             && composed.above.is_empty()
             && composed.below.is_empty()
@@ -1451,7 +1546,44 @@ impl Builders {
         at: Placement,
     ) -> Result<bool, ElementError> {
         // SAFETY: forwarded.
-        unsafe { self.pinned(mem, out, children, at, false) }
+        unsafe { self.pinned(mem, out, children, at, false, None) }
+    }
+
+    /// As [`Builders::overlay`], with the pinned `div` (the one at `at`, which a rule's `top`,
+    /// `left`, `right`, `bottom`, `width` or `display` moves or hides) named `id`: PhoeCord's own
+    /// element ID, which the element rules and the recorder see on the window's ID stack. The
+    /// rules are written into the style when the layout begins, after `at`, so they win. The
+    /// name is left off, with the overlay as without it, when the client's click functions are
+    /// not located ([`Builders::with_clicks`]) or the string table is full.
+    ///
+    /// # Safety
+    /// As [`Builders::mark`].
+    pub unsafe fn overlay_named(
+        &self,
+        mem: &dyn Memory,
+        out: usize,
+        children: &[Child],
+        at: Placement,
+        id: &str,
+    ) -> Result<bool, ElementError> {
+        // SAFETY: forwarded.
+        unsafe { self.pinned(mem, out, children, at, false, Some(id)) }
+    }
+
+    /// As [`Builders::overlay_column`], named as [`Builders::overlay_named`].
+    ///
+    /// # Safety
+    /// As [`Builders::mark`].
+    pub unsafe fn overlay_column_named(
+        &self,
+        mem: &dyn Memory,
+        out: usize,
+        children: &[Child],
+        at: Placement,
+        id: &str,
+    ) -> Result<bool, ElementError> {
+        // SAFETY: forwarded.
+        unsafe { self.pinned(mem, out, children, at, true, Some(id)) }
     }
 
     /// As [`Builders::overlay`], with the new `div` a flex column: for an element laid out as
@@ -1468,7 +1600,7 @@ impl Builders {
         at: Placement,
     ) -> Result<bool, ElementError> {
         // SAFETY: forwarded.
-        unsafe { self.pinned(mem, out, children, at, true) }
+        unsafe { self.pinned(mem, out, children, at, true, None) }
     }
 
     /// Puts `children` in a row just left of the element at `out`: a new flex-row `div` that does
@@ -1489,6 +1621,35 @@ impl Builders {
         out: usize,
         children: &[Child],
         gap: f32,
+    ) -> Result<bool, ElementError> {
+        // SAFETY: forwarded.
+        unsafe { self.beside_as(mem, out, children, gap, None) }
+    }
+
+    /// As [`Builders::beside`], with the new in-flow row named `id`, as [`Builders::overlay_named`]
+    /// names its pinned `div`.
+    ///
+    /// # Safety
+    /// As [`Builders::mark`].
+    pub unsafe fn beside_named(
+        &self,
+        mem: &dyn Memory,
+        out: usize,
+        children: &[Child],
+        gap: f32,
+        id: &str,
+    ) -> Result<bool, ElementError> {
+        // SAFETY: forwarded.
+        unsafe { self.beside_as(mem, out, children, gap, Some(id)) }
+    }
+
+    unsafe fn beside_as(
+        &self,
+        mem: &dyn Memory,
+        out: usize,
+        children: &[Child],
+        gap: f32,
+        id: Option<&str>,
     ) -> Result<bool, ElementError> {
         let Some(styling) = self.styling.filter(|_| self.layout) else {
             return Ok(false);
@@ -1544,6 +1705,10 @@ impl Builders {
         };
         if !styled {
             return Ok(false);
+        }
+        if let (Some(id), Some(clicks)) = (id.and_then(intern), self.clicks) {
+            // SAFETY: as above: `root` is a `Div` just made, with no id yet.
+            unsafe { clicks.name(address(&mut root), id) };
         }
         // SAFETY: as in `mark`: each value is moved once, and `original` is moved into the root
         // before `out` is written over.
@@ -1890,6 +2055,7 @@ impl Builders {
         children: &[Child],
         at: Placement,
         column: bool,
+        id: Option<&str>,
     ) -> Result<bool, ElementError> {
         let Some(styling) = self.styling else {
             return Ok(false);
@@ -1926,6 +2092,10 @@ impl Builders {
         };
         if !styled {
             return Ok(false);
+        }
+        if let (Some(id), Some(clicks)) = (id.and_then(intern), self.clicks) {
+            // SAFETY: as above: `holder` is a `Div` just made, with no id yet.
+            unsafe { clicks.name(address(&mut holder), id) };
         }
         // SAFETY: as in `mark`: each value is moved once, and `original` is moved into the root
         // before `out` is written over.
@@ -2677,6 +2847,52 @@ mod tests {
         assert_eq!(out, [0xA0, 0xD1, 0xA2, 0], "`out` holds the new root");
     }
 
+    #[test]
+    fn a_blanked_element_is_one_empty_div() {
+        let original = [0x11, 0x22, 0x33, 0];
+        let mut out = original;
+        let at = (&raw mut out) as usize;
+        let mem = Words {
+            at,
+            words: original,
+        };
+        stand_in::take();
+        // SAFETY: the builders are the stand-ins and `out` is four writable words.
+        let result = unsafe { stand_in::BUILDERS.blank(&mem, at) };
+        assert_eq!(result, Ok(()));
+        let calls = stand_in::take();
+        let [
+            stand_in::Call::Div { out: div, .. },
+            stand_in::Call::IntoAny {
+                out: into,
+                div: from,
+            },
+        ] = calls.as_slice()
+        else {
+            panic!("unexpected calls: {calls:?}");
+        };
+        assert_eq!((*into, *from), (at, *div));
+        assert!(
+            div.is_multiple_of(16),
+            "the client's `movaps` needs the slot aligned"
+        );
+        assert_eq!(out, [0xA0, 0xD1, 0xA2, 0], "`out` holds the empty div");
+    }
+
+    #[test]
+    fn nothing_is_blanked_where_there_is_no_element() {
+        let words = [0, 0, 0, 0];
+        let mut out = words;
+        let at = (&raw mut out) as usize;
+        let mem = Words { at, words };
+        stand_in::take();
+        // SAFETY: as above.
+        let result = unsafe { stand_in::BUILDERS.blank(&mem, at) };
+        assert_eq!(result, Err(ElementError::NotAnElement));
+        assert!(stand_in::take().is_empty());
+        assert_eq!(out, words);
+    }
+
     /// As [`run`], with a list of children.
     fn append(
         builders: Builders,
@@ -2736,6 +2952,66 @@ mod tests {
         assert_eq!(holder.bottom, (PIXELS, 2.0));
         assert_eq!(holder.right, (PIXELS, 16.0));
         assert_eq!(holder.top.0, NO_LENGTH, "the top stays unset");
+    }
+
+    /// The cover is a layer after the content and before the pinned children: the pictures the
+    /// client draws are under it, the hover button over it.
+    #[test]
+    fn a_cover_is_a_layer_after_the_content_and_before_the_pinned_children() {
+        let mut out = ORIGINAL;
+        let at = (&raw mut out) as usize;
+        let mem = Words {
+            at,
+            words: ORIGINAL,
+        };
+        stand_in::take();
+        stand_in::take_looks();
+        stand_in::take_raw();
+        let pinned = [Child::EmptyDiv];
+        let composed = Composed {
+            cover: Some(style::Hsla::rgb(0xF2_3F43, 0.25)),
+            pinned: Some((
+                &pinned,
+                Placement {
+                    top: 0.0,
+                    right: 0.0,
+                    from_bottom: false,
+                    from_left: false,
+                },
+            )),
+            ..Composed::default()
+        };
+        // SAFETY: the builders are the stand-ins and `out` is four writable words.
+        let done = unsafe { stand_in::BUILDERS.compose(&mem, at, &composed) };
+        assert_eq!(done, Ok(true));
+        let looks = stand_in::take_looks();
+        let raw = stand_in::take_raw();
+        let layer = looks
+            .iter()
+            .position(|l| l.layout.position == ABSOLUTE && l.layout.top == (PIXELS, 0.0))
+            .expect("a div placed at every edge");
+        let alpha = style::stand_in::background_alpha(&raw[layer].0).expect("a background");
+        assert!((alpha - 0.25).abs() < 1e-6, "{alpha}");
+        let calls = stand_in::take();
+        let root = calls
+            .iter()
+            .find_map(|c| match c {
+                stand_in::Call::IntoAny { out: o, div } if *o == at => Some(*div),
+                _ => None,
+            })
+            .expect("a root");
+        let pushed: Vec<[u64; 4]> = calls
+            .iter()
+            .filter_map(|c| match c {
+                stand_in::Call::Push { children, child } if *children == root + CHILDREN => {
+                    Some(*child)
+                }
+                _ => None,
+            })
+            .collect();
+        // The client's element, the cover, the pinned holder.
+        assert_eq!(pushed.len(), 3, "{pushed:?}");
+        assert_eq!(pushed[0], ORIGINAL, "the content comes first");
     }
 
     /// MessageLogger's overlay (live on 2.0.101321, 2026-12-13: a background behind the row was
@@ -3087,6 +3363,50 @@ mod tests {
         assert_ne!(into_root[0].1, ORIGINAL, "the pinned div is painted first");
         assert_eq!(into_root[1].1, ORIGINAL, "the element is painted over it");
         assert_ne!(out, ORIGINAL, "`out` holds the new root");
+    }
+
+    #[test]
+    fn a_named_overlay_gives_the_pinned_div_the_id_and_a_plain_one_none() {
+        let id_of = |raw: &(Vec<u8>, Vec<u8>)| {
+            let at = crate::hooks::click::ELEMENT_ID;
+            (raw.1[at] == 2).then(|| {
+                let ptr = usize::from_ne_bytes(raw.1[at + 16..at + 24].try_into().unwrap());
+                let len = usize::from_ne_bytes(raw.1[at + 24..at + 32].try_into().unwrap());
+                // SAFETY: the stand-in wrote an interned (leaked, static) string.
+                unsafe { std::slice::from_raw_parts(ptr as *const u8, len) }.to_vec()
+            })
+        };
+        let at_place = Placement {
+            top: 4.0,
+            right: 200.0,
+            from_bottom: false,
+            from_left: true,
+        };
+        for (name, want) in [(Some("phoecord-title-buttons"), 1), (None, 0)] {
+            let mut out = ORIGINAL;
+            let at = (&raw mut out) as usize;
+            let mem = Words {
+                at,
+                words: ORIGINAL,
+            };
+            stand_in::take();
+            stand_in::take_raw();
+            // SAFETY: the builders are the stand-ins and `out` is four writable words.
+            let done = unsafe {
+                match name {
+                    Some(id) => {
+                        stand_in::BUILDERS.overlay_named(&mem, at, &[Child::EmptyDiv], at_place, id)
+                    }
+                    None => stand_in::BUILDERS.overlay(&mem, at, &[Child::EmptyDiv], at_place),
+                }
+            };
+            assert_eq!(done, Ok(true));
+            let ids: Vec<_> = stand_in::take_raw().iter().filter_map(id_of).collect();
+            assert_eq!(ids.len(), want, "{name:?}: {ids:?}");
+            if name.is_some() {
+                assert_eq!(ids[0], b"phoecord-title-buttons");
+            }
+        }
     }
 
     #[test]
@@ -3947,5 +4267,22 @@ mod push_first_tests {
         // SAFETY: as above.
         let done = unsafe { stand_in::STORING.push_first(&Local, &layout, at, Child::Text("x")) };
         assert_eq!(done, Ok(false));
+    }
+}
+
+impl Builders {
+    pub unsafe fn blank(&self, mem: &dyn Memory, out: usize) -> Result<(), ElementError> {
+        if !holds_element(mem, out) {
+            return Err(ElementError::NotAnElement);
+        }
+        let mut div = DivSlot([0; 0x90]);
+        // SAFETY: forwarded from the caller's contract: `div` and `into_any` are the client's own,
+        // `div` fills the fresh slot and `into_any` moves it into `out`, which the client's render
+        // has just written and the caller owns until it returns.
+        unsafe {
+            (self.div)(address(&mut div), (&raw const LOCATION) as usize);
+            (self.into_any)(out, address(&mut div));
+        }
+        Ok(())
     }
 }

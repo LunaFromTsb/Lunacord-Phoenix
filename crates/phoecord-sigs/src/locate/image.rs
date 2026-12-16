@@ -37,7 +37,7 @@ const MIN_ANY_SITES: usize = 1;
 const MAX_PATH: usize = 200;
 
 /// GPUI's `Img` element builders.
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ImgBuilders {
     /// `img(&str)`: `(out, ptr, len) -> Img`.
     pub new: usize,
@@ -209,7 +209,12 @@ fn takes_cx(ix: &Index<'_>, new: usize) -> Found<bool> {
 /// `App` to an `img` that doesn't take it is harmless and leaving it out of
 /// one that does crashes, so an instruction this can't read, which writes
 /// `reg` and may read it too, counts as reading it.
-fn reads_before_writing(isa: Isa, image: Option<&Image<'_>>, steps: &[Step], reg: Reg) -> bool {
+pub(super) fn reads_before_writing(
+    isa: Isa,
+    image: Option<&Image<'_>>,
+    steps: &[Step],
+    reg: Reg,
+) -> bool {
     for (index, step) in steps.iter().enumerate() {
         let reads = match step.op {
             Op::Move { src, .. } => src == reg,

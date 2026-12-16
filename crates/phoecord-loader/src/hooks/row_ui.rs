@@ -28,6 +28,7 @@ use super::code_block;
 use super::element::{Builders, Child, Composed, Placement};
 use super::frames::{self, Frames};
 use super::header_name::{self, Image};
+use super::header_nodes;
 use super::kit_draw::KitDraw;
 use super::message_body;
 use super::message_row::row_message;
@@ -86,6 +87,20 @@ pub trait RowSource: Send + Sync + 'static {
     fn role_color(&self, _id: u64) -> Option<u32> {
         None
     }
+    /// IrcColors' colour for the author's name in the header (P.35), with the names the author
+    /// may be shown under.
+    fn name_color(&self, _id: u64) -> Option<(u32, Vec<String>)> {
+        None
+    }
+    /// IrcColors' colour for the author's name in a header built of nodes (2.0.x,
+    /// [`header_nodes`]), for the message as the header's builder knows it: its author read off
+    /// the message where that worked.
+    fn header_color(&self, message: &header_nodes::Message) -> HeaderColor {
+        HeaderColor {
+            tint: self.name_color(message.id).map(|(rgb, _)| rgb),
+            ..HeaderColor::default()
+        }
+    }
     /// What the message-row plugins of task 2.4.13 keep about it, `now_ms` being now in
     /// milliseconds since the Unix epoch.
     fn extras(&self, _id: u64, _now_ms: i64) -> Extras {
@@ -113,6 +128,7 @@ pub fn set_remote_timeouts(timeouts: RemoteTimeouts) {
 }
 
 /// The built-in plugins of this process, with the header marks switched on at start.
+#[derive(Clone, Copy, Debug)]
 pub struct Plugins {
     /// `user_voice_show` is on, with `showInMessages`.
     pub voice: bool,
@@ -120,6 +136,8 @@ pub struct Plugins {
     pub latency: bool,
     /// `role_color_everywhere` is on with `colorChatMessages`.
     pub role_colors: bool,
+    /// `irc_colors` is on.
+    pub irc_colors: bool,
 }
 
 impl RowSource for Plugins {
@@ -155,6 +173,66 @@ impl RowSource for Plugins {
             base,
             false,
         )
+    }
+
+    fn name_color(&self, id: u64) -> Option<(u32, Vec<String>)> {
+        if !self.irc_colors {
+            return None;
+        }
+        let names = phoecord_plugins::names::shared_names();
+        let color = phoecord_plugins::irc_colors::message_color(
+            &names,
+            phoecord_plugins::irc_colors::shared_options().options(),
+            id,
+        )?;
+        let (guild, author) = names.author_of(id)?;
+        let who = names.who(guild, author)?;
+        let mut shown: Vec<String> = Vec::new();
+        for name in [
+            who.nick.as_deref(),
+            who.user.global_name.as_deref(),
+            Some(who.user.username.as_str()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !name.is_empty() && !shown.iter().any(|n| n == name) {
+                shown.push(name.to_owned());
+            }
+        }
+        Some((color, shown))
+    }
+
+    /// The author read off the message wins; the names model (gateway messages only on 2.0.x,
+    /// where the REST histories pass the loader by) is the fallback. A server not known is a DM
+    /// unless IrcColors colours DMs only. Whether a role colour is kept is the client's colour's
+    /// own say ([`HeaderColor::keep_client_color`]), not the model's.
+    fn header_color(&self, message: &header_nodes::Message) -> HeaderColor {
+        use phoecord_plugins::irc_colors;
+        if !self.irc_colors {
+            return HeaderColor::default();
+        }
+        let names = phoecord_plugins::names::shared_names();
+        let options = irc_colors::shared_options().options();
+        let known = names.author_of(message.id);
+        let Some(author) = message.author.or(known.map(|(_, author)| author)) else {
+            return HeaderColor::default();
+        };
+        let guild = message.guild.or(known.map(|(guild, _)| guild));
+        let asked = irc_colors::Options {
+            only_without_color: false,
+            ..options
+        };
+        let tint = match guild {
+            Some(guild) => irc_colors::user_color(&names, asked, guild, author),
+            None if options.only_in_dms => None,
+            None => irc_colors::user_color(&names, asked, None, author),
+        };
+        HeaderColor {
+            tint,
+            keep_client_color: options.only_without_color,
+            author: Some(author),
+        }
     }
 
     fn extras(&self, id: u64, now_ms: i64) -> Extras {
@@ -195,6 +273,38 @@ impl RowSource for Plugins {
             .latency
             .then(|| phoecord_plugins::message_latency::shared_clocks().of_message(id));
         [voice, clock].into_iter().flatten().flatten().collect()
+    }
+}
+
+/// IrcColors' colour for a header's name ([`RowSource::header_color`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HeaderColor {
+    /// `0xRRGGBB`.
+    pub tint: Option<u32>,
+    /// The client's own colour for the name (a role colour) wins where it has one.
+    pub keep_client_color: bool,
+    /// The author it is for.
+    pub author: Option<u64>,
+}
+
+/// What `message`'s header gets on a build whose headers are UI nodes ([`header_nodes`]):
+/// IrcColors' colour for the name, then the header marks and the pronouns after it.
+pub fn header_decor<S: RowSource>(
+    source: &S,
+    message: &header_nodes::Message,
+) -> header_nodes::Decor {
+    let id = message.id;
+    let header = source.header(id);
+    let marks = source.marks(id);
+    let color = source.header_color(message);
+    header_nodes::Decor {
+        tint: color.tint,
+        keep_client_color: color.keep_client_color,
+        pieces: header_nodes::pieces(
+            marks.iter().map(|m| (m.mark.text.as_str(), m.mark.color)),
+            header.as_ref().map(|h| h.pronouns.as_str()),
+        ),
+        author: color.author,
     }
 }
 
@@ -249,6 +359,39 @@ fn code_log(bit: u8, line: impl FnOnce() -> String) {
     if !cfg!(test) && CODE_LOGGED.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
         crate::log::Logger::from_env().log(&line());
     }
+}
+
+/// The shared state of the hook that was added last ([`add`]): what [`repaint_marked`] finds a
+/// message's view entity in.
+static LIVE: OnceLock<Arc<Shared>> = OnceLock::new();
+
+/// Asks the client to draw again the rows of the messages whose marks a push just made deleted
+/// or edited ([`super::logger_marks::take_dirty`]), so a deletion is red within a frame instead
+/// of after `MessageLogger`'s delayed bare update (which stays as the fallback). A message
+/// whose row was never drawn has no entity here and is skipped: it draws with its mark when it
+/// scrolls in. Returns how many views were asked.
+///
+/// # Safety
+/// On the client's UI thread with its own `app`, outside a draw (a frame callback).
+pub unsafe fn repaint_marked(app: usize) -> usize {
+    let ids = super::logger_marks::take_dirty();
+    let Some(shared) = LIVE.get() else {
+        return 0;
+    };
+    if ids.is_empty() {
+        return 0;
+    }
+    let entities: Vec<u64> = {
+        let inner = shared.lock();
+        ids.iter()
+            .filter_map(|id| inner.entities.get(id).copied())
+            .collect()
+    };
+    for &entity in &entities {
+        // SAFETY: the caller's contract; ids the client gave this hook's renders.
+        unsafe { frames::notify(app, entity) };
+    }
+    entities.len()
 }
 
 /// What the draws and the clicks share.
@@ -338,11 +481,12 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> RowUiHook<M, S> {
 
 impl<M: Memory + Send + Sync + 'static, S: RowSource> RowUiHook<M, S> {
     /// Puts the marks and "• pronouns" after the author's name in `id`'s header, in the element
-    /// at `out`; whether the pronouns went in.
+    /// at `out`, and gives the name IrcColors' colour; whether the pronouns went in.
     fn place_header(&self, id: u64, out: usize) -> bool {
         let header = self.source.header(id);
         let marks = self.source.marks(id);
-        if header.is_none() && marks.is_empty() {
+        let tint = self.source.name_color(id);
+        if header.is_none() && marks.is_empty() && tint.is_none() {
             return false;
         }
         let Some(&image) = IMAGE.get() else {
@@ -353,6 +497,7 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> RowUiHook<M, S> {
             .iter()
             .flat_map(|m| &m.names)
             .chain(header.iter().flat_map(|h| &h.names))
+            .chain(tint.iter().flat_map(|(_, names)| names))
         {
             if !names.contains(&name.as_str()) {
                 names.push(name);
@@ -381,11 +526,18 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> RowUiHook<M, S> {
             .collect();
         // SAFETY: what `new` requires of the builders and of when this runs; `found` was found
         // in the element this render just made, and each drawn child is used once.
+        let color = tint.as_ref().map(|(rgb, _)| Hsla::rgb(*rgb, 1.0));
         let placed = unsafe {
             let children: Vec<Child> = nodes.iter().filter_map(|node| kit.draw(node)).collect();
-            (!children.is_empty())
-                .then(|| header_name::place(&self.builders, &self.memory, found, &children))
+            (!children.is_empty() || color.is_some()).then(|| {
+                header_name::place_tinted(&self.builders, &self.memory, found, &children, color)
+            })
         };
+        if placed.as_ref().is_some_and(|p| matches!(p, Ok(true))) && color.is_some() {
+            header_log(16, || {
+                "message rows: header: the author's name coloured (IrcColors)".into()
+            });
+        }
         match placed {
             Some(Ok(true)) => {
                 if pronouns.is_some() {
@@ -568,6 +720,9 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> RowUiHook<M, S> {
         let mut left = Vec::new();
         for block in blocks {
             let lines = highlight(&block.lang, &block.code);
+            if !code_block::coloured(&lines) {
+                continue;
+            }
             let texts = code_block::texts(&block.code);
             let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
             let found = (lines.len() <= code_block::MAX_LINES_IN_BLOCK)
@@ -623,6 +778,9 @@ fn around_style(around: row_ui::Around) -> Option<Style> {
     })
 }
 
+/// How much red covers a deleted message's content, pictures included: the only red over them
+/// (no picture is wrapped where the client keeps it, [`super::media_tint`]).
+
 /// The tint painted over the row for [`row_ui::Around`]'s wash ([`Composed::tint`]).
 fn tint(around: row_ui::Around) -> Option<Hsla> {
     let (tone, a) = around.wash?;
@@ -630,7 +788,19 @@ fn tint(around: row_ui::Around) -> Option<Hsla> {
 }
 
 impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, S> {
+    fn before(&self, call: &RenderCall) {
+        // On 2.0.x the header is built of nodes during this render: its hooks ask which message
+        // the row is ([`header_nodes`]).
+        // The row's message is read here too (its author for IrcColors), and kept for the
+        // header builder, which may run after this render ([`header_nodes::message_at`]).
+        match header_nodes::note_row(&self.memory, call.state) {
+            Some(message) => header_nodes::enter_message(message),
+            None => header_nodes::enter(row_message(&self.memory, call.state).unwrap_or(0)),
+        }
+    }
+
     fn after(&self, call: &RenderCall) {
+        let header = header_nodes::leave();
         let Some(id) = row_message(&self.memory, call.state) else {
             return;
         };
@@ -644,7 +814,19 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
         // The pronouns go after the name in the header; once that worked, a row whose header
         // is not found (a message under another of the same author) gets no line either, as in
         // Vencord.
-        let placed = self.place_header(id, call.out);
+        let placed = if header_nodes::on() {
+            // The header's nodes got the pronouns during the render, if anything did: its
+            // elements are not made yet, so they are not walked. Where the header is built
+            // outside the render (its own frame, [`header_nodes::building`]), that it worked once
+            // is all the row can know.
+            header.is_some_and(|done| done.id == id && done.pronouns)
+                || header_nodes::pronouns_placed()
+        } else {
+            self.place_header(id, call.out)
+        };
+        if placed {
+            HEADER_WORKS.store(true, Ordering::Relaxed);
+        }
         if extras.pronouns.is_some() && (placed || HEADER_WORKS.load(Ordering::Relaxed)) {
             extras.pronouns = None;
         }
@@ -756,6 +938,7 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
             .filter_map(|node| unsafe { kit.draw(node) })
             .collect();
         let composed = Composed {
+            cover: None,
             around: plan.around.and_then(around_style),
             // Image previews may be deferred views: a tint behind the row disappears under
             // their opaque pixels. Paint the deleted-row tint over its content instead.
@@ -909,6 +1092,7 @@ pub unsafe fn add<M: Memory + Send + Sync + 'static, S: RowSource>(
     source: S,
     shared: Arc<Shared>,
 ) {
+    let _ = LIVE.set(shared.clone());
     // SAFETY: forwarded from the caller's contract.
     let hook =
         unsafe { RowUiHook::new(memory, builders, frames, strings, settings, source, shared) };
@@ -1233,6 +1417,139 @@ mod tests {
         // Nothing else to draw: the row itself is left as it was.
         assert_eq!(out, [0x77, root.as_ptr() as u64, div_vt, 0]);
         assert!(HEADER_WORKS.load(Ordering::Relaxed));
+    }
+
+    /// The crash of 2026-12-16 ("must call prepaint before paint"): a deleted row's pictures
+    /// are never moved out of the slots the client keeps them in. The red over them is the
+    /// cover, a layer in PhoeCord's own root made when the row's render returns, and the
+    /// client's element goes into that root whole.
+
+    struct Tinted;
+    impl RowSource for Tinted {
+        fn mark(&self, _: u64) -> Option<Mark> {
+            None
+        }
+        fn translation(&self, _: u64) -> Option<MessageTranslation> {
+            None
+        }
+        fn channel(&self, _: u64) -> Option<u64> {
+            None
+        }
+        fn name_color(&self, id: u64) -> Option<(u32, Vec<String>)> {
+            (id == ID).then(|| (0xff6666, vec!["Bobby".into()]))
+        }
+    }
+
+    #[test]
+    fn an_irc_colour_alone_moves_the_name_into_a_div_of_its_own() {
+        let base = TEST_IMAGE.as_ptr() as usize;
+        let (div_vt, leaf_vt) = test_image();
+        let mut leaf = [0u64; 8];
+        let name = b"Bobby";
+        let mut s = [0u8; 24];
+        s[0] = name.len() as u8;
+        s[1..6].copy_from_slice(name);
+        for (i, w) in s.chunks(8).enumerate() {
+            leaf[2 + i] = u64::from_le_bytes(w.try_into().unwrap());
+        }
+        let mut root = vec![0u64; 0x108 / 8];
+        let leaf_words = [0x77, leaf.as_ptr() as u64, leaf_vt, 0];
+        root[0xe0 / 8..0xe0 / 8 + 4].copy_from_slice(&leaf_words);
+        let mut out = [0x77, root.as_ptr() as u64, div_vt, 0];
+        let at = (&raw mut out) as usize;
+        let mut words = Words::default();
+        words.0.insert(STATE + ROW_MESSAGE_ID, ID);
+        let memory = Mixed {
+            words,
+            buffers: vec![
+                (base, 16 * 8),
+                (leaf.as_ptr() as usize, 8 * 8),
+                (root.as_ptr() as usize, 0x108),
+                (at, 32),
+            ],
+        };
+        stand_in::take();
+        // SAFETY: the stand-in builders over buffers of this test; no frames.
+        let hook = unsafe {
+            RowUiHook::new(
+                memory,
+                stand_in::BUILDERS.with_styling(stand_in::STYLING),
+                None,
+                Localizer::new("en"),
+                RowSettings::default(),
+                Tinted,
+                Shared::new(false),
+            )
+        };
+        hook.after(&RenderCall {
+            view: View::MessageRow,
+            out: at,
+            state: STATE,
+            window: 0,
+            cx: CX,
+        });
+        let calls = stand_in::take();
+        // Nothing is written after the name; the name alone went into the coloured `div`.
+        assert!(written(&calls).is_empty());
+        assert!(
+            calls
+                .iter()
+                .any(|c| matches!(c, stand_in::Call::Push { child, .. } if *child == leaf_words))
+        );
+        assert_ne!(root[0xe0 / 8..0xe0 / 8 + 4], leaf_words);
+    }
+
+    /// On 2.0.x the header is built of nodes during the row's render: the render says which
+    /// message it is before the client's code runs, and the header gets IrcColors' colour and
+    /// the pronouns of that message only.
+    #[test]
+    fn a_rows_render_names_its_message_to_the_header_nodes() {
+        let mut words = Words::default();
+        words.0.insert(STATE + ROW_MESSAGE_ID, ID);
+        // SAFETY: the stand-in builders; `before` only reads the row's message id.
+        let hook = unsafe {
+            RowUiHook::new(
+                words,
+                stand_in::BUILDERS,
+                None,
+                Localizer::new("en"),
+                RowSettings::default(),
+                Pronounced,
+                Shared::new(false),
+            )
+        };
+        let call = RenderCall {
+            view: View::MessageRow,
+            out: 0,
+            state: STATE,
+            window: 0,
+            cx: CX,
+        };
+        hook.before(&call);
+        assert_eq!(header_nodes::rendering(), Some(ID));
+        let pieces = header_nodes::take_pieces(&|m| header_decor(&Pronounced, m));
+        assert_eq!(pieces.len(), 1);
+        assert_eq!(pieces[0].text, " • he/him");
+        let done = header_nodes::leave().unwrap();
+        assert_eq!((done.id, done.pronouns), (ID, true));
+        assert_eq!(header_nodes::rendering(), None);
+        // IrcColors' colour, nothing after the name; another message gets nothing.
+        let of = |id| header_nodes::Message {
+            id,
+            ..header_nodes::Message::default()
+        };
+        let tinted = header_decor(&Tinted, &of(ID));
+        assert_eq!(tinted.tint, Some(0xff6666));
+        assert!(tinted.pieces.is_empty());
+        assert!(header_decor(&Tinted, &of(ID + 1)).is_empty());
+        // A row whose message is not read gets a frame that asks nothing.
+        let unknown = RenderCall {
+            state: STATE + 0x1000,
+            ..call
+        };
+        hook.before(&unknown);
+        assert_eq!(header_nodes::rendering(), None);
+        assert_eq!(header_nodes::leave().map(|d| d.id), Some(0));
     }
 
     struct Coded;

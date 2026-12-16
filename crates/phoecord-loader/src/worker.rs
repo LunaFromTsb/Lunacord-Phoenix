@@ -143,6 +143,9 @@ pub fn overlay_surface(
         },
         None => builders,
     };
+    // The element rules' hover boxes, `::before` and `::after` and font files are made with them.
+    #[cfg(native_hooks)]
+    crate::hooks::element_rules::layout::set_builders(builders);
     let paths = Paths::resolve();
     let config = Config::load(&paths.config).unwrap_or_default();
     let lang = crate::ui::settings::language(&config);
@@ -183,6 +186,145 @@ pub fn overlay_surface(
     );
 }
 
+/// The built-in plugins that put a button under Home in the server list (`MenuKind::ServerList`,
+/// 2.4.24): the rail is wrapped only while one is on at start.
+#[cfg(target_arch = "x86_64")]
+const RAIL_PLUGINS: &[&str] = &[
+    "custom_rpc",
+    "read_all_notifications_button",
+    "server_list_indicators",
+];
+
+/// Whether a plugin that wants buttons in the server list is on at start.
+#[cfg(target_arch = "x86_64")]
+pub fn rail_wanted() -> bool {
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    RAIL_PLUGINS.iter().any(|id| config.is_enabled(id))
+}
+
+/// The plugin buttons under Home in the server list (2.4.24): the two detours of
+/// [`crate::hooks::server_list`], prepared in `set` (installed with the view wraps). Needs the
+/// rail's functions, the element functions (with their layout, to style) and the click functions.
+/// Returns whether it is prepared.
+#[cfg(target_arch = "x86_64")]
+pub fn rail_surface(
+    set: &mut crate::hook::HookSet,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+) -> bool {
+    use crate::hooks::server_list;
+    let rail = match scan.structural.map(|s| &s.targets.rail) {
+        Some(Ok(rail)) => *rail,
+        Some(Err(e)) => {
+            log.log(&format!("server list: off ({e})"));
+            return false;
+        }
+        None => {
+            log.log("server list: off (no structural locators)");
+            return false;
+        }
+    };
+    let found = match scan.element_builders() {
+        Ok(found) => found,
+        Err(e) => {
+            log.log(&format!("server list: off ({e})"));
+            return false;
+        }
+    };
+    let (text, styling, clicks) = match (
+        scan.element_text(),
+        scan.element_styling()
+            .and_then(|styling| Ok((styling, scan.element_layout()?))),
+        scan.element_clicks(),
+    ) {
+        (Ok(text), Ok((styling, _)), Ok(clicks)) => (text, styling, clicks),
+        (a, b, c) => {
+            let why = a
+                .err()
+                .or(b.err())
+                .or(c.err())
+                .map_or_else(String::new, |e| e.to_string());
+            log.log(&format!("server list: off ({why})"));
+            return false;
+        }
+    };
+    // SAFETY: each address is the unique match of that function's locator in this image, and the
+    // style's layout was located in it.
+    let builders = unsafe {
+        crate::hooks::element::Builders::at(
+            base + found.rva as usize,
+            base + found.target.push_child_rva as usize,
+            base + found.target.into_any_rva as usize,
+        )
+        .with_text(base + text.rva as usize)
+        .with_styling(crate::hooks::element::Styling::at(
+            base + styling.rva as usize,
+            base + styling.target.interactivity_rva as usize,
+            base + styling.target.default_style_rva as usize,
+            base + styling.target.alloc_rva as usize,
+        ))
+        .with_layout()
+        .with_clicks(crate::hooks::click::Clicks::at(
+            base + clicks.target.interactivity_rva as usize,
+            base + clicks.target.alloc_rva as usize,
+        ))
+    };
+    let builders = match located_icons(base) {
+        Ok(icons) => builders.with_icons(icons),
+        Err(_) => builders, // Read All still has its double checkmark in text.
+    };
+    // SAFETY: as above.
+    let frames = scan.frame_requests().ok().map(|found| unsafe {
+        crate::hooks::frames::Frames::at(
+            base + found.rva as usize,
+            base + found.target.notify_rva as usize,
+            found.target.callbacks,
+        )
+    });
+    // ServerListIndicators' button shows its counts instead of its label.
+    let counts = phoecord_plugins::server_list_indicators::shared_text();
+    let texts: server_list::Texts = Box::new(move |plugin, entry| {
+        (plugin == "server_list_indicators"
+            && entry == phoecord_plugins::server_list_indicators::BUTTON)
+            .then(|| counts.lock().map(|t| t.clone()).unwrap_or_default())
+    });
+    let buttons = server_list::RailButtons::with_texts(Some(std::sync::Arc::new(LazyMenu)), texts);
+    let state = server_list::ListState {
+        field: rail.field,
+        borrow: rail.borrow,
+        remeasure: base + rail.remeasure,
+    };
+    let before = set.len();
+    // SAFETY: each address is the structural locator's match for that function in this image.
+    let prepared = unsafe {
+        server_list::prepare(
+            set,
+            base + rail.item,
+            base + rail.render,
+            crate::hooks::ProcessMemory,
+            builders,
+            buttons.clone(),
+            state,
+            frames,
+        )
+    };
+    // Never leave an entry detour without its render partner (or its trampoline) in a
+    // set that the other UI hooks are about to install.
+    if let Err(e) = prepared {
+        let _ = set.roll_back(before);
+        log.log(&format!("server list: off ({e})"));
+        return false;
+    }
+    if !buttons.route() || !buttons.start() {
+        let _ = set.roll_back(before);
+        log.log("server list: off (could not route or refresh the buttons)");
+        return false;
+    }
+    true
+}
+
 /// The view wraps checked on Linux (3.4.4), on the root view's render: the overlay (toasts,
 /// Lunacord's notices) for now, prepared in `set` (active once it is installed). Returns the
 /// views prepared. Each view stands alone: one whose render is not located, or whose prologue the
@@ -194,6 +336,8 @@ pub fn prepare_linux_views(
     base: usize,
 ) -> Vec<&'static str> {
     use crate::hooks::view_wrap::{self, ViewHooks};
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    prepare_linux_panel_stack(set, scan, base, log);
     let mut hooks = ViewHooks::new();
     // Before the overlay and the modals: the picture is the innermost layer.
     background_surface(&mut hooks, scan, base, log);
@@ -233,8 +377,47 @@ pub fn prepare_linux_views(
     }
     // Stage 5 (3.4.4): the plugins' surfaces in the chat, the lists and the window, as on
     // Windows; each registers only when its plugins are on and its functions are found.
+    // Which message a row draws: Sunbird's `MessageRow::render` as the structural locators
+    // decoded it for this ISA (its window and app arguments are System V's here); the row wrap
+    // goes on that render, as on Windows (`RowView`'s, found by type name, does not hold the
+    // message id). Without it the rows draw no marks and MessageLogger writes into the text.
+    let row = crate::hooks::message_row::configure(
+        Some(scan.build),
+        crate::structural::layouts().map(|l| l.message_row.clone()),
+    );
+    match &row {
+        crate::hooks::message_row::RowTarget::Sunbird(layout) => {
+            view_wrap::set_args(crate::found::View::MessageRow, layout.window, layout.app);
+            log.log(&format!(
+                "message rows: Sunbird's MessageRow render at {:#x} (message id +{:#x}, window arg {}, app arg {})",
+                layout.render, layout.id, layout.window, layout.app
+            ));
+        }
+        crate::hooks::message_row::RowTarget::RowView => {}
+        crate::hooks::message_row::RowTarget::Off(why) => log.log(&format!(
+            "message rows: off (no row's message id on this build: {why}); MessageLogger writes into the text"
+        )),
+    }
     message_row_surface(&mut hooks, scan, base, log);
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    prepare_linux_body_tint(log, set, base);
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    prepare_linux_pending_delete(log, set, base);
     message_click_surface(&mut hooks, scan, base, log);
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    if crate::hooks::message_command::shared().is_configured()
+        && !crate::hooks::skip::skipped("message_selection")
+        && let Some(listener) = crate::structural::current()
+            .and_then(|s| s.targets.pane_commands.as_ref().ok()?.selection_down)
+    {
+        // SAFETY: the optional mouse-down listener was located for this mapped image.
+        match unsafe { crate::hooks::message_click::selection::prepare(set, base + listener) } {
+            Ok(()) => log.log("message row clicks: prepared word selection handling"),
+            Err(e) => log.log(&format!(
+                "message row clicks: keeping native word selection ({e})"
+            )),
+        }
+    }
     if views.is_some_and(|l| l.member_known()) {
         member_row_surface(&mut hooks, scan, base, log);
         name_icons_surface(&mut hooks, scan, base, log);
@@ -264,10 +447,58 @@ pub fn prepare_linux_views(
     role_button_surface(&mut hooks, scan, base, log);
     role_dots_surface(&mut hooks, scan, base, log);
     media_buttons_surface(&mut hooks, scan, base, log);
+    quest_card_surface(&mut hooks, scan, base, log);
     let skip = std::env::var(crate::hooks::skip::VAR).unwrap_or_default();
     if !skip.is_empty() {
         log.log(&format!("{}: leaving out {skip}", crate::hooks::skip::VAR));
     }
+    hooks.skip(|view| crate::hooks::skip::names(&skip, view.signature()));
+    if hooks.is_empty() {
+        log.log("view wrap: off (no surface on this build)");
+        return Vec::new();
+    }
+    let locate = |view| match (&row, view) {
+        (crate::hooks::message_row::RowTarget::Sunbird(layout), crate::found::View::MessageRow)
+            if layout.render < scan.image_len as usize =>
+        {
+            Ok(base + layout.render)
+        }
+        _ => scan
+            .view_render(view)
+            .map(|found| base + found.rva as usize)
+            .map_err(|e| e.to_string()),
+    };
+    let hook_log: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
+    // SAFETY: each address is the unique match of that view's render locator in this image.
+    let results = unsafe { view_wrap::prepare(set, hooks, locate, &hook_log) };
+    let mut on = Vec::new();
+    for (view, result) in results {
+        match result {
+            Ok(()) => on.push(view.signature()),
+            Err(e) => log.log(&format!("view wrap: {} off ({e})", view.signature())),
+        }
+    }
+    on
+}
+
+/// The view wraps on macOS (P.89), prepared in `set`: the surfaces whose client functions are all
+/// reached the arm64 way so far. The overlay (PhoeCord's toasts) for now; the others need the
+/// element styling, frame requests or call shapes not read on arm64 yet, and are added as they
+/// are. Returns the views prepared.
+#[cfg(target_os = "macos")]
+pub fn prepare_macos_views(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+) -> Vec<&'static str> {
+    use crate::hooks::view_wrap::{self, ViewHooks};
+    let mut hooks = ViewHooks::new();
+    // Before the overlay: the picture is the innermost layer.
+    background_surface(&mut hooks, scan, base, log);
+    overlay_surface(&mut hooks, scan, base, log);
+    let skip = std::env::var(crate::hooks::skip::VAR).unwrap_or_default();
     hooks.skip(|view| crate::hooks::skip::names(&skip, view.signature()));
     if hooks.is_empty() {
         log.log("view wrap: off (no surface on this build)");
@@ -280,7 +511,8 @@ pub fn prepare_linux_views(
     };
     let hook_log: crate::hooks::guard::LogFn =
         std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
-    // SAFETY: each address is the unique match of that view's render locator in this image.
+    // SAFETY: each address is the unique match of that view's render locator in this image; the
+    // wrap enters it the arm64 way (`view_wrap`'s `sret_entry` stub).
     let results = unsafe { view_wrap::prepare(set, hooks, locate, &hook_log) };
     let mut on = Vec::new();
     for (view, result) in results {
@@ -415,6 +647,10 @@ pub fn watch_theme(
     // The file as `install_theme` just loaded it: only later changes count.
     let _ = watcher.poll();
     let config_seen = file_stamp(&config);
+    crate::ui::theme_hint::note_theme(paints(&theme));
+    // The theme's `[elements]` rules: their hooks go in now, or once the locators ran.
+    #[cfg(native_hooks)]
+    crate::hooks::element_rules::apply(&theme, &Logger::from_env());
     let state = Arc::new(Mutex::new(ThemeState {
         watcher,
         theme,
@@ -425,6 +661,10 @@ pub fn watch_theme(
     crate::theme::RELOAD.set(Box::new(move || {
         let mut state = picker.lock().unwrap_or_else(PoisonError::into_inner);
         poll_theme(&mut state, &Logger::from_env());
+        drop(state);
+        // The settings page draws no overlay render, so the pick goes in now.
+        #[cfg(target_os = "macos")]
+        crate::hooks::mana_theme::apply_now();
     }));
     let spawned = std::thread::Builder::new()
         .name("phoecord-theme".into())
@@ -482,6 +722,7 @@ fn poll_theme(state: &mut ThemeState, log: &Logger) {
                 ..loaded
             };
             changed = true;
+            crate::ui::theme_hint::note_theme(paints(&state.theme));
             log.log(&format!(
                 "{ID}: \"{}\" loaded ({} palette colours, {} [remap] entries)",
                 state.theme.name,
@@ -501,6 +742,7 @@ fn poll_theme(state: &mut ThemeState, log: &Logger) {
                 ..Theme::default()
             };
             changed = true;
+            crate::ui::theme_hint::note_theme(false);
             log.log(&format!(
                 "{ID}: {} removed: the client's own colours",
                 path.display()
@@ -515,9 +757,12 @@ fn poll_theme(state: &mut ThemeState, log: &Logger) {
         if tint != state.theme.tint {
             state.theme.tint = tint;
             changed = true;
+            crate::ui::theme_hint::note_theme(paints(&state.theme));
         }
     }
     if changed {
+        #[cfg(native_hooks)]
+        crate::hooks::element_rules::apply(&state.theme, log);
         match crate::hooks::mana_theme::set_theme(&state.theme) {
             Some(unknown) => log_unknown_tokens(log, &unknown),
             // Before the structural hook, the palette accessor's detour (Windows only).
@@ -529,11 +774,16 @@ fn poll_theme(state: &mut ThemeState, log: &Logger) {
             None => {}
         }
         #[cfg(windows)]
-        {
-            set_remap(&state.theme.remap);
-            crate::entry::apply_background(&state.theme, log);
-        }
+        set_remap(&state.theme.remap);
+        #[cfg(any(windows, target_os = "macos"))]
+        apply_background(&state.theme, log);
     }
+}
+
+/// Whether `theme` sets any colour of the client's palette (the file's `[colors]`, or
+/// ClientTheme's tint): what Discord's own colour theme paints over.
+fn paints(theme: &crate::theme::Theme) -> bool {
+    !theme.colors.is_empty() || theme.tint.is_some()
 }
 
 /// ClientTheme's colour (2.4.15) when the plugin is on: its `color` setting, or Vencord's default
@@ -723,9 +973,9 @@ pub fn profile_surface(
     };
     let into_any = base + found.target.into_any_rva as usize;
     // Linux (3.4.4): the client calls `into_any` through GOT slots, found by their value.
-    #[cfg(windows)]
+    #[cfg(not(target_os = "linux"))]
     let slots: Vec<usize> = Vec::new();
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     let slots = match crate::linux::running::Running::read() {
         Ok(running) => running.slots_of(into_any),
         Err(e) => {
@@ -835,6 +1085,11 @@ pub fn profile_kit(
     match located_images(scan, base) {
         Ok(images) => builders = builders.with_images(images),
         Err(e) => log.log(&format!("profile surface: no pictures ({e})")),
+    }
+    // PlatformIndicators' pills draw the client's own icons; without them, their glyphs.
+    match located_icons(base) {
+        Ok(icons) => builders = builders.with_icons(icons),
+        Err(e) => log.log(&format!("profile surface: no icons, glyphs only ({e})")),
     }
     let shared = crate::hooks::profile::KitShared::new(frames.is_some());
     if builders.clicks.is_some() && !shared.route() {
@@ -1241,6 +1496,45 @@ pub fn media_buttons_surface(
     }
 }
 
+/// HideNitroClutter's quest card (`hooks::hide_nitro_clutter`): registered only when the plugin
+/// and its `questCard` setting are on at start and the element functions are found; both quest
+/// card views then return an empty `div`. The rows above the DM list are hidden before `main`
+/// instead (Linux: `linux::early`).
+pub fn quest_card_surface(
+    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+) {
+    use crate::hooks::hide_nitro_clutter::{self, ID, Item};
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    let wanted = hide_nitro_clutter::wanted(&config);
+    if cfg!(not(target_os = "linux")) && wanted.iter().any(|i| *i != Item::QuestCard) {
+        log.log(&format!(
+            "{ID} rows: off (hidden before the client's main, Linux only for now)"
+        ));
+    }
+    if !wanted.contains(&Item::QuestCard) {
+        return;
+    }
+    let found = match scan.element_builders() {
+        Ok(found) => found,
+        Err(e) => return log.log(&format!("{ID} questCard: off ({e})")),
+    };
+    // SAFETY: each address is the unique match of that function's locator in this image.
+    let builders = unsafe {
+        crate::hooks::element::Builders::at(
+            base + found.rva as usize,
+            base + found.target.push_child_rva as usize,
+            base + found.target.into_any_rva as usize,
+        )
+    };
+    log.log(&format!("{ID} questCard: on (the quest card's views)"));
+    // SAFETY: the builders are the client's own.
+    unsafe { hide_nitro_clutter::add(hooks, builders) };
+}
+
 /// BetterRoleDot's dots under the client's own role pills (P.58): registered only when
 /// `better_role_dot` is on at start and the element, text, style and click functions are found;
 /// it hooks the profile's roles section builder (`profile_roles_render`) like
@@ -1513,7 +1807,10 @@ pub fn located_images(
     scan: &crate::hooks::found::Scan<'_>,
     base: usize,
 ) -> Result<crate::hooks::image::Images, String> {
-    let found = scan.element_image().map_err(|e| e.to_string())?;
+    let found = match scan.element_image() {
+        Ok(found) => found,
+        Err(e) => return located_img_images(base).map_err(|why| format!("{e}; {why}")),
+    };
     let abs = |rva: u32| base + rva as usize;
     // SAFETY: each address is the unique match of that function's locator in this image, and the
     // constructor's style default was checked to be the located `element_layout`.
@@ -1749,7 +2046,8 @@ pub fn prepare_linux_settings(
                     .target
                     .row_rva)),
                 push: function(sidebar.target.push_rva),
-                clone_context: function(sidebar.target.clone_context_rva),
+                push_grows: sidebar.target.push_grows,
+                clone_context: sidebar.target.clone_context_rva.map(function),
                 clone_weak: function(sidebar.target.clone_weak_rva),
             },
             abs(sidebar.target.row_vtable_rva),
@@ -1805,9 +2103,296 @@ pub fn prepare_linux_settings(
     })
 }
 
-/// The settings section's render and switch row functions from the structural locators (Linux,
-/// where the Windows AOBs do not apply).
-#[cfg(target_os = "linux")]
+/// The settings section on macOS (P.89): as [`prepare_linux_settings`], with every client function
+/// that returns through `x8` called through a thunk (`crate::macos::call::sret_thunk`). An extra
+/// that is not found (text fields, frame requests, the dismiss stack) stays off with a log line;
+/// the page works without it.
+#[cfg(target_os = "macos")]
+pub fn prepare_macos_settings(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    image_end: usize,
+) -> Option<MacSettings> {
+    use crate::hooks::found::SidebarList;
+    use crate::hooks::{element, settings_page, settings_sidebar, switch};
+    let abs = |rva: u32| base + rva as usize;
+    let off = |why: &str| -> Option<MacSettings> {
+        log.log(&format!("settings page: off ({why})"));
+        None
+    };
+    let found = match structural_settings_page() {
+        Ok(found) => found,
+        Err(e) => return off(&e),
+    };
+    let (builders, string, sidebar, clicks) = match scan.element_builders().and_then(|b| {
+        Ok((
+            b,
+            scan.element_text()?,
+            scan.settings_sidebar()?,
+            scan.element_clicks()?,
+        ))
+    }) {
+        Ok(all) => all,
+        Err(e) => return off(&e.to_string()),
+    };
+    if sidebar.target.list != SidebarList::Register {
+        return off(&format!(
+            "the sidebar's list is caught as {:?}, not a blr",
+            sidebar.target.list
+        ));
+    }
+    let build = Some(scan.build);
+    let (Some(switch_layout), Some(page_byte), Some(captures)) = (
+        switch::layout_for_build(build),
+        settings_page::page_byte_for_build(build),
+        settings_sidebar::captures_for_build(build),
+    ) else {
+        return off("no layouts for this build");
+    };
+    // `Builders::at` and `Switches::at` call their functions through thunks on arm64; the
+    // sidebar's row functions are given theirs here.
+    let thunk = |rva: u32| element::returns_through_slot(abs(rva));
+    let (row, clone_context, clone_weak) = (
+        thunk(sidebar.target.row_rva),
+        sidebar.target.clone_context_rva.map(thunk),
+        thunk(sidebar.target.clone_weak_rva),
+    );
+    // SAFETY: each address is the unique match of that function's locator in this image.
+    let (builders, switches) = unsafe {
+        (
+            element::Builders::at(
+                abs(builders.rva),
+                abs(builders.target.push_child_rva),
+                abs(builders.target.into_any_rva),
+            )
+            .with_text(abs(string.rva))
+            .with_clicks(crate::hooks::click::Clicks::at(
+                abs(clicks.target.interactivity_rva),
+                abs(clicks.target.alloc_rva),
+            )),
+            switch::Switches::at(
+                abs(found.switch_row_rva),
+                abs(found.switch_label_rva),
+                abs(found.switch_into_any_rva),
+                switch_layout,
+            ),
+        )
+    };
+    // The page's styling (card backgrounds, spacing, the filled layout) is applied the same way as
+    // on Linux; on arm64 `StyleRefinement::default` returns through the slot, so it is called
+    // through a thunk (`returns_through_slot`). The `style` and `interactivity` getters and
+    // `__rust_alloc` return a single value, so they are called as they are.
+    let builders = match scan
+        .element_styling()
+        .and_then(|styling| Ok((styling, scan.element_layout()?)))
+    {
+        // SAFETY: each address is the unique match of that function's locator in this image (or,
+        // for the default style, a thunk calling it), and the style's layout was located in it.
+        Ok((styling, _)) => unsafe {
+            builders
+                .with_styling(element::Styling::at(
+                    abs(styling.rva),
+                    abs(styling.target.interactivity_rva),
+                    element::returns_through_slot(abs(styling.target.default_style_rva)),
+                    abs(styling.target.alloc_rva),
+                ))
+                .with_layout()
+        },
+        Err(e) => {
+            log.log(&format!("settings page: unstyled ({e})"));
+            builders
+        }
+    };
+    // Text fields: the field's constructor (`cx.new`, `(app, window)` with the entity out in
+    // `x8`), the element over it, its `into_any_element` and `FieldState::value` all return
+    // through the slot, so each is called through a thunk; `Entity::read` returns a pointer and
+    // `__rust_dealloc` nothing, so they are called as they are.
+    let inputs = crate::hooks::input::bar_len_for_build(build)
+        .ok_or_else(|| "the text field's size is not known on this build".to_owned())
+        .and_then(|len| {
+            scan.element_input()
+                .map(|input| (input, len))
+                .map_err(|e| e.to_string())
+        });
+    let builders = match inputs {
+        // SAFETY: each address is the unique match of that function's locator in this image, or
+        // a thunk calling it the arm64 way.
+        Ok((input, bar_len)) => builders.with_inputs(unsafe {
+            crate::hooks::input::Inputs::at(
+                thunk(input.rva),
+                thunk(input.target.bar_rva),
+                thunk(input.target.into_any_rva),
+                abs(input.target.read_rva),
+                thunk(input.target.value_rva),
+                abs(input.target.dealloc_rva),
+                bar_len,
+            )
+        }),
+        Err(e) => {
+            log.log(&format!("settings page: no text fields ({e})"));
+            builders
+        }
+    };
+    // Frame requests: `frame_schedule(window, word)` and `App::notify(app, index, version)` return
+    // nothing large, so they are called as they are; the boxed closure's `call_once` takes `(data,
+    // window, app)` the same way on arm64.
+    let frames = match scan.frame_requests() {
+        // SAFETY: each address is the unique match of that function's locator in this image.
+        Ok(found) => Some(unsafe {
+            crate::hooks::frames::Frames::at(
+                abs(found.rva),
+                abs(found.target.notify_rva),
+                found.target.callbacks,
+            )
+        }),
+        Err(e) => {
+            log.log(&format!("settings page: no frame requests ({e})"));
+            None
+        }
+    };
+    let transitions =
+        std::sync::Mutex::new(crate::ui::transitions::Transitions::new(frames.is_some()));
+    // The dismiss stack: the entry's builder fills its config through `x8`, so it is called
+    // through a thunk while its code (where the closure's vtable is read) stays its own;
+    // `register(config, window, app)` takes it as it is.
+    let dismiss = match scan.dismiss_stack() {
+        // SAFETY: each address is the unique match of its locator in this image, and the thunk
+        // calls the builder the arm64 way.
+        Ok((build, register)) => unsafe {
+            crate::hooks::dismiss::Dismiss::called_through(
+                &crate::hooks::ProcessMemory,
+                abs(build),
+                thunk(build),
+                abs(register),
+                settings_page::on_dismiss,
+            )
+        }
+        .or_else(|| {
+            log.log("settings page: no dismiss stack (the builder's closure vtable is not read)");
+            None
+        }),
+        Err(e) => {
+            log.log(&format!("settings page: no dismiss stack ({e})"));
+            None
+        }
+    };
+    let hook_log: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
+    let host = match settings_host_of_process() {
+        Ok(host) => host,
+        Err(e) => return off(&e),
+    };
+    let page = settings_page::Page {
+        fields: std::sync::Mutex::default(),
+        builders,
+        switches,
+        host: host.clone(),
+        frames,
+        escape: crate::hooks::modal::escape_down,
+        dismiss,
+        viewport: crate::hooks::modal::client_height,
+        transitions,
+    };
+    // SAFETY: each address is the unique match of its locator in this image (or a thunk calling
+    // it), and the vtable is the one the row builder loads.
+    let rows = unsafe {
+        let function = |at: usize| std::mem::transmute::<usize, element::Two>(at);
+        settings_sidebar::Sidebar::new(
+            &crate::hooks::ProcessMemory,
+            settings_sidebar::Functions {
+                row: std::mem::transmute::<usize, settings_sidebar::RowFn>(row),
+                push: function(abs(sidebar.target.push_rva)),
+                push_grows: sidebar.target.push_grows,
+                clone_context: clone_context.map(function),
+                clone_weak: function(clone_weak),
+            },
+            abs(sidebar.target.row_vtable_rva),
+            captures,
+        )
+    };
+    let rows = match rows {
+        Ok(rows) => rows,
+        Err(e) => return off(&format!("sidebar: {e:?}")),
+    };
+    let before = set.len();
+    // SAFETY: the render is the unique match of its locator in this image; its entry takes the
+    // arm64 call through a stub that moves `x8` first.
+    let prepared = unsafe {
+        settings_page::prepare(
+            set,
+            abs(found.render_rva),
+            page_byte,
+            page,
+            hook_log.clone(),
+        )
+    }
+    .and_then(|()| settings_sidebar::prepare_list_call(rows, host.clone(), hook_log.clone()));
+    if let Err(e) = prepared {
+        let _ = set.roll_back(before);
+        return off(&e.to_string());
+    }
+    // The pane's title is a nicety: a miss logs its own line and nothing else.
+    match scan.settings_title() {
+        Ok(t) => {
+            let at = set.len();
+            // SAFETY: the header and the title function are unique matches of their locators in
+            // this image; their entries take the arm64 calls through stubs that move `x8` first.
+            if let Err(e) = unsafe {
+                crate::hooks::settings_title::prepare(
+                    set,
+                    abs(t.rva),
+                    abs(t.target.title_rva),
+                    host,
+                    hook_log,
+                )
+            } {
+                let _ = set.roll_back(at);
+                log.log(&format!("settings title: off ({e})"));
+            }
+        }
+        Err(e) => log.log(&format!("settings title: off ({e})")),
+    }
+    Some(MacSettings {
+        list_call: sidebar.rva,
+        base,
+        image_end,
+    })
+}
+
+/// A prepared macOS settings section, to finish once its set is installed.
+#[cfg(target_os = "macos")]
+pub struct MacSettings {
+    list_call: u32,
+    base: usize,
+    image_end: usize,
+}
+
+/// Points the sidebar's list call at PhoeCord's section, once the page render it opens is hooked.
+#[cfg(target_os = "macos")]
+pub fn start_macos_settings(log: &Logger, s: MacSettings) {
+    // The Sessions, Experiments, Implicit Friends and QuestMaster pages ask their plugin in the
+    // proxy for their window and take it back; unconnected, they would load forever.
+    connect_plugin_pages(std::sync::Arc::new(|l: &str| Logger::from_env().log(l)));
+    relay_windows();
+    let site = s.base + s.list_call as usize;
+    // SAFETY: `site` is the sidebar render's `blr` to the list's method in this client
+    // (`SidebarList::Register` checked), and the section's state is prepared.
+    match unsafe { crate::hooks::settings_sidebar::redirect_blr(site, s.image_end) } {
+        Ok(()) => log.log(&format!(
+            "settings sidebar: list caught at the render's blr (rva {:#x})",
+            s.list_call
+        )),
+        Err(e) => log.log(&format!(
+            "settings sidebar: not installed ({e}); PhoeCord's pages cannot be opened"
+        )),
+    }
+}
+
+/// The settings section's render and switch row functions from the structural locators (Linux
+/// and macOS, where the Windows AOBs do not apply).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn structural_settings_page() -> Result<crate::locators::settings_page::SettingsPage, String> {
     let fns = match crate::structural::current().map(|s| s.targets.settings_page.clone()) {
         Some(Ok(fns)) => fns,
@@ -1846,13 +2431,82 @@ pub fn start_linux_settings(log: &Logger, s: LinuxSettings) {
     }
 }
 
-/// The context menus on Linux (3.4.4): plugin entries in the client's message, user and channel
-/// menus, prepared into `set` with the other UI hooks (the message menu's build call is
-/// redirected at once, as on Windows). Its entries and clicks go to the proxy. The server menu
-/// stays off on 2.0, as on Windows; a deleted message's menu keeps its actions (no unwind lookup
-/// on Linux yet). Returns the menus' names when any is prepared.
+/// The user or channel menu of a grow-mode build on Linux, as `entry::grow_target` on Windows: the
+/// grow its builder calls (`<menu>_menu_push`), the pass it hands its finished Vec to
+/// (`<menu>_menu_rows`) and its anchor. `found` reads a structural name as an absolute address.
 #[cfg(target_os = "linux")]
-pub fn prepare_linux_menus(
+fn grow_target(
+    kind: phoecord_core::MenuKind,
+    ids: crate::hooks::context_menu::IdSource,
+    anchor_id: Option<&'static str>,
+    found: &dyn Fn(&str) -> Option<Result<usize, String>>,
+) -> Result<crate::hooks::context_menu::MenuTarget, String> {
+    use crate::hooks::context_menu::{Anchor, Grow, MenuTarget};
+    use phoecord_core::MenuKind;
+    let name = kind.name();
+    let get = |what: &str| match found(&format!("{name}_menu_{what}")) {
+        Some(Ok(at)) => Ok(at),
+        Some(Err(e)) => Err(format!("no {what}: {e}")),
+        None => Err(format!("no {what}: not located")),
+    };
+    let anchor = match kind {
+        MenuKind::User => Anchor::Ids(crate::ui::context_menu::USER_GROW_ANCHORS),
+        MenuKind::Channel => Anchor::Vtable(get("anchor")?),
+        _ => return Err("no grow-mode anchor for this menu".into()),
+    };
+    Ok(MenuTarget {
+        kind,
+        push: get("push")?,
+        after_anchor: 0,
+        anchor_id,
+        ids,
+        hide: None,
+        grows: Some(Grow {
+            pass: Some(get("rows")?),
+            anchor,
+        }),
+    })
+}
+
+/// The 2.0.x server menu's record-to-item pass and the client's allocator, for a build whose server
+/// builder has no push helper (`hooks::context_menu::Records`); `found` reads a structural name
+/// as an absolute address.
+#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+pub fn server_records(
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    found: &dyn Fn(&str) -> Option<Result<usize, String>>,
+) -> Result<crate::hooks::context_menu::Records, String> {
+    use crate::hooks::context_menu::{Records, record_pass_size};
+    let entry = match found("server_menu_records") {
+        Some(Ok(entry)) => entry,
+        Some(Err(e)) => return Err(format!("no record pass: {e}")),
+        None => return Err("no record pass: not located".into()),
+    };
+    let size = record_pass_size(&crate::hooks::ProcessMemory, entry)
+        .ok_or("the record pass multiplies by no record size")?;
+    if crate::ui::context_menu::RecordShape::server(size).is_none() {
+        return Err(format!(
+            "its records are {size:#x} bytes, a size no build was read with"
+        ));
+    }
+    let allocator = scan.allocator().map_err(|e| format!("no allocator: {e}"))?;
+    Ok(Records {
+        entry,
+        size,
+        alloc: base + allocator.rva as usize,
+        dealloc: base + allocator.target.dealloc_rva as usize,
+    })
+}
+
+/// The context menus on Linux (3.4.4) and macOS arm64 (P.89): plugin entries in the client's
+/// message, user, channel and server menus, prepared into `set` with the other UI hooks (on Linux
+/// the message menu's build call is redirected at once, as on Windows; on macOS its build
+/// function is detoured with the rest). Its entries and clicks go to the proxy. A deleted
+/// message's menu keeps its actions (no unwind lookup on Linux or macOS yet). Returns the menus'
+/// names when any is prepared.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn prepare_unix_menus(
     log: &Logger,
     set: &mut crate::hook::HookSet,
     scan: &crate::hooks::found::Scan<'_>,
@@ -1868,8 +2522,39 @@ pub fn prepare_linux_menus(
         ));
         return None;
     };
+    // A build whose builders inline `Vec<MenuItem>::push` (2.0.101652, task 2.4.34): the push
+    // names are the client's grow, and PhoeCord's records go into the finished Vecs. Grow mode has
+    // System V entries (Linux) and no arm64 ones yet.
+    let grows = crate::structural::layouts()
+        .is_some_and(|l| l.menu_push_grows.as_ref().ok() == Some(&true));
+    if grows {
+        if cfg!(target_os = "macos") {
+            log.log(
+                "context menu: off (the menu builders inline their push; no arm64 entries yet)",
+            );
+            return None;
+        }
+        log.log("context menu: the menu builders inline their push; PhoeCord's entries go into the built menus");
+    }
+    let found = |name: &str| {
+        crate::structural::current()
+            .and_then(|s| s.rva(name))
+            .map(|r| r.map(|rva| base + rva as usize))
+    };
     let mut targets = Vec::new();
     match scan.message_menu() {
+        Ok(f) if grows => targets.push(MenuTarget {
+            kind: MenuKind::Message,
+            push: base + f.rva as usize,
+            after_anchor: 0,
+            anchor_id: Some(layout::MESSAGE_ANCHOR_ID),
+            ids: IdSource::BuildCall(base + f.target.build_call_rva as usize),
+            hide: None,
+            grows: Some(context_menu::Grow {
+                pass: None,
+                anchor: context_menu::Anchor::Ids(&[layout::MESSAGE_ANCHOR_ID]),
+            }),
+        }),
         Ok(f) => targets.push(MenuTarget {
             kind: MenuKind::Message,
             push: base + f.rva as usize,
@@ -1880,6 +2565,7 @@ pub fn prepare_linux_menus(
             anchor_id: Some(layout::MESSAGE_ANCHOR_ID),
             ids: IdSource::BuildCall(base + f.target.build_call_rva as usize),
             hide: None,
+            grows: None,
         }),
         Err(e) => log.log(&format!("context menu: message menu off ({e})")),
     }
@@ -1902,16 +2588,11 @@ pub fn prepare_linux_menus(
             // Discord 2.0.x's server menu: Lunacord's entries in one submenu, clicks through the
             // menu's id dispatcher (2.4.33), as on Windows.
             (MenuKind::Server, closure) => {
-                let found = |name| {
-                    crate::structural::current()
-                        .and_then(|s| s.rva(name))
-                        .map(|r| r.map(|rva| base + rva as usize))
-                };
                 match (found("server_menu_dispatch"), found("server_menu_submenu")) {
                     (Some(Ok(entry)), Some(Ok(submenu))) => IdSource::Dispatcher {
                         entry,
                         submenu,
-                        // The record pass (Canary 2.0.101441, no push helper) is located on Windows only.
+                        // Filled in below on a build with no push helper.
                         records: None,
                     },
                     (Some(Ok(_)), miss) => {
@@ -1938,6 +2619,15 @@ pub fn prepare_linux_menus(
             IdSource::BuilderArgs(_) => Some(layout::USER_SECTION_ANCHOR_ID),
             _ => None,
         };
+        // Grow mode (Linux): the user and channel menus get their records at their rows pass.
+        #[cfg(target_os = "linux")]
+        if grows && kind != MenuKind::Server {
+            match grow_target(kind, ids, anchor_id, &found) {
+                Ok(t) => targets.push(t),
+                Err(e) => log.log(&format!("context menu: {} menu off ({e})", kind.name())),
+            }
+            continue;
+        }
         match scan.context_menu(kind) {
             Ok(f) => targets.push(MenuTarget {
                 kind,
@@ -1946,7 +2636,40 @@ pub fn prepare_linux_menus(
                 anchor_id,
                 ids,
                 hide: None,
+                grows: None,
             }),
+            // The server menu with no push helper (Linux 2.0.101652): its PhoeCord record goes into
+            // its finished records, as on Windows.
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            Err(e) if matches!(ids, IdSource::Dispatcher { .. }) => {
+                let IdSource::Dispatcher { entry, submenu, .. } = ids else {
+                    continue;
+                };
+                match server_records(scan, base, &found) {
+                    Ok(records) => {
+                        log.log(&format!(
+                            "context menu: server menu without a push helper ({e}); its PhoeCord record goes into its {:#x}-byte records",
+                            records.size
+                        ));
+                        targets.push(MenuTarget {
+                            kind,
+                            push: 0,
+                            after_anchor: 0,
+                            anchor_id,
+                            ids: IdSource::Dispatcher {
+                                entry,
+                                submenu,
+                                records: Some(records),
+                            },
+                            hide: None,
+                            grows: None,
+                        });
+                    }
+                    Err(why) => {
+                        log.log(&format!("context menu: server menu off ({e}; and {why})"));
+                    }
+                }
+            }
             Err(e) => log.log(&format!("context menu: {} menu off ({e})", kind.name())),
         }
     }
@@ -1984,7 +2707,7 @@ pub fn prepare_linux_menus(
         });
     let before = set.len();
     // SAFETY: every target is the unique match of its locator inside this image; the entries
-    // take System V arguments.
+    // take System V arguments on Linux and AAPCS64 arguments on macOS.
     match unsafe { context_menu::prepare(set, targets, menus.item_size, icons, sink, hook_log) } {
         Ok(()) => Some(names),
         Err(e) => {
@@ -2151,18 +2874,7 @@ pub fn modal_surface(
     });
     // The Sessions, Experiments, Implicit Friends and QuestMaster settings pages open their plugin's
     // window and answer it.
-    crate::ui::plugin_pages::set_log(hook_log.clone());
-    crate::ui::plugin_pages::connect(
-        std::sync::Arc::new(|plugin, entry| {
-            use crate::hooks::context_menu::MenuSink as _;
-            let click = phoecord_transport::menu::MenuClick::SettingsPage;
-            // The plugin may take its time (a request to Discord, IPC): never on the UI thread.
-            let _ = std::thread::Builder::new()
-                .name("phoecord-settings-page".into())
-                .spawn(move || LazyMenu.click(plugin, entry, click));
-        }),
-        deliver.clone(),
-    );
+    connect_plugin_pages(hook_log.clone());
     relay_windows();
     let memory = || crate::hooks::ProcessMemory;
     let modals = crate::ui::modal::shared();
@@ -2225,6 +2937,25 @@ pub fn register_modals<C: crate::hooks::modal::ModalClient>(
     let surface = crate::hooks::modal::Surface::new(modals, client, deliver);
     crate::hooks::modal::add(hooks, surface.clone(), log);
     crate::hooks::modal::route(surface)
+}
+
+/// Gives the plugins' settings pages their way to ask a plugin for its window and to answer it.
+pub fn connect_plugin_pages(log: crate::hooks::guard::LogFn) {
+    crate::ui::plugin_pages::set_log(log);
+    crate::ui::plugin_pages::connect(
+        std::sync::Arc::new(|plugin, entry| {
+            use crate::hooks::menu_sink::MenuSink as _;
+            let click = phoecord_transport::menu::MenuClick::SettingsPage;
+            // The plugin may take its time (a request to Discord, IPC): never on the UI thread.
+            let _ = std::thread::Builder::new()
+                .name("phoecord-settings-page".into())
+                .spawn(move || LazyMenu.click(plugin, entry, click));
+        }),
+        std::sync::Arc::new(|said| match in_process() {
+            Some(transport) => transport.modal_said(said),
+            None => relay_said(said),
+        }),
+    );
 }
 
 /// Sends the proxy what the user did with its plugins' windows, off the UI thread.
@@ -2304,11 +3035,14 @@ pub fn message_row_surface(
         && !marks.0
         && !marks.1
         && !role_colors_on(&config)
+        && !config.is_enabled("irc_colors")
     {
         return;
     }
     // On its own hook: the red text needs none of the row's builders.
     body_tint_hook(base, log, &config);
+    // The header's name on 2.0.x, whose headers are UI nodes: its own hooks too.
+    header_nodes_hook(base, log, &config);
     pending_delete_hook(base, log, &config);
     let found = match scan.element_builders() {
         Ok(found) => found,
@@ -2465,9 +3199,27 @@ pub fn message_click_surface(
                     Err(e) => say_row_click_failed(&e),
                 },
             }
+            // The first command of a run is said before and after it is called, so a crash in it
+            // is the last line of the log.
+            static RAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            let commands = crate::hooks::message_command::shared();
+            let first =
+                commands.waiting() > 0 && !RAN.swap(true, std::sync::atomic::Ordering::Relaxed);
+            if first {
+                Logger::from_env().log(&format!(
+                    "message row clicks: message {}: calling the client's command (first of this run)",
+                    press.message
+                ));
+            }
             // SAFETY: inside a click listener the client called, on its UI thread, with this
             // window and app; the commands' addresses are the structural locator's.
-            unsafe { crate::hooks::message_command::shared().run_pending(window, app) };
+            let ran = unsafe { commands.run_pending(window, app) };
+            if first {
+                Logger::from_env().log(&format!(
+                    "message row clicks: message {}: the client's command returned ({ran} run)",
+                    press.message
+                ));
+            }
             return;
         }
         let spawned = std::thread::Builder::new()
@@ -3680,7 +4432,7 @@ pub fn call_timer_surface(
     }
     let elapsed: std::sync::Arc<dyn call_timer::Elapsed> =
         std::sync::Arc::new(Shared { call, enabled });
-    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
     user_stack_surface(scan, base, builders, &elapsed, format, &out, log);
     let seen = elapsed.clone();
     // SAFETY: the functions are the client's own, and the hook goes on `PanelView`'s render only.
@@ -3697,23 +4449,100 @@ pub fn call_timer_surface(
     hooks.add(crate::found::View::AccountPanel, hook);
 }
 
+/// Whether the panel stack hooks are in: 0 not tried, 1 installed, 2 refused, 3 prepared in the
+/// set the Linux views go in and not installed yet ([`linux_panel_stack_installed`] says which).
+#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+static PANEL_STACK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Linux: the panel stack hooks go into the set [`prepare_linux_views`] fills, which its caller
+/// holds locked (so [`user_stack_hooks`] cannot lock the global set there) and installs. Only when
+/// what draws there (the call time, the Spotify card) is switched on.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn prepare_linux_panel_stack(
+    set: &mut crate::hook::HookSet,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+) {
+    use phoecord_transport::config::{Config, Paths};
+    use std::sync::atomic::Ordering;
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    if !crate::ui::spotify_player::wanted(&config)
+        && crate::ui::call_timer::wanted(&config).is_none()
+    {
+        return;
+    }
+    if crate::hooks::skip::skipped("call_timer_stack") {
+        PANEL_STACK.store(2, Ordering::Release);
+        return;
+    }
+    let placed = scan
+        .user_panel()
+        .map_err(|e| e.to_string())
+        .and_then(|found| {
+            // SAFETY: both addresses are the unique matches of their locators in this image.
+            unsafe {
+                crate::hooks::user_stack::prepare(
+                    set,
+                    base + found.rva as usize,
+                    base + found.target.wrap_rva as usize,
+                )
+            }
+            .map_err(|e| e.to_string())
+        });
+    match placed {
+        // In only once the set is installed: `linux_panel_stack_installed` logs it then.
+        Ok(()) => PANEL_STACK.store(3, Ordering::Release),
+        Err(e) => {
+            log.log(&format!("panel stack: no hook ({e})"));
+            PANEL_STACK.store(2, Ordering::Release);
+        }
+    }
+}
+
+/// Linux: called once the set [`prepare_linux_panel_stack`] filled is installed (`ok`) or rolled
+/// back; only then are the panel stack hooks in, and said to be in `loader.log`.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub fn linux_panel_stack_installed(log: &Logger, ok: bool) {
+    use std::sync::atomic::Ordering;
+    if PANEL_STACK
+        .compare_exchange(
+            3,
+            if ok { 1 } else { 2 },
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        )
+        .is_ok()
+    {
+        log.log(if ok {
+            "panel stack: hooked"
+        } else {
+            "panel stack: no hook (the UI hooks were not installed)"
+        });
+    }
+}
+
 /// The inline hooks on the user panel render and on the wrapper its last call reaches, both found
 /// structurally (Sunbird's way), installed once for what draws in the user area's panel stack:
 /// the call time ([`call_timer_surface`]) and the Spotify card ([`spotify_player_surface`]).
 /// `false`, with `loader.log` saying why, when they are not there; each surface then falls back
 /// or stays off.
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
 fn user_stack_hooks(scan: &crate::hooks::found::Scan<'_>, base: usize, log: &Logger) -> bool {
-    use crate::hooks::user_stack;
-    use std::sync::atomic::{AtomicU8, Ordering};
-    // 0 not tried, 1 installed, 2 refused.
-    static STATE: AtomicU8 = AtomicU8::new(0);
-    match STATE.load(Ordering::Acquire) {
-        1 => return true,
+    use std::sync::atomic::Ordering;
+    match PANEL_STACK.load(Ordering::Acquire) {
+        // 3: prepared in the same Linux set as the surfaces asking, so they go in (or are rolled
+        // back) together with the hooks.
+        1 | 3 => return true,
         2 => return false,
         _ => {}
     }
+    if cfg!(target_os = "linux") {
+        // Prepared (or not) by `prepare_linux_panel_stack` before the surfaces ask.
+        return false;
+    }
     let ok = (|| {
+        use crate::hooks::user_stack;
         if crate::hooks::skip::skipped("call_timer_stack") {
             return false;
         }
@@ -3744,13 +4573,13 @@ fn user_stack_hooks(scan: &crate::hooks::found::Scan<'_>, base: usize, log: &Log
             }
         }
     })();
-    STATE.store(if ok { 1 } else { 2 }, Ordering::Release);
+    PANEL_STACK.store(if ok { 1 } else { 2 }, Ordering::Release);
     ok
 }
 
 /// The call time inside the user area's panel stack (Sunbird's way). Without the hooks, or when
 /// one is refused, the overlay of [`call_timer_surface`] stays the only place the time is drawn.
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
 fn user_stack_surface(
     scan: &crate::hooks::found::Scan<'_>,
     base: usize,
@@ -3779,7 +4608,7 @@ fn user_stack_surface(
 /// `[plugins.spotify_controls]` is enabled at start and the functions it draws with are found.
 /// The cover and the frame functions are optional: without them the card has no picture and the
 /// bar moves only when the panel is drawn anyway.
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
 pub fn spotify_player_surface(
     hooks: &mut crate::hooks::view_wrap::ViewHooks,
     scan: &crate::hooks::found::Scan<'_>,
@@ -3827,6 +4656,11 @@ pub fn spotify_player_surface(
         Ok(images) => builders = builders.with_images(images),
         Err(e) => log.log(&format!("spotify player: no cover ({e})")),
     }
+    // The buttons are the client's own icons; without them, their glyphs.
+    match located_icons(base) {
+        Ok(icons) => builders = builders.with_icons(icons),
+        Err(e) => log.log(&format!("spotify player: no icons, glyphs only ({e})")),
+    }
     match scan.element_clicks() {
         Ok(clicks) => {
             // SAFETY: each address is the unique match of that function's locator in this image.
@@ -3837,7 +4671,7 @@ pub fn spotify_player_surface(
                 )
             });
             let routed = crate::hooks::click::route(spotify_player::SPOTIFY_KEYS, |key, _app| {
-                let Some((action, _, _)) = spotify_player::BUTTONS.get(key) else {
+                let Some((action, _, _, _)) = spotify_player::BUTTONS.get(key) else {
                     return;
                 };
                 // Spotify's API is called from the plugin: never on the UI thread. In-process the
@@ -3921,8 +4755,8 @@ pub fn spotify_player_surface(
 }
 
 /// Everywhere else the card has no panel stack hook to ride on (the structural hooks are
-/// Windows x64's, 3.4.4): it stays off.
-#[cfg(not(all(windows, target_arch = "x86_64")))]
+/// x86-64's, Windows and Linux): it stays off.
+#[cfg(not(all(any(windows, target_os = "linux"), target_arch = "x86_64")))]
 pub fn spotify_player_surface(
     _hooks: &mut crate::hooks::view_wrap::ViewHooks,
     _scan: &crate::hooks::found::Scan<'_>,
@@ -4074,6 +4908,7 @@ pub fn row_ui_surface(
                 voice: crate::worker::header_marks_on(config).0,
                 latency: crate::worker::header_marks_on(config).1,
                 role_colors: role_colors_on(config),
+                irc_colors: config.is_enabled("irc_colors"),
             },
             shared,
         );
@@ -4084,7 +4919,7 @@ pub fn row_ui_surface(
 /// MessageLogger's red text (`deleteStyle = "text"`) where the client takes the body text's
 /// colour ([`crate::hooks::body_tint`], Sunbird's way): a hook on the body's builder, where the
 /// structural locators found it. Whether the hook is in.
-#[cfg(not(all(windows, target_arch = "x86_64")))]
+#[cfg(not(all(any(windows, target_os = "linux"), target_arch = "x86_64")))]
 fn body_tint_hook(
     _base: usize,
     log: &Logger,
@@ -4097,14 +4932,79 @@ fn body_tint_hook(
 /// MessageLogger keeps your own deleted message in place ([`crate::hooks::pending_delete`],
 /// Sunbird's way): hooks on Phoenix's pending delete, where the structural locators found it.
 /// Whether the hooks are in.
-#[cfg(not(all(windows, target_arch = "x86_64")))]
+#[cfg(not(any(
+    all(windows, target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "x86_64")
+)))]
 fn pending_delete_hook(
     _base: usize,
     log: &Logger,
     _config: &phoecord_transport::config::Config,
 ) -> bool {
-    log.log("message logger: own deletions: not kept in place (Windows only for now)");
+    log.log("message logger: own deletions: not kept in place (Windows and Linux only for now)");
     false
+}
+
+/// Linux: prepared with the views ([`prepare_linux_pending_delete`]), whose hook set is held here.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn pending_delete_hook(_: usize, _: &Logger, _: &phoecord_transport::config::Config) -> bool {
+    false
+}
+
+/// Linux: the pending delete's record, prepared in the views' hook set, which `install_ui`
+/// installs with the other threads held. Its removal is inlined on Stable 2.0.101321, so only the
+/// record is hooked: your own deleted message is not taken off the screen when you delete it.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn prepare_linux_pending_delete(log: &Logger, set: &mut crate::hook::HookSet, base: usize) {
+    use crate::hooks::pending_delete;
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    let ignore_self = config
+        .plugins
+        .get("message_logger")
+        .and_then(|t| t.get("ignoreSelf").or_else(|| t.get("ignore_self")))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if !config.is_enabled("message_logger")
+        || ignore_self
+        || crate::hooks::skip::skipped("pending_delete")
+    {
+        return;
+    }
+    let found = match crate::structural::layouts().map(|l| &l.pending_delete) {
+        Some(Ok(found)) => *found,
+        Some(Err(e)) => {
+            return log.log(&format!(
+                "message logger: own deletions: not kept in place ({e})"
+            ));
+        }
+        None => {
+            return log
+                .log("message logger: own deletions: not kept in place (no structural layouts)");
+        }
+    };
+    let remove = (found.remove != 0).then_some(base + found.remove);
+    // SAFETY: both targets are the unique matches of their structural locator in this image
+    // (the removal only when it was found apart).
+    match unsafe { pending_delete::prepare(set, base + found.record, remove) } {
+        Ok(()) => {
+            if remove.is_some() {
+                pending_delete::KEEPS_OWN.store(true, std::sync::atomic::Ordering::Release);
+            }
+            log.log(&format!(
+                "message logger: own deletions: the pending delete's record hooked (rva {:#x}){}",
+                found.record,
+                if remove.is_some() {
+                    format!(" and its removal (rva {:#x})", found.remove)
+                } else {
+                    "; its removal is inlined on this build, so a deleted message of yours is not reported as kept".to_string()
+                }
+            ));
+        }
+        Err(e) => log.log(&format!(
+            "message logger: own deletions: not kept in place ({e})"
+        )),
+    }
 }
 
 #[cfg(all(windows, target_arch = "x86_64"))]
@@ -4140,14 +5040,21 @@ fn pending_delete_hook(
             return false;
         }
     };
+    if found.remove == 0 {
+        log.log(
+            "message logger: own deletions: not kept in place (the removal was not found apart)",
+        );
+        return false;
+    }
     let Ok(mut set) = crate::hook::global().lock() else {
         log.log("message logger: own deletions: not kept in place (hook set poisoned)");
         return false;
     };
     // SAFETY: both targets are the unique matches of their structural locator in this image.
-    let placed =
-        unsafe { pending_delete::prepare(&mut set, base + found.record, base + found.remove) }
-            .and_then(|()| set.install_all());
+    let placed = unsafe {
+        pending_delete::prepare(&mut set, base + found.record, Some(base + found.remove))
+    }
+    .and_then(|()| set.install_all());
     match placed {
         Ok(()) => {
             // Told to the plugin with the marks' subscription (`hooks::logger_marks`), or in
@@ -4168,46 +5075,83 @@ fn pending_delete_hook(
     }
 }
 
-#[cfg(all(windows, target_arch = "x86_64"))]
-fn body_tint_hook(base: usize, log: &Logger, config: &phoecord_transport::config::Config) -> bool {
-    use crate::hooks::body_tint;
-    use crate::ui::row_ui::DeleteStyle;
-    if !config.is_enabled("message_logger")
-        || row_settings(config).delete_style != DeleteStyle::Text
+/// Whether MessageLogger's red text is wanted in the body's builder.
+#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+fn body_red_wanted(config: &phoecord_transport::config::Config) -> bool {
+    config.is_enabled("message_logger")
+        && row_settings(config).delete_style == crate::ui::row_ui::DeleteStyle::Text
+}
+
+/// Whether the header's node hooks ([`header_nodes_hook`]) want to know which message the body's
+/// builder builds: it builds the header too (Windows x64, where those hooks are).
+#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+fn header_frames_wanted(config: &phoecord_transport::config::Config) -> bool {
+    let marks = header_marks_on(config);
+    cfg!(windows)
+        && (config.is_enabled("irc_colors")
+            || config.is_enabled("user_messages_pronouns")
+            || marks.0
+            || marks.1)
+        && !crate::hooks::skip::skipped("header_nodes")
+}
+
+/// Where the body's builder is hooked on this build (MessageLogger's red text, and which message
+/// the header is built for), when either is wanted and it was found; a miss is logged.
+#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+fn body_tint_found(
+    log: &Logger,
+    config: &phoecord_transport::config::Config,
+) -> Option<phoecord_sigs::table::BodyColorsLayout> {
+    if !(body_red_wanted(config) || header_frames_wanted(config))
         || crate::hooks::skip::skipped("body_tint")
     {
-        return false;
+        return None;
     }
     let Some(layouts) = crate::structural::layouts() else {
         log.log("message rows: body colour: off (no structural layouts)");
-        return false;
+        return None;
     };
-    let found = match &layouts.body_colors {
-        Ok(found) => *found,
+    match &layouts.body_colors {
+        Ok(found) => Some(*found),
         Err(e) => {
             log.log(&format!("message rows: body colour: off ({e})"));
-            return false;
+            None
         }
-    };
+    }
+}
+
+/// Prepares the body builder's hook in `set` (the caller installs it) and logs what happened:
+/// MessageLogger's red text when `red` is on, and in any case which message the header is
+/// built for ([`crate::hooks::header_nodes::building`]).
+#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+fn body_tint_place(
+    set: &mut crate::hook::HookSet,
+    base: usize,
+    log: &Logger,
+    found: phoecord_sigs::table::BodyColorsLayout,
+    red: bool,
+    install: impl FnOnce(&mut crate::hook::HookSet) -> Result<(), crate::hook::HookError>,
+) -> bool {
+    use crate::hooks::body_tint;
     let layout = body_tint::Layout {
         message_id: found.message_id,
         row_colors: found.row_colors,
     };
     // The same marks the row hook draws from: collapsed deleted messages are hidden anyway.
-    let red = |id| phoecord_plugins::message_logger::shared_marks().is_deleted(id);
-    let Ok(mut set) = crate::hook::global().lock() else {
-        log.log("message rows: body colour: off (hook set poisoned)");
-        return false;
-    };
+    let is_deleted = |id| phoecord_plugins::message_logger::shared_marks().is_deleted(id);
+    let red_text = red.then(|| Box::new(is_deleted) as Box<dyn Fn(u64) -> bool + Send + Sync>);
     // SAFETY: the target is the unique match of its structural locator in this image, and the
     // layout was decoded from it.
-    let placed = unsafe { body_tint::prepare(&mut set, base + found.build, layout, Box::new(red)) }
-        .and_then(|()| set.install_all());
+    let placed = unsafe { body_tint::prepare(set, base + found.build, layout, red_text) }
+        .and_then(|()| install(set));
     match placed {
         Ok(()) => {
             log.log(&format!(
-                "message rows: body colour: deleted text red in the body's builder (rva {:#x}, message id +{:#x}, colours +{:#x})",
-                found.build, found.message_id, found.row_colors
+                "message rows: body colour: {} in the body's builder (rva {:#x}, message id +{:#x}, colours +{:#x}); it names its message to the header hooks",
+                if red { "deleted text red" } else { "no red text" },
+                found.build,
+                found.message_id,
+                found.row_colors
             ));
             true
         }
@@ -4215,6 +5159,153 @@ fn body_tint_hook(base: usize, log: &Logger, config: &phoecord_transport::config
             log.log(&format!("message rows: body colour: off ({e})"));
             false
         }
+    }
+}
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn body_tint_hook(base: usize, log: &Logger, config: &phoecord_transport::config::Config) -> bool {
+    let Some(found) = body_tint_found(log, config) else {
+        return false;
+    };
+    let Ok(mut set) = crate::hook::global().lock() else {
+        log.log("message rows: body colour: off (hook set poisoned)");
+        return false;
+    };
+    body_tint_place(&mut set, base, log, found, body_red_wanted(config), |set| {
+        set.install_all()
+    })
+}
+
+/// IrcColors' colour, the pronouns and the header marks where message headers are UI nodes
+/// (Discord 2.0.x, [`crate::hooks::header_nodes`]): a detour on the name producers and the name
+/// calls pointed at PhoeCord's, where the structural locators found them. Whether they are in.
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn header_nodes_hook(
+    base: usize,
+    log: &Logger,
+    config: &phoecord_transport::config::Config,
+) -> bool {
+    use crate::hooks::{header_nodes, row_ui};
+    let plugins = row_ui::Plugins {
+        voice: header_marks_on(config).0,
+        latency: header_marks_on(config).1,
+        role_colors: false,
+        irc_colors: config.is_enabled("irc_colors"),
+    };
+    let pronouns = config.is_enabled("user_messages_pronouns");
+    if (!plugins.voice && !plugins.latency && !plugins.irc_colors && !pronouns)
+        || crate::hooks::skip::skipped("header_nodes")
+    {
+        return false;
+    }
+    let Some(layouts) = crate::structural::layouts() else {
+        log.log("message header: off (no structural layouts)");
+        return false;
+    };
+    let nodes = match &layouts.header_nodes {
+        Ok(nodes) => nodes,
+        Err(e) => {
+            log.log(&format!(
+                "message header: off ({e}); the row hook looks for the name in the row's elements"
+            ));
+            return false;
+        }
+    };
+    let found = header_nodes::Found {
+        sites: nodes.sites.iter().map(|rva| base + rva).collect(),
+        child_node: base + nodes.child_node,
+        text: nodes
+            .text
+            .map(|t| [base + t.node_new, base + t.text_color, base + t.push_text]),
+        // Without IrcColors the colour is never changed: the producers are left alone.
+        producers: if plugins.irc_colors {
+            nodes.name_color.iter().map(|rva| base + rva).collect()
+        } else {
+            Vec::new()
+        },
+    };
+    let decorate: header_nodes::Decorate =
+        Box::new(move |message| row_ui::header_decor(&plugins, message));
+    // Which message the header is built for: told by the body builder's hook
+    // ([`body_tint_hook`]), which builds the header too, by id. Its author is read off the row's
+    // `Rc<Message>` when the row renders (the builder is not handed a `Message`) and kept by id.
+    let authors = match (
+        &layouts.message_author,
+        &layouts.body_colors,
+        &layouts.message_row,
+    ) {
+        (Ok(author), Ok(body), Ok(row)) if row.rc != 0 && row.message_id == author.message_id => {
+            header_nodes::set_message_layout(header_nodes::MessageLayout {
+                build_id: body.message_id,
+                row_rc: row.rc,
+                row_value: row.value,
+                message_id: author.message_id,
+                guild_id: author.guild_id,
+                author: author.author,
+                user: author.user,
+                user_id: author.user_id,
+            });
+            format!(
+                "authors read off the row's message (row +{:#x} -> +{:#x}, author +{:#x} -> +{:#x} +{:#x}; builder id +{:#x})",
+                row.rc, row.value, author.author, author.user, author.user_id, body.message_id
+            )
+        }
+        (Ok(author), Ok(_), Ok(row)) => format!(
+            "authors from the gateway only (the row's message id +{:#x} is not the serializer's +{:#x})",
+            row.message_id, author.message_id
+        ),
+        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => {
+            format!("authors from the gateway only ({e})")
+        }
+    };
+    let hook_log: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
+    let Ok(mut set) = crate::hook::global().lock() else {
+        log.log("message header: off (hook set poisoned)");
+        return false;
+    };
+    // SAFETY: every address is from `phoecord-sigs`' header locators on this image: the
+    // `call rel32`s of `child_node`, the client's node functions and the name producers.
+    let placed = unsafe { header_nodes::prepare(&mut set, &found, decorate, hook_log) }
+        .and_then(|done| set.install_all().map(|()| done));
+    match placed {
+        Ok((calls, producers)) => {
+            header_nodes::set_on();
+            log.log(&format!(
+                "message header: on ({calls} name call(s), {producers} colour producer(s); IrcColors {}, pronouns {pronouns}, marks {}; {authors})",
+                plugins.irc_colors,
+                plugins.voice || plugins.latency,
+            ));
+            true
+        }
+        Err(e) => {
+            log.log(&format!("message header: off ({e})"));
+            false
+        }
+    }
+}
+
+#[cfg(not(all(windows, target_arch = "x86_64")))]
+fn header_nodes_hook(_: usize, log: &Logger, _: &phoecord_transport::config::Config) -> bool {
+    log.log("message header: node hooks off (Windows x64 only for now)");
+    false
+}
+
+/// Linux: the hook set is held by the views' preparation here, so the red text is prepared with
+/// them instead ([`prepare_linux_body_tint`]).
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn body_tint_hook(_: usize, _: &Logger, _: &phoecord_transport::config::Config) -> bool {
+    false
+}
+
+/// Linux: MessageLogger's red text, prepared in the views' hook set, which `install_ui` installs
+/// with the other threads held.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn prepare_linux_body_tint(log: &Logger, set: &mut crate::hook::HookSet, base: usize) {
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    if let Some(found) = body_tint_found(log, &config) {
+        body_tint_place(set, base, log, found, body_red_wanted(&config), |_| Ok(()));
     }
 }
 
@@ -4442,9 +5533,16 @@ pub fn message_click_to_proxy(
 const ROW_CLICK_WAIT: Duration = Duration::from_millis(400);
 
 /// [`message_click_to_proxy`] on a thread of its own, waited for at most [`ROW_CLICK_WAIT`].
-fn message_click_waiting(
+pub(crate) fn message_click_waiting(
     press: crate::hooks::message_click::Press,
 ) -> Result<Vec<(phoecord_core::MessageCommand, u64)>, String> {
+    // On Linux the text listener may have needed the same answer on mouse-down.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    if let Some((window, _)) = crate::hooks::click::last_context()
+        && let Some(answer) = crate::hooks::message_click::selection::take(window, press)
+    {
+        return answer;
+    }
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
         .name("phoecord-row-click".into())
@@ -4879,4 +5977,70 @@ pub fn toolbox_surface(
         )
     };
     hooks.add(crate::found::View::WindowChrome, surface);
+}
+
+/// Serves and draws `theme`'s `[background]` picture, or stops drawing one (3.1.4). Does nothing
+/// while the background surface is not registered. The loopback server starts on the first
+/// picture.
+#[cfg(any(all(windows, target_arch = "x86_64"), target_os = "macos"))]
+pub(crate) fn apply_background(theme: &crate::theme::Theme, log: &Logger) {
+    use crate::theme::serve::PictureServer;
+    static SERVER: std::sync::OnceLock<Option<PictureServer>> = std::sync::OnceLock::new();
+    if !crate::worker::BACKGROUND_ON.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let Some(background) = &theme.background else {
+        if let Some(Some(server)) = SERVER.get() {
+            let _ = server.set(None);
+        }
+        crate::hooks::background::set_url(None);
+        return;
+    };
+    let server = SERVER.get_or_init(|| match PictureServer::start() {
+        Ok(server) => Some(server),
+        Err(e) => {
+            log.log(&format!("background: off (no loopback server: {e})"));
+            None
+        }
+    });
+    let Some(server) = server else {
+        return;
+    };
+    match server.set(Some(&background.image)) {
+        Ok(url) => {
+            crate::hooks::background::set_url(url.as_deref());
+            log.log(&format!("background: {}", background.image.display()));
+        }
+        Err(e) => {
+            crate::hooks::background::set_url(None);
+            log.log(&format!("background: not drawn ({e})"));
+        }
+    }
+}
+
+fn located_img_images(base: usize) -> Result<crate::hooks::image::Images, String> {
+    use crate::hooks::element::{Two, returns_through_slot};
+    use crate::hooks::image::{Images, ImgPicture};
+    let found = crate::structural::current()
+        .ok_or("no structural locators")?
+        .targets
+        .tweaks
+        .img
+        .as_ref()
+        .map_err(Clone::clone)?;
+    // SAFETY: each address is the structural locator's match for that function in this image;
+    // both return through a slot, called through the x86-shaped thunk.
+    Ok(unsafe {
+        Images::from_img(ImgPicture {
+            new: std::mem::transmute::<
+                usize,
+                unsafe extern "C-unwind" fn(usize, usize, usize, usize),
+            >(returns_through_slot(base + found.new)),
+            into_any: std::mem::transmute::<usize, Two>(returns_through_slot(
+                base + found.into_any,
+            )),
+            size: found.size,
+            style_box: found.style_box,
+        })
+    })
 }

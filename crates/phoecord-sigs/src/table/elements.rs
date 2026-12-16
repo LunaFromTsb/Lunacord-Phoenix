@@ -587,18 +587,45 @@ fn interactivity_getter(ix: &Index<'_>, gpui: &Gpui) -> Found<usize> {
     };
     let ret = ix.isa.ret();
     let mut want = shape(&style_mut.steps());
-    let through = style_mut
-        .steps()
+    let steps = style_mut.steps();
+    // The style's load out of the box: into the return register, through it on x86-64, through
+    // the register the box was loaded into on arm64 (`ldr x8, [x0, #8]; ldr x0, [x8, #0x410]`),
+    // where the getter loads the box into `x0` itself.
+    let through = steps
         .iter()
-        .position(|step| matches!(step.op, Op::Load { reg, base, .. } if reg == ret && base == ret))
+        .position(|step| match step.op {
+            Op::Load { reg, base, .. } if reg == ret => {
+                base == ret || ix.isa == crate::index::Isa::Aarch64
+            }
+            _ => false,
+        })
         .ok_or("Div::style_mut loads nothing out of the box")?;
+    if let Op::Load { base: boxed, .. } = steps[through].op
+        && boxed != ret
+        && let Some(load) = want[..through]
+            .iter_mut()
+            .rev()
+            .find(|op| matches!(op, Op::Load { reg, .. } if *reg == boxed))
+        && let Op::Load { reg, .. } = load
+    {
+        *reg = ret;
+    }
     want.remove(through);
+    // Up to the panic's call: on arm64 the code after it (a cold block `LC_FUNCTION_STARTS` gives
+    // no start of its own) runs into the function's bounds.
+    let upto_panic = |mut ops: Vec<Op>| {
+        if let Some(call) = ops.iter().position(|op| matches!(op, Op::Call(_))) {
+            ops.truncate(call + 1);
+        }
+        ops
+    };
+    let want = upto_panic(want);
     let mut getters = ix
         .call_sites(panic)
         .into_iter()
         .filter_map(|site| ix.function(site))
         .filter(|func| func.start != style_mut.start && func.size() <= SMALL)
-        .filter(|func| shape(&func.steps()) == want)
+        .filter(|func| upto_panic(shape(&func.steps())) == want)
         .map(|func| func.start)
         .collect::<Vec<_>>();
     getters.sort_unstable();
@@ -623,6 +650,9 @@ fn shape(steps: &[Step]) -> Vec<Op> {
 /// `StyleRefinement::default(out)`: the function whose opening stores auto ([`NO_LENGTH`]) into
 /// each inset and size of the style its first argument points to.
 fn style_default(ix: &Index<'_>, layout: &GpuiLayout) -> Found<usize> {
+    if ix.isa == crate::index::Isa::Aarch64 {
+        return style_default_arm64(ix, layout);
+    }
     const HEAD: usize = 24;
     let out = ix.isa.arg(0).ok_or("no first argument register")?;
     let want = layout
@@ -654,12 +684,79 @@ fn style_default(ix: &Index<'_>, layout: &GpuiLayout) -> Found<usize> {
     one("StyleRefinement::default", &defaults)
 }
 
+/// [`style_default`] on arm64: the style comes back through `x8`, and auto is a register set to
+/// [`NO_LENGTH`] (`mov w9, #-2`) stored by `str` or `stp`, through `x8` or a copy of it.
+fn style_default_arm64(ix: &Index<'_>, layout: &GpuiLayout) -> Found<usize> {
+    const HEAD: usize = 64;
+    let slot = ix.isa.slot().ok_or("no return slot register")?;
+    let want = layout
+        .style
+        .inset
+        .iter()
+        .chain(&layout.style.size)
+        .filter_map(|&at| isize::try_from(at).ok())
+        .collect::<Vec<_>>();
+    let defaults = ix
+        .heads(HEAD, |head| {
+            let autos = auto_stores(head, slot);
+            want.iter().all(|at| autos.contains(at))
+        })
+        .iter()
+        .map(|func| func.start)
+        .collect::<Vec<_>>();
+    one("StyleRefinement::default", &defaults)
+}
+
+/// The offsets from `out` (or a register copied from it) that `steps` store [`NO_LENGTH`] at, four
+/// bytes each, from registers set to it.
+fn auto_stores(steps: &[Step], out: Reg) -> Vec<isize> {
+    let mut values: std::collections::HashMap<Reg, u64> = std::collections::HashMap::new();
+    let mut outs = vec![out];
+    let mut autos = Vec::new();
+    let mut put = |value: Option<&u64>, offset: isize, size: u8| {
+        let Some(&value) = value else { return };
+        for i in 0..usize::from(size / 4).min(2) {
+            if (value >> (32 * i)) & 0xffff_ffff == NO_LENGTH {
+                autos.push(offset + 4 * i as isize);
+            }
+        }
+    };
+    for step in steps {
+        match step.op {
+            Op::Imm { reg, value } => {
+                values.insert(reg, value);
+            }
+            Op::Move { dst, src } if outs.contains(&src) => outs.push(dst),
+            Op::Store {
+                value: Value::Reg(reg),
+                base,
+                offset,
+                size,
+            } if outs.contains(&base) => put(values.get(&reg), offset, size),
+            Op::StorePair {
+                values: [a, b],
+                base,
+                offset,
+                size,
+            } if outs.contains(&base) => {
+                put(values.get(&a), offset, size);
+                put(values.get(&b), offset + isize::from(size), size);
+            }
+            _ => {}
+        }
+    }
+    autos
+}
+
 /// Where `Interactivity::paint` takes a `Div`'s click listeners out (`element_click`): the one
 /// function of `div.rs` that takes listener lists out of an interactivity (each a load of the
 /// length, then the stores of an empty `Vec`: 0, its alignment 8, 0) takes three in a row,
 /// `0x18` bytes apart (mouse down, click, mouse up: `0x2d0`, `0x2e8`, `0x300` on 2498 and
 /// 2.0.101321); the click list is the middle one.
 fn click_take(ix: &Index<'_>, layout: &GpuiLayout) -> Found<usize> {
+    if ix.isa == crate::index::Isa::Aarch64 {
+        return click_take_arm64(ix, layout);
+    }
     const BACK: usize = 6;
     let max = isize::try_from(layout.div.interactivity_size).map_err(|e| e.to_string())?;
     let sp = ix.isa.sp();
@@ -719,6 +816,82 @@ fn click_take(ix: &Index<'_>, layout: &GpuiLayout) -> Found<usize> {
     }
 }
 
+/// [`click_take`] on arm64 (macOS, P.89), where the takes are interleaved and the empty `Vec`s
+/// partly written with `q` stores: a list at `o` is taken when its length is loaded from
+/// `[base, o + 0x10]` and its pointer set to the alignment 8 (a register holding 8 stored at
+/// `o + 8`). The click list is the middle of three such lists `0x18` apart (macOS 2.0.101321:
+/// `0x2d0`, `0x2e8`, `0x300`), and the site is its length's load.
+fn click_take_arm64(ix: &Index<'_>, layout: &GpuiLayout) -> Found<usize> {
+    let max = isize::try_from(layout.div.interactivity_size).map_err(|e| e.to_string())?;
+    let sp = ix.isa.sp();
+    let frame: Reg = 29;
+    let mut found = Vec::new();
+    for func in ix.source("div.rs").iter() {
+        let steps = func.flat_steps();
+        let mut eights = [false; 32];
+        let mut lengths = HashMap::<(Reg, isize), usize>::new();
+        let mut pointers = Vec::<(Reg, isize)>::new();
+        for step in &steps {
+            match step.op {
+                Op::Load {
+                    base,
+                    offset,
+                    size: 8,
+                    ..
+                } if base != sp && base != frame => {
+                    lengths.entry((base, offset)).or_insert(step.at);
+                }
+                Op::Store {
+                    value: Value::Reg(value),
+                    base,
+                    offset,
+                    size: 8,
+                } if base != sp && base != frame && eights[usize::from(value)] => {
+                    pointers.push((base, offset));
+                }
+                _ => {}
+            }
+            if let Op::Imm { reg, value } = step.op {
+                eights[usize::from(reg)] = value == 8;
+            } else {
+                for reg in 0..32_u8 {
+                    if step.writes & 1 << reg != 0 {
+                        eights[usize::from(reg)] = false;
+                    }
+                }
+            }
+        }
+        let taken = |base: Reg, list: isize| {
+            pointers
+                .contains(&(base, list + 8))
+                .then(|| lengths.get(&(base, list + 0x10)).copied())
+                .flatten()
+        };
+        let mut takes = pointers
+            .iter()
+            .map(|&(base, at)| (base, at - 8))
+            .filter(|&(_, list)| list > 0 && list + 0x48 <= max)
+            .filter_map(|(base, list)| {
+                let site = taken(base, list + 0x18)?;
+                (taken(base, list).is_some() && taken(base, list + 0x30).is_some())
+                    .then_some((list + 0x18, site))
+            })
+            .collect::<Vec<_>>();
+        takes.sort_unstable();
+        takes.dedup();
+        if !takes.is_empty() {
+            found.push(takes);
+        }
+    }
+    match &found[..] {
+        [takes] => match takes[..] {
+            [(_, site)] => Ok(site),
+            _ => Err(format!("Interactivity::paint takes {takes:x?}")),
+        },
+        _ => Err(format!("{} functions take listener lists", found.len())),
+    }
+}
+
 /// Where layout reads a `Div`'s element id (`element_id`): a load of the interactivity box, a
 /// compare of its id's tag with `0xff` (`None`), a branch and the id's address taken for the
 /// clone, in a function that checks the element is not taken as `Div::style_mut` does. Some builds compile the reader twice (one per element type); the copies must agree on
@@ -739,6 +912,10 @@ fn id_read(ix: &Index<'_>, gpui: &Gpui) -> Found<usize> {
     let mut found = Vec::new();
     for func in &readers {
         let steps = func.flat_steps();
+        if ix.isa == crate::index::Isa::Aarch64 {
+            found.extend(id_reads_arm64(&steps));
+            continue;
+        }
         for window in steps.windows(4) {
             let (
                 Op::Load {
@@ -775,6 +952,47 @@ fn id_read(ix: &Index<'_>, gpui: &Gpui) -> Found<usize> {
         Some(_) => Err(format!("element id readers disagree: {found:x?}")),
         None => Err("element id reader matched 0 times".to_owned()),
     }
+}
+
+/// [`id_read`]'s pattern on arm64, which has no compare with memory: the box's load, the id
+/// tag's byte load through it, `cmp wN, #0xff`, a branch, and the id's address taken off the box
+/// (macOS 2.0.101321: `0x390`).
+fn id_reads_arm64(steps: &[Step]) -> Vec<(usize, isize)> {
+    const SP: Reg = 31;
+    const FRAME: Reg = 29;
+    steps
+        .windows(5)
+        .filter_map(|window| {
+            let (
+                Op::Load {
+                    reg: boxed,
+                    base: element,
+                    size: 8,
+                    ..
+                },
+                Op::Load {
+                    reg: tag,
+                    base,
+                    offset: id,
+                    size: 1,
+                },
+                Op::Cmp { reg, value: 0xff },
+                Op::Branch(_),
+            ) = (window[0].op, window[1].op, window[2].op, window[3].op)
+            else {
+                return None;
+            };
+            // The box is loaded out of the element, not reloaded from a spill.
+            if base != boxed || reg != tag || id <= 0 || [SP, FRAME].contains(&element) {
+                return None;
+            }
+            let addressed = matches!(
+                window[4].op,
+                Op::Offset { base: b, offset, .. } if b == boxed && offset == id
+            );
+            addressed.then_some((window[0].at, id))
+        })
+        .collect()
 }
 
 /// The copies of `Entity<FieldState>::read`: the small functions naming `FieldState` in their
@@ -816,10 +1034,16 @@ fn input_value<'ix>(ix: &'ix Index<'ix>, fields: &TextFields) -> Found<(usize, V
             }
         }
     }
-    let state = ix.isa.arg(1).ok_or("no second argument register")?;
+    // `value(out, state)` returns its `SharedString` through a slot: the state is the argument
+    // past it, the second on x86-64 and `x0` on arm64, whose slot is `x8`.
+    let state = ix.isa.slot_arg(0).ok_or("no state argument register")?;
     let tests_tag = |value: usize| {
         ix.func(value).is_ok_and(|func| {
-            func.steps().iter().take(8).any(|step| {
+            let steps = func.steps();
+            if ix.isa == crate::index::Isa::Aarch64 {
+                return loads_tag(&steps[..steps.len().min(8)], state);
+            }
+            steps.iter().take(8).any(|step| {
                 matches!(
                     step.op,
                     Op::CmpMem {
@@ -845,6 +1069,43 @@ fn input_value<'ix>(ix: &'ix Index<'ix>, fields: &TextFields) -> Found<(usize, V
             "FieldState::value has no clear winner: {ranked:x?}"
         )),
     }
+}
+
+/// Whether `opening` loads the tag byte of the `SharedString` at `state` and compares it with
+/// [`ARC_STRING`], as `FieldState::value` opens on arm64 (`ldrb w9, [x0, #0x98]!; cmp w9, #0x19`
+/// on macOS 2.0.101321). The `add x0, x1, #0x28` an entity read opens with is no tag test, which
+/// x86-64's looser test would take for one (P.89).
+fn loads_tag(opening: &[Step], state: Reg) -> bool {
+    opening.iter().enumerate().any(|(at, step)| {
+        let loaded = match (step.op, step.native) {
+            (
+                Op::Load {
+                    reg, base, size: 1, ..
+                },
+                _,
+            ) if base == state => Some(reg),
+            // A pre-indexed load (`ldrb w9, [x0, #0x98]!`), which lowers to `Op::Other`.
+            (
+                _,
+                crate::index::Native::Arm64(crate::arm64::Insn::Writeback {
+                    rt,
+                    rn,
+                    imm,
+                    load: true,
+                }),
+            ) if rn == state && imm > 0 => Some(rt),
+            _ => None,
+        };
+        loaded.is_some_and(|reg| {
+            opening[at + 1..].iter().take(2).any(|next| {
+                next.op
+                    == Op::Cmp {
+                        reg,
+                        value: ARC_STRING,
+                    }
+            })
+        })
+    })
 }
 
 /// The first `FieldState` read copy (`element_input_read`) that a small reader calls first, with
@@ -902,7 +1163,8 @@ fn input_read(ix: &Index<'_>, value: usize, reads: &[Func<'_>]) -> Found<usize> 
         }
     }
     if found.is_empty() {
-        found = handed_reads(ix, value, &starts, ret, second);
+        let state = ix.isa.slot_arg(0).ok_or("no state argument register")?;
+        found = handed_reads(ix, value, &starts, ret, state);
     }
     // The copies are one function compiled many times; any behaves the same. The first in the
     // image is taken, which on 2498 is the AOB table's.
@@ -912,16 +1174,14 @@ fn input_read(ix: &Index<'_>, value: usize, reads: &[Func<'_>]) -> Found<usize> 
         .ok_or_else(|| "Entity<FieldState>::read matched 0 times".to_owned())
 }
 
-/// The read copies whose result a caller of any size hands straight to `value` as its second
+/// The read copies whose result a caller of any size hands straight to `value` as its state
 /// argument: Canary 2.0.101441 inlines the small readers, and its two read copies left are
 /// called from inside large views.
-fn handed_reads(
-    ix: &Index<'_>,
-    value: usize,
-    reads: &[usize],
-    ret: Reg,
-    second: Reg,
-) -> Vec<usize> {
+///
+/// On arm64 the state argument is `x0`, the register the read returns in, so the result is
+/// handed on by leaving it there: nothing between the two calls writes it (P.89, macOS
+/// 2.0.101321, whose readers open with outlined prologue calls the small-reader shape misses).
+fn handed_reads(ix: &Index<'_>, value: usize, reads: &[usize], ret: Reg, state: Reg) -> Vec<usize> {
     let mut found = Vec::new();
     for &read in reads {
         for site in ix.call_sites(read) {
@@ -939,13 +1199,18 @@ fn handed_reads(
                 continue;
             };
             let at_value = at_read + 1 + next;
-            let handed = steps[at_read + 1..at_value].iter().any(|step| {
-                step.op
-                    == Op::Move {
-                        dst: second,
-                        src: ret,
-                    }
-            });
+            let between = &steps[at_read + 1..at_value];
+            let handed = if state == ret {
+                between.iter().all(|step| step.writes & (1 << ret) == 0)
+            } else {
+                between.iter().any(|step| {
+                    step.op
+                        == Op::Move {
+                            dst: state,
+                            src: ret,
+                        }
+                })
+            };
             if steps[at_value].op == Op::Call(value) && handed {
                 found.push(read);
             }
@@ -1004,6 +1269,13 @@ fn input_new(ix: &Index<'_>, fields: &TextFields) -> Found<usize> {
     }
     found.sort_unstable();
     found.dedup();
+    // The small page helper that loads the app from its fourth argument disambiguates several
+    // copies. On macOS arm64 2.0.101321 the input's `cx.new(FieldState::new)` copy is called from a
+    // large page function, not such a helper, but there is only ever one copy there, so it is
+    // unambiguous on its own (P.89).
+    if found.is_empty() && copies.len() == 1 {
+        return Ok(copies[0]);
+    }
     one("cx.new(FieldState::new) behind a page helper", &found)
 }
 
@@ -1267,7 +1539,12 @@ pub fn avatar_layout(ix: &Index<'_>) -> Found<AvatarLayout> {
 /// The source of `BaseUserProfileBanner`, the banner of a profile and a popout.
 const BANNER_SOURCE: &str = "features_ui/profile_banner.rs";
 /// The names of the banner's render closures, in address order.
-pub const BANNER_RENDERS: [&str; 3] = ["banner_render", "banner_render_2", "banner_render_3"];
+pub const BANNER_RENDERS: [&str; 4] = [
+    "banner_render",
+    "banner_render_2",
+    "banner_render_3",
+    "banner_render_4",
+];
 
 /// ViewIcons' click on a profile's banner (P.1): the closures GPUI's cached component path calls
 /// to render `BaseUserProfileBanner`, `(out, &&RefCell<Option<Banner>>, window, cx) -> out`.
@@ -1275,7 +1552,9 @@ pub const BANNER_RENDERS: [&str; 3] = ["banner_render", "banner_render_2", "bann
 /// The banner's own render is the one function that can panic in [`BANNER_SOURCE`]. The closures
 /// are its small callers: each takes the banner out of its cell, calls the render and turns the
 /// element into an `AnyElement`. 0.1.0.2498 compiles three byte-identical ones (0x148c699b0,
-/// 0x148c87ba0, 0x148ca9780), one per crate that draws a banner.
+/// 0x148c87ba0, 0x148ca9780), one per crate that draws a banner. Linux 2.0.101652 and 2.0.101828
+/// compile four: two take the banner out of a `RefCell`, two out of a bare `Option`, both of which
+/// the loader reads.
 ///
 /// The render used to be each closure's first call; on Canary 2.0.101405 a cache-slot helper
 /// (`RefCell`'s take, or GPUI's own cached-element check) is called first instead, pushing the
@@ -1344,6 +1623,59 @@ const AT_ME: &[u8] = b"\xc0\x04/@me\x00";
 /// command's toggle, three calls down. The first in the image is the step, the second its twin
 /// (as in 0.1.0.2498's table). 2.0.101321 and 2.0.101329 have no such future: no loader of
 /// `"command"` reaches `reaction_add` within four calls there.
+///
+/// Windows Stable 2.0.101652 (task 2.4.34, issue #868) also misses both: unlike 2.0.101321 and
+/// 2.0.101329, this is not just a depth-limited search giving up early. Walking `reaction_add`'s
+/// callers backward to a fixed point (no new caller past depth 5) finds only the ordinary
+/// click-driven reaction futures (`locate::reactions::reaction_polls`'s and `burst_entry`'s own
+/// chain); no function anywhere in that closure loads `"command"` or anything resembling it. So
+/// on this build the composer step either does not reach `reaction_add` through any call this
+/// walk can see (dynamic dispatch, a vtable `poll`), or the feature's shape changed enough that
+/// `"command"` is the wrong anchor. Left missing rather than guessed at; the next pass needs the
+/// real binary in a disassembler, not another tweak to this search.
+///
+/// [`expand`] tried exactly the dynamic-dispatch half of that guess: a `call [reg + offset]`
+/// through a register [`flow::walk`] resolves to [`flow::Val::Addr`] (a `lea` of a static vtable
+/// loaded earlier in the function, the shape a boxed `dyn Future::poll` call stores) is an edge
+/// [`Func::calls`] drops — the decoder leaves it as [`Op::Other`] since it never resolves the
+/// target itself. Confirmed on 2.0.101652: of the 445 functions that load `"command"`, several
+/// hundred pass the size and direct-call filters, and with this edge added none of them, at the
+/// walk's own depth limit, reach `reaction_add` either directly or through a resolvable vtable
+/// call. That rules out "a vtable call this walk couldn't see" as the cause here — it agrees with
+/// the backward closure above that nothing in `"command"`'s reachable set touches `reaction_add`
+/// at all, static or dynamic. So the remaining half of the guess stands: `"command"` is the wrong
+/// anchor on this build, or the feature route no longer passes through any call this binary's
+/// code makes. Kept as a real improvement regardless (it is the correct edge for *some* future
+/// vtable-shaped miss), but it does not close this one; the next pass still needs a live run or a
+/// disassembler pass on the actual composer code, not another static anchor swap.
+fn expand(ix: &Index<'_>, start: usize) -> Vec<usize> {
+    let Ok(func) = ix.func(start) else {
+        return Vec::new();
+    };
+    let mut callees = func.calls();
+    #[cfg(desktop_locators)]
+    {
+        let steps = func.steps();
+        let regs = locate::regs_of(ix, &steps);
+        for (step, before) in steps.iter().zip(&regs) {
+            if matches!(step.op, Op::Other)
+                && matches!(
+                    step.native,
+                    crate::index::Native::X86(iced_x86::Mnemonic::Call)
+                )
+                && let Some((base, offset, _)) = locate::x86_memory(ix, step)
+                && let flow::Val::Addr(table) = before[usize::from(base)]
+                && let Some(slot) = table.checked_add_signed(offset)
+                && let Some(callee) = ix.image.read_usize(slot)
+                && ix.image.is_code(callee)
+            {
+                callees.push(callee);
+            }
+        }
+    }
+    callees
+}
+
 pub fn reaction_steps(ix: &Index<'_>, add: usize) -> Found<(usize, usize)> {
     const STEP: usize = 0x1000;
     const DEPTH: usize = 3;
@@ -1353,10 +1685,7 @@ pub fn reaction_steps(ix: &Index<'_>, add: usize) -> Found<(usize, usize)> {
         for _ in 0..DEPTH {
             let mut next = Vec::new();
             for start in frontier {
-                let Ok(func) = ix.func(start) else {
-                    continue;
-                };
-                for callee in func.calls() {
+                for callee in expand(ix, start) {
                     if callee == add {
                         return true;
                     }

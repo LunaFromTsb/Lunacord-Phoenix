@@ -14,7 +14,7 @@ use super::actions::Actions;
 use super::contrast::Palette;
 use super::kit::{Node, Press, Size, Surface};
 use super::motion::{ENTER, Entrance, Key, Motions};
-use super::profile::{Action, Facts, Kind, Platform, Section};
+use super::profile::{Action, Facts, Kind, Platform, Section, Status};
 use phoecord_plugins::{show_connections, view_icons};
 use phoecord_transport::menu::MenuClick;
 use std::collections::HashSet;
@@ -133,13 +133,17 @@ impl Ctx<'_> {
     }
 }
 
-fn glyph(platform: Platform) -> &'static str {
-    match platform {
-        Platform::Desktop => "🖥",
-        Platform::Mobile => "📱",
-        Platform::Web => "🌐",
-        Platform::Embedded => "🎮",
-        Platform::Vr => "🥽",
+/// A platform's icon: the client's own vector tinted in the status colour (as Vencord's), its
+/// glyph where it cannot be built.
+fn platform_icon(platform: Platform, status: Status, palette: &Palette) -> Node {
+    Node::Icon {
+        path: crate::hooks::member_row::platform_icon(platform),
+        size: 14.0,
+        color: palette
+            .status(status)
+            .rgb()
+            .unwrap_or(crate::hooks::member_nodes::status_rgba(status) >> 8),
+        text: crate::hooks::member_row::platform_glyph(platform).to_owned(),
     }
 }
 
@@ -187,12 +191,8 @@ fn platforms(facts: &Facts, section: &Section, palette: &Palette) -> Vec<Node> {
             Node::row(
                 6.0,
                 vec![
-                    Node::dot(tone, 8.0),
-                    Node::text(
-                        format!("{} {}", glyph(platform), row.text),
-                        palette.text,
-                        Size::Small,
-                    ),
+                    platform_icon(platform, status, palette),
+                    Node::text(row.text.clone(), palette.text, Size::Small),
                 ],
             )
             .surface(Surface::Pill(tone))
@@ -511,7 +511,7 @@ mod tests {
     }
 
     #[test]
-    fn platforms_are_pills_with_a_status_dot() {
+    fn platforms_are_pills_in_the_status_tone() {
         let facts = Facts {
             platforms: vec![
                 (Platform::Desktop, Status::Online),
@@ -537,8 +537,8 @@ mod tests {
             out[0].texts(),
             [
                 "PHOENIX-PROFILE-PLATFORMS",
-                "🖥 phoenix-profile-platform-desktop",
-                "📱 phoenix-profile-platform-mobile"
+                "phoenix-profile-platform-desktop",
+                "phoenix-profile-platform-mobile"
             ]
         );
     }

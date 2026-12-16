@@ -356,7 +356,7 @@ impl<M: Memory + Send + Sync + 'static, S: ToolboxSource> ToolboxHook<M, S> {
         // SAFETY: forwarded.
         unsafe {
             self.builders
-                .overlay(&self.memory, call.out, &[built.element], at)
+                .overlay_named(&self.memory, call.out, &[built.element], at, ID)
         }
     }
 
@@ -396,9 +396,10 @@ impl<M: Memory + Send + Sync + 'static, S: ToolboxSource> ToolboxHook<M, S> {
             };
             match self.builders.block(&row) {
                 // The children are used in the block: never again.
-                Ok(built) => self
-                    .builders
-                    .overlay(&self.memory, call.out, &[built.element], at),
+                Ok(built) => {
+                    self.builders
+                        .overlay_named(&self.memory, call.out, &[built.element], at, ID)
+                }
                 Err(e) => Err(e),
             }
         }
@@ -656,3 +657,5 @@ mod tests {
         assert_eq!(lines.lock().unwrap().len(), 1);
     }
 }
+
+const ID: &str = "lunacord-toolbox";

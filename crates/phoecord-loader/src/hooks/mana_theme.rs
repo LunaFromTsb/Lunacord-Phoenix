@@ -435,6 +435,14 @@ pub enum ReadBack {
 }
 
 impl ReadBack {
+    /// The client's `Option<GradientTheme>` tag, when the global was read.
+    pub fn gradient(&self) -> Option<u8> {
+        match self {
+            ReadBack::Read { gradient, .. } => Some(*gradient),
+            ReadBack::Unreadable(_) => None,
+        }
+    }
+
     /// One log line: `expected` is the colour the theme writes at the probe slot.
     pub fn line(&self, expected: Option<u32>) -> String {
         match self {
@@ -510,6 +518,12 @@ impl Engine {
 
     pub fn palette(&self) -> &Palette {
         &self.palette
+    }
+
+    /// The value of the client's `Option<GradientTheme>` tag that means `None` (no Nitro colour
+    /// theme); any other value is a gradient theme in the client's own copy of the theme.
+    pub fn gradient_none(&self) -> u8 {
+        self.shape.layout.gradient_none
     }
 
     /// Whether the client's installed theme has been seen: [`Client::global`] has one to give.
@@ -745,7 +759,7 @@ impl Engine {
 }
 
 #[cfg(native_hooks)]
-pub use install::{Targets, log_line, on_frame, prepare, set_theme, settings_opened};
+pub use install::{Targets, apply_now, log_line, on_frame, prepare, set_theme, settings_opened};
 
 /// Plain Rust detours and calls, C-like signatures: the same on Windows and Linux (3.4.4). On
 /// Linux 2.0.101321 `set_global` takes `(app, value)` in `rdi`/`rsi`, `global` and `sync_theme`
@@ -831,11 +845,18 @@ mod install {
             true
         }
 
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
         unsafe fn write(&self, addr: usize, bytes: &[u8]) -> bool {
             // SAFETY: the trait's contract; written on the client's UI thread, the one that
             // reads its colours.
             unsafe { crate::linux::memory::write_protected(addr, bytes) }.is_ok()
+        }
+
+        #[cfg(target_os = "macos")]
+        unsafe fn write(&self, addr: usize, bytes: &[u8]) -> bool {
+            // SAFETY: the trait's contract; written on the client's UI thread, the one that
+            // reads its colours.
+            unsafe { crate::macos::memory::write_data(addr, bytes) }
         }
 
         unsafe fn set_global(&self, app: usize, theme: *mut u8) {
@@ -892,6 +913,8 @@ mod install {
     static OVERLAY: AtomicUsize = AtomicUsize::new(0);
     /// A theme waits for the UI thread: the overlay render checks this one load.
     static PENDING: AtomicBool = AtomicBool::new(false);
+    /// The client's `&mut App` the overlay render last passed in: one for the life of the process.
+    static APP: AtomicUsize = AtomicUsize::new(0);
     /// The settings modal drew for the first time: the next frame reads the theme back and logs it.
     static SETTINGS_OPENED: AtomicBool = AtomicBool::new(false);
     /// How many times the client installed a theme through the detour.
@@ -977,9 +1000,23 @@ mod install {
         }?;
         ORIGINAL.store(hook.original() as usize, Ordering::Release);
         if let Some((at, _)) = targets.overlay {
+            // macOS (P.89): the render returns through `x8`, which a plain detour would clobber:
+            // a stub hands the entry the slot first, and the original is called through a thunk
+            // that moves it back to `x8`.
+            #[cfg(target_os = "macos")]
+            let entry =
+                crate::macos::call::sret_entry(overlay_entry as Overlay as *const () as usize)
+                    .map_err(|e| HookError::Detour(format!("{e:?}")))?;
+            #[cfg(not(target_os = "macos"))]
+            let entry = overlay_entry as Overlay as *const () as usize;
             // SAFETY: the caller's contract; `overlay_entry` passes every argument on.
-            let hook = unsafe { set.add(at as *const (), overlay_entry as Overlay as *const ()) }?;
-            OVERLAY.store(hook.original() as usize, Ordering::Release);
+            let hook = unsafe { set.add(at as *const (), entry as *const ()) }?;
+            #[cfg(target_os = "macos")]
+            let original = crate::macos::call::sret_thunk(hook.original() as usize)
+                .map_err(|e| HookError::Detour(format!("{e:?}")))?;
+            #[cfg(not(target_os = "macos"))]
+            let original = hook.original() as usize;
+            OVERLAY.store(original, Ordering::Release);
         }
         Ok(unknown)
     }
@@ -1078,10 +1115,20 @@ mod install {
         a4: usize,
         a5: usize,
     ) -> usize {
-        if PENDING.load(Ordering::Acquire)
-            && let Some(state) = STATE.get()
-        {
-            flush(state, [a0, a1, a2, a3, a4, a5]);
+        if let Some(state) = STATE.get() {
+            if PENDING.load(Ordering::Acquire) {
+                flush(state, [a0, a1, a2, a3, a4, a5]);
+            } else if APP.load(Ordering::Relaxed) == 0 && state.overlay_args != 0 {
+                // No theme waits yet (the default one at start): the app is kept all the same,
+                // for a pick made in the settings page before any later render.
+                let args = [a0, a1, a2, a3, a4, a5];
+                if let Some(app) = ProcessMemory
+                    .word(args[state.overlay_args - 1])
+                    .filter(|&app| app != 0)
+                {
+                    APP.store(app, Ordering::Release);
+                }
+            }
         }
         // SAFETY: the trampoline, stored before the detour went on; every argument passed on.
         unsafe {
@@ -1103,9 +1150,31 @@ mod install {
             PENDING.store(false, Ordering::Release);
             return turn_off(state, "the overlay render's context holds no app");
         };
+        APP.store(app, Ordering::Release);
         // SAFETY: the overlay render runs on the UI thread with the app of its context, and the
         // main window draws only once the client installed its theme.
         unsafe { flush_with(state, app, "overlay render") };
+    }
+
+    /// Installs the waiting theme at once, from the themes picker's click on the UI thread, with
+    /// the app the overlay render passed in earlier: the client's settings page does not draw
+    /// the overlay render, so the theme would wait until the page is left. `false` when none
+    /// waits or no render has run yet (the next one installs it as before).
+    pub fn apply_now() -> bool {
+        let app = APP.load(Ordering::Acquire);
+        let Some(state) = STATE.get() else {
+            return false;
+        };
+        if app == 0
+            || !PENDING.load(Ordering::Acquire)
+            || state.off.load(Ordering::Relaxed)
+            || INSIDE.with(Cell::get)
+        {
+            return false;
+        }
+        // SAFETY: the picker's click runs on the client's UI thread, as the client's own theme
+        // switches do; `app` is the client's app, which lives as long as the process.
+        unsafe { flush_with(state, app, "themes picker") }
     }
 
     /// Installs the waiting theme with the client's `&mut App`, then reads it back.
@@ -1200,9 +1269,6 @@ mod install {
     /// On the client's UI thread with its own app, the client's theme installed.
     unsafe fn read_back(state: &State, engine: &Engine, app: usize, when: &str) {
         let forced = when.starts_with("the settings");
-        if !forced && state.checks.load(Ordering::Relaxed) >= CHECKS_LOGGED {
-            return;
-        }
         let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             // SAFETY: the caller's contract.
             let at = unsafe { state.live.global(app) };
@@ -1212,6 +1278,14 @@ mod install {
             engine.read_back(&state.live, at, state.probe)
         }))
         .unwrap_or_else(|_| ReadBack::Unreadable("App::global panicked".into()));
+        // Whether a Nitro colour theme is on is kept for the Themes page and its toast, logged
+        // or not.
+        if let Some(tag) = read.gradient() {
+            crate::ui::theme_hint::note_client(tag, engine.gradient_none());
+        }
+        if !forced && state.checks.load(Ordering::Relaxed) >= CHECKS_LOGGED {
+            return;
+        }
         let mut last = state.checked.lock().unwrap_or_else(PoisonError::into_inner);
         if last.as_ref() == Some(&read) && !forced {
             return;
@@ -1743,6 +1817,32 @@ background-base-lowest = \"#ff0000\"
     }
 
     /// The read-back tells a painted table from one the engine has not seen, with the probe.
+    #[test]
+    fn the_read_back_tells_a_nitro_colour_theme_from_none() {
+        use crate::ui::theme_hint::colour_theme_on;
+        let fake = Fake::new();
+        let client = Client0::new();
+        let engine = Engine::new(SHAPE, Palette::default());
+        let tag_of = |gradient: u8| {
+            let mut v = client.value();
+            v.bytes_mut()[LAYOUT.gradient_tag] = gradient;
+            fake.install(v);
+            engine
+                .read_back(&fake, unsafe { fake.global(1) }, None)
+                .gradient()
+        };
+        // A gradient variant: the client's colour theme is on. The layout's `None`: it is not.
+        let on = tag_of(0).unwrap();
+        assert!(colour_theme_on(on, engine.gradient_none()));
+        let off = tag_of(LAYOUT.gradient_none).unwrap();
+        assert!(!colour_theme_on(off, engine.gradient_none()));
+        assert_eq!(
+            ReadBack::Unreadable("x".into()).gradient(),
+            None,
+            "an unread global says nothing"
+        );
+    }
+
     #[test]
     fn the_read_back_tells_a_painted_table_from_another() {
         let client = Client0::new();

@@ -348,6 +348,10 @@ pub mod gate_only {
     /// unchecked too.
     #[must_use]
     pub fn unchecked_build(exe: &Path, signatures: Option<&Path>) -> Option<GateOnlyWhy> {
+        // Gate-only is the Windows loader's: macOS and Linux start through the proxy.
+        if !cfg!(windows) {
+            return None;
+        }
         // A macOS Phoenix has no PE version: its bundle's Info.plist has it.
         let version = crate::pe_version::file_version(exe)
             .or_else(|| crate::discord_build::mac_bundle_version(exe));
@@ -367,9 +371,21 @@ pub mod gate_only {
     /// with a table (nothing to do), else whether the core targets were found.
     #[must_use]
     pub fn warm_structural(exe: &Path, signatures: Option<&Path>) -> Option<bool> {
+        warm_structural_with(exe, signatures, || {})
+    }
+
+    /// [`warm_structural`], calling `slow` once right before the locators read the exe (no
+    /// cached answer: the seconds of the first start after a Discord update).
+    #[must_use]
+    pub fn warm_structural_with(
+        exe: &Path,
+        signatures: Option<&Path>,
+        slow: impl FnOnce(),
+    ) -> Option<bool> {
         let version = crate::pe_version::file_version(exe)?;
         let (set, _) = SignatureSet::load_with_builtin(signatures.filter(|d| d.is_dir()));
-        (!has_table(&set, &version)).then(|| phoecord_loader::check::structurally_ready(exe))
+        (!has_table(&set, &version))
+            .then(|| phoecord_loader::check::structurally_ready_with(exe, slow))
     }
 
     /// Whether `set` holds a table for `version`, plain or with a `.text` hash suffix.

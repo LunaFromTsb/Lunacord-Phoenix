@@ -2,6 +2,13 @@
 
 All notable changes to the project ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [SemVer](https://semver.org/)). Every PR adds its line under "Unreleased"; a release moves those lines under its version and date.
 
+## [1.2.0] - 2026-12-16
+
+### Changed
+
+- Integrate upstream Windows and shared runtime improvements through ccdb1577 while retaining the custom Lunacord Phoenix MessageLogger and Windows release workflows.
+- Deleted image messages and standalone @everyone/@here messages (ignoring whitespace) always receive a red overlay; text mode keeps red text too.
+
 ## [1.1.12] - 2026-12-15
 
 ### Fixed

@@ -151,6 +151,10 @@ fn page_of(mem: &dyn Memory, this: usize, byte_at: usize) -> Option<u8> {
 
 struct State {
     page_byte: usize,
+    /// Where `self`, the window and the context are in the render's captures, when the render
+    /// takes them so (Linux 2.0.101652, `phoecord_sigs`' `settings_render_captures`).
+    #[cfg_attr(windows, allow(dead_code))]
+    captures: Option<phoecord_sigs::locate::settings::RenderCaptures>,
     log: LogFn,
     breaker: Breaker,
     page: Page,
@@ -192,8 +196,19 @@ pub unsafe fn prepare(
     page: Page,
     log: LogFn,
 ) -> Result<(), HookError> {
+    let captures = crate::structural::layouts()
+        .and_then(|layouts| layouts.settings_render_captures.as_ref().ok().copied())
+        .flatten();
+    #[cfg(windows)]
+    if captures.is_some() {
+        return Err(HookError::Detour(
+            "the settings render takes its captures struct; the Windows entry passes arguments"
+                .into(),
+        ));
+    }
     let state = State {
         page_byte,
+        captures,
         log,
         breaker: Breaker::new("settings_page"),
         page,
@@ -204,10 +219,21 @@ pub unsafe fn prepare(
             "the settings page hook is already prepared".into(),
         ));
     }
+    // macOS (P.89): the render returns through `x8`. A stub moves the slot to the first argument
+    // so [`entry`] takes the render as System V passes it, and the original is called back
+    // through a thunk that moves it to `x8` again.
+    #[cfg(target_os = "macos")]
+    let detour = crate::macos::call::sret_entry(entry as *const () as usize)?;
+    #[cfg(not(target_os = "macos"))]
+    let detour = entry as *const () as usize;
     // SAFETY: forwarded from the caller's contract; `entry` calls the original with every
     // argument register and both stack arguments re-homed, then runs the hook.
-    let hook = unsafe { set.add(render as *const (), entry as *const ()) }?;
-    ORIGINAL.store(hook.original() as usize, Ordering::Release);
+    let hook = unsafe { set.add(render as *const (), detour as *const ()) }?;
+    #[cfg(target_os = "macos")]
+    let original = crate::macos::call::sret_thunk(hook.original() as usize)?;
+    #[cfg(not(target_os = "macos"))]
+    let original = hook.original() as usize;
+    ORIGINAL.store(original, Ordering::Release);
     Ok(())
 }
 
@@ -260,7 +286,9 @@ unsafe extern "C" fn entry() {
 /// The render on Linux (System V, 3.4.4): `(sret, self, _, _, window, cx)`, all six in registers
 /// (`rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`; Linux 2.0.101321 reads the page byte through `rsi` and
 /// the app through `[r9]`), so a plain function takes them, calls the original and then the hook.
-#[cfg(target_os = "linux")]
+/// On macOS (P.89) the same, from the stub that moves `x8` first (macOS 2.0.101321 reads the
+/// window from `x3` and the app through `[x4]`).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 unsafe extern "C-unwind" fn entry(
     sret: usize,
     this: usize,
@@ -278,7 +306,20 @@ unsafe extern "C-unwind" fn entry(
             sret, this, third, fourth, window, cx,
         )
     };
-    on_entry(sret, this, window, cx);
+    // Linux 2.0.101652 renders `(sret, u16, &captures)`: `self`, the window and the context
+    // are words of the captures.
+    match STATE.get().and_then(|state| state.captures) {
+        Some(at) => {
+            let mem = ProcessMemory;
+            let word = |offset: usize| third.checked_add(offset).and_then(|at| mem.word(at));
+            if let (Some(this), Some(window), Some(cx)) =
+                (word(at.this), word(at.window), word(at.cx))
+            {
+                on_entry(sret, this, window, cx);
+            }
+        }
+        None => on_entry(sret, this, window, cx),
+    }
     out
 }
 

@@ -31,6 +31,7 @@
 pub mod aob;
 pub mod check;
 pub mod choice;
+pub mod element_ids;
 /// The typed locators of the in-process hook targets (`hooks::found` is this module). Built without
 /// the `dll` feature too: `lunacord-phoenix launch` runs the same locators on `Discord.exe` on disk to pick
 /// Phoenix's transport (2.2.8).
@@ -45,6 +46,9 @@ pub mod ipc;
 pub mod linux;
 pub mod locators;
 pub mod log;
+/// The macOS loader (P.89): its constructor, the arm64 detours and the re-signed copy it runs in.
+/// The parsing parts build on every OS.
+
 /// oneko's cat window (P.79).
 pub mod oneko_window;
 /// A server's owner the gateway never told, asked of the proxy.
@@ -114,7 +118,11 @@ pub mod start;
 #[cfg(all(windows, feature = "dll"))]
 pub mod entry;
 #[cfg(all(
-    any(windows, all(target_os = "linux", target_arch = "x86_64")),
+    any(
+        windows,
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ),
     feature = "dll"
 ))]
 pub mod hook;
@@ -123,3 +131,7 @@ pub mod hook;
 pub mod microphone;
 #[cfg(all(windows, feature = "dll"))]
 pub mod proxy_dll;
+/// Where the client's UI is: this process's windows, the other Discord processes, and whether
+/// the menu hooks are entered (2.4.34's live checks).
+#[cfg(all(windows, feature = "dll"))]
+pub mod ui_check;

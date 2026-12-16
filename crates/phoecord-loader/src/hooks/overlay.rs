@@ -144,6 +144,10 @@ pub fn on_frame(app: usize) {
     // here, within a frame of the change, not only in the two seconds after a click.
     // SAFETY: the frame callback runs on the client's UI thread, outside a draw, with its app.
     unsafe { crate::hooks::lists::repaint_if_changed(app) };
+    // MessageLogger's marks the proxy pushed (a deletion, an edit): the rows are drawn again
+    // within a frame, not after the plugin's delayed bare update.
+    // SAFETY: as above.
+    unsafe { crate::hooks::row_ui::repaint_marked(app) };
     // A theme from the live reload goes in here: the client's overlay render, where it used to
     // wait, is not drawn on an idle window. The root view then draws again, and with it every
     // view under it that is not cached: views draw from the painted tables only when they draw.
@@ -238,7 +242,7 @@ impl<M: Memory + Send + Sync + 'static> OverlayClient for WrapClient<M> {
             // returned; the stack is used once, right here.
             unsafe { stack(&self.builders, view) }.map(|stack| unsafe {
                 self.builders
-                    .overlay_column(&self.memory, at, &[stack], CORNER)
+                    .overlay_column_named(&self.memory, at, &[stack], CORNER, ID)
             })
         } else {
             None
@@ -324,6 +328,9 @@ fn is_element(mem: &dyn Memory, at: usize) -> bool {
             if a != 0 && d != 0 && v != 0 && super::in_image(v)
     )
 }
+
+/// The notification stack's element ID (element rules: `#phoecord-notifications`).
+const ID: &str = "phoecord-notifications";
 
 /// Where the cards are pinned: the window's bottom-right corner, above the chat input.
 const CORNER: Placement = Placement {

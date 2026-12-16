@@ -23,6 +23,9 @@ pub mod abi;
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub use crate::linux::memory::ProcessMemory;
+/// macOS: `mach_vm_read_overwrite` on its own task (P.89).
+#[cfg(target_os = "macos")]
+pub use crate::macos::memory::ProcessMemory;
 
 /// The client's image, as `start..end` of its mappings, once a worker set it (the Linux worker
 /// does, 3.4.4): what a check of a vtable or code pointer the client handed over compares with.
@@ -62,14 +65,16 @@ pub use detour::ProcessMemory;
 /// shared hook code builds, and every read is refused.
 #[cfg(not(any(
     all(windows, target_arch = "x86_64"),
-    all(target_os = "linux", target_arch = "x86_64")
+    all(target_os = "linux", target_arch = "x86_64"),
+    target_os = "macos"
 )))]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ProcessMemory;
 
 #[cfg(not(any(
     all(windows, target_arch = "x86_64"),
-    all(target_os = "linux", target_arch = "x86_64")
+    all(target_os = "linux", target_arch = "x86_64"),
+    target_os = "macos"
 )))]
 impl abi::Memory for ProcessMemory {
     fn read(&self, _addr: usize, buf: &mut [u8]) -> bool {
@@ -96,6 +101,9 @@ pub mod call_timer;
 pub mod calls;
 /// The picture URL hook (task 2.3.8).
 pub mod cdn;
+/// Plugins' scripts in the client's embedded web pages, through Phoenix's CEF on Linux.
+#[cfg(feature = "dll")]
+pub mod cef_scripts;
 pub mod character_counter;
 /// Translate's chat bar button over the chat input, drawn with the UI kit (task 2.4.11).
 #[cfg(feature = "dll")]
@@ -103,6 +111,8 @@ pub mod chat_bar;
 /// A click on a `div` of Lunacord's own (task 2.3.24).
 pub mod click;
 pub mod client_state;
+#[cfg(all(native_hooks, target_arch = "x86_64"))]
+mod client_string;
 /// ShikiCodeblocks' colours in the client's own code block (P.9).
 pub mod code_block;
 /// Colours outside the palette: `[remap]` on the client's colour builder (task 3.1.4).
@@ -138,6 +148,8 @@ pub mod image;
 pub mod image_zoom;
 /// The UI kit's nodes as the client's elements (task 2.4.9).
 pub mod kit_draw;
+/// MentionAvatars: an avatar beside a user mention in messages (P.36).
+pub mod mention_avatars;
 /// Which plugin entries a context menu draws for its message or channel.
 #[cfg(native_hooks)]
 pub mod menu_gate;
@@ -159,11 +171,24 @@ pub mod ctrl_enter;
 pub mod diag;
 /// Joining the client's dismiss stack, so Escape closes a modal alone (task 2.3.24).
 pub mod dismiss;
+/// The element ID recorder: a read-only container layout hook while recording (Midnight's port).
+#[cfg(native_hooks)]
+pub mod element_ids;
+#[cfg(native_hooks)]
+pub mod element_rules;
 pub mod gateway;
 /// GifPaste: the picker's GIF send is taken.
 pub mod gif_paste;
+/// BetterGifPicker: the GIF picker's constructor opens it on favourites.
+pub mod gif_picker_start;
 pub mod gif_provider;
 pub mod guard;
+/// The author's name in a message's header on Discord 2.0.x, whose headers are UI nodes:
+/// IrcColors' colour, the pronouns and the header marks (P.35, P.10).
+pub mod header_nodes;
+/// HideNitroClutter: the quest card and the rows above the DM list leave the client.
+#[cfg(feature = "dll")]
+pub mod hide_nitro_clutter;
 pub mod http;
 /// The client's text field on Lunacord's pages (task 2.3.24).
 pub mod input;
@@ -183,6 +208,9 @@ pub mod mana_theme;
 /// VoiceDownload's and PictureInPicture's buttons on the chat's own voice and video players
 /// (P.16, P.83; Discord 2.0.x).
 pub mod media_buttons;
+/// VolumeBooster's patch of the media engine's gain cap (2.0.x, `discord_media_core.dll`).
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub mod media_gain;
 /// MessageLogger's red over a deleted message's media (Vencord parity).
 pub mod media_tint;
 /// The member list's marks on Discord 2.0.x, whose rows are UI nodes.
@@ -202,6 +230,8 @@ pub mod modal;
 pub mod name_icons;
 /// NoMosaic: a message's media one under another instead of the grid (task 2.4.15).
 pub mod no_mosaic;
+/// NoSystemBadge (P.64): no unread badge on the taskbar button or in the tray.
+pub mod no_system_badge;
 /// The server that is open, read off the server list for the member list's marks.
 pub mod open_server;
 /// The overlay over the whole client, on the view-render wrap (task 2.3.21).
@@ -212,6 +242,9 @@ pub mod patched_entry;
 /// MessageLogger keeps your own deleted message in place: Phoenix's pending delete.
 #[cfg(feature = "dll")]
 pub mod pending_delete;
+/// USRBG's banners pushed by the proxy for the picture URL hook (#978).
+#[cfg(feature = "dll")]
+pub mod picture_feed;
 pub mod plain_folder_icon;
 pub mod portable;
 pub mod profile;

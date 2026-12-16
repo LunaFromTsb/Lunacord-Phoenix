@@ -1042,19 +1042,32 @@ impl<'ix> Func<'ix> {
     /// macOS setters open with a 7-instruction stub saving their arguments.
     #[must_use]
     pub fn flat_steps(&self) -> Vec<Step> {
+        self.flat_returns()
+            .into_iter()
+            .map(|(step, _)| step)
+            .collect()
+    }
+
+    /// [`Func::flat_steps`], each with the address a call it makes returns to:
+    /// the instruction after it, or for a step of an outlined stub, the
+    /// instruction after this function's call of the stub (a stub's `b T` is a
+    /// call of `T` that returns there).
+    #[must_use]
+    pub fn flat_returns(&self) -> Vec<(Step, usize)> {
         const MOST: usize = 12;
         let mut flat = Vec::new();
         for step in self.steps() {
+            let after = step.at + usize::from(step.len);
             let (target, called) = match step.op {
                 Op::Call(target) => (target, true),
                 Op::Jump(target) if !(self.start..self.end).contains(&target) => (target, false),
                 _ => {
-                    flat.push(step);
+                    flat.push((step, after));
                     continue;
                 }
             };
             let Some(mut stub) = self.ix.outlined(target, MOST) else {
-                flat.push(step);
+                flat.push((step, after));
                 continue;
             };
             if let Some(last) = stub.last_mut() {
@@ -1070,7 +1083,7 @@ impl<'ix> Func<'ix> {
                     }
                 }
             }
-            flat.extend(stub);
+            flat.extend(stub.into_iter().map(|inner| (inner, after)));
         }
         flat
     }
@@ -1222,6 +1235,50 @@ fn borrows_frame(steps: &[Step]) -> bool {
         written |= step.writes;
         borrowed
     })
+}
+
+#[cfg(test)]
+pub(crate) mod test_image {
+    use std::borrow::Cow;
+
+    use super::{Index, Isa};
+    use crate::image::{DataHits, Format, FunctionStarts, Image, Segment};
+
+    pub const BASE: usize = 0x1000;
+
+    /// An image of one code segment holding `bytes` at [`BASE`].
+    pub fn image(format: Format, bytes: Vec<u8>) -> Image<'static> {
+        Image {
+            path: "test".to_owned(),
+            format,
+            build_id: None,
+            segments: vec![Segment {
+                addr: BASE,
+                bytes: Cow::Owned(bytes),
+                executable: true,
+                writable: false,
+            }],
+            eh_frame_hdr: None,
+            arm_exidx: None,
+            pdata: None,
+            pointer_width: 8,
+            function_starts: None,
+            data_hits: DataHits::default(),
+        }
+    }
+
+    /// `read` over one arm64 function of `words` with the index it is in.
+    pub fn arm64<T>(words: &[u32], read: impl Fn(&Index<'_>) -> T) -> T {
+        let mut code = words
+            .iter()
+            .flat_map(|word| word.to_le_bytes())
+            .collect::<Vec<_>>();
+        // The list of function starts: one, a byte past `BASE - 1`.
+        code.push(1);
+        let mut image = image(Format::MachO, code);
+        image.function_starts = Some(FunctionStarts::new(BASE + 4 * words.len(), 1, BASE - 1));
+        read(&Index::new(&image, Isa::Aarch64))
+    }
 }
 
 #[cfg(test)]

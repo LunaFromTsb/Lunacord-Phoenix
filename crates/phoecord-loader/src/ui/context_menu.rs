@@ -105,14 +105,28 @@ pub fn for_build(file_version: Option<&str>) -> Option<MenuLayout> {
     match file_version? {
         "0.1.0.2208" => Some(LAYOUT_2208),
         "0.1.0.2498" => Some(LAYOUT_2498),
-        // Other builds: 0.1.0.2498's layout where the record decoded from the menu builder has its
-        // size (2.0.101321 and 2.0.101329: 0x210, the same props at +0x20). The closures' ids are
-        // read the same way; a menu whose own targets miss stays off.
-        _ => {
-            let size = crate::structural::layouts()?.menu_item_size.as_ref().ok()?;
-            (*size == LAYOUT_2498.item_size).then_some(LAYOUT_2498)
-        }
+        // Other builds: by the size of the record decoded from the menu builder.
+        _ => layout_of_size(*crate::structural::layouts()?.menu_item_size.as_ref().ok()?),
     }
+}
+
+/// Stable 2.0.101652 (task 2.4.34): records of 0x218 bytes, 8 bytes more props than 2.0.101321
+/// past the element id (the icon at `+0x1f0`, decoded with the size); the handler at `+0x10`, the
+/// label at `+0xb0` and the element id at `+0xc8` where they were (its `MenuItem::Action`
+/// constructor, `MenuItemProps::new` and `with_id`, read in the code), and the channel menu's Copy
+/// Link closure keeps the channel at `+0x38` as on 2.0.101321.
+pub const LAYOUT_101652: MenuLayout = MenuLayout {
+    item_size: 0x218,
+    ..LAYOUT_2498
+};
+
+/// The layout of a build whose structural record size is `size`: 0.1.0.2498's for 0x210
+/// (2.0.101321, 2.0.101329: the same props at +0x20), [`LAYOUT_101652`] for 0x218. The closures'
+/// ids are read the same way; a menu whose own targets miss stays off.
+pub fn layout_of_size(size: usize) -> Option<MenuLayout> {
+    [LAYOUT_2498, LAYOUT_101652]
+        .into_iter()
+        .find(|l| l.item_size == size)
 }
 
 /// The ids a closure holds, read through `word`; an id that is unreadable or does not look like a
@@ -145,21 +159,23 @@ pub struct MenuTarget {
     pub message_id: u64,
 }
 
-/// Whether `v` looks like a Discord snowflake made between 2020 and 2027, so a wrong context
-/// offset is refused instead of sent to a plugin.
+/// The first and last moments a plausible id was made, in ms since Discord's epoch: Discord's
+/// launch (2015-05-01) and 2040-01-01. A wrong context offset reads a pointer, a length or a tag,
+/// which lands far outside; a channel, message, account or server of any age is inside. (Until
+/// 1.2.0 ids from before 2020 were refused, so a server channel made in 2019 had no PhoeCord
+/// entries in its message menu, and none made after 2026 would have had any.)
+const PLAUSIBLE: std::ops::Range<u64> = 10_368_000_000..788_918_400_000;
+
+/// Whether `v` looks like a Discord snowflake, so a wrong context offset is refused instead of
+/// sent to a plugin.
 pub fn plausible_snowflake(v: u64) -> bool {
-    const FROM: u64 = 157_766_400_000; // 2020-01-01, in ms since Discord's epoch
-    const TO: u64 = 378_691_200_000; // 2027-01-01
-    (FROM..TO).contains(&(v >> 22))
+    PLAUSIBLE.contains(&(v >> 22))
 }
 
-/// Whether `v` looks like the id of a user or a server: a snowflake made after Discord opened
-/// (May 2015) and before 2027. Wider than [`plausible_snowflake`], which would refuse every
-/// account and server made before 2020.
+/// Whether `v` looks like the id of a user or a server: the same test as
+/// [`plausible_snowflake`].
 pub fn plausible_user_id(v: u64) -> bool {
-    const FROM: u64 = 10_368_000_000; // 2015-05-01, in ms since Discord's epoch
-    const TO: u64 = 378_691_200_000; // 2027-01-01
-    (FROM..TO).contains(&(v >> 22))
+    plausible_snowflake(v)
 }
 
 /// The channel and message ids from the build function's context at `ctx`, read through `word`;
@@ -685,11 +701,25 @@ mod tests {
     }
 
     #[test]
-    fn old_accounts_and_servers_are_plausible_ids() {
-        // An account from 2016 and a server from 2017: not "plausible snowflakes" (2020 on).
-        for old in [168_290_535_847_493_632, 336_081_411_050_045_440] {
-            assert!(plausible_user_id(old));
-            assert!(!plausible_snowflake(old));
+    fn ids_of_any_age_are_plausible() {
+        // An account from 2016, a server from 2017, a channel from 2019 (whose message menu had no
+        // PhoeCord entries while 2020 was the floor), and one of 2027.
+        for id in [
+            168_290_535_847_493_632,
+            336_081_411_050_045_440,
+            660_226_003_700_023_326,
+            (((2027 - 2015) * 365 + 4) * 86_400_000_u64) << 22,
+        ] {
+            assert!(plausible_user_id(id), "{id}");
+            assert!(plausible_snowflake(id), "{id}");
+        }
+        // What a wrong offset reads: a heap pointer, a stack pointer, a tagged word.
+        for word in [
+            0x5571_5680_af74_u64,
+            0x7ffc_cd34_79ff,
+            0xff00_0000_0001_0000,
+        ] {
+            assert!(!plausible_snowflake(word), "{word:#x}");
         }
         assert!(plausible_user_id(1_324_239_354_154_975_252));
         assert!(!plausible_user_id(42));
@@ -1149,4 +1179,30 @@ mod tests {
         assert_eq!(for_build(None), None);
         const { assert!(LAYOUT_2208.item_size <= ITEM_MAX) };
     }
+
+    #[test]
+    fn a_record_of_2_0_101652_keeps_its_handler_label_and_id_where_they_were() {
+        // 0x218 bytes on Stable 2.0.101652 (task 2.4.34), 0x210 on 2.0.101321.
+        assert_eq!(layout_of_size(0x218), Some(LAYOUT_101652));
+        assert_eq!(layout_of_size(0x210), Some(LAYOUT_2498));
+        assert_eq!(layout_of_size(0x220), None, "a size nobody read");
+        assert_eq!(LAYOUT_101652.channel.channel, Some(0x38));
+        let shape = RecordShape::ITEM.sized(LAYOUT_101652.item_size);
+        let template = vec![0x5a; 0x218];
+        let id = inline_id("pc-1").unwrap();
+        let r = shape.build(&template, (0x1111, 0x2222), 0x3333, 4, &id);
+        assert_eq!(r.len(), 0x218);
+        let word = |at: usize| u64::from_le_bytes(r[at..at + 8].try_into().unwrap());
+        assert_eq!((word(0x10), word(0x18)), (0x1111, 0x2222));
+        assert_eq!((word(0xb8), word(0xc0)), (0x3333, 4));
+        assert_eq!(shape.id_of(&r), Some("pc-1"));
+        assert_eq!(
+            r[0x210..],
+            [0x5a; 8],
+            "the bytes past 2.0.101321's record are the template's"
+        );
+        assert_eq!(USER_GROW_ANCHORS[0], USER_SECTION_ANCHOR_ID);
+    }
 }
+
+pub const USER_GROW_ANCHORS: &[&str] = &[USER_SECTION_ANCHOR_ID, "message-user", "user-profile"];

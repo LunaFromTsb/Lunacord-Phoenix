@@ -499,6 +499,9 @@ mod tests {
     fn the_row_target_is_rowview_on_the_old_builds_and_sunbirds_row_on_2_0() {
         use phoecord_sigs::table::MessageRowLayout;
         let stable = MessageRowLayout {
+            rc: 0,
+            value: 0,
+            message_id: 0,
             render: 0x0e46_4865,
             id: 0x7d0,
             window: 9,

@@ -339,7 +339,11 @@ impl Host {
                 ),
             },
             SectionPage::Themes => {
-                let model = themes_page::page(&self.paths, &|key| tr.t(key));
+                let model = themes_page::page(
+                    &self.paths,
+                    &|key| tr.t(key),
+                    crate::ui::theme_hint::conflict(),
+                );
                 section::themes(&state, model, &ui)
             }
             SectionPage::Backup => section::backup(&state, &ui),
@@ -362,7 +366,7 @@ impl Host {
     /// The element of a page with the key `key` was clicked; a switch now shows `on`. Called on
     /// the client's UI thread.
     pub fn section_press(self: &Arc<Host>, key: usize, on: bool) {
-        let Some(press) = self.presses().get(key).cloned() else {
+        let Some(press) = self.presses().clicked(key) else {
             return;
         };
         let effect = lock(&self.state).press(&press, on);

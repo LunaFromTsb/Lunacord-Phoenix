@@ -250,7 +250,96 @@ pub const SHIPPED: &[(&str, &str)] = &[
         include_str!("../../../../themes/high-contrast.toml"),
     ),
     ("light", include_str!("../../../../themes/light.toml")),
+    ("midnight", include_str!("../../../../themes/midnight.toml")),
 ];
+
+/// The files the shipped themes' `[elements]` read, as `(path in the themes folder, bytes)`:
+/// Midnight's `@font-face` fonts (Figtree, SIL OFL 1.1, `LICENSES/OFL-figtree.txt`; its DMs
+/// button's moon, a one-glyph subset of Font Awesome 5 Free Solid, SIL OFL 1.1,
+/// `LICENSES/OFL-font-awesome.txt`). An `@font-face` `url()` is looked for next to the theme
+/// file and then in the themes folder, so the copy the picker puts next to `config.toml` finds
+/// them here too. Written by [`seed`] and [`load_missing`] where missing or different: they are
+/// PhoeCord's, not the user's to edit.
+pub const SHIPPED_FILES: &[(&str, &[u8])] = &[
+    (
+        "fonts/Figtree-Light.ttf",
+        include_bytes!("../../../../themes/fonts/Figtree-Light.ttf"),
+    ),
+    (
+        "fonts/Figtree-LightItalic.ttf",
+        include_bytes!("../../../../themes/fonts/Figtree-LightItalic.ttf"),
+    ),
+    (
+        "fonts/Figtree-Regular.ttf",
+        include_bytes!("../../../../themes/fonts/Figtree-Regular.ttf"),
+    ),
+    (
+        "fonts/Figtree-Italic.ttf",
+        include_bytes!("../../../../themes/fonts/Figtree-Italic.ttf"),
+    ),
+    (
+        "fonts/Figtree-Medium.ttf",
+        include_bytes!("../../../../themes/fonts/Figtree-Medium.ttf"),
+    ),
+    (
+        "fonts/Figtree-MediumItalic.ttf",
+        include_bytes!("../../../../themes/fonts/Figtree-MediumItalic.ttf"),
+    ),
+    (
+        "fonts/Figtree-SemiBold.ttf",
+        include_bytes!("../../../../themes/fonts/Figtree-SemiBold.ttf"),
+    ),
+    (
+        "fonts/Figtree-SemiBoldItalic.ttf",
+        include_bytes!("../../../../themes/fonts/Figtree-SemiBoldItalic.ttf"),
+    ),
+    (
+        "fonts/Figtree-Bold.ttf",
+        include_bytes!("../../../../themes/fonts/Figtree-Bold.ttf"),
+    ),
+    (
+        "fonts/Figtree-BoldItalic.ttf",
+        include_bytes!("../../../../themes/fonts/Figtree-BoldItalic.ttf"),
+    ),
+    (
+        "fonts/Figtree-ExtraBold.ttf",
+        include_bytes!("../../../../themes/fonts/Figtree-ExtraBold.ttf"),
+    ),
+    (
+        "fonts/Figtree-ExtraBoldItalic.ttf",
+        include_bytes!("../../../../themes/fonts/Figtree-ExtraBoldItalic.ttf"),
+    ),
+    (
+        "fonts/Figtree-Black.ttf",
+        include_bytes!("../../../../themes/fonts/Figtree-Black.ttf"),
+    ),
+    (
+        "fonts/Figtree-BlackItalic.ttf",
+        include_bytes!("../../../../themes/fonts/Figtree-BlackItalic.ttf"),
+    ),
+    (
+        "fonts/MidnightMoon.ttf",
+        include_bytes!("../../../../themes/fonts/MidnightMoon.ttf"),
+    ),
+];
+
+/// Writes each of [`SHIPPED_FILES`] that `dir` lacks or holds other bytes for, and returns their
+/// paths.
+pub fn write_shipped_files(dir: &Path) -> std::io::Result<Vec<&'static str>> {
+    let mut written = Vec::new();
+    for (name, bytes) in SHIPPED_FILES {
+        let path = dir.join(name);
+        if std::fs::read(&path).is_ok_and(|disk| disk == *bytes) {
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&path, bytes)?;
+        written.push(*name);
+    }
+    Ok(written)
+}
 
 /// SHA-256 (hex) of every earlier version of each [`SHIPPED`] theme, line endings as LF, taken
 /// from the git history of `themes/*.toml`. An install made before the record
@@ -279,6 +368,28 @@ const PREVIOUS: &[(&str, &[&str])] = &[
             "5690faba9cdf13dbb35315967bdcc1037438cb46e621c3070c65d304c3ba0cd6",
             "2fe0fc09f56e5f377cec10127e0235da0690fe5e093364a2b26d7edc6d19c35b",
             "b1c831e0cfa015b672d766e59689f5cd9ea40ecb7855faa2fbed9c412b6395f5",
+        ],
+    ),
+    // New in the release after 1.1.1.
+    (
+        "midnight",
+        &[
+            "3bee10e2a86595d3ab33d70253b27224c425dc9b97b24e8213f8d513086abea1",
+            "97007b0a90c0e45874ed1114a6f77345465afb2011e4d11bb636fcdc104d6957",
+            "9e405180039bdc873d591626aea61dfa4c685f9672c592e921c2926d8c0b32f8",
+            "0ca0784d605607b276c27c9cf946e656322230b98711ce4463210f7999582658",
+            "5768c5cd68a237a2f6268b7a4d70b2677187fc1c7f13e76665a3afba4c9519e0",
+            "bc45715fd08f7ff218ae51067f75e8e658bbc7656f8377cd9ddfcdbf20612df1",
+            "e2f74024f48ad9f1951f434622fe35491cd58a54e05f5018b471e037272973d0",
+            "9772d7c0b18e2be8331d740456e1f85c9a96443717d29a3f9b023b2641f997c0",
+            "2c3eb1c66725e71d01213f72343bfe322fbab806dacd796c923eda6d03221510",
+            "e9ae713f93cf74e53046bfa0de74b1cb9be3866dc91ae5de86657507b052cab7",
+            "1be2d9edc4aee69450fd3d16576a615d589b36033f3e05454a195ba7ade009c9",
+            "5b08eb626b8b4a0ede1f743180437d8b98713ae423c595694428d0dba0cf5d16",
+            "79619bb5c128d47beea3982e6c527cc25fb7e5579830969127988e0bc5e5fe4d",
+            "fe4b8167794176dbf49c3c74013e84b48872266c3a31139821abb31518486f57",
+            "82ac4269b76ed4f47a7014aef8e97d768117c2815d3598bcf7f71ae24ed1eb86",
+            "99d1ea1c2b237f9f5c002e5763814d03adbdbbaebe1aefbdd9b9dd6b9fb16d68",
         ],
     ),
 ];
@@ -337,6 +448,7 @@ fn write_record(dir: &Path, record: &std::collections::BTreeMap<String, Written>
 /// is there, edited or not, is left alone ([`refresh`] updates the unedited ones).
 pub fn load_missing(dir: &Path) -> Result<Vec<String>, ThemeError> {
     std::fs::create_dir_all(dir)?;
+    write_shipped_files(dir)?;
     let mut written = Vec::new();
     let mut record = read_record(dir);
     for (id, text) in SHIPPED {
@@ -445,13 +557,39 @@ pub fn refresh_logged(dir: &Path, active_path: &Path, log: &mut dyn FnMut(String
     }
 }
 
-/// [`load_missing`] when the themes folder itself is not there, so a shipped theme the user
-/// deleted stays deleted.
+/// Puts the shipped themes the folder lacks into it, without bringing back one the user deleted.
+/// A folder that is not there gets all of them ([`load_missing`]). In a folder that is there, a
+/// shipped theme with no file is written only when the record ([`RECORD_FILE`]) has never held
+/// it: that is a built-in theme added by an update (Midnight), so it shows up without a click on
+/// "Load missing themes". A theme PhoeCord wrote once and that is gone now has a record line, so
+/// it stays deleted. An existing file, edited or not, is never touched ([`refresh`] updates the
+/// unedited ones).
 pub fn seed(dir: &Path) -> Result<Vec<String>, ThemeError> {
-    if dir.exists() {
-        return Ok(Vec::new());
+    if !dir.exists() {
+        return load_missing(dir);
     }
-    load_missing(dir)
+    write_shipped_files(dir)?;
+    let mut record = read_record(dir);
+    let mut written = Vec::new();
+    for (id, text) in SHIPPED {
+        if record.contains_key(*id) {
+            continue;
+        }
+        if create(&dir.join(format!("{id}.toml")), text)? {
+            record.insert(
+                (*id).to_string(),
+                Written {
+                    hash: digest(text.as_bytes()),
+                    noted: "-".into(),
+                },
+            );
+            written.push((*id).to_string());
+        }
+    }
+    if !written.is_empty() {
+        write_record(dir, &record);
+    }
+    Ok(written)
 }
 
 #[cfg(test)]
@@ -639,7 +777,7 @@ mod tests {
         let dir = base.join("themes");
         assert_eq!(
             load_missing(&dir).unwrap(),
-            ["default", "high-contrast", "light"]
+            ["default", "high-contrast", "light", "midnight"]
         );
         let listed = page(&dir, &base.join("theme.toml"));
         assert_eq!(
@@ -666,6 +804,57 @@ mod tests {
         std::fs::remove_file(dir.join("light.toml")).unwrap();
         assert!(seed(&dir).unwrap().is_empty());
         assert!(!dir.join("light.toml").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn seed_writes_the_shipped_font_files_and_puts_back_a_changed_one() {
+        let base = temp_dir("seed-files");
+        let dir = base.join("themes");
+        seed(&dir).unwrap();
+        for (name, bytes) in SHIPPED_FILES {
+            assert_eq!(std::fs::read(dir.join(name)).unwrap(), *bytes, "{name}");
+        }
+        let moon = dir.join("fonts/MidnightMoon.ttf");
+        std::fs::write(&moon, b"not a font").unwrap();
+        std::fs::remove_file(dir.join("fonts/Figtree-Bold.ttf")).unwrap();
+        assert_eq!(
+            write_shipped_files(&dir).unwrap(),
+            ["fonts/Figtree-Bold.ttf", "fonts/MidnightMoon.ttf"]
+        );
+        assert!(seed(&dir).unwrap().is_empty());
+        assert!(write_shipped_files(&dir).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn seed_adds_a_built_in_theme_an_update_brought_and_keeps_deleted_and_edited_ones() {
+        let base = temp_dir("seed-new");
+        let dir = base.join("themes");
+        seed(&dir).unwrap();
+        // An install from before Midnight: no file and no record line for it.
+        std::fs::remove_file(dir.join("midnight.toml")).unwrap();
+        let mut rec = read_record(&dir);
+        rec.remove("midnight");
+        write_record(&dir, &rec);
+        // The user deleted Light and edited Default.
+        std::fs::remove_file(dir.join("light.toml")).unwrap();
+        std::fs::write(dir.join("default.toml"), "name = \"mine\"\n").unwrap();
+        assert_eq!(seed(&dir).unwrap(), ["midnight"]);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("midnight.toml")).unwrap(),
+            shipped("midnight")
+        );
+        assert!(!dir.join("light.toml").exists(), "a deleted one stays gone");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("default.toml")).unwrap(),
+            "name = \"mine\"\n"
+        );
+        assert!(seed(&dir).unwrap().is_empty(), "once");
+        // The user then deletes Midnight: it stays deleted.
+        std::fs::remove_file(dir.join("midnight.toml")).unwrap();
+        assert!(seed(&dir).unwrap().is_empty());
+        assert!(!dir.join("midnight.toml").exists());
         let _ = std::fs::remove_dir_all(&base);
     }
 

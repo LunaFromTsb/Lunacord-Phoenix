@@ -37,6 +37,7 @@ pub mod install;
 pub mod launch;
 pub mod loader;
 pub mod log;
+/// The re-signed copy of Phoenix that `launch` starts on macOS (P.89).
 pub mod pe_version;
 pub mod phoenix;
 pub mod phoenix_release;

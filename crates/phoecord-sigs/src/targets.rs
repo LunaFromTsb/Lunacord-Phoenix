@@ -16,12 +16,17 @@ use crate::{
         calls::CallButtons,
         chat::PaneCommands,
         ctrl_enter::CtrlEnter,
+        elements::{ElementIds, ElementLayout, ElementRules},
         folder_icon::FolderGrid,
+        frames::WindowRefresh,
+        home_nav::{NavSlot, Row},
         http::{RequestLayout, ResponseLayout},
         mana_theme::ManaTheme,
         media_viewer::AvatarViewer,
+        mention_avatars::MentionAvatars,
         mosaic::Mosaic,
         settings_page::SettingsPageFns,
+        system_badge::TrayIcon,
         text_selection::TextSelection,
         transport,
         voice_join::VoiceJoin,
@@ -161,6 +166,21 @@ pub struct Targets {
     /// detours `grid`. Kept apart from [`Targets::report`] like `tweaks`.
     #[serde(default = "folder_grid_not_run")]
     pub folder_grid: Found<FolderGrid>,
+    /// The chat model's markup walk, its text run push, its inline item push and the custom emoji
+    /// URL (`locate::mention_avatars`), as RVAs; MentionAvatars (P.36) detours `run_push` and
+    /// `emoji_url`. Kept apart from [`Targets::report`] like `tweaks`.
+    #[serde(default = "mention_avatars_not_run")]
+    pub mention_avatars: Found<MentionAvatars>,
+    /// The wrapper of `ITaskbarList3::SetOverlayIcon` (`locate::system_badge`), as an RVA;
+    /// NoSystemBadge (P.64) detours it so the taskbar button gets no unread overlay. Kept apart
+    /// from [`Targets::report`] like `tweaks`.
+    #[serde(default = "not_run")]
+    pub taskbar_overlay: Found<usize>,
+    /// The tray icon's picture picker (`locate::system_badge`), as an RVA, and its unread and plain
+    /// states; NoSystemBadge (P.64) detours it so the tray keeps its plain picture. Kept apart from
+    /// [`Targets::report`] like `tweaks`.
+    #[serde(default = "tray_icon_not_run")]
+    pub tray_icon: Found<TrayIcon>,
     /// The builder of the media viewer's start for an avatar (`locate::media_viewer`), `build` as
     /// an RVA, and where its flags sit; ViewIcons (P.1) turns copy and save on once it returns.
     /// Kept apart from [`Targets::report`] like `tweaks`.
@@ -184,9 +204,65 @@ pub struct Targets {
     /// ([`crate::locate::settings_page`]), where the loader's own AOBs miss (Discord 2.0.x).
     #[serde(default = "settings_page_not_run")]
     pub settings_page: Found<SettingsPageFns>,
+    /// The `ClientAccessGate` read (`locate::access_gate`), an RVA: the loader patches it to
+    /// [`crate::locate::NO_GATE`] so Phoenix's sign-in path always sees "no gate" (P.89, the macOS
+    /// access screen; Windows has its own early hook, `hooks::access_gate`). Kept apart from
+    /// [`Targets::report`] like `tweaks`: a miss turns this one feature off, it is not a failed
+    /// build check.
+    #[serde(default = "access_gate_not_run")]
+    pub access_gate: Found<usize>,
+    /// `client_access::enforced` (`locate::access_enforced`), an RVA: while it answers true the
+    /// client drops every message alert. On macOS the loader patches it to
+    /// [`crate::locate::RETURN_FALSE`] so a gated account, once past the access screen, still gets
+    /// its alerts. Kept apart from [`Targets::report`] like `access_gate`.
+    #[serde(default = "access_gate_not_run")]
+    pub access_enforced: Found<usize>,
+    /// GPUI's container layout and the window's element ID stack (`locate::elements`, from
+    /// Sunbird's element rules): `layout.div_layout` and `layout.children_layout` as RVAs, the
+    /// rest offsets. The element ID recorder (`hooks::element_ids`) hooks `div_layout` while it
+    /// records. Kept apart from [`Targets::report`] like `tweaks`.
+    #[serde(default = "element_ids_not_run")]
+    pub element_ids: Found<ElementIds>,
+    /// Everything the element rules engine hooks and writes (`locate::elements::element_rules`,
+    /// from Sunbird's element rules): its code addresses ([`ElementRules::code`]) as RVAs, the
+    /// rest offsets; `svg`, `nodes` and `paints` each may miss alone. Kept apart from
+    /// [`Targets::report`] like `element_ids`.
+    #[serde(default = "element_rules_not_run")]
+    pub element_rules: Found<ElementRules>,
+    /// GPUI's `TextSystem::add_fonts` RVA (`locate::add_fonts`): a theme's `@font-face` files are
+    /// handed to it. Kept apart from [`Targets::report`] like `element_ids`.
+    #[serde(default = "not_run")]
+    pub add_fonts: Found<usize>,
+    /// GPUI's inlined `Window::refresh` (`locate::frames::window_refresh`): `set_dirty` as an RVA,
+    /// the window's `invalidator` and `refreshing` offsets. The element rules engine refreshes the
+    /// window when its rules change, so views GPUI caches render with them at once. Kept apart from
+    /// [`Targets::report`] like `element_ids`.
+    #[serde(default = "window_refresh_not_run")]
+    pub window_refresh: Found<WindowRefresh>,
+    /// GPUI's `TaffyLayoutEngine::layout_bounds` RVA (`locate::elements::layout_bounds`): the
+    /// element ID recorder reads each container's laid-out bounds from what it returns. Kept apart
+    /// from [`Targets::report`] like `element_ids`.
+    #[serde(default = "not_run")]
+    pub layout_bounds: Found<usize>,
+}
+
+fn window_refresh_not_run() -> Found<WindowRefresh> {
+    Err("not located by this locator code".to_owned())
+}
+
+fn element_rules_not_run() -> Found<ElementRules> {
+    Err("not located by this locator code".to_owned())
+}
+
+fn element_ids_not_run() -> Found<ElementIds> {
+    Err("not located by this locator code".to_owned())
 }
 
 fn text_selection_not_run() -> Found<TextSelection> {
+    Err("not located by this locator code".to_owned())
+}
+
+fn access_gate_not_run() -> Found<usize> {
     Err("not located by this locator code".to_owned())
 }
 
@@ -211,6 +287,18 @@ fn settings_fade_not_run() -> Found<[Patch; 3]> {
 }
 
 fn avatar_viewer_not_run() -> Found<AvatarViewer> {
+    Err("not located by this locator code".to_owned())
+}
+
+fn mention_avatars_not_run() -> Found<MentionAvatars> {
+    Err("not located by this locator code".to_owned())
+}
+
+fn not_run() -> Found<usize> {
+    Err("not located by this locator code".to_owned())
+}
+
+fn tray_icon_not_run() -> Found<TrayIcon> {
     Err("not located by this locator code".to_owned())
 }
 
@@ -303,9 +391,11 @@ pub struct Tweaks {
     /// SpotifyTweaks `keepActivityWhenIdle`: the presence builder's idle test, made to keep the
     /// Spotify activity.
     pub spotify_idle_activity: Found<Patch>,
-    /// MoreQuickReactions: the four code bytes holding the message hover bar's quick reaction
-    /// count (the `3` of its `take(3)`), an `imm32`.
-    pub quick_reactions: Found<usize>,
+    /// MoreQuickReactions: the RVA of the message hover bar's quick reaction count (the `3` of its
+    /// `take(3)`) and the four code bytes that hold it — an `imm32` on x86-64, a `movz` on arm64.
+    /// The count is set from config, so the loader rewrites these bytes rather than sigs building a
+    /// finished patch.
+    pub quick_reactions: Found<(usize, [u8; 4])>,
     /// SendAndForget: the entry of the function the forward dialog calls to open the one
     /// destination's channel, made to return at once.
     pub stay_after_forward: Found<Patch>,
@@ -321,9 +411,10 @@ pub struct Tweaks {
     /// DisableCallIdle `guildAfk`: the entries of the server AFK move and disconnect timers'
     /// `poll`s, made to end their futures at once, in that order.
     pub call_idle_afk: Found<[Patch; 2]>,
-    /// NoPendingCount `hideFriendRequestsCount`: the entry of the friend requests count, made to
-    /// answer 0.
-    pub no_friend_count: Found<Patch>,
+    /// NoPendingCount `hideFriendRequestsCount`: the friend requests count made to answer 0, at
+    /// its entry on x86-64, and on macOS arm64 at the end of it and of the Home count's and badge's
+    /// copies of it (`locate::counts::friend_requests_patches`), in that order.
+    pub no_friend_count: Found<Vec<Patch>>,
     /// NoAnimations `messageFade`: the two calls to Mana's instant-motion check in the message
     /// arrival and deleted row renders, made to answer true, in that order.
     pub no_message_fade: Found<[Patch; 2]>,
@@ -370,6 +461,33 @@ pub struct Tweaks {
     /// The `Svg` element builders, as RVAs: what draws Lunacord Phoenix's icon buttons with the client's
     /// bundled icons (`locate::svg`). Not a patch; here so a miss is no failed build check.
     pub svg: Found<crate::locate::svg::SvgBuilders>,
+    /// GPUI's `Img` builders (`locate::image`), as RVAs: `img(&str)` makes a picture from a URL
+    /// the client's HTTP client loads, which the theme's background picture is drawn with where
+    /// the client's own image element is not located (arm64). Not a patch; here so a miss is no
+    /// failed build check.
+    #[serde(default = "img_not_run")]
+    pub img: Found<crate::locate::image::ImgBuilders>,
+    /// HideNitroClutter: the Nitro Home row's slot above the DM list
+    /// (`locate::home_nav`), its address and its `visible` function as RVAs (0 for none).
+    #[serde(default = "nav_not_run")]
+    pub nav_nitro: Found<NavSlot>,
+    /// HideNitroClutter: the Shop row's slot.
+    #[serde(default = "nav_not_run")]
+    pub nav_shop: Found<NavSlot>,
+    /// HideNitroClutter: the Quests row's slot.
+    #[serde(default = "nav_not_run")]
+    pub nav_quests: Found<NavSlot>,
+    /// HideNitroClutter: the "In case you missed it" row's slot.
+    #[serde(default = "nav_not_run")]
+    pub nav_icymi: Found<NavSlot>,
+}
+
+fn nav_not_run() -> Found<NavSlot> {
+    Err("not run on this cached result".into())
+}
+
+fn img_not_run() -> Found<crate::locate::image::ImgBuilders> {
+    Err("not run on this cached result".into())
 }
 
 /// The names [`Tweaks::report`] prints, in its order.
@@ -395,6 +513,11 @@ pub const TWEAK_NAMES: &[&str] = &[
     "animate_stickers",
     "settings_fade",
     "svg",
+    "img",
+    "nav_nitro",
+    "nav_shop",
+    "nav_quests",
+    "nav_icymi",
 ];
 
 impl Tweaks {
@@ -422,6 +545,11 @@ impl Tweaks {
             animate_stickers: Err(why.to_owned()),
             settings_fade: Err(why.to_owned()),
             svg: Err(why.to_owned()),
+            img: Err(why.to_owned()),
+            nav_nitro: Err(why.to_owned()),
+            nav_shop: Err(why.to_owned()),
+            nav_quests: Err(why.to_owned()),
+            nav_icymi: Err(why.to_owned()),
         }
     }
 
@@ -434,13 +562,21 @@ impl Tweaks {
         Tweaks {
             spotify_auto_pause: spotify::auto_pause(ix).map(|p| Patch::of(p, rva)),
             spotify_idle_activity: spotify::idle_activity(ix).map(|p| Patch::of(p, rva)),
-            quick_reactions: reactions::quick_reaction_take(ix).map(rva),
+            quick_reactions: reactions::quick_reaction_take(ix).and_then(|site| {
+                let code: [u8; 4] = ix
+                    .image
+                    .read(site, 4)
+                    .and_then(|b| b.try_into().ok())
+                    .ok_or_else(|| format!("quick reaction count at {site:#x} unreadable"))?;
+                Ok((rva(site), code))
+            }),
             stay_after_forward: forward::stay_after_forward(ix).map(|p| Patch::of(p, rva)),
             composer_gift: composer::composer_gift(ix).map(|p| Patch::of(p, rva)),
             expand_roles: profile_roles::expand_roles(ix).map(|p| p.map(|p| Patch::of(p, rva))),
             call_idle_dm: call_idle::dm_idle_patch(ix).map(|p| Patch::of(p, rva)),
             call_idle_afk: call_idle::guild_afk_patches(ix).map(|p| p.map(|p| Patch::of(p, rva))),
-            no_friend_count: counts::friend_requests_patch(ix).map(|p| Patch::of(p, rva)),
+            no_friend_count: counts::friend_requests_patches(ix)
+                .map(|all| all.into_iter().map(|p| Patch::of(p, rva)).collect()),
             no_message_fade: message_fade::fade_patches(ix).map(|p| p.map(|p| Patch::of(p, rva))),
             onboarding_delay: onboarding::delay_patches(ix).map(|p| p.map(|p| Patch::of(p, rva))),
             status_shape: color_sighted::shape_patches(ix).map(|p| p.map(|p| Patch::of(p, rva))),
@@ -459,6 +595,20 @@ impl Tweaks {
                 into_any: rva(s.into_any),
                 ..s
             }),
+            img: crate::locate::gpui::gpui(ix)
+                .and_then(|gpui| crate::locate::gpui_layout::gpui_layouts(ix, &gpui))
+                .and_then(|layouts| {
+                    crate::locate::image::img_builders(ix, layouts.div.interactivity_size)
+                })
+                .map(|i| crate::locate::image::ImgBuilders {
+                    new: rva(i.new),
+                    into_any: rva(i.into_any),
+                    ..i
+                }),
+            nav_nitro: nav(ix, Row::Nitro, rva),
+            nav_shop: nav(ix, Row::Shop, rva),
+            nav_quests: nav(ix, Row::Quests, rva),
+            nav_icymi: nav(ix, Row::Icymi, rva),
         }
     }
 
@@ -499,7 +649,7 @@ impl Tweaks {
                 "quick_reactions",
                 self.quick_reactions
                     .as_ref()
-                    .map(|v| format!("{v:#010x}"))
+                    .map(|(site, code)| format!("{site:#010x} {code:02x?}"))
                     .map_err(Clone::clone),
             ),
             ("stay_after_forward", patch(&self.stay_after_forward)),
@@ -507,7 +657,18 @@ impl Tweaks {
             ("expand_roles", pair(&self.expand_roles)),
             ("call_idle_dm", patch(&self.call_idle_dm)),
             ("call_idle_afk", pair(&self.call_idle_afk)),
-            ("no_friend_count", patch(&self.no_friend_count)),
+            (
+                "no_friend_count",
+                self.no_friend_count
+                    .as_ref()
+                    .map(|all| {
+                        all.iter()
+                            .map(|p| format!("{:#010x}", p.site))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                    .map_err(Clone::clone),
+            ),
             ("no_message_fade", pair(&self.no_message_fade)),
             ("onboarding_delay", pair(&self.onboarding_delay)),
             ("status_shape", pair(&self.status_shape)),
@@ -585,8 +746,34 @@ impl Tweaks {
                     .map(|s| format!("{s:x?}"))
                     .map_err(Clone::clone),
             ),
+            (
+                "img",
+                self.img
+                    .as_ref()
+                    .map(|i| format!("{i:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            ("nav_nitro", nav_line(&self.nav_nitro)),
+            ("nav_shop", nav_line(&self.nav_shop)),
+            ("nav_quests", nav_line(&self.nav_quests)),
+            ("nav_icymi", nav_line(&self.nav_icymi)),
         ]
     }
+}
+
+/// A row's slot found by `locate::home_nav`, as RVAs (a null `visible` stays 0).
+fn nav(ix: &Index<'_>, row: Row, rva: impl Fn(usize) -> usize) -> Found<NavSlot> {
+    crate::locate::home_nav::nav_slot(ix, row).map(|n| NavSlot {
+        slot: rva(n.slot),
+        visible: if n.visible == 0 { 0 } else { rva(n.visible) },
+    })
+}
+
+/// [`Tweaks::report`]'s line for a row's slot.
+fn nav_line(n: &Found<NavSlot>) -> Result<String, String> {
+    n.as_ref()
+        .map(|n| format!("{:#010x} (visible {:#x})", n.slot, n.visible))
+        .map_err(Clone::clone)
 }
 
 impl Targets {
@@ -607,11 +794,59 @@ impl Targets {
             && self.layouts.settings_page_byte.is_ok()
     }
 
+    /// Targets that all miss with `why`.
+    fn missed_all(why: &str) -> Targets {
+        let not_x86 = || why.to_owned();
+        Targets {
+            http: Err(not_x86()),
+            allocator: Err(not_x86()),
+            gateway_frames: Err(not_x86()),
+            gateway_send: Err(not_x86()),
+            gateway_send_text: Err(not_x86()),
+            frames: Err(not_x86()),
+            bytes_static: Err(not_x86()),
+            client_state: Err(not_x86()),
+            mana_theme: Err(not_x86()),
+            overlay_render: Err(not_x86()),
+            tweaks: Tweaks::missed(&not_x86()),
+            calls: Err(not_x86()),
+            collapse_channels: Err(not_x86()),
+            sound_play: Err(not_x86()),
+            gif_send: Err(not_x86()),
+            voice_join: Err(not_x86()),
+            ctrl_enter: Err(not_x86()),
+            text_selection: Err(not_x86()),
+            resolve_font: Err(not_x86()),
+            pane_commands: Err(not_x86()),
+            user_menu: Err(not_x86()),
+            rail: Err(not_x86()),
+            open_server: Err(not_x86()),
+            server_tooltip: Err(not_x86()),
+            mosaic: Err(not_x86()),
+            folder_grid: Err(not_x86()),
+            taskbar_overlay: Err(not_x86()),
+            tray_icon: Err(not_x86()),
+            avatar_viewer: Err(not_x86()),
+            mention_avatars: Err(not_x86()),
+            image_into_any: Err(not_x86()),
+            view_renders: Vec::new(),
+            table: Vec::new(),
+            layouts: crate::table::Layouts::missed(&not_x86()),
+            settings_page: Err(not_x86()),
+            access_gate: Err(not_x86()),
+            access_enforced: Err(not_x86()),
+            element_ids: Err(not_x86()),
+            element_rules: Err(not_x86()),
+            add_fonts: Err(not_x86()),
+            window_refresh: Err(not_x86()),
+            layout_bounds: Err(not_x86()),
+        }
+    }
+
     /// Runs every target's locator on `ix`: an x86-64 Windows image whose function table carries
     /// its image base, or an x86-64 Linux ELF (System V), a PIE linked at 0, whose RVAs are its
     /// link addresses (task 3.4.2).
     pub fn locate(ix: &Index<'_>) -> Targets {
-        let not_x86 = || "not an x86-64 Windows or Linux image".to_owned();
         let base = match (ix.isa, ix.image.pdata) {
             (Isa::X86_64 { win64: true }, Some(pdata)) => pdata.image_base,
             (Isa::X86_64 { win64: false }, None)
@@ -619,42 +854,18 @@ impl Targets {
             {
                 0
             }
-            _ => {
-                return Targets {
-                    http: Err(not_x86()),
-                    allocator: Err(not_x86()),
-                    gateway_frames: Err(not_x86()),
-                    gateway_send: Err(not_x86()),
-                    gateway_send_text: Err(not_x86()),
-                    frames: Err(not_x86()),
-                    bytes_static: Err(not_x86()),
-                    client_state: Err(not_x86()),
-                    mana_theme: Err(not_x86()),
-                    overlay_render: Err(not_x86()),
-                    tweaks: Tweaks::missed(&not_x86()),
-                    calls: Err(not_x86()),
-                    collapse_channels: Err(not_x86()),
-                    sound_play: Err(not_x86()),
-                    gif_send: Err(not_x86()),
-                    voice_join: Err(not_x86()),
-                    ctrl_enter: Err(not_x86()),
-                    text_selection: Err(not_x86()),
-                    resolve_font: Err(not_x86()),
-                    pane_commands: Err(not_x86()),
-                    user_menu: Err(not_x86()),
-                    rail: Err(not_x86()),
-                    open_server: Err(not_x86()),
-                    server_tooltip: Err(not_x86()),
-                    mosaic: Err(not_x86()),
-                    folder_grid: Err(not_x86()),
-                    avatar_viewer: Err(not_x86()),
-                    image_into_any: Err(not_x86()),
-                    view_renders: Vec::new(),
-                    table: Vec::new(),
-                    layouts: crate::table::Layouts::missed(&not_x86()),
-                    settings_page: Err(not_x86()),
-                };
+            // macOS Phoenix (P.89): RVAs from `__TEXT`, where dyld puts the Mach header (the
+            // base `LC_FUNCTION_STARTS` counts from; the image's segments are its sections).
+            // Every locator runs; the ones that decode x86-64 code answer that they miss.
+            (Isa::Aarch64, _) if ix.image.format == crate::image::Format::MachO => {
+                match ix.image.function_starts.as_ref() {
+                    Some(starts) => starts.text,
+                    None => {
+                        return Targets::missed_all("a Mach-O without LC_FUNCTION_STARTS");
+                    }
+                }
             }
+            _ => return Targets::missed_all("not an x86-64 Windows or Linux image"),
         };
         let rva = |addr: usize| addr.wrapping_sub(base);
         let http = crate::locate::http::http_transport(ix);
@@ -734,6 +945,7 @@ impl Targets {
             pane_commands: crate::locate::chat::pane_commands(ix).map(|p| PaneCommands {
                 reply: rva(p.reply),
                 edit: rva(p.edit),
+                selection_down: p.selection_down.map(rva),
                 ..p
             }),
             user_menu: crate::locate::menu::user_menu_builder(ix).map(rva),
@@ -767,6 +979,20 @@ impl Targets {
                 folder_id: rva(g.folder_id),
                 ..g
             }),
+            taskbar_overlay: crate::locate::system_badge::taskbar_overlay(ix).map(rva),
+            tray_icon: crate::locate::system_badge::tray_icon(ix).map(|t| TrayIcon {
+                picker: rva(t.picker),
+                ..t
+            }),
+            mention_avatars: crate::locate::mention_avatars::mention_avatars(ix).map(|m| {
+                MentionAvatars {
+                    walk: rva(m.walk),
+                    run_push: rva(m.run_push),
+                    inline_push: rva(m.inline_push),
+                    emoji_url: rva(m.emoji_url),
+                    ..m
+                }
+            }),
             avatar_viewer: crate::locate::media_viewer::avatar_viewer(ix).map(|v| AvatarViewer {
                 build: rva(v.build),
                 ..v
@@ -783,12 +1009,29 @@ impl Targets {
                     switch_into_any: rva(s.switch_into_any),
                 }
             }),
+            access_gate: crate::locate::access_gate(ix).map(|f| rva(f.start)),
+            access_enforced: crate::locate::access_enforced(ix).map(|f| rva(f.start)),
+            element_ids: crate::locate::elements::element_ids(ix).map(|e| ElementIds {
+                layout: ElementLayout {
+                    div_layout: rva(e.layout.div_layout),
+                    children_layout: rva(e.layout.children_layout),
+                    ..e.layout
+                },
+                ..e
+            }),
+            element_rules: crate::locate::elements::element_rules(ix).map(|e| e.map_code(rva)),
+            add_fonts: crate::locate::add_fonts(ix).map(rva),
+            window_refresh: crate::locate::frames::window_refresh(ix).map(|w| WindowRefresh {
+                set_dirty: rva(w.set_dirty),
+                ..w
+            }),
+            layout_bounds: crate::locate::elements::layout_bounds(ix).map(rva),
             layouts: crate::table::Layouts::locate(ix, &rva),
         }
     }
 
-    /// `call_buttons`, `channel_sidebar`'s column, `pane_commands`, `avatar_viewer`, `mosaic` and
-    /// `folder_grid`, apart from [`Targets::report`] like
+    /// `call_buttons`, `channel_sidebar`'s column, `pane_commands`, `avatar_viewer`, `mosaic`,
+    /// `folder_grid` and `mention_avatars`, apart from [`Targets::report`] like
     /// [`Tweaks::report`]: a plugin's miss is not a failed build check.
     pub fn calls_report(&self) -> Vec<(&'static str, Result<String, String>)> {
         vec![
@@ -914,6 +1157,20 @@ impl Targets {
                     .map_err(Clone::clone),
             ),
             (
+                "taskbar_overlay",
+                self.taskbar_overlay
+                    .as_ref()
+                    .map(|f| format!("{f:#010x}"))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "tray_icon",
+                self.tray_icon
+                    .as_ref()
+                    .map(|t| format!("{:#010x} (unread {}, plain {})", t.picker, t.unread, t.plain))
+                    .map_err(Clone::clone),
+            ),
+            (
                 "folder_grid",
                 self.folder_grid
                     .as_ref()
@@ -930,6 +1187,102 @@ impl Targets {
                             g.layout
                         )
                     })
+                    .map_err(Clone::clone),
+            ),
+            (
+                "mention_avatars",
+                self.mention_avatars
+                    .as_ref()
+                    .map(|m| {
+                        format!(
+                            "walk {:#010x}, run push {:#010x} ({} user runs), inline push \
+                             {:#010x}, emoji URL {:#010x}",
+                            m.walk, m.run_push, m.user_runs, m.inline_push, m.emoji_url
+                        )
+                    })
+                    .map_err(Clone::clone),
+            ),
+            (
+                "access_gate",
+                self.access_gate
+                    .as_ref()
+                    .map(|&v| format!("{v:#010x}"))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "access_enforced",
+                self.access_enforced
+                    .as_ref()
+                    .map(|&v| format!("{v:#010x}"))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "element_ids",
+                self.element_ids
+                    .as_ref()
+                    .map(|e| {
+                        format!(
+                            "div layout {:#010x}, children {:#010x}, element id +{:#x}, \
+                             interactivity +{:#x}, ID stack {:x?}, names {:x?}",
+                            e.layout.div_layout,
+                            e.layout.children_layout,
+                            e.layout.element_id,
+                            e.interactivity,
+                            e.layout.id_stack,
+                            e.layout.names
+                        )
+                    })
+                    .map_err(Clone::clone),
+            ),
+            (
+                "element_rules",
+                self.element_rules
+                    .as_ref()
+                    .map(|e| {
+                        let code = e
+                            .code()
+                            .iter()
+                            .map(|(what, at)| format!("{what} {at:#010x}"))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        let miss = |part: &str, why: Option<&String>| {
+                            why.map(|why| format!("; no {part} ({why})"))
+                                .unwrap_or_default()
+                        };
+                        format!(
+                            "{code}; styles {:x?}{}{}{}",
+                            e.styles,
+                            miss("svg layout", e.svg.as_ref().err()),
+                            miss("layout request", e.nodes.as_ref().err()),
+                            miss("paints", e.paints.as_ref().err()),
+                        )
+                    })
+                    .map_err(Clone::clone),
+            ),
+            (
+                "add_fonts",
+                self.add_fonts
+                    .as_ref()
+                    .map(|&v| format!("{v:#010x}"))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "window_refresh",
+                self.window_refresh
+                    .as_ref()
+                    .map(|w| {
+                        format!(
+                            "set_dirty {:#010x}, invalidator +{:#x}, refreshing +{:#x}",
+                            w.set_dirty, w.invalidator, w.refreshing
+                        )
+                    })
+                    .map_err(Clone::clone),
+            ),
+            (
+                "layout_bounds",
+                self.layout_bounds
+                    .as_ref()
+                    .map(|&v| format!("{v:#010x}"))
                     .map_err(Clone::clone),
             ),
         ]
@@ -1086,6 +1439,14 @@ fn view_renders(ix: &Index<'_>, rva: impl Fn(usize) -> usize) -> Vec<(String, Fo
             let found =
                 crate::locate::views::view_render(ix, type_name.as_bytes(), gpui.div_into_any)
                     .map(&rva);
+            // The root view's render closure is not reached by its type name on arm64: it is found
+            // by what it draws.
+            let found = match found {
+                Err(_) if name == "app_render" && ix.isa == crate::index::Isa::Aarch64 => {
+                    crate::locate::app::app_render(ix).map(&rva)
+                }
+                found => found,
+            };
             (name.to_owned(), found)
         })
         .collect()

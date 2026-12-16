@@ -36,6 +36,8 @@
 //! appended one of them (told by its element id, [`layout::HIDDEN_WHEN_DELETED`]), the `Vec` is
 //! made one shorter and the record is dropped with the client's own drop glue, as the client
 //! drops any record it does not keep.
+// macOS (P.89): the arm64 entries are not written yet, so most of this is unused there.
+#![cfg_attr(target_os = "macos", allow(dead_code))]
 
 use super::ProcessMemory;
 use super::abi::Memory;
@@ -52,6 +54,34 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
 pub use super::menu_sink::{Item, MenuSink};
+pub use grow::Anchor;
+
+/// Saves the System V argument registers (`rdi`..`r9`, `xmm0`..`xmm7`) around a call of `$hook`
+/// with `$setup` moving its arguments in, then leaves the registers as they came. Six pushes and
+/// `0x88` keep the stack aligned. Defined before `grow`, whose Linux entries use it too.
+#[cfg(target_os = "linux")]
+macro_rules! sysv_saved {
+    ($($setup:literal),*; $hook:literal) => {
+        concat!(
+            "push rdi\n", "push rsi\n", "push rdx\n", "push rcx\n", "push r8\n", "push r9\n",
+            "sub rsp, 0x88\n",
+            "movdqu [rsp], xmm0\n", "movdqu [rsp + 0x10], xmm1\n",
+            "movdqu [rsp + 0x20], xmm2\n", "movdqu [rsp + 0x30], xmm3\n",
+            "movdqu [rsp + 0x40], xmm4\n", "movdqu [rsp + 0x50], xmm5\n",
+            "movdqu [rsp + 0x60], xmm6\n", "movdqu [rsp + 0x70], xmm7\n",
+            $($setup, "\n",)*
+            "call ", $hook, "\n",
+            "movdqu xmm0, [rsp]\n", "movdqu xmm1, [rsp + 0x10]\n",
+            "movdqu xmm2, [rsp + 0x20]\n", "movdqu xmm3, [rsp + 0x30]\n",
+            "movdqu xmm4, [rsp + 0x40]\n", "movdqu xmm5, [rsp + 0x50]\n",
+            "movdqu xmm6, [rsp + 0x60]\n", "movdqu xmm7, [rsp + 0x70]\n",
+            "add rsp, 0x88\n",
+            "pop r9\n", "pop r8\n", "pop rcx\n", "pop rdx\n", "pop rsi\n", "pop rdi\n",
+        )
+    };
+}
+
+mod grow;
 
 /// Where a menu's ids come from.
 pub enum IdSource {
@@ -98,19 +128,26 @@ pub struct Records {
 }
 
 /// The record size the 2.0.x server menu's record-to-item pass at `entry` multiplies its Vec's
-/// length by: the immediate of its `imul reg, [rdx + 0x10], size` among its first bytes (what
-/// `phoecord-sigs` checked against the builder).
+/// length by: the immediate of its `imul reg, [records + 0x10], size` among its first bytes (what
+/// `phoecord-sigs` checked against the builder). The records are the second argument: `rdx` on
+/// Windows, `rsi` on Linux.
 pub fn record_pass_size(mem: &dyn Memory, entry: usize) -> Option<usize> {
     const PROLOGUE: usize = 0x60;
+    /// The ModRM bits of `[records + disp8]`.
+    const RECORDS_DISP8: u8 = if cfg!(target_os = "linux") {
+        0x46
+    } else {
+        0x42
+    };
     let mut code = [0u8; PROLOGUE];
     if !mem.read(entry, &mut code) {
         return None;
     }
-    // REX.W (any of R/X/B), 69 /r, ModRM mod=01 rm=010 (rdx + disp8), disp8 0x10, imm32.
+    // REX.W (any of R/X/B), 69 /r, ModRM mod=01 rm=records (disp8), disp8 0x10, imm32.
     code.windows(8).find_map(|w| {
         let rex_w = w[0] & 0xf8 == 0x48;
-        let rdx_disp8 = w[2] & 0xc7 == 0x42;
-        (rex_w && w[1] == 0x69 && rdx_disp8 && w[3] == 0x10)
+        let records = w[2] & 0xc7 == RECORDS_DISP8;
+        (rex_w && w[1] == 0x69 && records && w[3] == 0x10)
             .then(|| u32::from_le_bytes([w[4], w[5], w[6], w[7]]) as usize)
     })
 }
@@ -128,6 +165,21 @@ pub struct MenuTarget {
     pub ids: IdSource,
     /// The message menu only: leave a deleted message's actions out.
     pub hide: Option<HideDeleted>,
+    /// A build whose builders inline `Vec<MenuItem>::push` (2.0.101652): `push` is the client's
+    /// `RawVec<MenuItem>::grow_one`, no helper is detoured, and PhoeCord's records go into the
+    /// finished Vec ([`grow`]).
+    pub grows: Option<Grow>,
+}
+
+/// Where a grow-mode menu's records go in ([`MenuTarget::grows`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Grow {
+    /// The entry of the pass the builder hands its finished `Vec<MenuItem>` to (the user and
+    /// channel menus: `user_menu_rows`, `channel_menu_rows`), detoured; `None` for the message
+    /// menu, whose build call (`IdSource::BuildCall`) returns the Vec.
+    pub pass: Option<usize>,
+    /// The record PhoeCord's go right after.
+    pub anchor: Anchor,
 }
 
 /// What the message menu needs to leave a deleted message's actions out.
@@ -190,6 +242,15 @@ struct Menu {
     anchor_pushed: AtomicBool,
     /// How many appends were logged with their path and the Vec's length ([`APPENDS_SAID`]).
     appends_said: AtomicU32,
+    /// Grow mode ([`MenuTarget::grows`]): the index of its rows pass detour (`None`: the message
+    /// menu's build call) and its anchor.
+    grow: Option<GrowMenu>,
+}
+
+/// A grow-mode menu's hook ([`Menu::grow`]).
+struct GrowMenu {
+    pass: Option<usize>,
+    anchor: Anchor,
 }
 
 /// How many appends per menu are logged with their path and the Vec's length before and after.
@@ -261,6 +322,67 @@ static SUBMENU_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 /// The server menu's record-to-item pass's original (Discord 2.0.101441, [`Records`]).
 static RECORDS_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static LOGGED: AtomicU32 = AtomicU32::new(0);
+/// How often each hook of the menus was entered since the start: message build, user builder,
+/// rows passes, `RawVec<MenuItem>::grow_one`, push helpers, record pass ([`call_counts`]).
+pub(crate) static CALLS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+pub(crate) const CALL_BUILD: usize = 0;
+pub(crate) const CALL_USER: usize = 1;
+pub(crate) const CALL_ROWS: usize = 2;
+pub(crate) const CALL_GROW: usize = 3;
+pub(crate) const CALL_PUSH: usize = 4;
+pub(crate) const CALL_RECORDS: usize = 5;
+
+/// The places the menus' hooks were put on (what, address), for [`site_report`].
+static SITES: Mutex<Vec<(&'static str, usize)>> = Mutex::new(Vec::new());
+
+fn note_site(what: &'static str, at: usize) {
+    if let Ok(mut s) = SITES.lock() {
+        s.push((what, at));
+    }
+}
+
+/// Each place a menu hook was put on, as an RVA of the client, with its first five bytes as they
+/// are now: a detour starts with a jump (`e9`, or `ff 25`), a redirected call is `e8` to a stub.
+/// Read after the hooks went in, so a line says whether the code really carries them.
+pub fn site_report() -> String {
+    let sites = SITES.lock().map(|s| s.clone()).unwrap_or_default();
+    sites
+        .iter()
+        .map(|(what, at)| {
+            let mut b = [0u8; 5];
+            let bytes = if ProcessMemory.read(*at, &mut b) {
+                format!("{b:02x?}")
+            } else {
+                "unreadable".to_owned()
+            };
+            format!("{what} at {} {bytes}", grow::place(*at))
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Counts one entry of hook `which` ([`CALLS`]).
+pub(crate) fn count_call(which: usize) {
+    if let Some(c) = CALLS.get(which) {
+        c.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// The menu hooks' call counts, for the loader's UI check lines; `None` before the menus were
+/// hooked.
+pub fn call_counts() -> Option<String> {
+    STATE.get()?;
+    let n = |i: usize| CALLS[i].load(Ordering::Relaxed);
+    Some(format!(
+        "message build {}, user builder {}, rows passes {}, MenuItem grow {}, push helpers {}, server record pass {}",
+        n(CALL_BUILD),
+        n(CALL_USER),
+        n(CALL_ROWS),
+        n(CALL_GROW),
+        n(CALL_PUSH),
+        n(CALL_RECORDS)
+    ))
+}
 /// Menus (by [`kind_index`]) whose first append was logged.
 static APPENDED: AtomicU32 = AtomicU32::new(0);
 
@@ -294,6 +416,7 @@ const LOG_GROUP_CUT: u32 = 1 << 18;
 const LOG_GROUP_FLAT: u32 = 1 << 19;
 const LOG_GROUP_ROW: u32 = 1 << 20;
 const LOG_GROUP_EMPTY: u32 = 1 << 21;
+const LOG_PANE: u32 = 1 << 22;
 
 /// How often the entry list is asked for again (plugins turned on or off, a language change).
 const REFRESH: Duration = Duration::from_secs(3);
@@ -386,6 +509,40 @@ macro_rules! helper_slot {
     };
 }
 
+/// macOS arm64 (AAPCS64, P.89): the helper takes the `Vec` in `x0` (and the record in `x1`);
+/// `x19`/`x20` (callee-saved) keep the `Vec` and the return address (`x30`) across the original,
+/// and [`on_pushed`] gets `(index, vec, ret)` in `x0`, `x1`, `x2`. A frame of its own keeps `sp`
+/// 16-byte aligned; the helpers take no stack arguments.
+#[cfg(target_os = "macos")]
+macro_rules! helper_slot {
+    ($entry:ident, $original:ident, $index:literal) => {
+        static $original: AtomicUsize = AtomicUsize::new(0);
+
+        #[unsafe(naked)]
+        unsafe extern "C" fn $entry() {
+            std::arch::naked_asm!(
+                "stp x29, x30, [sp, #-32]!",
+                "mov x29, sp",
+                "stp x19, x20, [sp, #16]",
+                "mov x19, x0",
+                "mov x20, x30",
+                "adrp x16, {original}@PAGE",
+                "ldr x16, [x16, {original}@PAGEOFF]",
+                "blr x16",
+                concat!("mov w0, #", $index),
+                "mov x1, x19",
+                "mov x2, x20",
+                "bl {hook}",
+                "ldp x19, x20, [sp, #16]",
+                "ldp x29, x30, [sp], #32",
+                "ret",
+                hook = sym on_pushed,
+                original = sym $original,
+            );
+        }
+    };
+}
+
 helper_slot!(push_entry_0, ORIGINAL_0, "0");
 helper_slot!(push_entry_1, ORIGINAL_1, "1");
 helper_slot!(push_entry_2, ORIGINAL_2, "2");
@@ -450,16 +607,26 @@ pub unsafe fn prepare(
     let mut submenu = None;
     let mut records = None;
     let mut hide = None;
+    let mut grows = false;
+    let mut passes: Vec<usize> = Vec::new();
     for t in targets {
+        if t.grows.is_some() && cfg!(target_os = "macos") {
+            log(&format!(
+                "context menus: the {} menu's builder inlines its push; that hook has no arm64 entries yet",
+                t.kind.name()
+            ));
+            continue;
+        }
         // The detour goes on the function the anchor's call enters. 2498's user menu adds its
         // anchor item ("Block") with a `Vec::extend` of the same `(vec, _)` shape, not with the
         // push helper, so the helper's detour would never see that return address.
         let watched = match t.kind {
+            _ if t.grows.is_some() => 0,
             MenuKind::User => called_before(&ProcessMemory, t.after_anchor).unwrap_or(t.push),
             _ => t.push,
         };
-        // A menu with no push helper (the 2.0.101441 server menu, [`Records`]) has no helper
-        // detour: its index matches no helper.
+        // A menu with no push helper (the 2.0.101441 server menu, [`Records`]; every menu of a
+        // grow-mode build) has no helper detour: its index matches no helper.
         let index = match helpers.iter().position(|h| *h == watched) {
             _ if watched == 0 => usize::MAX,
             Some(i) => i,
@@ -509,18 +676,55 @@ pub unsafe fn prepare(
                 None
             }
         };
+        let grow = match t.grows {
+            None => None,
+            Some(g) => {
+                grows = true;
+                grow::GROW.store(t.push, Ordering::Release);
+                let pass = match g.pass {
+                    None => None,
+                    Some(entry) => match passes.iter().position(|p| *p == entry) {
+                        Some(i) => Some(i),
+                        None if passes.len() < grow::MAX_PASSES => {
+                            passes.push(entry);
+                            Some(passes.len() - 1)
+                        }
+                        None => {
+                            log(&format!(
+                                "context menus: too many rows passes; the {} menu is left out",
+                                t.kind.name()
+                            ));
+                            continue;
+                        }
+                    },
+                };
+                Some(GrowMenu {
+                    pass,
+                    anchor: g.anchor,
+                })
+            }
+        };
         menus.push(Menu {
             kind: t.kind,
             helper: index,
             after_anchor: t.after_anchor,
             anchor_id: t.anchor_id,
-            append: t.push,
+            // Grow mode appends as the builder's inlined push does, through the client's grow.
+            append: if grow.is_some() {
+                grow::grow_push as *const () as usize
+            } else {
+                t.push
+            },
             closure,
             shape,
             dispatched,
             anchor_pushed: AtomicBool::new(false),
             appends_said: AtomicU32::new(0),
+            grow,
         });
+    }
+    if grows {
+        grow::GROW_SIZE.store(item_size, Ordering::Release);
     }
     let icons = icons.filter(|i| i.field.checked_add(2).is_some_and(|end| end <= item_size));
     let group_shape = submenu_shape(item_size, icons.as_ref().map(|i| i.field), &log);
@@ -555,12 +759,14 @@ pub unsafe fn prepare(
         // SAFETY: forwarded from the caller's contract; the detour passes `rcx`/`rdx` to the
         // original and the helper returns nothing that matters.
         let hook = unsafe { set.add(*push as *const (), entry as *const ()) }?;
+        note_site("push helper", *push);
         original.store(hook.original() as usize, Ordering::Release);
     }
     if let Some(entry) = user_builder {
         // SAFETY: forwarded from the caller's contract: the entry of the user menu's builder, whole
         // relocatable instructions first; the detour passes every argument register on.
         let hook = unsafe { set.add(entry as *const (), user_entry as *const ()) }?;
+        note_site("user builder", entry);
         USER_ORIGINAL.store(hook.original() as usize, Ordering::Release);
     }
     if let Some(entry) = dispatcher {
@@ -568,6 +774,7 @@ pub unsafe fn prepare(
         // dispatcher, whole relocatable instructions first; the detour passes every argument
         // register and the stack on, or returns "nothing to do" for Lunacord's own ids.
         let hook = unsafe { set.add(entry as *const (), dispatch_entry as *const ()) }?;
+        note_site("server dispatcher", entry);
         DISPATCH_ORIGINAL.store(hook.original() as usize, Ordering::Release);
     }
     if let Some(entry) = submenu {
@@ -575,19 +782,80 @@ pub unsafe fn prepare(
         // builder, whole relocatable instructions first; the detour passes every argument register
         // and the stack on, or fills the return slot itself for Lunacord's own submenu.
         let hook = unsafe { set.add(entry as *const (), submenu_entry as *const ()) }?;
+        note_site("server submenu builder", entry);
         SUBMENU_ORIGINAL.store(hook.original() as usize, Ordering::Release);
+    }
+    if cfg!(target_os = "macos") && records.is_some() {
+        return Err(HookError::Detour(
+            "the server menu's record pass has no arm64 entry (macOS)".into(),
+        ));
     }
     if let Some(r) = records {
         // SAFETY: forwarded from the caller's contract: the entry of the server menu's
         // record-to-item pass, whole relocatable instructions first; the detour passes every
         // argument register and the stack on after it has put Lunacord's record into the Vec.
         let hook = unsafe { set.add(r.entry as *const (), records_entry as *const ()) }?;
+        note_site("server record pass", r.entry);
         RECORDS_ORIGINAL.store(hook.original() as usize, Ordering::Release);
     }
+    for (i, entry) in passes.iter().enumerate() {
+        let Some((detour, original)) = grow::rows_slot(i) else {
+            break;
+        };
+        // SAFETY: forwarded from the caller's contract: the entry of a menu's rows pass
+        // `fn(out, &Vec<MenuItem>)`, whole relocatable instructions first; the detour passes every
+        // argument register and the stack on after it has put PhoeCord's records into the Vec.
+        let hook = unsafe { set.add(*entry as *const (), detour as *const ()) }?;
+        note_site("rows pass", *entry);
+        original.store(hook.original() as usize, Ordering::Release);
+    }
     if let Some(site) = build_call {
-        // SAFETY: forwarded from the caller's contract for the build call.
-        let builder = unsafe { redirect_call(site, build_entry as *const () as usize) }?;
+        // Grow mode: the detour runs the builder itself and then puts PhoeCord's records into the
+        // Vec it returns, on the builder's entry, so whichever of its callers builds the menu on a
+        // right click goes through it (on 2.0.101652 the patched call of the build call locator
+        // showed no sign of running); otherwise the stub only reads the ids and jumps to the
+        // builder.
+        let message_grows = STATE.get().is_some_and(|s| {
+            s.menus
+                .iter()
+                .any(|m| m.kind == MenuKind::Message && m.grow.is_some())
+        });
+        let builder = if message_grows {
+            // SAFETY: forwarded from the caller's contract for the build call: its target is the
+            // build function, whose opening the detour engine relocates; the detour passes every
+            // argument register and eight stack words on.
+            unsafe { hook_builder(set, site, grow::build_entry_after as *const () as usize) }?
+        } else {
+            // SAFETY: forwarded from the caller's contract for the build call.
+            unsafe { hook_build(set, site, build_entry as *const () as usize) }?
+        };
         BUILDER.store(builder, Ordering::Release);
+    }
+    // Grow mode, a diagnostic: the functions `RawVec<MenuItem>::grow_one` is called from are the
+    // menu builders that really run (each logged once), so a live check names the right ones even
+    // where a hook above sits on code that never runs. Our own appends call the original.
+    let grow_fn = grow::GROW.load(Ordering::Acquire);
+    if grows && grow_fn != 0 && cfg!(windows) {
+        // SAFETY: forwarded from the caller's contract: `push` of a grow-mode menu is the client's
+        // `RawVec<MenuItem>::grow_one(vec)`, whole relocatable instructions first; the detour
+        // passes `rcx` and the stack on.
+        let traced = unsafe { set.add(grow_fn as *const (), grow::grow_trace_entry as *const ()) };
+        let log = STATE.get().map(|s| &s.log);
+        match traced {
+            Ok(hook) => {
+                note_site("MenuItem grow (trace)", grow_fn);
+                grow::GROW_TRACE_ORIGINAL.store(hook.original() as usize, Ordering::Release);
+                grow::GROW.store(hook.original() as usize, Ordering::Release);
+            }
+            // Only a diagnostic: the menus stay hooked without it.
+            Err(e) => {
+                if let Some(log) = log {
+                    log(&format!(
+                        "context menu: the grow trace is off ({e}); the menus stay hooked"
+                    ));
+                }
+            }
+        }
     }
     let started = std::thread::Builder::new()
         .name("phoecord-menu".into())
@@ -802,31 +1070,6 @@ unsafe extern "C" fn dispatch_entry() {
         hook = sym on_dispatch,
         original = sym DISPATCH_ORIGINAL,
     );
-}
-
-/// Saves the System V argument registers (`rdi`..`r9`, `xmm0`..`xmm7`) around a call of `$hook`
-/// with `$setup` moving its arguments in, then leaves the registers as they came. Six pushes and
-/// `0x88` keep the stack aligned.
-#[cfg(target_os = "linux")]
-macro_rules! sysv_saved {
-    ($($setup:literal),*; $hook:literal) => {
-        concat!(
-            "push rdi\n", "push rsi\n", "push rdx\n", "push rcx\n", "push r8\n", "push r9\n",
-            "sub rsp, 0x88\n",
-            "movdqu [rsp], xmm0\n", "movdqu [rsp + 0x10], xmm1\n",
-            "movdqu [rsp + 0x20], xmm2\n", "movdqu [rsp + 0x30], xmm3\n",
-            "movdqu [rsp + 0x40], xmm4\n", "movdqu [rsp + 0x50], xmm5\n",
-            "movdqu [rsp + 0x60], xmm6\n", "movdqu [rsp + 0x70], xmm7\n",
-            $($setup, "\n",)*
-            "call ", $hook, "\n",
-            "movdqu xmm0, [rsp]\n", "movdqu xmm1, [rsp + 0x10]\n",
-            "movdqu xmm2, [rsp + 0x20]\n", "movdqu xmm3, [rsp + 0x30]\n",
-            "movdqu xmm4, [rsp + 0x40]\n", "movdqu xmm5, [rsp + 0x50]\n",
-            "movdqu xmm6, [rsp + 0x60]\n", "movdqu xmm7, [rsp + 0x70]\n",
-            "add rsp, 0x88\n",
-            "pop r9\n", "pop r8\n", "pop rcx\n", "pop rdx\n", "pop rsi\n", "pop rdi\n",
-        )
-    };
 }
 
 /// Linux: the build call's context is its second argument (`rsi`) and the weak pair its third
@@ -1102,6 +1345,7 @@ fn client_vec(state: &State, vec: usize, size: usize, records: &[Vec<u8>]) -> bo
 /// The detour on the 2.0.x server menu's record-to-item pass (2.0.101441, [`Records`]): hands
 /// the records' `Vec` (`rdx`) to [`on_records`], then jumps to the pass with every register and
 /// the stack as they came. Alignment: four pushes and `0x28`.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 #[unsafe(naked)]
 unsafe extern "C" fn records_entry() {
     std::arch::naked_asm!(
@@ -1123,7 +1367,25 @@ unsafe extern "C" fn records_entry() {
     );
 }
 
+/// Linux: the pass takes the records' `Vec` in `rsi` (2.0.101652).
+#[cfg(target_os = "linux")]
+#[unsafe(naked)]
+unsafe extern "C" fn records_entry() {
+    std::arch::naked_asm!(
+        sysv_saved!("mov rdi, rsi"; "{hook}"),
+        "jmp qword ptr [rip + {original}]",
+        hook = sym on_records,
+        original = sym RECORDS_ORIGINAL,
+    );
+}
+
+/// macOS: the record pass is not located on arm64 (2.0.101321 has a push helper); [`prepare`]
+/// refuses a server menu that needs it before any detour goes in.
+#[cfg(target_os = "macos")]
+unsafe extern "C" fn records_entry() {}
+
 extern "C" fn on_records(vec: usize) {
+    count_call(CALL_RECORDS);
     let Some(state) = STATE.get() else { return };
     state
         .breaker
@@ -1246,6 +1508,7 @@ fn insert_record(state: &State, vec: usize) {
 }
 
 extern "C" fn on_user(user: u64, guild: u64) {
+    count_call(CALL_USER);
     let Some(state) = STATE.get() else { return };
     state.breaker.guard(
         &state.log,
@@ -1294,6 +1557,7 @@ fn remember_user(user: u64, guild: u64) {
 }
 
 extern "C" fn on_build(ctx: usize, pair: usize) {
+    count_call(CALL_BUILD);
     let Some(state) = STATE.get() else { return };
     state.breaker.guard(
         &state.log,
@@ -1314,12 +1578,92 @@ extern "C" fn on_build(ctx: usize, pair: usize) {
             MESSAGE.store(m, Ordering::Relaxed);
             // The build call's third argument holds the chat pane's weak handle, which the
             // reply and edit commands of MessageClickActions need (2.4.18).
-            crate::hooks::message_command::shared().offer_pair(&ProcessMemory, pair);
+            if crate::hooks::message_command::shared().offer_pair(&ProcessMemory, pair) {
+                once(state, LOG_PANE, || {
+                    "message row clicks: chat pane found from a message menu's build".into()
+                });
+            }
         },
     );
 }
 
+/// Sends the message menu's build call at `site` through [`build_entry`]; returns where
+/// [`build_entry`] goes on to (the build function, or its relocated opening).
+///
+/// # Safety
+/// `site` must be the call of the message menu's build function in the client's code.
+#[cfg(not(target_os = "macos"))]
+unsafe fn hook_build(_set: &mut HookSet, site: usize, entry: usize) -> Result<usize, HookError> {
+    note_site("message menu build call", site);
+    // SAFETY: forwarded from the caller's contract.
+    unsafe { redirect_call(site, entry) }
+}
+
+/// macOS arm64: a `bl` reaches ±128 MiB, so the build function the call at `site` enters is
+/// detoured instead; its other caller (which converts the menu at once) passes through
+/// [`on_build`] too, with the same message's context.
+///
+/// # Safety
+/// `site` must be the `bl` of the message menu's build function in the client's code, whose
+/// opening the detour engine can relocate.
+#[cfg(target_os = "macos")]
+unsafe fn hook_build(set: &mut HookSet, site: usize, entry: usize) -> Result<usize, HookError> {
+    let builder = called_before(&ProcessMemory, site + 4)
+        .ok_or_else(|| HookError::Detour(format!("the build call at {site:#x} is not a bl")))?;
+    // SAFETY: forwarded from the caller's contract; `entry` ([`build_entry`] on macOS, where grow
+    // mode is off) passes every argument register, `x8` and the stack on.
+    let hook = unsafe { set.add(builder as *const (), entry as *const ()) }?;
+    Ok(hook.original() as usize)
+}
+
+/// Detours the build function the call at `site` enters (every caller of it then goes through
+/// `entry`, not only this call); returns its original, which `entry` calls. A grow-mode build's
+/// message menu (2.0.101652): its builder has two callers, and the one `site` is in showed no sign
+/// of running on a right click in the first live check.
+///
+/// # Safety
+/// `site` must be the call (`call rel32`, or `call [rip + slot]` on Linux) of the message menu's
+/// build function in the client's code, whose opening the detour engine can relocate.
+#[cfg(not(target_os = "macos"))]
+unsafe fn hook_builder(set: &mut HookSet, site: usize, entry: usize) -> Result<usize, HookError> {
+    let builder = [5, 6]
+        .into_iter()
+        .find_map(|len| called_before(&ProcessMemory, site + len))
+        .ok_or_else(|| {
+            HookError::Detour(format!("the build call at {site:#x} is not a call to read"))
+        })?;
+    // SAFETY: forwarded from the caller's contract; `entry` ([`grow::build_entry_after`]) passes
+    // every argument register and eight stack words on to the original.
+    let hook = unsafe { set.add(builder as *const (), entry as *const ()) }?;
+    note_site("message menu builder", builder);
+    Ok(hook.original() as usize)
+}
+
+/// macOS arm64: [`hook_build`] already detours the build function.
+#[cfg(target_os = "macos")]
+unsafe fn hook_builder(set: &mut HookSet, site: usize, entry: usize) -> Result<usize, HookError> {
+    // SAFETY: forwarded from the caller's contract.
+    unsafe { hook_build(set, site, entry) }
+}
+
+/// macOS arm64: the target of the `bl` that returns to `ret`, if that is what precedes it.
+#[cfg(target_os = "macos")]
+fn called_before(mem: &dyn Memory, ret: usize) -> Option<usize> {
+    let mut b = [0u8; 4];
+    if !mem.read(ret.checked_sub(4)?, &mut b) {
+        return None;
+    }
+    let word = u32::from_le_bytes(b);
+    if word & 0xFC00_0000 != 0x9400_0000 {
+        return None;
+    }
+    // imm26, sign-extended, in words.
+    let off = (((word & 0x03FF_FFFF) << 6) as i32 >> 4) as isize;
+    (ret - 4).checked_add_signed(off)
+}
+
 /// The target of the `call rel32` that returns to `ret`, if that is what precedes it.
+#[cfg(not(target_os = "macos"))]
 fn called_before(mem: &dyn Memory, ret: usize) -> Option<usize> {
     let mut b = [0u8; 6];
     if !mem.read(ret.checked_sub(6)?, &mut b) {
@@ -1336,6 +1680,7 @@ fn called_before(mem: &dyn Memory, ret: usize) -> Option<usize> {
 
 /// After helper copy `helper` appended a record to `vec`, called from `ret`.
 extern "C" fn on_pushed(helper: u32, vec: usize, ret: usize) {
+    count_call(CALL_PUSH);
     let Some(state) = STATE.get() else { return };
     let hidden = state.breaker.guard(
         &state.log,
@@ -1937,7 +2282,9 @@ fn append_from(state: &State, menu: &Menu, vec: usize, template_at: Option<usize
     }
     if menu.appends_said.fetch_add(1, Ordering::Relaxed) < APPENDS_SAID {
         let after = mem.word(vec + 0x10).unwrap_or(0);
-        let path = if template_at.is_some() {
+        let path = if menu.grow.is_some() {
+            "into the built Vec (moved after its anchor next)"
+        } else if template_at.is_some() {
             "at a separator"
         } else {
             "at the anchor's push"
@@ -2232,6 +2579,17 @@ extern "C" fn on_click(value: *const u64, _event: usize, window: usize, _app: us
     );
 }
 
+/// macOS (P.89): no call is redirected yet.
+///
+/// # Safety
+/// None: it changes nothing.
+#[cfg(target_os = "macos")]
+pub(crate) unsafe fn redirect_call(_site: usize, _to: usize) -> Result<usize, HookError> {
+    Err(HookError::Detour(
+        "calls are not redirected on macOS yet (P.89)".into(),
+    ))
+}
+
 #[cfg(windows)]
 /// Points the `call rel32` at `site` to `to` through a stub allocated within its reach. Returns the
 /// call's old target.
@@ -2348,11 +2706,15 @@ mod tests {
             0x98, 0x04, 0x00, 0x00, 0x4d, 0x01, 0xca,
         ];
         code.resize(0x60, 0xcc);
+        if cfg!(target_os = "linux") {
+            // Linux 2.0.101652: `imul r8, [rsi + 0x10], 0x498`.
+            code[12] = 0x46;
+        }
         assert_eq!(record_pass_size(&Code(code.clone()), 0x1000), Some(0x498));
         // 2.0.101321's: 0x488.
         code[14..16].copy_from_slice(&[0x88, 0x04]);
         assert_eq!(record_pass_size(&Code(code.clone()), 0x1000), Some(0x488));
-        // No `imul` of `[rdx + 0x10]`, or nothing readable: no size.
+        // No `imul` of `[records + 0x10]`, or nothing readable: no size.
         code[12] = 0x51;
         assert_eq!(record_pass_size(&Code(code), 0x1000), None);
         assert_eq!(record_pass_size(&Code(vec![0; 8]), 0x1000), None);
@@ -2370,6 +2732,7 @@ mod tests {
             dispatched: false,
             anchor_pushed: AtomicBool::new(false),
             appends_said: AtomicU32::new(0),
+            grow: None,
         }
     }
 
@@ -2401,7 +2764,79 @@ mod tests {
         assert!(offered(&other, &click(None), false));
     }
 
+    /// What the stand-in originals below were called with.
+    #[cfg(target_os = "macos")]
+    static SEEN: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
+    #[cfg(target_os = "macos")]
+    #[repr(C)]
+    #[derive(Debug, PartialEq, Clone, Copy)]
+    struct Big([u64; 4]);
+
+    #[cfg(target_os = "macos")]
+    extern "C" fn fake_push(vec: u64, item: u64) {
+        SEEN.lock().unwrap().extend([vec, item]);
+    }
+
+    /// Eight register arguments, a float and a return through `x8`: everything an arm64 entry
+    /// must hand on untouched.
+    #[cfg(target_os = "macos")]
+    #[allow(clippy::too_many_arguments)]
+    extern "C" fn fake_builder(
+        a: u64,
+        b: u64,
+        c: u64,
+        d: u64,
+        e: u64,
+        f: u64,
+        g: u64,
+        h: u64,
+        x: f64,
+    ) -> Big {
+        Big([a + b + c + d, e + f + g + h, x.to_bits(), a * 10 + h])
+    }
+
+    #[cfg(target_os = "macos")]
+    type Builder = extern "C" fn(u64, u64, u64, u64, u64, u64, u64, u64, f64) -> Big;
+
+    /// The naked arm64 entries call their original with every argument as it came (no state is
+    /// prepared here, so the hooks they call do nothing).
     #[test]
+    #[cfg(target_os = "macos")]
+    fn the_arm64_entries_hand_every_argument_on() {
+        ORIGINAL_3.store(fake_push as *const () as usize, Ordering::Release);
+        // SAFETY: `push_entry_3` takes the helper's `(vec, item)` and calls `ORIGINAL_3`.
+        let push: extern "C" fn(u64, u64) = unsafe { std::mem::transmute(push_entry_3 as Entry) };
+        push(0x1111, 0x2222);
+        assert_eq!(*SEEN.lock().unwrap(), [0x1111, 0x2222]);
+
+        let want = fake_builder(1, 2, 3, 4, 5, 6, 7, 8, 1.5);
+        for (entry, original) in [
+            (user_entry as Entry, &USER_ORIGINAL),
+            (dispatch_entry as Entry, &DISPATCH_ORIGINAL),
+            (submenu_entry as Entry, &SUBMENU_ORIGINAL),
+            (build_entry as Entry, &BUILDER),
+        ] {
+            original.store(fake_builder as *const () as usize, Ordering::Release);
+            // SAFETY: each entry ends in a jump to its original with the registers as they came.
+            let call: Builder = unsafe { std::mem::transmute(entry) };
+            assert_eq!(call(1, 2, 3, 4, 5, 6, 7, 8, 1.5), want);
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn an_arm64_anchor_bl_gives_the_function_to_watch() {
+        // `bl +0x10` (0x94000004), then `bl -0x8` (0x97fffffe), then a `nop`.
+        let code: [u32; 3] = [0x9400_0004, 0x97FF_FFFE, 0xD503_201F];
+        let at = code.as_ptr() as usize;
+        assert_eq!(called_before(&ProcessMemory, at + 4), Some(at + 0x10));
+        assert_eq!(called_before(&ProcessMemory, at + 8), Some(at + 4 - 8));
+        assert_eq!(called_before(&ProcessMemory, at + 12), None);
+    }
+
+    #[test]
+    #[cfg(not(target_os = "macos"))]
     fn the_anchor_call_gives_the_function_to_watch() {
         // `call +0x10` then the anchor.
         let code = [0xE8u8, 0x10, 0, 0, 0, 0x90];
@@ -2415,6 +2850,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "macos"))]
     fn an_anchor_call_through_a_slot_gives_the_function_in_the_slot() {
         // `call [rip + 2]; nop; nop; <function>`, as Linux calls (3.4.4).
         #[repr(C, align(8))]

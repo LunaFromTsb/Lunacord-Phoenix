@@ -287,3 +287,5 @@ Plugins that cannot work now (owner's ruling, 2026-12-09): not listed in Lunacor
 - `3.2.x`: a Phase 3 task in [`phase-3/ai/plan.md`](phase-3/ai/plan.md): the `1.x` plugins, after v1.0 (added 2026-12-04).
 
 A new Vencord plugin appears? Add a row here in the same PR that adds it to a plan.
+
+MessageLogger (Lunacord Phoenix 1.2.0): deleted images and standalone `@everyone`/`@here` messages, ignoring whitespace, always use a red overlay. Text mode still colors their text red. The custom saved-log viewer and archive remain unchanged.

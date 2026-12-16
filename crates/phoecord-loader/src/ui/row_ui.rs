@@ -445,7 +445,9 @@ fn logged(
             out.around = Some(match s.delete_style {
                 DeleteStyle::Text => Around {
                     text: Some(DELETED_RED),
-                    wash: None,
+                    wash: mark
+                        .force_overlay
+                        .then_some((DELETED_RED, mix(0.0, WASH, tint))),
                 },
                 DeleteStyle::Overlay => Around {
                     text: None,

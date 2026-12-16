@@ -177,6 +177,10 @@ pub fn pick(builds: &[Build], mut passes: impl FnMut(&Build) -> bool) -> Option<
 /// `lunacord-phoenix check` of `exe` with a signature table: every hook and locator found.
 #[must_use]
 pub fn passes_check(exe: &Path, signatures: &Path) -> bool {
+    // The check reads the Windows build; elsewhere nothing is held back or gate-only.
+    if !cfg!(windows) {
+        return true;
+    }
     fs::read(exe)
         .ok()
         .and_then(|bytes| phoecord_loader::check::check(&bytes, signatures).ok())

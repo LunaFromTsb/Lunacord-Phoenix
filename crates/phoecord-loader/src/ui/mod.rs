@@ -52,6 +52,8 @@ pub mod file_dialog;
 #[cfg(all(feature = "dll", target_os = "linux"))]
 #[path = "file_dialog_unix.rs"]
 pub mod file_dialog;
+/// The same on macOS (P.89): the system's own dialogs, through `osascript`.
+
 /// ImageZoom in the client's media viewer (task 2.3.18): the zoom and lens decisions.
 #[cfg(feature = "dll")]
 pub mod image_zoom;
@@ -102,6 +104,7 @@ pub mod settings_view;
 pub mod spotify_player;
 #[cfg(feature = "dll")]
 pub mod system;
+pub mod theme_hint;
 pub mod themes;
 #[cfg(feature = "dll")]
 pub mod themes_page;

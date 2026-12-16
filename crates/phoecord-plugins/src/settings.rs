@@ -35,6 +35,7 @@ pub const KNOWN: &[&str] = &[
     "fix_images_quality",
     "follow_user",
     "gif_provider_switcher",
+    "greet_sticker_picker",
     "gif_names",
     "server_list_indicators",
     "implicit_relationships",
@@ -89,6 +90,7 @@ pub const KNOWN: &[&str] = &[
     "better_youtube_embeds",
     "more_quick_reactions",
     "hide_composer_buttons",
+    "hide_nitro_clutter",
     "character_counter",
     "composer_select",
     "client_theme",
@@ -492,6 +494,33 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             Val::Str("tenor".into()),
             "setting-provider",
         )],
+        "greet_sticker_picker" => vec![
+            SettingSpec::choice(
+                "sticker",
+                std::iter::once("client")
+                    .chain(
+                        crate::greet_sticker_picker::STICKERS
+                            .iter()
+                            .map(|(n, _)| *n),
+                    )
+                    .map(|n| Val::Str(n.into()))
+                    .collect(),
+                Val::Str("client".into()),
+                "setting-sticker",
+            ),
+            SettingSpec::choice(
+                "greet_mode",
+                vec![Val::Str("greet".into()), Val::Str("message".into())],
+                Val::Str("greet".into()),
+                "setting-greet-mode",
+            ),
+            SettingSpec::new(
+                "multi_greet",
+                SettingKind::List,
+                Val::List(Vec::new()),
+                "setting-multi-greet",
+            ),
+        ],
         "implicit_relationships" => vec![SettingSpec::new(
             "sortByAffinity",
             SettingKind::Bool,
@@ -1582,6 +1611,27 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-typing-indicator-mode",
             ),
         ],
+        "irc_colors" => vec![
+            // Vencord's slider, 25 to 75.
+            SettingSpec::new(
+                "lightness",
+                SettingKind::Number,
+                Val::Int(70),
+                "setting-irc-lightness",
+            ),
+            SettingSpec::new(
+                "applyColorOnlyToUsersWithoutColor",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-irc-only-without-color",
+            ),
+            SettingSpec::new(
+                "applyColorOnlyInDms",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-irc-only-in-dms",
+            ),
+        ],
         "role_color_everywhere" => vec![
             SettingSpec::new(
                 "chatMentions",
@@ -1773,6 +1823,19 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             Val::Bool(true),
             "setting-hide-composer-gift",
         )],
+        "hide_nitro_clutter" => crate::hide_nitro_clutter::SETTINGS
+            .iter()
+            .zip([
+                "setting-hide-nitro-clutter-quest-card",
+                "setting-hide-nitro-clutter-nitro",
+                "setting-hide-nitro-clutter-shop",
+                "setting-hide-nitro-clutter-quests",
+                "setting-hide-nitro-clutter-icymi",
+            ])
+            .map(|(&(key, default), label)| {
+                SettingSpec::new(key, SettingKind::Bool, Val::Bool(default), label)
+            })
+            .collect(),
         "character_counter" => vec![SettingSpec::new(
             "colorEffects",
             SettingKind::Bool,
