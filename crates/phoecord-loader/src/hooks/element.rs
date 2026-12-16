@@ -618,7 +618,6 @@ pub struct Composed<'a> {
     /// painted last: live on 2.0.101321, 2026-12-13) are drawn over it. It has no handler, so
     /// GPUI gives it no hitbox and the pointer goes through to the row.
     pub tint: Option<style::Hsla>,
-    pub cover: Option<style::Hsla>,
     /// Paint the tint over the content, including images rendered by deferred child views.
     /// The layer has no hitbox, and our pinned controls are still painted above it.
     pub tint_over_content: bool,
@@ -1341,15 +1340,10 @@ impl Builders {
             .pinned
             .filter(|(children, _)| styling.is_some() && !children.is_empty());
         let hide = composed.hide && styling.is_some();
-        let tint = composed
-            .cover
-            .or(composed.tint)
-            .filter(|_| styling.is_some());
-        let cover = composed.cover.filter(|_| styling.is_some());
+        let tint = composed.tint.filter(|_| styling.is_some());
         if around.is_none()
             && pinned.is_none()
             && tint.is_none()
-            && cover.is_none()
             && !hide
             && composed.above.is_empty()
             && composed.below.is_empty()
@@ -1435,7 +1429,7 @@ impl Builders {
                 (self.into_any)(address(&mut element), address(&mut layer));
                 // First in the root, so everything after it (the client's element with its hover
                 // toolbar, the lines) is painted over it.
-                if composed.tint_over_content || composed.cover.is_some() {
+                if composed.tint_over_content {
                     front_tint = Some(element);
                 } else {
                     (self.push_child)(list, address(&mut element));
@@ -2959,63 +2953,6 @@ mod tests {
 
     /// The cover is a layer after the content and before the pinned children: the pictures the
     /// client draws are under it, the hover button over it.
-    #[test]
-    fn a_cover_is_a_layer_after_the_content_and_before_the_pinned_children() {
-        let mut out = ORIGINAL;
-        let at = (&raw mut out) as usize;
-        let mem = Words {
-            at,
-            words: ORIGINAL,
-        };
-        stand_in::take();
-        stand_in::take_looks();
-        stand_in::take_raw();
-        let pinned = [Child::EmptyDiv];
-        let composed = Composed {
-            cover: Some(style::Hsla::rgb(0xF2_3F43, 0.25)),
-            pinned: Some((
-                &pinned,
-                Placement {
-                    top: 0.0,
-                    right: 0.0,
-                    from_bottom: false,
-                    from_left: false,
-                },
-            )),
-            ..Composed::default()
-        };
-        // SAFETY: the builders are the stand-ins and `out` is four writable words.
-        let done = unsafe { stand_in::BUILDERS.compose(&mem, at, &composed) };
-        assert_eq!(done, Ok(true));
-        let looks = stand_in::take_looks();
-        let raw = stand_in::take_raw();
-        let layer = looks
-            .iter()
-            .position(|l| l.layout.position == ABSOLUTE && l.layout.top == (PIXELS, 0.0))
-            .expect("a div placed at every edge");
-        let alpha = style::stand_in::background_alpha(&raw[layer].0).expect("a background");
-        assert!((alpha - 0.25).abs() < 1e-6, "{alpha}");
-        let calls = stand_in::take();
-        let root = calls
-            .iter()
-            .find_map(|c| match c {
-                stand_in::Call::IntoAny { out: o, div } if *o == at => Some(*div),
-                _ => None,
-            })
-            .expect("a root");
-        let pushed: Vec<[u64; 4]> = calls
-            .iter()
-            .filter_map(|c| match c {
-                stand_in::Call::Push { children, child } if *children == root + CHILDREN => {
-                    Some(*child)
-                }
-                _ => None,
-            })
-            .collect();
-        // The client's element, the cover, the pinned holder.
-        assert_eq!(pushed.len(), 3, "{pushed:?}");
-        assert_eq!(pushed[0], ORIGINAL, "the content comes first");
-    }
 
     /// MessageLogger's overlay (live on 2.0.101321, 2026-12-13: a background behind the row was
     /// hidden by the row's own; then the tint over the row dimmed the hover toolbar): a `div` placed

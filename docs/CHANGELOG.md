@@ -4,9 +4,9 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## Unreleased
 
-- Preserve MessageLogger's forced-overlay flag across proxy/loader IPC, repaint rows when it changes, and draw foreground covers over deleted media instead of leaving the renderer's cover unused.
+- Restore the pre-1.2.0 MessageLogger styling and remove the forced-overlay exceptions. Keep the newer archive filtering and navigation fixes.
 - Recognize shipped Midnight theme versions during updates and restore missing theme labels.
-- Midnight: clip the rail and sidebar contents to rounded edges, separate their panel borders, restore complete rounded header borders, and give the settings sidebar the same surface as its outer frame.
+- Midnight: use a single native rounded server rail, restore the home icon's original slot so it does not overlap Favorites, round server headers, separate the sidebar borders, and match the settings sidebar to its frame.
 
 ## [1.2.1] - 2026-12-16
 

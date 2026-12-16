@@ -622,7 +622,6 @@ fn serve_pictures<W: Write>(
 fn wire_mark(id: u64, mark: &phoecord_plugins::message_logger::Mark) -> ipc::WireMark {
     ipc::WireMark {
         id,
-        force_overlay: mark.force_overlay,
         deleted: mark.deleted,
         deleted_at: mark.deleted_at,
         channel: mark.channel_id,

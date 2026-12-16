@@ -288,4 +288,4 @@ Plugins that cannot work now (owner's ruling, 2026-12-09): not listed in Lunacor
 
 A new Vencord plugin appears? Add a row here in the same PR that adds it to a plan.
 
-MessageLogger (Lunacord Phoenix 1.2.0): deleted images and standalone `@everyone`/`@here` messages, ignoring whitespace, always use a red overlay. Text mode still colors their text red. The custom saved-log viewer and archive remain unchanged.
+MessageLogger: the pre-1.2.0 styling is restored. Deleted message text follows the selected Text or Overlay mode, without forced-overlay exceptions for standalone mentions or image messages. The custom archive viewer keeps the newer filtering and pagination fixes.

@@ -345,8 +345,6 @@ impl WireCommand {
 pub struct WireMark {
     pub id: u64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub force_overlay: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deleted_at: Option<u64>,

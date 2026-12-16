@@ -34,7 +34,6 @@ pub fn mark_of(wire: &WireMark) -> Mark {
         })
         .collect();
     Mark {
-        force_overlay: wire.force_overlay,
         deleted: wire.deleted,
         deleted_at: wire.deleted_at,
         channel_id: wire.channel,
@@ -76,7 +75,6 @@ fn needs_repaint(old: Option<&Mark>, new: &Mark) -> bool {
         None => new.deleted || !new.changes.is_empty(),
         Some(old) => {
             (new.deleted && !old.deleted)
-                || new.force_overlay != old.force_overlay
                 || new.changes.len() != old.changes.len()
                 || new.current.content != old.current.content
         }
@@ -221,7 +219,6 @@ mod tests {
     fn wire(id: u64, deleted: bool) -> WireMark {
         WireMark {
             id,
-            force_overlay: false,
             deleted,
             deleted_at: deleted.then_some(1_796_207_460_000),
             channel: 9,
@@ -259,24 +256,6 @@ mod tests {
         // A reset empties the copy first.
         apply(&marks, true, &[wire(3, false)], &[]);
         assert!(marks.get(1).is_none() && marks.get(3).is_some());
-    }
-
-    #[test]
-    fn forced_overlay_survives_the_encoded_proxy_stream() {
-        let mut pushed = wire(987654, true);
-        pushed.force_overlay = true;
-        let lines: Vec<u8> = ipc::logger_lines(true, vec![pushed], &[])
-            .into_iter()
-            .flat_map(|message| ipc::encode_line(&message).unwrap())
-            .collect();
-        let marks = Marks::default();
-        read_pushes(&mut Cursor::new(lines), &marks);
-        let mark = marks.get(987654).unwrap();
-        assert!(mark.deleted);
-        assert!(mark.force_overlay);
-        let mut plain = mark.clone();
-        plain.force_overlay = false;
-        assert!(needs_repaint(Some(&plain), &mark));
     }
 
     #[test]

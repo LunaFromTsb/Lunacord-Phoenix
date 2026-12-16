@@ -448,7 +448,7 @@ css = '''
    above its user panel, at the panel's height, which a rule cannot follow, so the island is drawn
    by #app-body::before, from the top bar to a gap above the window's bottom, and the rail is
    see-through on it. */
-#rail-nav { margin: 0 0 0 12px; background-tint: #00000000; border-width: 0; border-radius: 16px; overflow: hidden; }
+#rail-nav { margin: 0 0 12px 12px; background: var(--panel); border: var(--border-thickness) solid var(--border-subtle); border-radius: 16px; overflow: hidden; }
 #rail, #rail-list { background-tint: #00000000; border-width: 0; }
 #rail-list { padding-bottom: 12px; }
 /* The rail's own decorations: the line at its right edge (Phoenix's separator from the channel
@@ -463,17 +463,6 @@ css = '''
    over the island down to the panel's top, so the island's foot under it, as tall as the panel
    (a voice call's panel makes it tall), looked like an empty box of its own. */
 #rail-nav > SurfaceFill > div { display: none; }
-#app-body::before {
-    content: "";
-    position: absolute;
-    top: 0;
-    left: 12px;
-    bottom: 12px;
-    width: 80px;
-    background: var(--panel);
-    border: var(--border-thickness) solid var(--border-subtle);
-    border-radius: 16px;
-}
 
 /* The DMs button's moon (--custom-dms-icon: custom): Discord's logo hidden, and the moon glyph
    (U+F186 of fonts/MidnightMoon.ttf, between the quotes) in its place.
@@ -488,10 +477,10 @@ css = '''
    64 of 512 units), so a 19px box at 10.5px is the 40px tile's centre. */
 #home-face > div { display: none; }
 #home-face::icon { color: #00000000; }
-#home { height: 52px; min-height: 52px; padding-top: 12px; }
-#home > NativeHalfPill > div { top: 12px; height: 40px; }
-#home > #mana-tooltip-hover { top: 12px; }
-#home > HoverRegion > #hover { top: 12px; height: 40px; }
+#home { height: 40px; min-height: 40px; padding-top: 0; }
+#home > NativeHalfPill > div { top: 0; height: 40px; }
+#home > #mana-tooltip-hover { top: 0; }
+#home > HoverRegion > #hover { top: 0; height: 40px; }
 #home-face { color: var(--dms-icon-color-before); background: var(--background-mod-normal); border-radius: 12px; }
 #home-face:hover { color: var(--dms-icon-color-after); }
 #home-face::before { content: ""; position: absolute; top: 10.5px; left: 10.5px; width: 19px; height: 19px; font-family: "Midnight Moon"; font-size: 19px; line-height: 19px; }
@@ -527,6 +516,7 @@ css = '''
     border-radius: 16px;
 }
 #sidebar-nav #channels, #channel-list-box, #dm-list-box, #dm-list, #guild-header-row, #dm-header { background-tint: #00000000; }
+#guild-header-row { border-radius: 12px 12px 0 0; overflow: hidden; }
 
 /* User panel (--small-user-panel: on): a card in the channel list island's foot, 8px from its
    sides and bottom. Phoenix places the panel's host (#user-panels-host) itself: absolute, 8px

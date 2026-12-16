@@ -140,8 +140,6 @@ pub struct Attachment {
 /// What the row of a message shows: deleted (red, "Deleted · time") and its history.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Mark {
-    /// Deleted images and standalone broadcast mentions always use a red wash.
-    pub force_overlay: bool,
     pub deleted: bool,
     /// When the deletion arrived, Unix milliseconds.
     pub deleted_at: Option<u64>,
@@ -1074,31 +1072,6 @@ impl MessageLogger {
             .str_at(&["edited_timestamp"])
             .or_else(|| e.msg.str_at(&["timestamp"]));
         Some(Mark {
-            force_overlay: {
-                let text = content_of(&e.msg).unwrap_or_default();
-                let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-                matches!(compact.as_str(), "@everyone" | "@here")
-                    || e.msg
-                        .get("attachments")
-                        .map(Val::as_list)
-                        .is_some_and(|items| {
-                            items.iter().any(|a| {
-                                a.str_at(&["content_type"])
-                                    .is_some_and(|t| t.starts_with("image/"))
-                                    || a.str_at(&["filename"]).is_some_and(|n| {
-                                        let n = n.to_ascii_lowercase();
-                                        [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp"]
-                                            .iter()
-                                            .any(|ext| n.ends_with(ext))
-                                    })
-                            })
-                        })
-                    || e.msg.get("embeds").map(Val::as_list).is_some_and(|items| {
-                        items
-                            .iter()
-                            .any(|e| e.get("image").is_some() || e.get("thumbnail").is_some())
-                    })
-            },
             deleted: e.deleted_at.is_some(),
             deleted_at: e.deleted_at,
             channel_id: e.channel(),
@@ -1343,11 +1316,6 @@ impl MessageLogger {
         let mut row: serde_json::Value = serde_json::from_str(&serde_json_line(kind, msg, was))
             .expect("the log serializer produces JSON");
         row["message"] = slim(msg).to_json();
-        row["author_bot"] = msg
-            .get("author")
-            .and_then(|author| author.get("bot"))
-            .map(Val::to_json)
-            .unwrap_or(serde_json::Value::Null);
         row["account"] = host.self_id().map(|id| id.to_string()).into();
         row["ghost_pinged"] = host
             .self_id()
