@@ -1779,6 +1779,7 @@ impl<M: Memory + Send + Sync + 'static, R: Redraw> WrapClient<M, R> {
     ) -> Result<(), String> {
         crate::hooks::selectable_text::native_fields_mode(false);
         crate::hooks::selectable_text::profile_mode(false);
+        crate::hooks::selectable_text::selection_mode(true);
         let profile = crate::ui::modal::with_shared(|modals| {
             modals.top_matches(crate::ui::message_archive::OWNER, "archive_profile")
         });
@@ -1797,6 +1798,10 @@ impl<M: Memory + Send + Sync + 'static, R: Redraw> WrapClient<M, R> {
             .filter(|_| self.builders.inputs.is_some());
         let mut children = Vec::new();
         if let Some(archive) = &archive {
+            // When a saved profile overlays the archive, keep one native selection region alive:
+            // the profile's. The archive remains visible underneath but shares the same native
+            // selection handle, so registering both regions steals pointer selection from it.
+            crate::hooks::selectable_text::selection_mode(!profile);
             let mut ignored = Vec::new();
             let active = view.is_some_and(|view| view.seq == archive.seq);
             let inputs = at.map(|at| InputDraw {
@@ -1805,8 +1810,9 @@ impl<M: Memory + Send + Sync + 'static, R: Redraw> WrapClient<M, R> {
                 typed: if active { &mut *typed } else { &mut ignored },
             });
             // SAFETY: these are the current client's builders on the root render thread.
-            let archive_child = unsafe { scrim(&self.builders, &self.memory, archive, inputs) }
-                .ok_or("archive could not be built")?;
+            let archive_child = unsafe { scrim(&self.builders, &self.memory, archive, inputs) };
+            crate::hooks::selectable_text::selection_mode(true);
+            let archive_child = archive_child.ok_or("archive could not be built")?;
             // Preserve the same element path and viewport while hidden, outside the hit area.
             let hidden = !view.is_some_and(|view| {
                 view.seq == archive.seq || view.title == "Image Preview" || profile
@@ -1845,6 +1851,7 @@ impl<M: Memory + Send + Sync + 'static, R: Redraw> WrapClient<M, R> {
                 typed,
             });
             // SAFETY: the top modal is built with the same client's builders in this render.
+            crate::hooks::selectable_text::selection_mode(true);
             crate::hooks::selectable_text::profile_mode(profile);
             // SAFETY: the current native root render supplies the builders and modal context.
             let child = unsafe { scrim(&self.builders, &self.memory, view, inputs) };
@@ -1930,7 +1937,6 @@ pub fn route<C: ModalClient>(surface: Surface<C>) -> bool {
         }
     });
     crate::hooks::click::route(KEYS + archive::PROFILE_CLICK_OFFSET, move |id, app| {
-        close_archive();
         archive::open_profile_click(id);
         redraw_if_wanted(app);
     });
