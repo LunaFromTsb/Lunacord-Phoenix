@@ -4,6 +4,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.2.8] - 2026-12-17
+
 - Remove the Source link from plugin details.
 - Apply AlwaysAnimate's Game Mode opt-out after the Experiments plugin, so a selected Game Mode variant no longer leaves server icons, avatars and profile banners hover-only while AlwaysAnimate is enabled.
 
