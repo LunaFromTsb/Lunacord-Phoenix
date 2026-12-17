@@ -70,8 +70,10 @@ impl CaStore for RealStore {
 /// Where a portable PhoeCord looks for the PC's CA.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Places {
-    /// The installed PhoeCord's data folder (`%APPDATA%\phoecord`).
+    /// The installed Lunacord Phoenix data folder (`%APPDATA%\lunacord-phoenix`).
     pub installed: Option<PathBuf>,
+    /// The previous installed data folder, kept as a fallback during migration.
+    pub legacy_installed: Option<PathBuf>,
     /// The shared portable CA's folder (`%LOCALAPPDATA%\PhoeCord-Portable`).
     pub shared: Option<PathBuf>,
 }
@@ -81,13 +83,14 @@ impl Places {
     /// folder's own `data\local` / `data\roaming` (given only to the client) never stand in.
     pub fn system() -> Places {
         Places {
-            installed: dirs::data_dir().map(|d| d.join("phoecord")),
+            installed: dirs::data_dir().map(|d| d.join("lunacord-phoenix")),
+            legacy_installed: dirs::data_dir().map(|d| d.join("phoecord")),
             shared: dirs::data_local_dir().map(|d| d.join(SHARED_DIR)),
         }
     }
 
     fn pems(&self) -> impl Iterator<Item = PathBuf> + '_ {
-        [&self.installed, &self.shared]
+        [&self.installed, &self.legacy_installed, &self.shared]
             .into_iter()
             .flatten()
             .map(|d| d.join("ca.pem"))
@@ -147,6 +150,7 @@ pub fn choose(store: &dyn CaStore, places: &Places) -> Result<Choice> {
 /// [`choose`] without creating anything: `None` when the PC has no PhoeCord CA yet.
 pub fn find(store: &dyn CaStore, places: &Places) -> Option<Choice> {
     let installed = usable(&places.installed);
+    let legacy_installed = usable(&places.legacy_installed);
     let shared = usable(&places.shared);
     let trusted = |d: &PathBuf| store.has(&d.join("ca.pem")).unwrap_or(false);
     let pick = |d: &PathBuf, source| Choice {
@@ -158,11 +162,17 @@ pub fn find(store: &dyn CaStore, places: &Places) -> Option<Choice> {
         .filter(|d| trusted(d))
         .map(|d| pick(d, Source::Installed))
         .or_else(|| {
+            legacy_installed
+                .filter(|d| trusted(d))
+                .map(|d| pick(d, Source::Installed))
+        })
+        .or_else(|| {
             shared
                 .filter(|d| trusted(d))
                 .map(|d| pick(d, Source::Shared))
         })
         .or_else(|| installed.map(|d| pick(d, Source::Installed)))
+        .or_else(|| legacy_installed.map(|d| pick(d, Source::Installed)))
         .or_else(|| shared.map(|d| pick(d, Source::Shared)))
 }
 
@@ -375,7 +385,8 @@ mod tests {
         std::fs::create_dir_all(&folder_b).unwrap();
         Pc {
             places: Places {
-                installed: Some(r.join("roaming").join("phoecord")),
+                installed: Some(r.join("roaming").join("lunacord-phoenix")),
+                legacy_installed: Some(r.join("roaming").join("phoecord")),
                 shared: Some(r.join("local").join(SHARED_DIR)),
             },
             folder_a,

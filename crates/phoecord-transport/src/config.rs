@@ -4,7 +4,10 @@
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Plugins that are on until the user switches them off. Everything else is off by default.
 pub const DEFAULT_ON: &[&str] = &["no_track"];
@@ -221,17 +224,13 @@ impl Paths {
     ) -> Paths {
         let config = config_var.map(PathBuf::from).unwrap_or_else(|| {
             portable.map(|p| p.config_file()).unwrap_or_else(|| {
-                dirs::config_dir()
-                    .unwrap_or_else(|| PathBuf::from("."))
-                    .join("phoecord")
+                app_data_dir(dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")))
                     .join("config.toml")
             })
         });
         let data = data_var.map(PathBuf::from).unwrap_or_else(|| {
             portable.map(|p| p.phoecord_data()).unwrap_or_else(|| {
-                dirs::data_dir()
-                    .unwrap_or_else(|| PathBuf::from("."))
-                    .join("phoecord")
+                app_data_dir(dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")))
             })
         });
         Paths { config, data }
@@ -240,6 +239,132 @@ impl Paths {
     /// `data/plugins/<id>/`
     pub fn plugin_dir(&self, id: &str) -> PathBuf {
         self.data.join("plugins").join(id)
+    }
+}
+
+/// The installed Windows app now stores its roaming data under a product-branded directory.
+/// Move the old tree when possible. If the destination already exists, copy only missing files and
+/// keep the old directory intact as a rollback copy. If migration cannot complete, continue using
+/// the complete old tree.
+fn app_data_dir(base: PathBuf) -> PathBuf {
+    if !cfg!(windows) {
+        return base.join("phoecord");
+    }
+    let old = base.join("phoecord");
+    let new = base.join("lunacord-phoenix");
+    if !old.exists() {
+        return new;
+    }
+    if !new.exists() && fs::rename(&old, &new).is_ok() {
+        tracing::info!(
+            "moved legacy data folder {} to {}",
+            old.display(),
+            new.display()
+        );
+        return new;
+    }
+    match merge_legacy_tree(&old, &new) {
+        Ok(copied) => {
+            tracing::info!(
+                "migrated {copied} files from {} to {}",
+                old.display(),
+                new.display()
+            );
+            new
+        }
+        Err(error) => {
+            tracing::warn!(
+                "could not migrate {} to {} ({error}); continuing to use the original data",
+                old.display(),
+                new.display()
+            );
+            old
+        }
+    }
+}
+
+fn merge_legacy_tree(source: &Path, destination: &Path) -> io::Result<usize> {
+    static MIGRATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = MIGRATION.lock().unwrap_or_else(|error| error.into_inner());
+    let mut copied = 0;
+    copy_missing_tree(source, destination, &mut copied)?;
+    Ok(copied)
+}
+
+fn copy_missing_tree(source: &Path, destination: &Path, copied: &mut usize) -> io::Result<()> {
+    fs::create_dir_all(destination)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let source_path = entry.path();
+        let destination_path = destination.join(entry.file_name());
+        let source_type = entry.file_type()?;
+        if source_type.is_dir() {
+            if let Ok(metadata) = fs::symlink_metadata(&destination_path)
+                && !metadata.file_type().is_dir()
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!("{} is not a directory", destination_path.display()),
+                ));
+            }
+            copy_missing_tree(&source_path, &destination_path, copied)?;
+        } else if source_type.is_file() {
+            if copy_file_if_missing(&source_path, &destination_path)? {
+                *copied += 1;
+            }
+        } else {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!(
+                    "{} is not a regular file or directory",
+                    source_path.display()
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn copy_file_if_missing(source: &Path, destination: &Path) -> io::Result<bool> {
+    if let Ok(metadata) = fs::symlink_metadata(destination) {
+        if !metadata.file_type().is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("{} is not a regular file", destination.display()),
+            ));
+        }
+        return Ok(false);
+    }
+
+    static TEMP_ID: AtomicU64 = AtomicU64::new(0);
+    let name = destination
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy();
+    let temporary = destination.with_file_name(format!(
+        ".{name}.migrating-{}-{}",
+        std::process::id(),
+        TEMP_ID.fetch_add(1, Ordering::Relaxed)
+    ));
+    if let Err(error) = fs::copy(source, &temporary) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    match fs::rename(&temporary, destination) {
+        Ok(()) => Ok(true),
+        Err(error) if destination.exists() => {
+            let _ = fs::remove_file(&temporary);
+            let metadata = fs::symlink_metadata(destination)?;
+            if metadata.file_type().is_file() {
+                Ok(false)
+            } else {
+                Err(error)
+            }
+        }
+        Err(error) => {
+            let _ = fs::remove_file(&temporary);
+            Err(error)
+        }
     }
 }
 
@@ -470,8 +595,13 @@ mod tests {
     #[test]
     fn without_portable_the_os_folders_are_used() {
         let paths = Paths::resolve_with(None, None, None);
-        assert!(paths.config.ends_with("phoecord/config.toml"));
-        assert!(paths.data.ends_with("phoecord"));
+        let product_dir = if cfg!(windows) {
+            "lunacord-phoenix"
+        } else {
+            "phoecord"
+        };
+        assert!(paths.config.ends_with(format!("{product_dir}/config.toml")));
+        assert!(paths.data.ends_with(product_dir));
         let paths = Paths::resolve_with(Some("a".into()), Some("b".into()), None);
         assert_eq!(paths.config, Path::new("a"));
         assert_eq!(paths.data, Path::new("b"));
