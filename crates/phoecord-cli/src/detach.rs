@@ -4,7 +4,7 @@
 //! not started from a terminal: the "Discord Phoenix (Lunacord)" shortcut, autostart (`run`), a
 //! double click. Such a window has no other process on it. Then `run` and `launch` start
 //! themselves again with the same arguments and no window ([`ENV`] marks the copy, so it never
-//! does this twice), their output going to `<data>/phoecord.log`, and the first copy exits at
+//! does this twice), their output going to `<data>/lunacord-phoenix.log`, and the first copy exits at
 //! once: the window closes. Started from a terminal (another process shares the console) they
 //! stay where they are, so their output is seen as before. The installer window and Phoenix's own
 //! restart already start them without a console.
@@ -18,7 +18,9 @@ use std::path::PathBuf;
 pub const ENV: &str = "PHOECORD_DETACHED";
 /// Where the copy without a window writes what it would have printed.
 #[cfg(any(windows, test))]
-pub const LOG: &str = "phoecord.log";
+pub const LOG: &str = "lunacord-phoenix.log";
+#[cfg(any(windows, test))]
+const LEGACY_LOG: &str = "phoecord.log";
 
 /// Whether this process should start again without a window: it has a console that no other
 /// process uses, and it is not that copy already.
@@ -39,6 +41,16 @@ pub fn already_hidden(marked: bool, console_visible: bool) -> bool {
 #[cfg(any(windows, test))]
 pub fn log_path(data: &Path) -> PathBuf {
     data.join(LOG)
+}
+
+/// Move the previous launcher log to its product-branded name without replacing an existing log.
+#[cfg(any(windows, test))]
+fn migrate_legacy_log(data: &Path) {
+    let old = data.join(LEGACY_LOG);
+    let new = data.join(LOG);
+    if old.exists() && !new.exists() {
+        let _ = std::fs::rename(old, new);
+    }
 }
 
 /// How many processes use this process's console (`None`: it has none, or Windows cannot say).
@@ -80,6 +92,7 @@ pub fn relaunch_hidden(data: &Path) -> bool {
     let Ok(exe) = std::env::current_exe() else {
         return false;
     };
+    migrate_legacy_log(data);
     let file = log_path(data);
     let Ok(out) = std::fs::create_dir_all(data).and_then(|()| std::fs::File::create(&file)) else {
         return false;
@@ -126,7 +139,7 @@ mod tests {
         assert!(!already_hidden(false, false));
         assert_eq!(
             log_path(Path::new("d")),
-            Path::new("d").join("phoecord.log")
+            Path::new("d").join("lunacord-phoenix.log")
         );
     }
 }

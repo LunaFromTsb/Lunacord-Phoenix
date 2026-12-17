@@ -787,7 +787,7 @@ async fn run(
     l10n: &Localizer,
     lang_flag: Option<String>,
 ) -> Result<()> {
-    // Once per start, first in `phoecord.log`: whether this run keeps everything in its folder.
+    // Once per start, first in `lunacord-phoenix.log`: whether this run keeps everything in its folder.
     if let Some(portable) = phoecord_core::portable::current() {
         println!("{}", portable.log_line());
     }

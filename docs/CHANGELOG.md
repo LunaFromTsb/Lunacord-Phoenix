@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.2.7] - 2026-12-17
+
+- Name the detached Windows launcher log `lunacord-phoenix.log` and migrate the existing `phoecord.log` on first launch.
+
 ## [1.2.6] - 2026-12-17
 
 - On Windows, move the default roaming-data location to `%APPDATA%\lunacord-phoenix`. Move the legacy folder when possible; if the destination already exists, copy only missing files and keep the old folder as a backup. Fall back to the old location if migration cannot finish.
