@@ -130,9 +130,9 @@ control-overlay-primary-border-hover = "hsl(220, 0%, 100%, 0.1)"
 control-overlay-primary-icon-active = "hsla(220, 15%, 10%, 1)"
 control-overlay-primary-icon-default = "hsla(220, 15%, 10%, 1)"
 control-overlay-primary-icon-hover = "hsla(220, 15%, 10%, 1)"
-control-overlay-primary-text-active = "hsla(220, 15%, 10%, 1)"
-control-overlay-primary-text-default = "hsla(220, 15%, 10%, 1)"
-control-overlay-primary-text-hover = "hsla(220, 15%, 10%, 1)"
+control-overlay-primary-text-active = "hsl(220, 45%, 95%)"
+control-overlay-primary-text-default = "hsl(220, 45%, 95%)"
+control-overlay-primary-text-hover = "hsl(220, 45%, 95%)"
 control-overlay-secondary-background-active = "hsl(0, 0%, 0%, 0.4)"
 control-overlay-secondary-background-default = "hsl(0, 0%, 0%, 0.5)"
 control-overlay-secondary-background-hover = "hsl(0, 0%, 0%, 0.6)"
@@ -277,7 +277,7 @@ text-feedback-positive = "#5bc4a3"
 text-feedback-warning = "#d9bb66"
 text-link = "#58bed5"
 text-muted = "hsl(220, 15%, 60%)"
-text-overlay-light = "hsla(220, 15%, 10%, 1)"
+text-overlay-light = "hsl(220, 45%, 95%)"
 text-status-dnd = "#da7d9b"
 text-status-idle = "#c9ab56"
 text-status-offline = "hsl(220, 15%, 40%)"
@@ -314,7 +314,10 @@ css = '''
 @font-face { font-family: "Figtree"; src: url("fonts/Figtree-Black.ttf"); }
 @font-face { font-family: "Figtree"; src: url("fonts/Figtree-BlackItalic.ttf"); }
 @font-face { font-family: "Midnight Moon"; src: url("fonts/MidnightMoon.ttf"); }
-#workspace, #app-body { background: var(--app-frame-background); }
+#workspace, #app-body { background: var(--app-frame-background); border-radius: 16px; overflow: hidden; }
+/* A Discord colour theme paints its gradient through these fills after the palette. Hide the
+   fill layer while Midnight is active so changing the Discord theme cannot leave purple slabs. */
+mana_gpui::gradient_theme::SurfaceFill > div { display: none; }
 #app-body > div:not([id]), #app-body > div:not([id]) > div:not([id]) { background-tint: #00000000; border-width: 0; }
 #app-body > div:not([id]) > div:nth-child(1) > SurfaceFill > div { display: none; }
 #rail-nav, #sidebar-nav {
@@ -340,6 +343,8 @@ css = '''
     border-radius: 16px;
     overflow: hidden;
 }
+#friends-active-now > div { border-radius: 12px; overflow: hidden; }
+#friends-tab-panel > div > div { border-radius: 10px; overflow: hidden; }
 #chat-messages-document, #chat-messages-section, #chat-messages, #member-list, #friends-main { background-tint: #00000000; }
 #dm-profile-aside > SurfaceFill > div { display: none; }
 #user-panels { background: var(--background-base-lower); border: 1px solid var(--border-subtle); border-radius: 12px; overflow: hidden; }
