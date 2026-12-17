@@ -1297,7 +1297,6 @@ phoenix-plugins-tag-ui = Na ekranie
 phoenix-plugins-tag-theme = Motyw
 phoenix-plugins-link-page = phoecord.dev ↗
 phoenix-site-base = https://phoecord.dev
-phoenix-plugins-link-source = Kod źródłowy ↗
 phoenix-section-removed = Usunięto { $name }.
 phoenix-section-theme-imported = Motyw zaimportowano jako { $id }.
 phoenix-section-theme-skipped = Zmienne CSS, których nie przeniesiono: { $count }.
