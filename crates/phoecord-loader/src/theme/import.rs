@@ -417,6 +417,15 @@ mod tests {
                 ][..],
                 "hsl(220, 20%, 65%)",
             ),
+            (
+                &[
+                    "control-overlay-primary-text-active",
+                    "control-overlay-primary-text-default",
+                    "control-overlay-primary-text-hover",
+                    "text-overlay-light",
+                ][..],
+                "hsl(220, 45%, 95%)",
+            ),
         ] {
             theme = theme
                 .lines()

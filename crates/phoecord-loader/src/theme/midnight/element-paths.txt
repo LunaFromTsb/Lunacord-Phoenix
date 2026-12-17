@@ -18,7 +18,9 @@ page-language > root > workspace > app-body > div > chat-pane > div > composer-a
 page-language > root > workspace > app-body > div > div > div > chat-pane
 page-language > root > workspace > app-body > div > div > friends-main
 page-language > root > workspace > app-body > div > div > friends-main > div > friends-active-now
+page-language > root > workspace > app-body > div > div > friends-main > div > friends-active-now > div
 page-language > root > workspace > app-body > div > div > friends-main > div > friends-tab-panel
+page-language > root > workspace > app-body > div > div > friends-main > div > friends-tab-panel > div > div
 page-language > root > workspace > app-body > div > div > friends-main > friends-header
 page-language > root > workspace > app-body > div > div > member-list-aside
 page-language > root > workspace > app-body > div > dm-profile-aside
