@@ -1273,7 +1273,6 @@ phoenix-plugins-tag-ui = On screen
 phoenix-plugins-tag-theme = Theme
 phoenix-plugins-link-page = Lunacord Phoenix website ↗
 phoenix-site-base = https://lunafromtsb.github.io/Lunacord-Phoenix
-phoenix-plugins-link-source = Source ↗
 phoenix-section-removed = { $name } is removed.
 phoenix-section-theme-imported = The theme is imported as { $id }.
 phoenix-section-theme-skipped = CSS variables that did not carry over: { $count }.

@@ -2033,7 +2033,6 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(better_gif_picker::BetterGifPicker::new()),
         Box::new(replace_google_search::ReplaceGoogleSearch::new()),
         Box::new(direct_file_download::DirectFileDownload::new()),
-        Box::new(always_animate::AlwaysAnimate::new()),
         Box::new(permissions_viewer::PermissionsViewer::with_model(
             permissions_viewer::shared_permissions(),
         )),
@@ -2048,6 +2047,9 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(message_latency),
         Box::new(show_hidden_things),
         Box::new(experiments),
+        // AlwaysAnimate applies its Game Mode opt-out after local experiment choices so enabling
+        // it consistently removes the hover-only animation gate.
+        Box::new(always_animate::AlwaysAnimate::new()),
         Box::new(expression_manager::ExpressionManager::new()),
         Box::new(typing_tweaks::TypingTweaks::new()),
         Box::new(no_typing_animation::NoTypingAnimation::new()),

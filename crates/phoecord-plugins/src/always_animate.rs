@@ -21,7 +21,8 @@
 //!   plugin rewrites its assignment in `READY` and `GET /experiments` to "Not Eligible", the same
 //!   rewrite the Experiments page makes for a picked variant ([`crate::experiment_data`],
 //!   owner's decision 2026-12-12). The Experiments plugin runs after this one, so a variant the
-//!   user picked there for this experiment still wins. Off, the plugin changes nothing.
+//!   user picked there for this experiment is overridden while AlwaysAnimate is enabled. Off,
+//!   the plugin changes nothing.
 //!
 //! Each loader part turns off alone, logged, when its locator misses on a build. Not ported:
 //! status emojis, gradient role colours, nameplates and profile effects (no hook on them yet).

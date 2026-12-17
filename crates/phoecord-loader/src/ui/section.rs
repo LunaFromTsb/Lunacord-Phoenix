@@ -76,7 +76,6 @@ pub const KEYS: &[&str] = &[
     "phoenix-plugins-tag-theme",
     "phoenix-plugins-link-page",
     "phoenix-site-base",
-    "phoenix-plugins-link-source",
     "phoenix-backup-contents",
     "phoenix-backup-contents-plugins",
     "phoenix-backup-contents-theme",
@@ -1341,9 +1340,8 @@ fn settings_modal(dialog: Dialog, remove_label: &str, ui: Ui<'_>) -> Node {
             },
         )]));
     }
-    // Vencord's website and source icons, as labelled buttons: the plugin's page on Lunacord's
-    // own site (named as in `docs/PLUGINS.md`: Vencord's name for a port, else its own), and the
-    // source of a built-in one in Lunacord's repository.
+    // Link to the plugin's page on Lunacord Phoenix's site (named as in `docs/PLUGINS.md`:
+    // Vencord's name for a port, else its own).
     let mut links = Vec::new();
     if !dialog.package {
         let name = dialog.vencord.as_deref().unwrap_or(&dialog.name);
@@ -1354,15 +1352,6 @@ fn settings_modal(dialog: Dialog, remove_label: &str, ui: Ui<'_>) -> Node {
                 "{}/plugins/{}/",
                 plain("phoenix-site-base"),
                 site_slug(name)
-            )),
-        ));
-        links.push(button(
-            plain("phoenix-plugins-link-source"),
-            ButtonTone::Plain,
-            Press::Link(format!(
-                "{}/blob/main/crates/phoecord-plugins/src/{}.rs",
-                phoecord_page::SOURCE_URL.trim_end_matches('/'),
-                dialog.id
             )),
         ));
     }

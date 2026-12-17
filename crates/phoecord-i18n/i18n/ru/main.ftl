@@ -1269,7 +1269,6 @@ phoenix-plugins-tag-ui = На экране
 phoenix-plugins-tag-theme = Тема
 phoenix-plugins-link-page = Сайт Lunacord Phoenix ↗
 phoenix-site-base = https://lunafromtsb.github.io/Lunacord-Phoenix/ru
-phoenix-plugins-link-source = Исходник ↗
 phoenix-section-removed = Пакет { $name } удалён.
 phoenix-section-theme-imported = Тема импортирована под именем { $id }.
 phoenix-section-theme-skipped = Не перенесено CSS-переменных: { $count }.
