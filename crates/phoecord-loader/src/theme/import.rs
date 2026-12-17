@@ -391,9 +391,12 @@ mod tests {
 
     /// The `[colors]` text `phoecord theme import midnight.theme.css` makes.
     fn midnight_import_toml() -> String {
-        // Lunacord's built-in variant keeps secondary text readable on the native client.
+        // Lunacord's built-in variant keeps media labels readable and surfaces dark on the
+        // native client.
         let mut theme = import(MIDNIGHT_THEME).to_toml("Midnight");
         for (keys, value) in [
+            (&["background-mod-normal"][..], "hsla(220, 15%, 13%, 1)"),
+            (&["background-mod-strong"][..], "hsla(220, 15%, 16%, 1)"),
             (
                 &[
                     "channel-text-area-placeholder",
@@ -402,7 +405,7 @@ mod tests {
                     "interactive-muted",
                     "text-muted",
                 ][..],
-                "hsl(220, 15%, 60%)",
+                "hsl(220, 15%, 66%)",
             ),
             (
                 &[
@@ -417,6 +420,7 @@ mod tests {
                 ][..],
                 "hsl(220, 20%, 65%)",
             ),
+            (&["text-default"][..], "hsl(220, 20%, 70%)"),
             (
                 &[
                     "control-overlay-primary-text-active",

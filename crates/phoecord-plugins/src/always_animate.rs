@@ -10,7 +10,8 @@
 //! - the loader's picture URL hook (`hooks::cdn`) passes the avatar, user banner, group chat
 //!   icon and server icon builders a copy of their options with animation allowed, and the
 //!   server banner builder its `animated` argument set, so the client asks for the animated
-//!   picture (`.gif`, or WebP with `animated=true`) of an animated hash wherever it draws one;
+//!   picture of an animated hash wherever it draws one; the URL hook also adds Discord's
+//!   `animated=true` parameter if a render path still produced a static WebP URL;
 //! - three loader patches (`hooks::tweaks`, located by `phoecord_sigs::locate::animate`): the
 //!   getters of the account's `animate_emoji`, `gif_auto_play` and `animate_stickers` settings
 //!   answer "animate" (true, and "always animate" for stickers), so animated emojis, GIFs and

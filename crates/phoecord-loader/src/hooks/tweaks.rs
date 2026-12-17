@@ -352,13 +352,10 @@ pub enum TweakError {
     Changed(Vec<u8>),
     /// A patch of a length the writer does not handle.
     Length(usize),
-    /// A patch that crosses a cache line: only a store inside one cache line is indivisible
-    /// (a thread sees the old or the new instruction whole, never a mix, see [`write::apply`]),
-    /// so a locator bug that lands here is refused instead of silently writing a torn
-    /// instruction.
-    Unaligned,
     /// Windows refused to change the page protection.
     Protect,
+    /// A cross-cache-line patch could not safely pause the other client threads.
+    Suspend,
 }
 
 impl fmt::Display for TweakError {
@@ -370,8 +367,8 @@ impl fmt::Display for TweakError {
                 "the site holds {found:02x?}, not the bytes this build ships; left alone"
             ),
             TweakError::Length(n) => write!(f, "a {n}-byte patch is not written"),
-            TweakError::Unaligned => f.write_str("the patch crosses a cache line"),
             TweakError::Protect => f.write_str("the page protection could not be changed"),
+            TweakError::Suspend => f.write_str("other client threads could not be paused safely"),
         }
     }
 }
@@ -570,9 +567,6 @@ mod write {
             if !matches!(len, 1 | 2 | 4) {
                 return Err(TweakError::Length(len));
             }
-            if !super::one_line(at, len) {
-                return Err(TweakError::Unaligned);
-            }
             // SAFETY: `at..at + len` lies inside the mapped image (checked above).
             let live = unsafe { std::slice::from_raw_parts(at as *const u8, len) };
             check(patch, live)?;
@@ -581,11 +575,10 @@ mod write {
     }
 
     /// Writes `patch` into the running image at `base + patch.site`, after [`check`]ing the bytes
-    /// there. One store of the patch's width, so a thread running the code sees the old or the
-    /// new instruction whole: refused when the patch crosses a cache line ([`one_line`]), since
-    /// only a store inside one line is guaranteed indivisible (a 2-byte patch on an odd address,
-    /// as AlwaysExpandRoles' branch is on Phoenix 0.1.0.2498, is fine inside a line), and the
-    /// locators are trusted but not proven to keep every patch inside one line.
+    /// there. A patch contained in one cache line is written atomically. A patch that crosses a
+    /// line is written only while every other client thread is suspended and none is executing
+    /// in the patch site; this handles valid getter patches whose entry happens to straddle a
+    /// cache-line boundary.
     ///
     /// # Safety
     /// `image` must be the host exe's mapped range and `base` its start; `patch` must be what the
@@ -599,14 +592,23 @@ mod write {
         if !matches!(len, 1 | 2 | 4) {
             return Err(TweakError::Length(len));
         }
-        if !super::one_line(at, len) {
-            return Err(TweakError::Unaligned);
-        }
         // SAFETY: `at..at + len` lies inside the mapped image (checked above).
         let live = unsafe { std::slice::from_raw_parts(at as *const u8, len) }.to_vec();
         if !check(patch, &live)? {
             return Ok(());
         }
+        let write = || unsafe { write_patch(at, patch) };
+        if super::one_line(at, len) {
+            write()
+        } else {
+            crate::hook::while_suspended(&[at], write).map_err(|_| TweakError::Suspend)?
+        }
+    }
+
+    /// Writes a verified instruction patch. The caller either chose an atomic single-line store
+    /// or has parked the other client threads away from this site.
+    unsafe fn write_patch(at: usize, patch: &Patch) -> Result<(), TweakError> {
+        let len = patch.len;
         let mut old = 0;
         // SAFETY: changes the protection of the page(s) holding the patch's bytes, in the image.
         if unsafe { VirtualProtect(at as *const _, len, PAGE_EXECUTE_READWRITE, &mut old) } == 0 {
@@ -1058,10 +1060,13 @@ enabled = true
             {
                 for p in s.patches(tweaks).unwrap() {
                     assert_eq!(check(&p, at(&pe, p.site, p.len)), Ok(true), "{name}: {s:?}");
-                    assert!(
-                        one_line(p.site, p.len),
-                        "{name}: {s:?}: crosses a cache line, apply refuses it ({p:?})"
-                    );
+                    if !one_line(p.site, p.len) {
+                        assert_eq!(
+                            s,
+                            Switch::AnimateEmoji,
+                            "{name}: unexpected cross-cache-line patch: {p:?}"
+                        );
+                    }
                 }
             }
         }

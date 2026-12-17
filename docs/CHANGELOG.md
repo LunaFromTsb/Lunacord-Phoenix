@@ -4,6 +4,12 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.2.9] - 2026-12-17
+
+- Keep animated server icons, profile pictures and banners animated without waiting for hover, including render paths that initially request a still WebP.
+- Apply safe cross-cache-line patches while the other client threads are paused, so AlwaysAnimate's emoji setting hook can install reliably.
+- Darken Midnight's modifier surfaces and improve default and muted text contrast for media labels.
+
 ## [1.2.8] - 2026-12-17
 
 - Remove the Source link from plugin details.

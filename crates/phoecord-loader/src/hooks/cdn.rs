@@ -22,8 +22,9 @@
 //! record (`+0` size, `+4` scale, `+8` a byte: animation allowed, so an animated hash gives a
 //! `.gif`; read statically, private recon notes, 2.3.8). With the `always_animate` plugin on at
 //! start, their detours pass the original a copy of that record with `+8` set, so the client asks
-//! for the animated picture everywhere, not only on hover. The client's own record is never
-//! written. Not run on Phoenix (2.5.1).
+//! for the animated picture everywhere, not only on hover. If a render path still builds a static
+//! WebP URL, the detour adds Discord's `animated=true` query parameter to animated hashes. The
+//! client's own options record is never written. Not run on Phoenix (2.5.1).
 //!
 //! | Builder | Arguments |
 //! |:---|:---|
@@ -271,6 +272,8 @@ mod install {
     /// line each for a live check, #978).
     static BANNER_BUILT: AtomicBool = AtomicBool::new(false);
     static BANNER_SERVED: AtomicBool = AtomicBool::new(false);
+    /// The first animated CDN URL upgraded to the animated WebP response, logged once.
+    static ANIMATION_URL_FORCED: AtomicBool = AtomicBool::new(false);
     /// Whether AlwaysAnimate is on (set once, before the hooks are installed).
     static ANIMATE: AtomicBool = AtomicBool::new(false);
     /// Whether the banner detour swaps pictures (USRBG, Decor, the table).
@@ -345,6 +348,77 @@ mod install {
         copy.as_ptr()
     }
 
+    /// Discord's current CDN returns a still WebP unless animated assets explicitly request
+    /// `animated=true`. Some render paths build the initial URL without that parameter and only
+    /// request it after hover. For animated hashes, add the parameter to the URL before it reaches
+    /// the image element, preserving size/quality parameters and replacing a stale false value.
+    fn animated_url(url: &str) -> Option<String> {
+        if !url.starts_with("https://cdn.discordapp.com/") {
+            return None;
+        }
+        let (without_fragment, fragment) = url.split_once('#').unwrap_or((url, ""));
+        let (path, query) = without_fragment
+            .split_once('?')
+            .unwrap_or((without_fragment, ""));
+        if !(path.ends_with(".webp") || path.ends_with(".avif")) {
+            return None;
+        }
+        if query.split('&').any(|part| part == "animated=true") {
+            return None;
+        }
+        let mut params: Vec<&str> = query
+            .split('&')
+            .filter(|part| !part.is_empty() && !part.starts_with("animated="))
+            .collect();
+        params.push("animated=true");
+        let mut out = format!("{path}?{}", params.join("&"));
+        if !fragment.is_empty() {
+            out.push('#');
+            out.push_str(fragment);
+        }
+        Some(out)
+    }
+
+    /// Ensures animated Discord CDN assets are requested in animated WebP form, even on client
+    /// paths that defer the animated URL until hover. The image hash must itself be animated.
+    fn force_animated_url(out: usize, hash: *const u8, hash_len: usize) {
+        if !ANIMATE.load(Ordering::Acquire) {
+            return;
+        }
+        let Some(hash) = read_asset(&ProcessMemory, hash as usize, hash_len) else {
+            return;
+        };
+        if !hash.starts_with("a_") {
+            return;
+        }
+        let Some(state) = STATE.get() else {
+            return;
+        };
+        state.breaker.guard(
+            &state.log,
+            || (),
+            || {
+                let Some((cap, ptr, bytes)) = read_frame(&ProcessMemory, out) else {
+                    return;
+                };
+                let Ok(url) = std::str::from_utf8(&bytes) else {
+                    return;
+                };
+                let Some(url) = animated_url(url) else {
+                    return;
+                };
+                let (alloc, dealloc) = state.allocator;
+                // SAFETY: `out` is the live client String just written by the original URL builder;
+                // allocator shims were captured from the same client process in `attach`.
+                if unsafe { put_string(alloc, dealloc, out, cap, ptr, url.as_bytes()) }
+                    && !ANIMATION_URL_FORCED.swap(true, Ordering::Relaxed)
+                {
+                    (state.log)("picture_hook: requested animated WebP for an animated asset");
+                }
+            },
+        );
+    }
+
     /// Gives the detours what they need. The first call wins; returns whether this was it.
     pub fn attach(allocator: (usize, usize), model: Arc<PictureOverrides>, log: LogFn) -> bool {
         STATE
@@ -407,6 +481,7 @@ mod install {
             let original: BannerFn = std::mem::transmute(BANNER.load(Ordering::Acquire));
             original(out, config, user, hash, hash_len, options)
         };
+        force_animated_url(out as usize, hash, hash_len);
         if SWAP.load(Ordering::Acquire) {
             if !BANNER_BUILT.swap(true, Ordering::Relaxed) {
                 say(&format!(
@@ -447,7 +522,7 @@ mod install {
         let mut copy = [0u8; OPTIONS];
         let options = options_for(options, &mut copy);
         // SAFETY: as in `user_banner`.
-        unsafe {
+        let returned = unsafe {
             let original: AvatarFn = std::mem::transmute(AVATAR.load(Ordering::Acquire));
             original(
                 out,
@@ -459,7 +534,9 @@ mod install {
                 discriminator_len,
                 options,
             )
-        }
+        };
+        force_animated_url(out as usize, hash, hash_len);
+        returned
     }
 
     unsafe extern "C-unwind" fn channel_icon(
@@ -473,10 +550,12 @@ mod install {
         let mut copy = [0u8; OPTIONS];
         let options = options_for(options, &mut copy);
         // SAFETY: as in `user_banner`.
-        unsafe {
+        let returned = unsafe {
             let original: BannerFn = std::mem::transmute(CHANNEL_ICON.load(Ordering::Acquire));
             original(out, config, channel, hash, hash_len, options)
-        }
+        };
+        force_animated_url(out as usize, hash, hash_len);
+        returned
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -492,10 +571,12 @@ mod install {
         let mut copy = [0u8; OPTIONS];
         let options = options_for(options, &mut copy);
         // SAFETY: as in `user_banner`.
-        unsafe {
+        let returned = unsafe {
             let original: GuildIconFn = std::mem::transmute(GUILD_ICON.load(Ordering::Acquire));
             original(out, config, guild, hash, hash_len, options, lossless)
-        }
+        };
+        force_animated_url(out as usize, hash, hash_len);
+        returned
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -510,10 +591,12 @@ mod install {
     ) -> *mut usize {
         let animated = super::banner_animated(animated, ANIMATE.load(Ordering::Acquire));
         // SAFETY: as in `user_banner`; the record the original builds holds `animated` at `+8`.
-        unsafe {
+        let returned = unsafe {
             let original: GuildBannerFn = std::mem::transmute(GUILD_BANNER.load(Ordering::Acquire));
             original(out, config, guild, hash, hash_len, scale, animated)
-        }
+        };
+        force_animated_url(out as usize, hash, hash_len);
+        returned
     }
 
     unsafe extern "C-unwind" fn decoration(
