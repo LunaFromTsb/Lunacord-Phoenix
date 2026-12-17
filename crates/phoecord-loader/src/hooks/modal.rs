@@ -376,21 +376,7 @@ pub unsafe fn scrim(
     // The title, and a Corner button (the ✕) at its right.
     let mut head: Vec<Child> = Vec::new();
     // SAFETY (every call below): forwarded from the caller's contract.
-    head.extend(unsafe {
-        if crate::hooks::selectable_text::profile_active() {
-            copyable_value(
-                builders,
-                mem,
-                inputs.as_mut(),
-                &view.title,
-                2_000_000,
-                title_style(),
-            )
-            .or_else(|| text(builders, &view.title, title_style()))
-        } else {
-            text(builders, &view.title, title_style())
-        }
-    });
+    head.extend(unsafe { text(builders, &view.title, title_style()) });
     for (n, button) in view.buttons.iter().enumerate() {
         if button.tone == ButtonTone::Corner {
             head.extend(unsafe { button_block(builders, view.seq, n, button) });
@@ -735,21 +721,7 @@ unsafe fn archive_scrim(
                 &heading,
             ));
             if let Some(message) = row["content"].as_str().filter(|text| !text.is_empty()) {
-                if let Some(field) = copyable_value(
-                    builders,
-                    mem,
-                    inputs.as_mut(),
-                    message,
-                    1_000_000 + row_index,
-                    text_style(14.0, color),
-                ) {
-                    content.push(field);
-                    if message.contains("http://") || message.contains("https://") {
-                        content.extend(archive_text(builders, message, color, row_index, true));
-                    }
-                } else {
-                    content.extend(archive_text(builders, message, color, row_index, false));
-                }
+                content.extend(archive_text(builders, message, color, row_index, false));
             }
             if let Some(was) = row["was"].as_str() {
                 content.extend(archive_piece(
@@ -1176,14 +1148,11 @@ unsafe fn items(
     clickable: &mut usize,
 ) -> Vec<Child> {
     let mut out: Vec<Child> = Vec::new();
-    for (
-        item_index,
-        DrawnItem {
-            item,
-            typed,
-            field_key,
-        },
-    ) in items.iter().enumerate()
+    for DrawnItem {
+        item,
+        typed,
+        field_key,
+    } in items
     {
         // The slot this item's click names, when it takes one.
         let slot = item.click_action().map(|_| {
@@ -1192,21 +1161,7 @@ unsafe fn items(
         });
         // SAFETY (every call below): forwarded from the caller's contract.
         let part = match item {
-            ModalItem::Text(t) => unsafe {
-                if crate::hooks::selectable_text::profile_active() {
-                    copyable_value(
-                        builders,
-                        mem,
-                        inputs.as_mut(),
-                        t,
-                        2_000_001 + item_index,
-                        text_style(14.0, PANEL_TEXT),
-                    )
-                    .or_else(|| text(builders, t, text_style(14.0, PANEL_TEXT)))
-                } else {
-                    text(builders, t, text_style(14.0, PANEL_TEXT))
-                }
-            },
+            ModalItem::Text(t) => unsafe { text(builders, t, text_style(14.0, PANEL_TEXT)) },
             ModalItem::Muted(t) => unsafe { text(builders, t, text_style(13.0, MUTED_TEXT)) },
             ModalItem::Alert(t) => unsafe { text(builders, t, text_style(14.0, ALERT_TEXT)) },
             ModalItem::Field { id, label } => unsafe {
@@ -1633,25 +1588,6 @@ unsafe fn archive_piece(builders: &Builders, value: &str, color: u32, key: usize
     }
     // SAFETY: plain text uses the same current native builders.
     unsafe { text(builders, value, text_style(14.0, color)) }
-}
-
-/// # Safety
-/// As `scrim`: the builders, fields, App and window are from the current native draw.
-unsafe fn copyable_value(
-    builders: &Builders,
-    mem: &dyn Memory,
-    input: Option<&mut InputDraw<'_>>,
-    value: &str,
-    key: usize,
-    style: Style,
-) -> Option<Child> {
-    let input = input?;
-    let kit = builders.inputs?;
-    // SAFETY: forwarded from this function's contract.
-    let field = unsafe { kit.display(mem, input.fields, input.at, key, value) }?;
-    crate::hooks::selectable_text::native_fields_mode(true);
-    // SAFETY: the native field is moved into this container once.
-    unsafe { block(builders, style, None, &[Child::Ready(field)]) }
 }
 
 /// A page control at the edge of the scrolling archive window.
