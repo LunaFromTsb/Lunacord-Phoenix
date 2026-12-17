@@ -1190,8 +1190,10 @@ mod tests {
             let id = register_image(&url, 320, 240);
             assert_eq!(id, 1);
             assert_eq!(image_for_click(id).unwrap().url, url);
-            assert_eq!(register_link(&url), Some(1));
-            assert_eq!(register_profile("123456789"), Some(1));
+            let link = register_link(&url).unwrap();
+            assert_eq!(link_for_click(link).as_deref(), Some(url.as_str()));
+            let profile = register_profile("123456789").unwrap();
+            assert_eq!(profile_for_click(profile).as_deref(), Some("123456789"));
         }
     }
     #[test]
