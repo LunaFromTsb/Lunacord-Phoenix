@@ -576,21 +576,12 @@ mod install {
         let _ = STATUS.set(line);
     }
 
-    /// Which list plugins the config turns on, read under the loader lock: the path from the
-    /// environment only (`PHOECORD_CONFIG`, else `%APPDATA%\phoecord\config.toml`, which is where
-    /// `Paths::resolve` puts it on Windows), so no shell call; a plain file read and a parse.
+    /// Which list plugins the config turns on, read under the loader lock through the same path
+    /// resolver as the proxy (including its Windows data-folder migration); a plain file read and
+    /// a parse, with no shell call.
     fn config_on() -> On {
-        let path = std::env::var_os("PHOECORD_CONFIG")
-            .map(std::path::PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("APPDATA").map(|d| {
-                    std::path::PathBuf::from(d)
-                        .join("phoecord")
-                        .join("config.toml")
-                })
-            });
-        let Some(config) = path.and_then(|p| phoecord_transport::config::Config::load(&p).ok())
-        else {
+        let path = phoecord_transport::config::Paths::resolve().config;
+        let Some(config) = phoecord_transport::config::Config::load(&path).ok() else {
             return On::default();
         };
         On {

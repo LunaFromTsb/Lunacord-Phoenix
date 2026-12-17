@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+- On Windows, move the default roaming-data location to `%APPDATA%\lunacord-phoenix`. Move the legacy folder when possible; if the destination already exists, copy only missing files and keep the old folder as a backup. Fall back to the old location if migration cannot finish.
+
+## [1.2.5] - 2026-12-17
+
 - Keep the Message Logs viewer open when closing a saved profile overlay, and give the top overlay exclusive ownership of native text selection so profile text can be selected and copied without editing saved data.
 
 ## [1.2.4] - 2026-12-17
