@@ -1393,13 +1393,13 @@ fn early_access_start(
 ) -> Result<ClientStart> {
     // Phoenix's own boot guard would hand a start over to Electron after a few killed runs
     // (`early_access::reset_boot_attempts`): a start through Lunacord Phoenix resets it first.
-    if let Some(discord_dir) = client.root.parent() {
-        let data = phoecord_installer::discover::early_access_data(discord_dir);
-        if let Some(was) = phoecord_installer::early_access::reset_boot_attempts(&data) {
-            tracing::info!(
-                "Discord Phoenix: its boot count was {was} (runs that did not end cleanly); reset so it does not fall back to the ordinary Discord"
-            );
-        }
+    if let Some(discord_dir) = client.root.parent()
+        && let Some(was) =
+            phoecord_installer::early_access::reset_discord_boot_attempts(discord_dir)
+    {
+        tracing::info!(
+            "Discord Phoenix: its boot count was {was} (runs that did not end cleanly); reset so it does not fall back to the ordinary Discord"
+        );
     }
     phoenix_start(l, l.gate_only, cfg, client, listen, paths, l10n)
 }

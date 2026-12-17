@@ -2,6 +2,10 @@
 
 All notable changes to the project ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [SemVer](https://semver.org/)). Every PR adds its line under "Unreleased"; a release moves those lines under its version and date.
 
+## Unreleased
+
+- Reset Phoenix's boot fallback counter in its current Windows `Discord-PhoenixData` directory before every launch, including repeated launches from Open in the app.
+
 ## [1.2.2] - 2026-12-16
 
 - Preserve cached and saved profile identities when the proxy returns partial profile data.

@@ -44,6 +44,21 @@ pub fn reset_boot_attempts(data: &Path) -> Option<u64> {
     Some(attempts)
 }
 
+/// Reset Phoenix's boot guard before an explicit launch from this Discord installation.
+/// New Windows builds keep local state beside Discord in `Discord-PhoenixData`, while
+/// older builds used `Discord/phoenix`. Check both without changing other client data.
+pub fn reset_discord_boot_attempts(discord_dir: &Path) -> Option<u64> {
+    let legacy = discover::early_access_data(discord_dir);
+    let current = discord_dir
+        .parent()
+        .map(|base| base.join("Discord-PhoenixData"));
+    current
+        .iter()
+        .chain(std::iter::once(&legacy))
+        .filter_map(|data| reset_boot_attempts(data))
+        .max()
+}
+
 /// Phoenix's boot guard file in its data folder ([`reset_boot_attempts`]).
 pub const BOOT_STATE: &str = "boot-state";
 
@@ -632,6 +647,33 @@ mod tests {
 #[cfg(test)]
 mod boot_state_tests {
     use super::*;
+
+    #[test]
+    fn repeated_launches_reset_current_and_legacy_boot_guards() {
+        let t = tempfile::tempdir().unwrap();
+        let discord = t.path().join("Discord");
+        let current = t.path().join("Discord-PhoenixData");
+        let legacy = discord.join("phoenix");
+        for dir in [&current, &legacy] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(
+                dir.join(BOOT_STATE),
+                r#"{"schema":1,"attempts":12,"version":"2.0.101652"}"#,
+            )
+            .unwrap();
+        }
+        assert_eq!(reset_discord_boot_attempts(&discord), Some(12));
+        for dir in [&current, &legacy] {
+            let state: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(dir.join(BOOT_STATE)).unwrap())
+                    .unwrap();
+            assert_eq!(state["attempts"], 0);
+            assert_eq!(state["version"], "2.0.101652");
+        }
+        std::fs::write(current.join(BOOT_STATE), r#"{"attempts":4}"#).unwrap();
+        assert_eq!(reset_discord_boot_attempts(&discord), Some(4));
+        assert_eq!(reset_discord_boot_attempts(&discord), None);
+    }
 
     #[test]
     fn a_left_over_boot_count_goes_back_to_zero_and_the_rest_is_kept() {
