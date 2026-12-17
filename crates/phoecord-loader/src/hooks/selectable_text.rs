@@ -13,6 +13,9 @@ thread_local! {
     static NATIVE_FIELDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static PROFILE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static PROFILE_KEY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    // A profile overlay sits above the retained archive. Only the top layer may own the
+    // selection region because both layers otherwise register against the same native handle.
+    static ENABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     static HANDLE: std::cell::RefCell<Option<[usize; 3]>> = const { std::cell::RefCell::new(None) };
 }
 #[repr(C, align(16))]
@@ -29,6 +32,10 @@ pub fn native_fields_mode(enabled: bool) {
 pub fn profile_mode(enabled: bool) {
     PROFILE.with(|mode| mode.set(enabled));
     PROFILE_KEY.with(|key| key.set(0));
+}
+
+pub fn selection_mode(enabled: bool) {
+    ENABLED.with(|mode| mode.set(enabled));
 }
 
 /// # Safety
@@ -124,6 +131,9 @@ pub fn install(base: usize) {
 /// # Safety
 /// Called only on the client's UI thread during a render, with a uniquely located Kit.
 pub unsafe fn draw(value: &str, key: usize) -> Option<Child> {
+    if !ENABLED.with(|mode| mode.get()) {
+        return None;
+    }
     let kit = KIT.get()?;
     let l = kit.layout;
     let label = intern(value)?;
@@ -191,6 +201,9 @@ pub unsafe fn draw(value: &str, key: usize) -> Option<Child> {
 /// # Safety
 /// The child is a fresh native element, consumed only here on the render thread.
 pub unsafe fn region(child: Child) -> Option<Child> {
+    if !ENABLED.with(|mode| mode.get()) {
+        return None;
+    }
     let Child::Ready(child) = child else {
         return None;
     };

@@ -2,6 +2,10 @@
 
 All notable changes to the project ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [SemVer](https://semver.org/)). Every PR adds its line under "Unreleased"; a release moves those lines under its version and date.
 
+## [Unreleased]
+
+- Keep the Message Logs viewer open when closing a saved profile overlay, and give the top overlay exclusive ownership of native text selection so profile text can be selected and copied without editing saved data.
+
 ## [1.2.4] - 2026-12-17
 
 - Make saved Message Logs entries and saved profile text read-only while keeping text selectable, links clickable, and message history intact. Filter controls remain editable.
