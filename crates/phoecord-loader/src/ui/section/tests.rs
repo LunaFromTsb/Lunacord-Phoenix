@@ -159,8 +159,6 @@ fn the_phoecord_page_has_actions_choices_the_switch_and_the_proxy_as_text() {
     assert_unique(&page);
     for press in [
         Press::Quick(QuickAction::OpenSettingsFolder),
-        Press::Quick(QuickAction::SourceCode),
-        Press::Quick(QuickAction::Star),
         Press::Quick(QuickAction::Community),
         Press::AskRestart,
         Press::Language(None),
@@ -196,7 +194,7 @@ fn restart_asks_first_and_yes_restarts() {
     assert!(state.press(&Press::No, true).is_none());
     assert!(state.press(&Press::Yes, true).is_none(), "said no");
     state.press(&Press::AskRestart, true);
-    state.press(&Press::Quick(QuickAction::SourceCode), true);
+    state.press(&Press::Quick(QuickAction::Community), true);
     assert!(state.pending.is_none(), "another click leaves the confirm");
 }
 

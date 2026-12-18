@@ -4,6 +4,14 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.4.2] - 2026-12-18
+
+### Changed
+
+- Removed the Source code quick action.
+- Replaced the GitHub star action and duplicate Discord button with one Community Discord button that opens the website's invite.
+- Fixed the settings sidebar label to display Lunacord Phoenix instead of its missing translation key.
+
 ## [1.4.1] - 2026-12-18
 
 ### Changed

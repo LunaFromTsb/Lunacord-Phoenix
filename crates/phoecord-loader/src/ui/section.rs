@@ -968,18 +968,11 @@ pub fn phoecord(state: &State, config: &Config, ui: Ui<'_>) -> Vec<Node> {
     out.push(Node::Banner {
         title: plain("phoenix-pc-banner-title"),
         body: plain("phoenix-pc-banner-body"),
-        buttons: vec![
-            button(
-                plain("phoenix-pc-star"),
-                ButtonTone::Primary,
-                Press::Quick(QuickAction::Star),
-            ),
-            button(
-                plain("phoenix-pc-community"),
-                ButtonTone::Plain,
-                Press::Quick(QuickAction::Community),
-            ),
-        ],
+        buttons: vec![button(
+            plain("phoenix-pc-community"),
+            ButtonTone::Primary,
+            Press::Quick(QuickAction::Community),
+        )],
     });
 
     let actions = page
