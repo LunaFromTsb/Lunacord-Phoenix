@@ -120,6 +120,11 @@ pub enum Dialog {
     VencordDone(String),
     /// No Vencord settings found: offer a file picker.
     VencordNone,
+    /// Confirm importing a plugin list file: what would change.
+    PluginList {
+        plan: Box<phoecord_installer::plugin_list::Plan>,
+        lines: Vec<String>,
+    },
 }
 
 pub struct Toast {
@@ -163,6 +168,8 @@ pub struct App {
     pub catalog: crate::tabs::catalog::State,
     /// "Open Discord" was clicked and its first seconds are being watched.
     pub launching: bool,
+    /// "Collect logs" is running (`tabs/logs.rs`).
+    pub collecting_logs: bool,
     /// Rows collapsing before their package is removed.
     pub leaving: HashSet<String>,
     // Settings tab.
@@ -261,6 +268,7 @@ impl App {
             plugin_busy: false,
             catalog: Default::default(),
             launching: false,
+            collecting_logs: false,
             leaving: HashSet::new(),
             upstream_msg: None,
             window_tries: 0,
@@ -440,6 +448,7 @@ impl App {
     fn handle(&mut self, ctx: &egui::Context, m: Msg) {
         match m {
             Msg::Update(n) => self.update_noted(ctx, n),
+            Msg::LogsCollected(r) => self.logs_collected(ctx, r),
             Msg::UpdateChecked(st) => {
                 // No toast: the answer is on the button's line in Settings.
                 match &st {

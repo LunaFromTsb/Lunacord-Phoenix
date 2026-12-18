@@ -103,6 +103,7 @@ impl App {
 
         if status.clients.is_empty() {
             self.no_clients(ui, installed);
+            self.testers_logs(ui);
         } else {
             self.client_tiles(ui, &status.clients, &status);
             ui.add_space(theme::S5);
@@ -179,6 +180,7 @@ impl App {
             }
             ui.add_space(theme::S4);
             self.elsewhere_row(ui);
+            self.testers_logs(ui);
             if let Some(p) = status.client(Channel::Phoenix) {
                 ui.add_space(theme::S5);
                 self.discord_build_row(ui, &p.client);

@@ -13,11 +13,23 @@ use std::time::Duration;
 /// when the in-process transport started (the caller only gets here for a launch that did not
 /// choose it).
 pub fn install_gateway_observer(log: &Logger, found: &crate::hooks::found::HookPlan, base: usize) {
+    let inflate = found
+        .inflate
+        .as_ref()
+        .map(|f| f.rva)
+        .map_err(ToString::to_string);
+    install_gateway_observer_at(log, inflate, base);
+}
+
+/// [`install_gateway_observer`] with the inflate hook's offset already taken from the plan: also
+/// the launch that chose the in-process transport but could not start it, where nothing was
+/// hooked and the plan went to the transport (P.57: the names model needs the gateway).
+pub fn install_gateway_observer_at(log: &Logger, inflate: Result<u32, String>, base: usize) {
     {
         let off = |why: &str| log.log(&format!("gateway observer: off ({why})"));
-        let inflate = match &found.inflate {
-            Ok(f) => f.rva,
-            Err(e) => return off(&e.to_string()),
+        let inflate = match inflate {
+            Ok(rva) => rva,
+            Err(e) => return off(&e),
         };
         let paths = phoecord_transport::config::Paths::resolve();
         let out: crate::hooks::guard::LogFn =
@@ -403,6 +415,8 @@ pub fn prepare_linux_views(
     prepare_linux_body_tint(log, set, base);
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     prepare_linux_pending_delete(log, set, base);
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    prepare_linux_stream_codecs(log, set, base);
     message_click_surface(&mut hooks, scan, base, log);
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     if crate::hooks::message_command::shared().is_configured()
@@ -482,6 +496,86 @@ pub fn prepare_linux_views(
     on
 }
 
+/// macOS: the message row hooks on Sunbird's `MessageRow::render` (2.0.x). The layout counts the
+/// arguments without the return slot, which arm64 passes in `x8`, and the wrap counts it, so its
+/// window and app are one further. The render's RVA when the hooks went in.
+#[cfg(target_os = "macos")]
+fn mac_message_rows(
+    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+) -> Option<usize> {
+    use crate::hooks::message_row::{self, RowTarget};
+    let row = message_row::configure(
+        Some(scan.build),
+        crate::structural::layouts().map(|l| l.message_row.clone()),
+    );
+    let layout = match row {
+        RowTarget::Sunbird(layout) if layout.render < scan.image_len as usize => layout,
+        other => {
+            log.log(&format!("message rows: off ({other:?})"));
+            return None;
+        }
+    };
+    crate::hooks::view_wrap::set_args(
+        crate::found::View::MessageRow,
+        layout.window + 1,
+        layout.app + 1,
+    );
+    log.log(&format!(
+        "message rows: Sunbird's MessageRow render at {:#x} (message id +{:#x})",
+        layout.render, layout.id
+    ));
+    message_row_surface(hooks, scan, base, log);
+    Some(layout.render)
+}
+
+/// macOS: the panel stack hooks go into the set [`prepare_macos_views`] fills, which its caller
+/// installs. Only when the call time is switched on (the one thing drawn there on macOS).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn prepare_mac_panel_stack(
+    set: &mut crate::hook::HookSet,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+) {
+    use phoecord_transport::config::{Config, Paths};
+    use std::sync::atomic::Ordering;
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    if crate::ui::call_timer::wanted(&config).is_none() {
+        return;
+    }
+    if crate::hooks::skip::skipped("call_timer_stack") {
+        PANEL_STACK.store(2, Ordering::Release);
+        return;
+    }
+    let placed = scan
+        .user_panel()
+        .map_err(|e| e.to_string())
+        .and_then(|found| {
+            // SAFETY: both addresses are the unique matches of their locators in this image.
+            unsafe {
+                crate::hooks::user_stack::prepare(
+                    set,
+                    base + found.rva as usize,
+                    found.target.wrap_rva.map(|wrap| base + wrap as usize),
+                )
+            }
+            .map_err(|e| e.to_string())
+        });
+    match placed {
+        Ok(()) => {
+            log.log("panel stack: prepared");
+            PANEL_STACK.store(3, Ordering::Release);
+        }
+        Err(e) => {
+            log.log(&format!("panel stack: no hook ({e})"));
+            PANEL_STACK.store(2, Ordering::Release);
+        }
+    }
+}
+
 /// The view wraps on macOS (P.89), prepared in `set`: the surfaces whose client functions are all
 /// reached the arm64 way so far. The overlay (PhoeCord's toasts) for now; the others need the
 /// element styling, frame requests or call shapes not read on arm64 yet, and are added as they
@@ -498,16 +592,55 @@ pub fn prepare_macos_views(
     // Before the overlay: the picture is the innermost layer.
     background_surface(&mut hooks, scan, base, log);
     overlay_surface(&mut hooks, scan, base, log);
+    // The plugins' windows, which come from the proxy over the socket: drawn on the root view.
+    modal_surface(&mut hooks, scan, base, log);
+    let row = mac_message_rows(&mut hooks, scan, base, log);
+    member_count_surface(&mut hooks, scan, base, log);
+    chat_bar_surface(&mut hooks, scan, base, log);
+    // The roles section's builder on arm64 reads eight register arguments and six stack words
+    // (the window the last, the app before it), so it goes through the wide stubs.
+    view_wrap::set_args(crate::found::View::ProfileRoles, 14, 13);
+    // The profile's user id sits at the same place in the view on every ISA (a Rust struct's
+    // layout does not depend on it); 2.0.101321's is read live on Windows.
+    let version = scan.build.split('+').next().unwrap_or(scan.build);
+    let layout = crate::hooks::view_layout::for_build(Some(version))
+        .filter(|layout| layout.profile_known())
+        // 2.0.101321's viewed user id is read live on Windows; the others the probe finds.
+        .or_else(|| {
+            (version == "2.0.101321").then_some(crate::hooks::view_layout::ViewLayout {
+                profile_user: 0x718,
+                member_user: 0,
+                member_element: 0,
+                typing_shift: 0,
+            })
+        });
+    match layout {
+        Some(layout) => {
+            crate::hooks::view_layout::set_current(layout);
+            log.log(&format!(
+                "view layout: build {} (profile user at {:#x})",
+                scan.build, layout.profile_user
+            ));
+            role_dots_surface(&mut hooks, scan, base, log);
+        }
+        _ => log.log("role dots: off (the viewed user's offset is not known on this build)"),
+    }
+    #[cfg(target_arch = "aarch64")]
+    prepare_mac_panel_stack(set, scan, base, log);
+    title_bar_surface(&mut hooks, scan, base, log);
+    call_timer_surface(&mut hooks, scan, base, log);
     let skip = std::env::var(crate::hooks::skip::VAR).unwrap_or_default();
     hooks.skip(|view| crate::hooks::skip::names(&skip, view.signature()));
     if hooks.is_empty() {
         log.log("view wrap: off (no surface on this build)");
         return Vec::new();
     }
-    let locate = |view| {
-        scan.view_render(view)
+    let locate = |view| match (row, view) {
+        (Some(render), crate::found::View::MessageRow) => Ok(base + render),
+        _ => scan
+            .view_render(view)
             .map(|found| base + found.rva as usize)
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string()),
     };
     let hook_log: crate::hooks::guard::LogFn =
         std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
@@ -2181,8 +2314,8 @@ pub fn prepare_macos_settings(
         )
     };
     // The page's styling (card backgrounds, spacing, the filled layout) is applied the same way as
-    // on Linux; on arm64 `StyleRefinement::default` returns through the slot, so it is called
-    // through a thunk (`returns_through_slot`). The `style` and `interactivity` getters and
+    // on Linux; on arm64 `StyleRefinement::default` returns through the slot, which `Styling::at`
+    // calls it through a thunk for. The `style` and `interactivity` getters and
     // `__rust_alloc` return a single value, so they are called as they are.
     let builders = match scan
         .element_styling()
@@ -2195,7 +2328,7 @@ pub fn prepare_macos_settings(
                 .with_styling(element::Styling::at(
                     abs(styling.rva),
                     abs(styling.target.interactivity_rva),
-                    element::returns_through_slot(abs(styling.target.default_style_rva)),
+                    abs(styling.target.default_style_rva),
                     abs(styling.target.alloc_rva),
                 ))
                 .with_layout()
@@ -2831,6 +2964,8 @@ pub fn modal_surface(
         ))
     };
     let inputs = crate::hooks::input::bar_len_for_build(Some(scan.build))
+        // The text field's calls are not checked on arm64 yet: its windows show labels.
+        .filter(|_| !cfg!(target_os = "macos"))
         .ok_or_else(|| "the search bar's size is not known on this build".to_owned())
         .and_then(|len| {
             scan.element_input()
@@ -2981,6 +3116,11 @@ pub fn relay_said(said: Vec<crate::ui::modal::Outgoing>) {
 /// modal surface. Ends when this process turns out to run the plugins itself.
 pub fn relay_windows() {
     use phoecord_transport::modal::ModalSink;
+    // Asked for by the settings pages and by the windows' surface: one poller.
+    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if STARTED.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
     let Ok(name) = pipe::current_pipe_name() else {
         return;
     };
@@ -4246,6 +4386,18 @@ pub fn background_surface(
     BACKGROUND_ON.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// A hook of the title bar's render put on the root view's (macOS): the element it adds to is the
+/// root's content element, [`crate::hooks::overlay::APP_CONTENT`] into its output.
+struct OnRootContent<H>(H);
+
+impl<H: crate::hooks::view_wrap::ViewHook> crate::hooks::view_wrap::ViewHook for OnRootContent<H> {
+    fn after(&self, call: &crate::hooks::view_wrap::RenderCall) {
+        let mut content = *call;
+        content.out += crate::hooks::overlay::APP_CONTENT;
+        self.0.after(&content);
+    }
+}
+
 /// Plugin buttons in the title bar (#541), on `ChromeView`'s render beside the toolbox:
 /// registered when a plugin of [`TITLE_BAR_PLUGINS`] is on at start and the element, text, style
 /// (with its layout) and click functions are found. Says in the log why it stays off.
@@ -4335,11 +4487,74 @@ pub fn title_bar_surface(
     let surface = unsafe {
         title_bar::TitleBarHook::new(crate::hooks::ProcessMemory, builders, buttons, frames, out)
     };
-    hooks.add(crate::found::View::WindowChrome, surface);
+    // On macOS `ChromeView`'s render is not located (arm64): the root view spans the title bar, so
+    // the row is pinned over it at the same place.
+    if cfg!(target_os = "macos") {
+        hooks.add(crate::found::View::App, OnRootContent(surface));
+    } else {
+        hooks.add(crate::found::View::WindowChrome, surface);
+    }
     log.log(&format!(
         "title bar buttons: on the title bar ({})",
         wanted.join(", ")
     ));
+}
+
+/// The call you are in as the proxy knows it: since when, and whether you share your screen.
+#[cfg(target_os = "macos")]
+struct ProxyCall(std::sync::Mutex<Option<(std::time::Instant, bool)>>);
+
+#[cfg(target_os = "macos")]
+impl ProxyCall {
+    /// How often the proxy is asked: the timer shows whole seconds.
+    const EVERY: Duration = Duration::from_secs(1);
+
+    /// Starts the thread that keeps asking. A proxy that does not answer keeps the last answer.
+    fn start() -> std::io::Result<std::sync::Arc<ProxyCall>> {
+        let remote = std::sync::Arc::new(ProxyCall(std::sync::Mutex::new(None)));
+        let kept = remote.clone();
+        std::thread::Builder::new()
+            .name("phoecord-call-time".into())
+            .spawn(move || {
+                loop {
+                    let answer = pipe::current_pipe_name()
+                        .and_then(|name| pipe::request(&name, &Msg::CallGet { id: 1 }));
+                    if let Ok(Msg::CallValue {
+                        millis, streaming, ..
+                    }) = answer
+                    {
+                        let since = millis.and_then(|m| {
+                            std::time::Instant::now().checked_sub(Duration::from_millis(m))
+                        });
+                        *kept
+                            .0
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            since.map(|since| (since, streaming));
+                    }
+                    std::thread::sleep(Self::EVERY);
+                }
+            })?;
+        Ok(remote)
+    }
+
+    fn now(&self) -> Option<(std::time::Instant, bool)> {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl crate::hooks::call_timer::Elapsed for ProxyCall {
+    fn elapsed(&self) -> Option<Duration> {
+        self.now().map(|(since, _)| since.elapsed())
+    }
+
+    fn streaming(&self) -> bool {
+        self.now().is_some_and(|(_, streaming)| streaming)
+    }
 }
 
 /// The call timer on the account panel (2.3.16): registered only when `[plugins.call_timer]` is
@@ -4432,7 +4647,20 @@ pub fn call_timer_surface(
     }
     let elapsed: std::sync::Arc<dyn call_timer::Elapsed> =
         std::sync::Arc::new(Shared { call, enabled });
-    #[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+    // macOS has no gateway observer in this process yet (no arm64 entry for the inflater), so
+    // the proxy's plugin is the one that hears the call.
+    #[cfg(target_os = "macos")]
+    let elapsed: std::sync::Arc<dyn call_timer::Elapsed> = match ProxyCall::start() {
+        Ok(remote) => remote,
+        Err(e) => {
+            log.log(&format!("call timer: no thread to ask the proxy ({e})"));
+            elapsed
+        }
+    };
+    #[cfg(any(
+        all(any(windows, target_os = "linux"), target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ))]
     user_stack_surface(scan, base, builders, &elapsed, format, &out, log);
     let seen = elapsed.clone();
     // SAFETY: the functions are the client's own, and the hook goes on `PanelView`'s render only.
@@ -4451,7 +4679,10 @@ pub fn call_timer_surface(
 
 /// Whether the panel stack hooks are in: 0 not tried, 1 installed, 2 refused, 3 prepared in the
 /// set the Linux views go in and not installed yet ([`linux_panel_stack_installed`] says which).
-#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+#[cfg(any(
+    all(any(windows, target_os = "linux"), target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 static PANEL_STACK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// Linux: the panel stack hooks go into the set [`prepare_linux_views`] fills, which its caller
@@ -4485,7 +4716,7 @@ fn prepare_linux_panel_stack(
                 crate::hooks::user_stack::prepare(
                     set,
                     base + found.rva as usize,
-                    base + found.target.wrap_rva as usize,
+                    found.target.wrap_rva.map(|wrap| base + wrap as usize),
                 )
             }
             .map_err(|e| e.to_string())
@@ -4527,7 +4758,10 @@ pub fn linux_panel_stack_installed(log: &Logger, ok: bool) {
 /// the call time ([`call_timer_surface`]) and the Spotify card ([`spotify_player_surface`]).
 /// `false`, with `loader.log` saying why, when they are not there; each surface then falls back
 /// or stays off.
-#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+#[cfg(any(
+    all(any(windows, target_os = "linux"), target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 fn user_stack_hooks(scan: &crate::hooks::found::Scan<'_>, base: usize, log: &Logger) -> bool {
     use std::sync::atomic::Ordering;
     match PANEL_STACK.load(Ordering::Acquire) {
@@ -4537,8 +4771,8 @@ fn user_stack_hooks(scan: &crate::hooks::found::Scan<'_>, base: usize, log: &Log
         2 => return false,
         _ => {}
     }
-    if cfg!(target_os = "linux") {
-        // Prepared (or not) by `prepare_linux_panel_stack` before the surfaces ask.
+    if cfg!(any(target_os = "linux", target_os = "macos")) {
+        // Prepared (or not) into the views' set before the surfaces ask.
         return false;
     }
     let ok = (|| {
@@ -4559,9 +4793,14 @@ fn user_stack_hooks(scan: &crate::hooks::found::Scan<'_>, base: usize, log: &Log
             return false;
         };
         // SAFETY: both addresses are the unique matches of their locators in this image.
-        let placed =
-            unsafe { user_stack::prepare(&mut set, base + render as usize, base + wrap as usize) }
-                .and_then(|()| set.install_all());
+        let placed = unsafe {
+            user_stack::prepare(
+                &mut set,
+                base + render as usize,
+                wrap.map(|wrap| base + wrap as usize),
+            )
+        }
+        .and_then(|()| set.install_all());
         match placed {
             Ok(()) => {
                 log.log("panel stack: hooked");
@@ -4579,7 +4818,10 @@ fn user_stack_hooks(scan: &crate::hooks::found::Scan<'_>, base: usize, log: &Log
 
 /// The call time inside the user area's panel stack (Sunbird's way). Without the hooks, or when
 /// one is refused, the overlay of [`call_timer_surface`] stays the only place the time is drawn.
-#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+#[cfg(any(
+    all(any(windows, target_os = "linux"), target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 fn user_stack_surface(
     scan: &crate::hooks::found::Scan<'_>,
     base: usize,
@@ -4845,15 +5087,12 @@ pub fn row_ui_surface(
             |channel, message| {
                 // The plugin fetches the message and the translation: never on the UI thread.
                 std::thread::spawn(move || {
-                    if let Some(transport) = in_process() {
-                        let click = phoecord_transport::menu::MenuClick::Message {
-                            channel_id: channel,
-                            message_id: message,
-                        };
-                        if let Err(e) = transport.menu_action("translate", "translate", click) {
-                            Logger::from_env().log(&format!("message rows: translate: {e}"));
-                        }
-                    }
+                    use crate::hooks::menu_sink::MenuSink as _;
+                    let click = phoecord_transport::menu::MenuClick::Message {
+                        channel_id: channel,
+                        message_id: message,
+                    };
+                    LazyMenu.click("translate", "translate", click);
                 });
             },
             |message| phoecord_plugins::translate::shared_translations().dismiss(message),
@@ -4862,19 +5101,16 @@ pub fn row_ui_surface(
         .with_rickroll(|channel, message| {
             // The plugin opens its window: never on the UI thread (P.8).
             std::thread::spawn(move || {
-                if let Some(transport) = in_process() {
-                    let click = phoecord_transport::menu::MenuClick::Message {
-                        channel_id: channel,
-                        message_id: message,
-                    };
-                    let (plugin, entry) = (
-                        phoecord_plugins::anti_rickroll::PLUGIN_ID,
-                        phoecord_plugins::anti_rickroll::MENU_CHECK,
-                    );
-                    if let Err(e) = transport.menu_action(plugin, entry, click) {
-                        Logger::from_env().log(&format!("message rows: rickroll: {e}"));
-                    }
-                }
+                use crate::hooks::menu_sink::MenuSink as _;
+                let click = phoecord_transport::menu::MenuClick::Message {
+                    channel_id: channel,
+                    message_id: message,
+                };
+                let (plugin, entry) = (
+                    phoecord_plugins::anti_rickroll::PLUGIN_ID,
+                    phoecord_plugins::anti_rickroll::MENU_CHECK,
+                );
+                LazyMenu.click(plugin, entry, click);
             });
         });
         if !clicks.route() {
@@ -4890,6 +5126,16 @@ pub fn row_ui_surface(
         },
         if frames.is_some() { "on" } else { "off" },
     ));
+    // Read once here: a change of `deleteStyle` or `editStyle` takes a client restart.
+    let settings = row_settings(config);
+    log.log(&format!(
+        "message rows: MessageLogger deleteStyle = {} (overlay: red tint and cover; text: red text only)",
+        settings.delete_style.name()
+    ));
+    log.log(&format!(
+        "message rows: MessageLogger editStyle = {} (below: earlier versions small under the message; above: Vencord's, full size above the text)",
+        settings.edit_style.name()
+    ));
     // UserMessagesPronouns' pronouns after the name in the header (P.10) tell the header's
     // elements by their vtables, which are in the image.
     row_ui::set_image(base, client_image_len());
@@ -4903,7 +5149,7 @@ pub fn row_ui_surface(
             builders,
             frames,
             phoecord_i18n::Localizer::new(lang),
-            row_settings(config),
+            settings,
             row_ui::Plugins {
                 voice: crate::worker::header_marks_on(config).0,
                 latency: crate::worker::header_marks_on(config).1,
@@ -4949,6 +5195,39 @@ fn pending_delete_hook(
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn pending_delete_hook(_: usize, _: &Logger, _: &phoecord_transport::config::Config) -> bool {
     false
+}
+
+/// Linux: StreamCodecSelector's detour on the voice codec list ([`crate::hooks::codecs`]),
+/// prepared in the views' hook set when the plugin is on and its choices change something.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn prepare_linux_stream_codecs(log: &Logger, set: &mut crate::hook::HookSet, base: usize) {
+    use crate::hooks::codecs;
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    let Some(preferences) = codecs::Preferences::from_table(config.plugins.get(codecs::ID)) else {
+        return;
+    };
+    if crate::hooks::skip::skipped("stream_codecs") {
+        return;
+    }
+    let found = match crate::structural::layouts().map(|l| &l.codec_list) {
+        Some(Ok(found)) => *found,
+        Some(Err(e)) => return log.log(&format!("stream codecs: off ({e})")),
+        None => return log.log("stream codecs: off (no structural layouts)"),
+    };
+    let at = phoecord_sigs::locate::codecs::CodecList {
+        serialize: base + found.serialize,
+        ..found
+    };
+    // SAFETY: the serializer is the unique match of its structural locator in this image, with
+    // the codec layout read from the client's own serializer.
+    match unsafe { codecs::prepare(set, at, preferences) } {
+        Ok(()) => log.log(&format!(
+            "stream codecs: the codec list hooked (rva {:#x}, codec size {:#x})",
+            found.serialize, found.size
+        )),
+        Err(e) => log.log(&format!("stream codecs: off ({e})")),
+    }
 }
 
 /// Linux: the pending delete's record, prepared in the views' hook set, which `install_ui`
@@ -5474,12 +5753,18 @@ pub fn located_icons(base: usize) -> Result<crate::hooks::element::Icons, String
     // SAFETY: each address is the structural locator's match for that function in this image.
     Ok(unsafe {
         Icons {
-            new: std::mem::transmute::<usize, Two>(base + found.new),
+            new: std::mem::transmute::<usize, Two>(crate::hooks::element::returns_through_slot(
+                base + found.new,
+            )),
             path: std::mem::transmute::<
                 usize,
                 unsafe extern "C-unwind" fn(usize, usize, *const u8, usize),
-            >(base + found.path),
-            into_any: std::mem::transmute::<usize, Two>(base + found.into_any),
+            >(crate::hooks::element::returns_through_slot(
+                base + found.path,
+            )),
+            into_any: std::mem::transmute::<usize, Two>(
+                crate::hooks::element::returns_through_slot(base + found.into_any),
+            ),
             style_box: found.style_box,
             size: found.size,
         }
@@ -5615,8 +5900,32 @@ pub fn ask_proxy_for_timeouts() {
     }
 }
 
+/// How the rows show edit history: whether it is inline (not behind the "History" link) and in
+/// which style. `editHistory` is one choice: `link` (behind the link, the default), `below`,
+/// `above` (inline, in that style) or `off` (nothing is kept, nothing is drawn). Unset, the
+/// earlier `inlineEdits` and `editStyle` keys decide, as before.
+pub fn edit_history_rows(
+    history: Option<&str>,
+    legacy_inline: bool,
+    legacy_style: Option<&str>,
+) -> (bool, crate::ui::row_ui::EditStyle) {
+    use crate::ui::row_ui::EditStyle;
+    match history.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("link") => (false, EditStyle::Below),
+        Some("below") => (true, EditStyle::Below),
+        Some("above") => (true, EditStyle::Above),
+        // Off: nothing is kept, so the rows have nothing to draw either way.
+        Some("off") => (false, EditStyle::Below),
+        _ => (
+            legacy_inline,
+            legacy_style.map_or(EditStyle::Below, EditStyle::parse),
+        ),
+    }
+}
+
 /// The settings of the 2.4.9 row: `[plugins.message_logger]`'s `deleteStyle`, `inlineEdits` and
 /// `collapseDeleted` (Vencord's names; `deleteStyle` defaults to `overlay` and `inlineEdits` to off, as the settings list shows),
+/// PhoeCord's `editStyle` (`below`, the default, or `above`, Vencord's look),
 /// the "Translate" button while Translate is on, and where the row's message text starts.
 pub fn row_settings(config: &phoecord_transport::config::Config) -> crate::ui::row_ui::RowSettings {
     use crate::ui::row_ui::{DeleteStyle, RowSettings};
@@ -5627,12 +5936,22 @@ pub fn row_settings(config: &phoecord_transport::config::Config) -> crate::ui::r
             .and_then(|v| v.as_bool())
             .unwrap_or(default)
     };
+    let (inline_edits, edit_style) = edit_history_rows(
+        logger
+            .and_then(|t| t.get("editHistory"))
+            .and_then(|v| v.as_str()),
+        flag("inlineEdits", false),
+        logger
+            .and_then(|t| t.get("editStyle"))
+            .and_then(|v| v.as_str()),
+    );
     RowSettings {
         delete_style: logger
             .and_then(|t| t.get("deleteStyle"))
             .and_then(|v| v.as_str())
             .map_or(DeleteStyle::Overlay, DeleteStyle::parse),
-        inline_edits: flag("inlineEdits", false),
+        inline_edits,
+        edit_style,
         collapse_deleted: flag("collapseDeleted", false),
         translate_button: config.is_enabled("translate"),
         text_column: crate::hooks::message_row::text_column(),
@@ -6042,4 +6361,61 @@ fn located_img_images(base: usize) -> Result<crate::hooks::image::Images, String
             style_box: found.style_box,
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::row_ui::{DeleteStyle, EditStyle};
+
+    fn config(toml: &str) -> phoecord_transport::config::Config {
+        toml::from_str(toml).expect("a config")
+    }
+
+    /// The in-Discord settings page writes "Text (red text)" as `deleteStyle = "text"` in
+    /// `[plugins.message_logger]`; the rows read it as the text style.
+    #[test]
+    fn the_saved_text_style_reaches_the_rows() {
+        let saved = config("[plugins.message_logger]\nenabled = true\ndeleteStyle = \"text\"\n");
+        assert_eq!(row_settings(&saved).delete_style, DeleteStyle::Text);
+        let unset = config("[plugins.message_logger]\nenabled = true\n");
+        assert_eq!(row_settings(&unset).delete_style, DeleteStyle::Overlay);
+    }
+
+    /// The one `editHistory` choice sets both the inline switch and the style; unset, the
+    /// earlier `inlineEdits` and `editStyle` keys still decide.
+    #[test]
+    fn the_edit_history_choice_reaches_the_rows() {
+        let rows = |t: &str| {
+            let r = row_settings(&config(&format!("[plugins.message_logger]\n{t}")));
+            (r.inline_edits, r.edit_style)
+        };
+        assert_eq!(rows(""), (false, EditStyle::Below));
+        assert_eq!(rows("editHistory = \"link\"\n"), (false, EditStyle::Below));
+        assert_eq!(rows("editHistory = \"below\"\n"), (true, EditStyle::Below));
+        assert_eq!(rows("editHistory = \"above\"\n"), (true, EditStyle::Above));
+        // The choice wins over the earlier keys.
+        assert_eq!(
+            rows("editHistory = \"link\"\ninlineEdits = true\neditStyle = \"above\"\n"),
+            (false, EditStyle::Below)
+        );
+        // Earlier configs: the old keys.
+        assert_eq!(
+            rows("inlineEdits = true\neditStyle = \"above\"\n"),
+            (true, EditStyle::Above)
+        );
+    }
+
+    /// "Above the text (Vencord)" is saved as `editStyle = "above"`; unset (every config
+    /// before this setting) keeps the earlier versions under the message.
+    #[test]
+    fn the_saved_edit_style_reaches_the_rows() {
+        let saved = config("[plugins.message_logger]\nenabled = true\neditStyle = \"above\"\n");
+        assert_eq!(row_settings(&saved).edit_style, EditStyle::Above);
+        let below = config("[plugins.message_logger]\neditStyle = \"below\"\n");
+        assert_eq!(row_settings(&below).edit_style, EditStyle::Below);
+        let unset = config("[plugins.message_logger]\nenabled = true\n");
+        assert_eq!(row_settings(&unset).edit_style, EditStyle::Below);
+        let none = config("");
+        assert_eq!(row_settings(&none).edit_style, EditStyle::Below);
 }

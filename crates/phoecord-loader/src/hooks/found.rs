@@ -31,7 +31,7 @@
 //! | `modifier_update` | entry of the per-event keyboard/modifier-state writer: `GetKeyState(VK_SHIFT)` (among the other modifiers) into the window input state, read generically by GPUI's own hover/conditional-style machinery, not by one message-row function (inline hook, calls through to the original; live probe, `re-2-3-20-shift-probe-2026-12-01.md`) | ShowAllMessageButtons (2.3.20) |
 //! | `last_editable_pick` | entry of the predicate the "last editable message of a channel" scan (the Up arrow's `chat::EditLastMessage`) calls on each message, newest first (inline hook) | MessageLogger's edit-last patch (2.4.11) |
 //! | `reaction_add` | entry of the call that builds and sends `PUT /channels/{c}/messages/{m}/reactions/{e}/@me`: `(out, channel, message, emoji, …)` (inline hook, calls through) | MessageLogger's `+:emoji:` patch (2.4.11) |
-//! | `reaction_command_step` | entry of a step of the composer command's future that adds a `+:emoji:` reaction; a reaction from a click on a reaction never goes through it (inline hook, calls through; live probe, ken, 2026-12-03) | MessageLogger's `+:emoji:` patch (2.4.11) |
+//! | `reaction_command_step` | entry of a step of the composer command's future that adds a `+:emoji:` reaction; a reaction from a click on a reaction never goes through it (inline hook, calls through; live probe, ken, 2026-12-03). On 2.0.x the poll of the future the chat pane's submit spawns for the reaction (`chat/pane_submit.rs`, `(out, future)`, no twin; static, 2.4.34) | MessageLogger's `+:emoji:` patch (2.4.11) |
 //! | `rail_items_clone` | entry of the `to_vec` the rail's sync makes of the shared rail items, `(out, ptr, len)` (inline hook, calls through with a reordered copy; live probe, `re-2-3-19-list-ids-2026-12-05.md`) | rail order (2.3.19) |
 //! | `member_row_build` | entry of the builder of a member list row (inline hook, sets the row's "is owner" flag, calls through; 0.1.0.2498) | ForceOwnerCrown |
 //! | `voice_user_row` | entry of the builder of a voice user's row under a voice channel (inline hook, calls through, then draws over the element in `out`; static on 0.1.0.2498) | CallTimer's hover card (P.25) |
@@ -285,9 +285,17 @@ pub struct GatewaySendText;
 /// The client's per-frame gateway handler (2.2.3): delivers queued payloads.
 #[derive(Debug, PartialEq, Eq)]
 pub struct GatewayFrame;
+/// Offset of `guild_versions` (a `BTreeMap`: root pointer, height, length) in `ClientState` on the
+/// builds a signature table covers; elsewhere the locator reads it.
+pub const GUILD_VERSIONS: usize = 0x88;
 /// The serializer of the gateway session's `ClientState`, which `IDENTIFY` carries (2.2.7).
 #[derive(Debug, PartialEq, Eq)]
-pub struct ClientState;
+pub struct ClientState {
+    /// Which argument the state is, counting from 0.
+    pub state_arg: u8,
+    /// Byte offset in the state of `guild_versions`.
+    pub guild_versions: usize,
+}
 /// The link classifier's check that a website is trusted (2.3.20).
 #[derive(Debug, PartialEq, Eq)]
 pub struct LinkWebsiteTrusted;
@@ -324,10 +332,11 @@ pub struct DmListSync;
 /// The builder of a voice user's row in the channel list (P.25).
 #[derive(Debug, PartialEq, Eq)]
 pub struct VoiceUserRow;
-/// The user area's panel stack: the wrapper function (`Found::rva` is the render's).
+/// The user area's panel stack: the wrapper function (`Found::rva` is the render's), or `None`
+/// when the render returns the stack `Div` itself (Windows Canary 2.0.101917).
 #[derive(Debug, PartialEq, Eq)]
 pub struct UserPanel {
-    pub wrap_rva: u32,
+    pub wrap_rva: Option<u32>,
 }
 /// The builder of a member list row (ForceOwnerCrown).
 #[derive(Debug, PartialEq, Eq)]
@@ -1157,13 +1166,14 @@ impl Scan<'_> {
         })
     }
 
-    /// The user panel render and the wrapper its last call reaches, both or none: the render
-    /// marks its return slot, the wrapper pins the call time onto the finished stack.
+    /// The user panel render and the wrapper its last call reaches: the render marks its return
+    /// slot, the wrapper pins the call time onto the finished stack. The render is named alone
+    /// only when it returns the stack itself; any other miss takes both (`table::views`).
     pub fn user_panel(&self) -> Result<Found<UserPanel>, LocatorError> {
         Ok(Found {
             rva: self.rva(USER_PANEL_RENDER)?,
             target: UserPanel {
-                wrap_rva: self.rva(USER_PANEL_WRAP)?,
+                wrap_rva: self.rva(USER_PANEL_WRAP).ok(),
             },
         })
     }
@@ -1519,9 +1529,23 @@ impl Scan<'_> {
     }
 
     pub fn client_state(&self) -> Result<Found<ClientState>, LocatorError> {
+        // A signature table knows only the address: its builds return through a slot.
+        let target = self
+            .structural
+            .and_then(|s| s.targets.client_state.as_ref().ok())
+            .map_or(
+                ClientState {
+                    state_arg: 1,
+                    guild_versions: GUILD_VERSIONS,
+                },
+                |c| ClientState {
+                    state_arg: c.state_arg,
+                    guild_versions: c.guild_versions,
+                },
+            );
         Ok(Found {
             rva: self.rva(CLIENT_STATE)?,
-            target: ClientState,
+            target,
         })
     }
 }

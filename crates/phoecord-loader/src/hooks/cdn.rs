@@ -18,6 +18,15 @@
 //!
 //! Open: whether the client asks for the banner of a user who has none (2.5.1).
 //!
+//! **Animated banners (#987).** Most of the client's banner surfaces (the profile's URL cache,
+//! the popout and others) call the user banner builder twice: once for the still, and, only when
+//! the hash starts with `a_` (and animation is allowed), once more with `+8` set; the picture
+//! element then gets an animated source with the still as its fallback. With any other hash
+//! there is no second call, and a GIF shows as a still. The detour swaps both URLs alike (it does
+//! not look at the options), so USRBG gives its users an `a_` stand-in hash. Read statically on
+//! Stable 2.0.101652 (the `a_` test is a `starts_with` on a two-byte literal right before the
+//! second call).
+//!
 //! **AlwaysAnimate (P.46).** The avatar, user banner and channel icon builders take an options
 //! record (`+0` size, `+4` scale, `+8` a byte: animation allowed, so an animated hash gives a
 //! `.gif`; read statically, private recon notes, 2.3.8). With the `always_animate` plugin on at
@@ -38,6 +47,15 @@
 //! for a lossless WebP. The server banner builder makes its record itself, with its `animated`
 //! argument at `+8`, so its detour passes `1` there. Read statically on 2.0.101321 (the
 //! formatter's `cmp byte [options + 8], 1` before the `.gif` or `&animated=true` suffix).
+//!
+//! The URLs are not the whole story (#1010): `BaseUserProfileBanner` holds a still source and an
+//! animated one and draws the animated one only while hovered. The still source is an image the
+//! client does not tell to play, so it shows one frame whatever URL this hook handed out; the
+//! profile header puts the animated picture there (an image told to play, the still as its
+//! fallback) only when Phoenix's media policy says "play", and it asks the policy only when the
+//! surface is not "hover only". The DM's user profile panel is hover only while it is not
+//! hovered, so its banner stayed still. AlwaysAnimate's fourth tweak (`hooks::tweaks`,
+//! `locate::animate::hover_patch`) makes the policy's hover gate ignore that flag.
 //!
 //! The USRBG and Decor plugins (task 3.2.7) fill the overrides from their databases while the
 //! client runs, so the hook is installed when either is on at start, even with nothing to show

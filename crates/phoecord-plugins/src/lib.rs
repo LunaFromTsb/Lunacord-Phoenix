@@ -19,6 +19,7 @@ pub mod better_role_dot;
 pub mod better_search;
 pub mod better_sessions;
 pub mod better_settings;
+pub mod better_upload_button;
 pub mod better_youtube_embeds;
 pub mod bigger_stream_preview;
 pub mod block_keywords;
@@ -46,6 +47,7 @@ pub mod experiments;
 pub mod expression_manager;
 pub mod fake_deafen;
 pub mod fake_nitro;
+mod fake_nitro_theme;
 pub mod fake_nitro_view;
 pub mod fake_profile_themes;
 pub mod favorite_emoji_first;
@@ -68,6 +70,7 @@ pub mod hide_media;
 pub mod hide_nitro_clutter;
 mod history;
 pub mod i_love_spam;
+pub mod ignore_calls;
 pub mod image_filename;
 pub mod image_link;
 pub mod image_zoom;
@@ -146,6 +149,8 @@ pub mod spotify_controls;
 pub mod spotify_share_commands;
 pub mod spotify_tweaks;
 pub mod state;
+pub mod sticker_paste;
+pub mod stream_codec_selector;
 pub mod streamer_mode_on_stream;
 pub mod text_replace;
 pub mod translate;
@@ -1226,6 +1231,21 @@ pub const I18N: &[(&str, &str, &str)] = &[
         include_str!("../i18n/pl/greet_sticker_picker.ftl"),
     ),
     (
+        "sticker_paste",
+        "en",
+        include_str!("../i18n/en/sticker_paste.ftl"),
+    ),
+    (
+        "sticker_paste",
+        "ru",
+        include_str!("../i18n/ru/sticker_paste.ftl"),
+    ),
+    (
+        "sticker_paste",
+        "pl",
+        include_str!("../i18n/pl/sticker_paste.ftl"),
+    ),
+    (
         "implicit_relationships",
         "en",
         include_str!("../i18n/en/implicit_relationships.ftl"),
@@ -1664,6 +1684,36 @@ pub const I18N: &[(&str, &str, &str)] = &[
         include_str!("../i18n/pl/disable_call_idle.ftl"),
     ),
     (
+        "ignore_calls",
+        "en",
+        include_str!("../i18n/en/ignore_calls.ftl"),
+    ),
+    (
+        "ignore_calls",
+        "ru",
+        include_str!("../i18n/ru/ignore_calls.ftl"),
+    ),
+    (
+        "ignore_calls",
+        "pl",
+        include_str!("../i18n/pl/ignore_calls.ftl"),
+    ),
+    (
+        "stream_codec_selector",
+        "en",
+        include_str!("../i18n/en/stream_codec_selector.ftl"),
+    ),
+    (
+        "stream_codec_selector",
+        "ru",
+        include_str!("../i18n/ru/stream_codec_selector.ftl"),
+    ),
+    (
+        "stream_codec_selector",
+        "pl",
+        include_str!("../i18n/pl/stream_codec_selector.ftl"),
+    ),
+    (
         "more_quick_reactions",
         "en",
         include_str!("../i18n/en/more_quick_reactions.ftl"),
@@ -1967,6 +2017,7 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(fix_images_quality::FixImagesQuality::new()),
         Box::new(gif_provider_switcher::GifProviderSwitcher::new()),
         Box::new(greet_sticker_picker::GreetStickerPicker::new()),
+        Box::new(sticker_paste::StickerPaste::new()),
         Box::new(silent_typing::SilentTyping::with_on(
             silent_typing::shared_on(),
         )),
@@ -1975,6 +2026,7 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(unindent::Unindent::new()),
         Box::new(relationship_notifier::RelationshipNotifier::new()),
         Box::new(gif_paste::GifPaste::new()),
+        Box::new(better_upload_button::BetterUploadButton::new()),
         Box::new(ctrl_enter_send::CtrlEnterSend::new()),
         Box::new(composer_select::ComposerSelect::new()),
         Box::new(fake_nitro::FakeNitro::with_view(
@@ -2083,6 +2135,8 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(better_role_dot::BetterRoleDot::new()),
         Box::new(no_f1::NoF1::new()),
         Box::new(disable_call_idle::DisableCallIdle::new()),
+        Box::new(ignore_calls::IgnoreCalls::new()),
+        Box::new(stream_codec_selector::StreamCodecSelector::new()),
         Box::new(streamer_mode_on_stream::StreamerModeOnStream::new()),
         Box::new(no_animations::NoAnimations::new()),
         Box::new(better_settings::BetterSettings::new()),

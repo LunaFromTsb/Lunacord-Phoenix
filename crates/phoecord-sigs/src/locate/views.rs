@@ -351,7 +351,6 @@ fn wrapped_render(
     let (Some(out), Some(element)) = (ix.isa.arg(0), ix.isa.arg(1)) else {
         return None;
     };
-    let size = |callee: usize| ix.func(callee).map_or(0, |f| f.size());
     let steps = wrapper.steps();
     // The frame address last put in `reg` before step `at`.
     let slot = |at: usize, reg: Reg| {
@@ -375,13 +374,31 @@ fn wrapped_render(
         .collect::<Vec<_>>();
     calls.windows(2).find_map(|pair| {
         let ((at, render), (next_at, next)) = (pair[0], pair[1]);
-        (size(render) > render_min
+        (callee_size(ix, render) > render_min
             && render != into_any
-            && (next == into_any || size(next) <= INTO_ANY_MAX)
+            && (next == into_any || callee_size(ix, next) <= INTO_ANY_MAX)
             && slot(at, out).is_some()
             && slot(at, out) == slot(next_at, element))
         .then_some(render)
     })
+}
+
+/// How long the function at `callee` is, 0 where there is none or where it only jumps on: such a
+/// thunk has no unwind entry, so the size the index gives it reaches over the leaves after it
+/// (Canary 2.0.101828 and 2.0.101917's second `into_any_element`, 5 bytes read as 0xc0).
+fn callee_size(ix: &Index<'_>, callee: usize) -> usize {
+    ix.func(callee).map_or(0, |func| {
+        if jumps_on(&func.steps()) {
+            0
+        } else {
+            func.size()
+        }
+    })
+}
+
+/// Whether a function of these `steps` does nothing but jump to another.
+fn jumps_on(steps: &[Step]) -> bool {
+    matches!(steps.first(), Some(step) if matches!(step.op, Op::Jump(_)))
 }
 
 /// A render is longer than this; the clone and type-id calls before it are shorter.
@@ -389,6 +406,9 @@ const RENDER_MIN: usize = 0x80;
 /// A render that only dispatches (the composer's, whose body the compiler split off) is longer
 /// than this; tried only when no render passes [`RENDER_MIN`].
 const DISPATCH_MIN: usize = 0x30;
+/// GPUI's `app.rs` in the client's vendored copy, which Canary 2.0.101722 renamed from `gpui-pre`
+/// to `gpui`.
+const GPUI_APP: [&str; 2] = ["gpui-pre/src/app.rs", "vendor/gpui/src/app.rs"];
 /// An element's `into_any_element` is a jump or a short copy.
 const INTO_ANY_MAX: usize = 0x40;
 
@@ -402,7 +422,22 @@ const INTO_ANY_MAX: usize = 0x40;
 /// loader of the name.
 pub fn view_render(ix: &Index<'_>, type_name: &[u8], into_any: usize) -> Found<usize> {
     let what = String::from_utf8_lossy(type_name).into_owned();
-    let found = view_render_candidates(ix, type_name, into_any);
+    let mut found = view_render_candidates(ix, type_name, into_any);
+    if found.len() > 1
+        && let Some((_, text)) = DRAWN.iter().find(|(name, _)| name.as_bytes() == type_name)
+    {
+        let loaders = ix
+            .text(text)
+            .into_iter()
+            .flat_map(|hit| {
+                ix.loaders(hit..hit + 1)
+                    .iter()
+                    .map(|func| func.start)
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        found.retain(|render| loaders.contains(render));
+    }
     crate::one(&format!("{what} render"), &found)
 }
 
@@ -431,12 +466,44 @@ pub fn view_render_candidates(ix: &Index<'_>, type_name: &[u8], into_any: usize)
     Vec::new()
 }
 
-/// Views whose type a later build moved: `(the name in [`VIEW_TYPES`], the later name)`.
-const RENAMED: &[(&str, &str)] = &[(
-    // 2.0.x.
-    "discord_desktop::ui::user_panel_view::PanelView",
-    "discord_desktop::ui::user_panel::PanelView",
+/// Views whose closures call another function the same way as their render, with a text only the
+/// render loads: `(the name in [`VIEW_TYPES`], the text)`. From Canary 2.0.101584 a helper building
+/// part of the video's element is called like that too.
+const DRAWN: &[(&str, &[u8])] = &[(
+    "discord_desktop_media_viewer::video::VideoView",
+    b"video-view-drawn",
 )];
+
+/// Views whose type a later build moved: `(the name in [`VIEW_TYPES`], the later name)`.
+const RENAMED: &[(&str, &str)] = &[
+    // 2.0.x.
+    (
+        "discord_desktop::ui::user_panel_view::PanelView",
+        "discord_desktop::ui::user_panel::PanelView",
+    ),
+    // Canary 2.0.101722 split the workspace and the channel list's views into their own crates.
+    (
+        "discord_desktop::ui::user_panel_view::PanelView",
+        "discord_desktop_workspace::frame_regions::user_panel::PanelView",
+    ),
+    (
+        "discord_desktop::workspace::ChromeView",
+        "discord_desktop_workspace::frame_regions::ChromeView",
+    ),
+    (
+        "discord_desktop::ui::sidebar::banner::GuildHeaderView",
+        "discord_desktop_workspace::ui::sidebar::banner::GuildHeaderView",
+    ),
+    (
+        "discord_desktop_channel_list::channel_row_view::ChannelRowView",
+        "discord_desktop_channel_list_view::channel_row_view::ChannelRowView",
+    ),
+    // Canary 2.0.101917.
+    (
+        "discord_desktop_media_viewer::video::VideoView",
+        "discord_desktop_media_viewer_view::video::VideoView",
+    ),
+];
 
 fn render_candidates(
     ix: &Index<'_>,
@@ -481,7 +548,7 @@ fn render_candidates(
                     .loads()
                     .into_iter()
                     .filter_map(|at| ix.location_at(at))
-                    .filter(|loc| loc.ends_with(ix, "gpui-pre/src/app.rs"))
+                    .filter(|loc| GPUI_APP.iter().any(|path| loc.ends_with(ix, path)))
                     .count();
                 if wrapper.size() > WRAPPER || borrows < 2 {
                     continue;
@@ -527,7 +594,7 @@ fn plain(ix: &Index<'_>, wrapper: &Func<'_>, render_min: usize) -> bool {
     let mut big = wrapper
         .calls()
         .into_iter()
-        .filter(|&callee| ix.func(callee).is_ok_and(|func| func.size() > render_min))
+        .filter(|&callee| callee_size(ix, callee) > render_min)
         .collect::<Vec<_>>();
     big.sort_unstable();
     big.dedup();
@@ -631,3 +698,44 @@ pub const VIEW_TYPES: &[(&str, &str)] = &[
         "discord_desktop::workspace::ChromeView",
     ),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        image::Format,
+        index::{
+            Isa, op,
+            test_image::{BASE, image},
+        },
+    };
+
+    #[test]
+    fn only_a_function_starting_with_its_jump_is_a_thunk() {
+        let jumps = |code: &[u8]| {
+            let img = image(Format::Pe, code.to_vec());
+            let isa = Isa::X86_64 { win64: true };
+            jumps_on(&op::decode(&img, isa, BASE, BASE + code.len()))
+        };
+        // Canary 2.0.101917's second `into_any_element`: `jmp`, padding, then the next leaf.
+        let mut thunk = vec![0xE9, 0x0B, 0, 0, 0];
+        thunk.resize(0x10, 0xCC);
+        thunk.extend([0x48, 0x8B, 0x49, 0x08, 0xC3]); // mov rcx, [rcx+8]; ret
+        assert!(jumps(&thunk));
+        // `Div::into_any_element` itself: work first, then a tail jump.
+        assert!(!jumps(&[0x48, 0x8B, 0x49, 0x08, 0xE9, 0, 0, 0, 0]));
+        assert!(!jumps(&[0xC3]));
+        assert!(!jumps(&[]));
+    }
+
+    #[test]
+    fn every_moved_view_is_one_of_the_view_types() {
+        for (old, new) in RENAMED {
+            assert!(VIEW_TYPES.iter().any(|(_, name)| name == old), "{old}");
+            assert_ne!(old, new);
+        }
+        for (name, _) in DRAWN {
+            assert!(VIEW_TYPES.iter().any(|(_, view)| view == name), "{name}");
+        }
+    }
+}

@@ -9,6 +9,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// The host SpotifyTweaks' Free Listen Along reads the profile from.
+const SPOTIFY_API: &str = "api.spotify.com";
+
 /// Plugins that are on until the user switches them off. Everything else is off by default.
 pub const DEFAULT_ON: &[&str] = &["no_track"];
 
@@ -133,6 +136,12 @@ pub struct Phoenix {
     /// the `separate_data = false` that builds before this one wrote is ignored.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub share_data: bool,
+    /// Turn off Discord's build expiry: a Phoenix build stops working 14 days after its build
+    /// stamp ("Build expired", with a nag 7 days before). On, the loader writes "not expiring"
+    /// over the build-expiry state, so a build that Discord has stopped serving still runs. Off by
+    /// default; written only when on.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_expiry: bool,
 }
 
 /// `[phoenix] release`: the Phoenix releases Lunacord supports.
@@ -174,6 +183,7 @@ impl Default for Phoenix {
             build: None,
             release: PhoenixRelease::Stable,
             share_data: false,
+            no_expiry: false,
         }
     }
 }
@@ -489,6 +499,17 @@ impl Config {
     pub fn intercepts(&self, host: &str) -> bool {
         let host = host.trim_end_matches('.').to_ascii_lowercase();
         self.intercept.iter().any(|p| host_matches(p, &host))
+            || (host == SPOTIFY_API && self.free_listen_along())
+    }
+
+    /// Whether SpotifyTweaks' `freeListenAlong` is on, which needs `api.spotify.com` opened up.
+    fn free_listen_along(&self) -> bool {
+        self.is_enabled("spotify_tweaks")
+            && self.plugins.get("spotify_tweaks").is_some_and(|t| {
+                ["freeListenAlong", "free_listen_along"]
+                    .iter()
+                    .any(|k| t.get(*k).and_then(|v| v.as_bool()) == Some(true))
+            })
     }
 }
 
@@ -631,10 +652,16 @@ mod tests {
             "gateway-*.discord.gg",
             "gateway-x.evil.discord.gg"
         ));
-        let c = Config::default();
+        let mut c = Config::default();
         assert!(c.intercepts("Gateway.Discord.gg."));
         assert!(!c.intercepts("cdn.discordapp.com"));
         assert!(!c.intercepts("media.discordapp.net"));
+        assert!(!c.intercepts("api.spotify.com"));
+        c.set_enabled("spotify_tweaks", true).unwrap();
+        assert!(!c.intercepts("api.spotify.com"));
+        c.set_plugin_setting("spotify_tweaks", "freeListenAlong", true.into())
+            .unwrap();
+        assert!(c.intercepts("API.Spotify.com."));
     }
 
     #[test]

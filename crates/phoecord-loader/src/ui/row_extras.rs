@@ -12,9 +12,9 @@
 //!   place ("Server · #channel", "Direct Message"), the author's avatar, name and time, the text
 //!   (or "[no content, …]") and the pictures; the automod look leaves the avatar out, and
 //!   `messageBackgroundColor` puts the linked message on a panel of its own.
-//! - **WhoReacted** (P.7): under the message, each reaction's emoji with the avatars of up to
-//!   five who reacted and "+N" (the client's own reaction pills cannot be reached); while the
-//!   reactors it asked for are on their way the row asks for frames, so they show when they come.
+//! - **WhoReacted** (P.7): on builds with in-process data, a row of reactions with up to five
+//!   avatars and "+N". Linux x86-64 instead uses the native button in `hooks::reaction_nodes`;
+//!   it never adds this line.
 //! - **ShikiCodeblocks**: the message's code blocks again, coloured with the theme's palette, in
 //!   a card (the client's own block stays above it: it cannot be replaced from here).
 //!
@@ -332,7 +332,10 @@ fn reactions_node(shown: &[Shown]) -> Node {
                 Some(url) => Node::image(url, FACE, FACE),
                 None => Node::text(s.emoji.name.clone(), Tone::Text, Size::Small),
             }];
-            parts.extend(s.avatars.iter().map(|a| Node::image(a.clone(), FACE, FACE)));
+            parts.extend(s.avatars.iter().map(|(user, hash)| {
+                let url = phoecord_plugins::who_reacted::avatar_url(*user, hash.as_deref());
+                Node::image(url, FACE, FACE)
+            }));
             if s.more > 0 {
                 parts.push(Node::text(
                     format!("+{}", s.more),
@@ -624,7 +627,7 @@ mod tests {
     #[test]
     fn who_reacted_shows_the_emoji_the_avatars_and_the_rest() {
         use phoecord_plugins::who_reacted::Emoji;
-        let face = |n: u8| format!("https://cdn.discordapp.com/embed/avatars/{n}.png");
+        let face = |n: u64| (n << 22, None);
         let extras = Extras {
             reactions: Some((
                 vec![

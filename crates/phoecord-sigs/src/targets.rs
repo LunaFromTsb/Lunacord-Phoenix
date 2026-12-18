@@ -23,6 +23,7 @@ use crate::{
         http::{RequestLayout, ResponseLayout},
         mana_theme::ManaTheme,
         media_viewer::AvatarViewer,
+        member_header::MemberHeader,
         mention_avatars::MentionAvatars,
         mosaic::Mosaic,
         settings_page::SettingsPageFns,
@@ -99,7 +100,7 @@ pub struct Targets {
     /// `bytes`'s static `Bytes` vtable, for replacing a request body.
     pub bytes_static: Found<usize>,
     /// The `ClientState` serializer `IDENTIFY` carries (the `full_ready` hook).
-    pub client_state: Found<usize>,
+    pub client_state: Found<transport::ClientStateSerializer>,
     /// The client's theme global: every function is an RVA, `size`, `colors_size` and `layout`
     /// are sizes and offsets read from its code.
     pub mana_theme: Found<ManaTheme>,
@@ -181,6 +182,11 @@ pub struct Targets {
     /// [`Targets::report`] like `tweaks`.
     #[serde(default = "tray_icon_not_run")]
     pub tray_icon: Found<TrayIcon>,
+    /// The member list's role group header builder and the item builder calling it
+    /// (`locate::member_header`), as RVAs; RoleColorEverywhere's `memberList` (P.57) detours
+    /// `builder`. Kept apart from [`Targets::report`] like `tweaks`.
+    #[serde(default = "member_header_not_run")]
+    pub member_header: Found<MemberHeader>,
     /// The builder of the media viewer's start for an avatar (`locate::media_viewer`), `build` as
     /// an RVA, and where its flags sit; ViewIcons (P.1) turns copy and save on once it returns.
     /// Kept apart from [`Targets::report`] like `tweaks`.
@@ -217,6 +223,11 @@ pub struct Targets {
     /// its alerts. Kept apart from [`Targets::report`] like `access_gate`.
     #[serde(default = "access_gate_not_run")]
     pub access_enforced: Found<usize>,
+    /// Discord's build-expiry state (`locate::build_expiry`), as RVAs: `state` is where `tail`'s
+    /// `len` bytes ("not expiring") are written when `[phoenix] no_expiry` is on. Kept apart from
+    /// [`Targets::report`] like `access_gate`.
+    #[serde(default = "build_expiry_not_run")]
+    pub build_expiry: Found<crate::locate::build_expiry::BuildExpiry>,
     /// GPUI's container layout and the window's element ID stack (`locate::elements`, from
     /// Sunbird's element rules): `layout.div_layout` and `layout.children_layout` as RVAs, the
     /// rest offsets. The element ID recorder (`hooks::element_ids`) hooks `div_layout` while it
@@ -266,6 +277,10 @@ fn access_gate_not_run() -> Found<usize> {
     Err("not located by this locator code".to_owned())
 }
 
+fn build_expiry_not_run() -> Found<crate::locate::build_expiry::BuildExpiry> {
+    Err("not located by this locator code".to_owned())
+}
+
 fn settings_page_not_run() -> Found<SettingsPageFns> {
     Err("not located by this locator code".to_owned())
 }
@@ -287,6 +302,10 @@ fn settings_fade_not_run() -> Found<[Patch; 3]> {
 }
 
 fn avatar_viewer_not_run() -> Found<AvatarViewer> {
+    Err("not located by this locator code".to_owned())
+}
+
+fn member_header_not_run() -> Found<MemberHeader> {
     Err("not located by this locator code".to_owned())
 }
 
@@ -453,6 +472,10 @@ pub struct Tweaks {
     /// (`locate::animate::sticker_patch`).
     #[serde(default = "animate_not_run")]
     pub animate_stickers: Found<Patch>,
+    /// AlwaysAnimate: the profile banner's hover gate made to ask the media policy also for the
+    /// DM's user profile panel (`locate::animate::hover_patch`, #1010).
+    #[serde(default = "animate_not_run")]
+    pub animate_hover: Found<Patch>,
     /// BetterSettings `disableFade`: the layer host's open, close and sidebar fade branches
     /// rewritten so the settings layers show and go at once (`locate::settings_fade`), in that
     /// order.
@@ -511,6 +534,7 @@ pub const TWEAK_NAMES: &[&str] = &[
     "animate_emoji",
     "animate_gifs",
     "animate_stickers",
+    "animate_hover",
     "settings_fade",
     "svg",
     "img",
@@ -543,6 +567,7 @@ impl Tweaks {
             animate_emoji: Err(why.to_owned()),
             animate_gifs: Err(why.to_owned()),
             animate_stickers: Err(why.to_owned()),
+            animate_hover: Err(why.to_owned()),
             settings_fade: Err(why.to_owned()),
             svg: Err(why.to_owned()),
             img: Err(why.to_owned()),
@@ -588,6 +613,7 @@ impl Tweaks {
             animate_emoji: animate::emoji_patch(ix).map(|p| Patch::of(p, rva)),
             animate_gifs: animate::gif_patch(ix).map(|p| Patch::of(p, rva)),
             animate_stickers: animate::sticker_patch(ix).map(|p| Patch::of(p, rva)),
+            animate_hover: animate::hover_patch(ix).map(|p| Patch::of(p, rva)),
             settings_fade: settings_fade::fade_patches(ix).map(|p| p.map(|p| Patch::of(p, rva))),
             svg: crate::locate::svg::svg_builders(ix).map(|s| crate::locate::svg::SvgBuilders {
                 new: rva(s.new),
@@ -603,6 +629,7 @@ impl Tweaks {
                 .map(|i| crate::locate::image::ImgBuilders {
                     new: rva(i.new),
                     into_any: rva(i.into_any),
+                    inline_media: i.inline_media.map(rva),
                     ..i
                 }),
             nav_nitro: nav(ix, Row::Nitro, rva),
@@ -720,6 +747,7 @@ impl Tweaks {
             ("animate_emoji", patch(&self.animate_emoji)),
             ("animate_gifs", patch(&self.animate_gifs)),
             ("animate_stickers", patch(&self.animate_stickers)),
+            ("animate_hover", patch(&self.animate_hover)),
             (
                 "settings_fade",
                 self.settings_fade
@@ -828,6 +856,7 @@ impl Targets {
             tray_icon: Err(not_x86()),
             avatar_viewer: Err(not_x86()),
             mention_avatars: Err(not_x86()),
+            member_header: Err(not_x86()),
             image_into_any: Err(not_x86()),
             view_renders: Vec::new(),
             table: Vec::new(),
@@ -835,6 +864,7 @@ impl Targets {
             settings_page: Err(not_x86()),
             access_gate: Err(not_x86()),
             access_enforced: Err(not_x86()),
+            build_expiry: Err(not_x86()),
             element_ids: Err(not_x86()),
             element_rules: Err(not_x86()),
             add_fonts: Err(not_x86()),
@@ -906,7 +936,10 @@ impl Targets {
             gateway_send_text: transport::gateway_send_text(ix).map(rva),
             frames,
             bytes_static: transport::bytes_static(ix).map(rva),
-            client_state: transport::client_state(ix).map(rva),
+            client_state: transport::client_state(ix).map(|c| transport::ClientStateSerializer {
+                func: rva(c.func),
+                ..c
+            }),
             mana_theme: crate::locate::mana_theme::mana_theme(ix).map(|t| ManaTheme {
                 set_global: rva(t.set_global),
                 global: rva(t.global),
@@ -977,6 +1010,13 @@ impl Targets {
                 layer: rva(g.layer),
                 source: rva(g.source),
                 folder_id: rva(g.folder_id),
+                drop_source: g.drop_source.map(rva),
+                icon_source: g.icon_source.map(rva),
+                glyph: g.glyph.map(|g| crate::locate::folder_icon::GlyphCall {
+                    glyph: rva(g.glyph),
+                    caller: (rva(g.caller.0), rva(g.caller.1)),
+                    ..g
+                }),
                 ..g
             }),
             taskbar_overlay: crate::locate::system_badge::taskbar_overlay(ix).map(rva),
@@ -990,8 +1030,28 @@ impl Targets {
                     run_push: rva(m.run_push),
                     inline_push: rva(m.inline_push),
                     emoji_url: rva(m.emoji_url),
+                    chat: m.chat.map(|mut chat| {
+                        chat.render = rva(chat.render);
+                        chat.source_vtable = rva(chat.source_vtable);
+                        chat
+                    }),
+                    highlight: m.highlight.map(|mut h| {
+                        h.prepaint = rva(h.prepaint);
+                        h.collect = rva(h.collect);
+                        h.image_prepaint = rva(h.image_prepaint);
+                        h.wrapper.build = rva(h.wrapper.build);
+                        h.wrapper.clickable = rva(h.wrapper.clickable);
+                        h.wrapper.child = rva(h.wrapper.child);
+                        h
+                    }),
                     ..m
                 }
+            }),
+            member_header: crate::locate::member_header::member_header(ix).map(|h| MemberHeader {
+                items: rva(h.items),
+                builder: rva(h.builder),
+                theme: rva(h.theme),
+                ..h
             }),
             avatar_viewer: crate::locate::media_viewer::avatar_viewer(ix).map(|v| AvatarViewer {
                 build: rva(v.build),
@@ -1009,8 +1069,17 @@ impl Targets {
                     switch_into_any: rva(s.switch_into_any),
                 }
             }),
-            access_gate: crate::locate::access_gate(ix).map(|f| rva(f.start)),
+            access_gate: crate::locate::access_gate(ix)
+                .map(|f| rva(f.start))
+                .or_else(|_| crate::locate::access_gate_compare(ix).map(rva)),
             access_enforced: crate::locate::access_enforced(ix).map(|f| rva(f.start)),
+            build_expiry: crate::locate::build_expiry::state(ix).map(|e| {
+                crate::locate::build_expiry::BuildExpiry {
+                    state: rva(e.state),
+                    tail: rva(e.tail),
+                    len: e.len,
+                }
+            }),
             element_ids: crate::locate::elements::element_ids(ix).map(|e| ElementIds {
                 layout: ElementLayout {
                     div_layout: rva(e.layout.div_layout),
@@ -1203,10 +1272,29 @@ impl Targets {
                     .map_err(Clone::clone),
             ),
             (
+                "member_header",
+                self.member_header
+                    .as_ref()
+                    .map(|h| {
+                        format!(
+                            "header builder {:#010x} ({} args, theme lookup {:#010x}), item builder {:#010x}",
+                            h.builder, h.args, h.theme, h.items
+                        )
+                    })
+                    .map_err(Clone::clone),
+            ),
+            (
                 "access_gate",
                 self.access_gate
                     .as_ref()
                     .map(|&v| format!("{v:#010x}"))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "build_expiry",
+                self.build_expiry
+                    .as_ref()
+                    .map(|e| format!("state {:#010x}, tail {:#010x}, {} bytes", e.state, e.tail, e.len))
                     .map_err(Clone::clone),
             ),
             (
@@ -1380,7 +1468,14 @@ impl Targets {
                 "client_state",
                 self.client_state
                     .as_ref()
-                    .map(|v| hex(*v))
+                    .map(|c| {
+                        format!(
+                            "{} (state arg {}, guild_versions +{:#x})",
+                            hex(c.func),
+                            c.state_arg,
+                            c.guild_versions
+                        )
+                    })
                     .map_err(Clone::clone),
             ),
             (

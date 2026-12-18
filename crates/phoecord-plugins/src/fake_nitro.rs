@@ -15,6 +15,11 @@
 //! exe on disk is never touched), so the client's own check passes for every preset. The "HD" button of a running stream's tile and popout reads another check, `can_use_hd_stream`, which the loader makes answer true the same way (`locate::stream::hd_gate_patch`; its own log line). Discord's
 //! servers may still cap what is sent; see `docs/PLUGINS.md`.
 //!
+//! The client decides its other premium features by the same tier, so unlocking the pickers opens
+//! the client themes and the app icons too (P.95). An app icon is the client's own choice; a theme
+//! is an account setting Discord keeps only for Nitro, so it is kept on this computer
+//! (`fake_nitro_theme`).
+//!
 //! The plugin learns your tier from `READY`, so after switching it on press Ctrl+R once; until
 //! then it does nothing.
 //!
@@ -22,6 +27,7 @@
 //! `transformEmojis`, `transformStickers`, `transformCompoundSentence`) is kept in
 //! [`crate::fake_nitro_view`] (task 2.4.9).
 
+use crate::fake_nitro_theme;
 use crate::fake_nitro_view::{self, Rules, View};
 use crate::state::{dispatch_data, dispatch_data_mut};
 use phoecord_core::route::message_route_channel;
@@ -86,6 +92,16 @@ fn matches_dispatch(name: &str) -> bool {
     matches!(name, "READY" | "USER_UPDATE")
 }
 
+/// Your own user object over REST: what the client reads, and the answer to a profile edit.
+fn matches_self(method: &str, route: &str) -> bool {
+    matches!(method, "GET" | "PATCH") && route == "/users/@me"
+}
+
+/// The account settings that carry the client theme.
+fn matches_settings(method: &str, route: &str) -> bool {
+    matches!(method, "GET" | "PATCH") && route == fake_nitro_theme::ROUTE
+}
+
 /// `GET /channels/{id}/messages`: history the client loaded, which a UI shows too.
 fn matches_history(method: &str, route: &str) -> bool {
     method == "GET"
@@ -93,8 +109,13 @@ fn matches_history(method: &str, route: &str) -> bool {
         && message_route_channel(route).is_some()
 }
 
-/// Rewrite `<:name:id>` / `<a:name:id>` emoji that `usable(id)` rejects.
-fn rewrite(content: &str, usable: impl Fn(u64) -> bool, size: u32, hyperlinks: bool) -> String {
+/// Rewrite `<:name:id>` / `<a:name:id>` emoji that `usable(animated, id)` rejects.
+fn rewrite(
+    content: &str,
+    usable: impl Fn(bool, u64) -> bool,
+    size: u32,
+    hyperlinks: bool,
+) -> String {
     let mut out = String::with_capacity(content.len());
     let mut rest = content;
     while let Some(start) = rest.find('<') {
@@ -102,7 +123,7 @@ fn rewrite(content: &str, usable: impl Fn(u64) -> bool, size: u32, hyperlinks: b
         let tail = &rest[start..];
         match parse_emoji(tail) {
             Some((animated, name, id, len)) => {
-                if usable(id) {
+                if usable(animated, id) {
                     out.push_str(&tail[..len]);
                 } else {
                     let ext = if animated { "gif" } else { "webp" };
@@ -178,9 +199,18 @@ impl Plugin for FakeNitro {
 
     fn wants(&self, event: &EventKind) -> bool {
         match event {
-            EventKind::RestRequest { method, route } => matches_request(method, route),
-            EventKind::RestResponse { method, route } => matches_history(method, route),
-            EventKind::Dispatch { name } => fake_nitro_view::EVENTS.contains(name),
+            EventKind::RestRequest { method, route } => {
+                matches_request(method, route)
+                    || *method == "PATCH" && *route == fake_nitro_theme::ROUTE
+            }
+            EventKind::RestResponse { method, route } => {
+                matches_history(method, route)
+                    || matches_self(method, route)
+                    || matches_settings(method, route)
+            }
+            EventKind::Dispatch { name } => {
+                fake_nitro_view::EVENTS.contains(name) || *name == fake_nitro_theme::UPDATE
+            }
             _ => false,
         }
     }
@@ -196,6 +226,19 @@ impl Plugin for FakeNitro {
                 route,
                 body: Some(body),
             } if matches_request(method, route) => rewrite_message(self, host, route, body),
+            Event::RestRequest {
+                method: "PATCH",
+                route: fake_nitro_theme::ROUTE,
+                body: Some(body),
+            } => keep_theme_here(self, host, body),
+            Event::RestResponse {
+                method,
+                route,
+                status: 200..=299,
+                body,
+            } if matches_settings(method, route) => {
+                put_theme_back(self, host, body.get_mut("settings"), false)
+            }
             Event::RestResponse {
                 method,
                 route,
@@ -216,12 +259,40 @@ impl Plugin for FakeNitro {
                     Verdict::Pass
                 }
             }
+            Event::RestResponse {
+                method,
+                route,
+                status: 200..=299,
+                body,
+            } if matches_self(method, route) => {
+                let unlock = unlocks(host);
+                unlock_user(&mut self.state.lock().unwrap(), unlock, body)
+            }
+            Event::Dispatch {
+                name: fake_nitro_theme::UPDATE,
+                payload,
+                ..
+            } => {
+                let data = dispatch_data_mut(payload);
+                let partial = data.get("partial").and_then(Val::as_bool).unwrap_or(false);
+                // Type 1 is the settings with the appearance.
+                let settings = data
+                    .get_mut("settings")
+                    .filter(|s| s.get("type").and_then(Val::as_i64) == Some(1))
+                    .and_then(|s| s.get_mut("proto"));
+                put_theme_back(self, host, settings, partial)
+            }
             Event::Dispatch { name, payload, .. } if fake_nitro_view::EVENTS.contains(&name) => {
                 // Before `unlock_pickers` rewrites the tier.
                 self.view
                     .observe(name, dispatch_data(payload), Rules::read(host));
                 if matches_dispatch(name) {
-                    unlock_pickers(self, host, name, payload)
+                    let unlocked = unlock_pickers(self, host, name, payload);
+                    let settings = dispatch_data_mut(payload).get_mut("user_settings_proto");
+                    match put_theme_back(self, host, settings, false) {
+                        Verdict::Pass => unlocked,
+                        themed => themed,
+                    }
                 } else if matches!(name, "MESSAGE_CREATE" | "MESSAGE_UPDATE")
                     && self.view.hide_embeds(dispatch_data_mut(payload))
                 {
@@ -244,7 +315,8 @@ fn rewrite_message(p: &FakeNitro, host: &dyn Host, route: &str, body: &mut Val) 
     let Some(channel) = message_route_channel(route) else {
         return Verdict::Pass;
     };
-    // Emoji of the server the message goes to are free to use; in DMs nothing is.
+    // Still emoji of the server the message goes to are free to use; animated ones need
+    // Nitro even there, and in DMs nothing is free.
     let allowed = host
         .channel_guild(channel)
         .map(|g| host.guild_emojis(g))
@@ -262,7 +334,12 @@ fn rewrite_message(p: &FakeNitro, host: &dyn Host, route: &str, body: &mut Val) 
         .setting("hyperlinks")
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    let fixed = rewrite(text, |id| allowed.contains(&id), size, hyperlinks);
+    let fixed = rewrite(
+        text,
+        |animated, id| !animated && allowed.contains(&id),
+        size,
+        hyperlinks,
+    );
     if fixed == text {
         return Verdict::Pass;
     }
@@ -270,28 +347,85 @@ fn rewrite_message(p: &FakeNitro, host: &dyn Host, route: &str, body: &mut Val) 
     Verdict::Changed
 }
 
-fn unlock_pickers(p: &FakeNitro, host: &dyn Host, name: &str, frame: &mut Val) -> Verdict {
-    let unlock = host
-        .setting("unlock_pickers")
+/// The settings on their way to the account: an account without Nitro keeps its client theme here.
+fn keep_theme_here(p: &FakeNitro, host: &mut dyn Host, body: &mut Val) -> Verdict {
+    let user = {
+        let st = p.state.lock().unwrap();
+        (st.premium_type == Some(0)).then_some(st.user_id).flatten()
+    };
+    let (Some(user), Some(settings)) = (user, body.get_mut("settings")) else {
+        return Verdict::Pass;
+    };
+    if unlocks(host) && fake_nitro_theme::keep_here(host, user, settings) {
+        Verdict::Changed
+    } else {
+        Verdict::Pass
+    }
+}
+
+/// The settings on their way to the client: the theme kept here goes back in. The client may ask
+/// for them before `READY` tells the tier; there is a theme to put back only if it was faked.
+fn put_theme_back(
+    p: &FakeNitro,
+    host: &dyn Host,
+    settings: Option<&mut Val>,
+    partial: bool,
+) -> Verdict {
+    let (user, premium) = {
+        let st = p.state.lock().unwrap();
+        (st.user_id, st.premium_type)
+    };
+    let Some(settings) = settings else {
+        return Verdict::Pass;
+    };
+    if premium.is_none_or(|t| t == 0)
+        && unlocks(host)
+        && fake_nitro_theme::put_back(host, user, settings, partial)
+    {
+        Verdict::Changed
+    } else {
+        Verdict::Pass
+    }
+}
+
+/// The `unlock_pickers` setting: whether the client is told you have Nitro.
+fn unlocks(host: &dyn Host) -> bool {
+    host.setting("unlock_pickers")
         .and_then(|v| v.as_bool())
-        .unwrap_or(true);
+        .unwrap_or(true)
+}
+
+fn unlock_pickers(p: &FakeNitro, host: &dyn Host, name: &str, frame: &mut Val) -> Verdict {
+    let unlock = unlocks(host);
     let mut st = p.state.lock().unwrap();
     let Some(user) = user_of(name, frame) else {
         return Verdict::Pass;
     };
     if name == "READY" {
         st.user_id = user.id_at(&["id"]);
+        st.premium_type = Some(0); // until the user object says more
     } else if user.id_at(&["id"]).is_none() || user.id_at(&["id"]) != st.user_id {
         return Verdict::Pass; // somebody else's USER_UPDATE
     }
+    unlock_user(&mut st, unlock, user)
+}
+
+/// Remembers your real tier from your user object, and gives an account without Nitro the faked
+/// one. Phoenix decides every premium feature (the pickers, the client themes, the app icons) by
+/// these fields, so each copy of the object it reads has to say the same.
+fn unlock_user(st: &mut State, unlock: bool, user: &mut Val) -> Verdict {
     // Remember the real tier before anything is edited; never send it anywhere.
     if let Some(t) = user.at(&["premium_type"]).and_then(Val::as_i64) {
         st.premium_type = Some(t);
-    } else if name == "READY" {
-        st.premium_type = Some(0);
     }
     if unlock && st.premium_type == Some(0) {
         user.set("premium_type", Val::Int(FAKE_PREMIUM));
+        // Phoenix's premium check reads the server's `perks` before the tier, and an account
+        // without Nitro gets ones with nothing in them; without them it goes by the tier.
+        user.remove("perks");
+        if user.get("premium").is_some() {
+            user.set("premium", Val::Bool(true));
+        }
         return Verdict::Changed;
     }
     Verdict::Pass
@@ -311,6 +445,7 @@ mod tests {
     struct TestHost {
         settings: Vec<(&'static str, Val)>,
         signed_in: bool,
+        kv: Vec<(String, Val)>,
     }
 
     impl Host for TestHost {
@@ -320,10 +455,16 @@ mod tests {
                 .find(|(k, _)| *k == key)
                 .map(|(_, v)| v.clone())
         }
-        fn kv_get(&self, _: &str) -> Option<Val> {
-            None
+        fn kv_get(&self, key: &str) -> Option<Val> {
+            self.kv
+                .iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v.clone())
         }
-        fn kv_set(&mut self, _: &str, _: Val) {}
+        fn kv_set(&mut self, key: &str, val: Val) {
+            self.kv.retain(|(k, _)| k != key);
+            self.kv.push((key.into(), val));
+        }
         fn self_id(&self) -> Option<u64> {
             self.signed_in.then_some(1)
         }
@@ -346,6 +487,157 @@ mod tests {
         ))
     }
 
+    #[test]
+    fn an_animated_emoji_of_the_own_server_is_linked_too() {
+        let chain = Chain::new(vec![Box::new(FakeNitro::new())]);
+        let mut host = TestHost {
+            signed_in: true,
+            ..TestHost::default()
+        };
+        chain.dispatch(&mut host, "READY", &mut ready(0), &mut Vec::new());
+        // Channel 11 is in guild 10, which owns emoji 111111.
+        let content = "<:a:111111> <a:b:111111>";
+        let (_, body) = send(&chain, &mut host, "/channels/11/messages", content);
+        let text = body.str_at(&["content"]).unwrap();
+        assert!(text.starts_with("<:a:111111> [b]("), "{text}");
+    }
+
+    #[test]
+    fn unlocking_drops_the_perks_the_client_reads_first() {
+        let chain = Chain::new(vec![Box::new(FakeNitro::new())]);
+        let mut host = TestHost::default();
+        let mut r = json(
+            r#"{"op":0,"t":"READY","d":{"user":{"id":"1","premium_type":0,"premium":false,"perks":{}}}}"#,
+        );
+        chain.dispatch(&mut host, "READY", &mut r, &mut Vec::new());
+        assert_eq!(r.at(&["d", "user", "perks"]), None);
+        assert_eq!(r.at(&["d", "user", "premium"]), Some(&Val::Bool(true)));
+        assert_eq!(r.at(&["d", "user", "premium_type"]), Some(&Val::Int(2)));
+    }
+
+    #[test]
+    fn your_user_over_rest_is_unlocked_too() {
+        let chain = Chain::new(vec![Box::new(FakeNitro::new())]);
+        let mut host = TestHost::default();
+        chain.dispatch(&mut host, "READY", &mut ready(0), &mut Vec::new());
+        for method in ["GET", "PATCH"] {
+            let mut me = json(r#"{"id":"1","premium_type":0,"perks":{}}"#);
+            chain.rest_response(&mut host, method, "/users/@me", 200, &mut me);
+            assert_eq!(me.at(&["premium_type"]), Some(&Val::Int(2)), "{method}");
+            assert_eq!(me.at(&["perks"]), None, "{method}");
+        }
+        let mut other = json(r#"{"id":"7","premium_type":0}"#);
+        chain.rest_response(&mut host, "GET", "/users/7", 200, &mut other);
+        assert_eq!(other.at(&["premium_type"]), Some(&Val::Int(0)));
+        let mut failed = json(r#"{"message":"401: Unauthorized"}"#);
+        chain.rest_response(&mut host, "GET", "/users/@me", 401, &mut failed);
+        assert_eq!(failed.at(&["premium_type"]), None);
+    }
+
+    #[test]
+    fn a_real_tier_over_rest_is_left_alone() {
+        let chain = Chain::new(vec![Box::new(FakeNitro::new())]);
+        let mut host = TestHost::default();
+        chain.dispatch(&mut host, "READY", &mut ready(0), &mut Vec::new());
+        // Nitro bought since.
+        let mut me = json(r#"{"id":"1","premium_type":2,"perks":{"1":true}}"#);
+        chain.rest_response(&mut host, "GET", "/users/@me", 200, &mut me);
+        assert!(me.at(&["perks"]).is_some());
+    }
+
+    const SETTINGS: &str = "/users/@me/settings-proto/1";
+    /// `appearance { theme: DARK, client_theme_settings { background_gradient_preset_id: 7 } }`.
+    const THEMED: &str = "aggIARoEEgIIBw==";
+    /// `appearance { theme: DARK }`.
+    const PLAIN: &str = "agIIAQ==";
+
+    fn upload(chain: &Chain, host: &mut TestHost, settings: &str) -> Val {
+        let mut body = json(&format!(r#"{{"settings":"{settings}"}}"#));
+        chain.rest_request(host, "PATCH", SETTINGS, Some(&mut body));
+        body.get("settings").unwrap().clone()
+    }
+
+    fn answer(chain: &Chain, host: &mut TestHost, method: &str, settings: &str) -> Val {
+        let mut body = json(&format!(r#"{{"settings":"{settings}"}}"#));
+        chain.rest_response(host, method, SETTINGS, 200, &mut body);
+        body.get("settings").unwrap().clone()
+    }
+
+    #[test]
+    fn a_theme_picked_without_nitro_stays_here_and_survives_a_restart() {
+        let chain = Chain::new(vec![Box::new(FakeNitro::new())]);
+        let mut host = TestHost::default();
+        chain.dispatch(&mut host, "READY", &mut ready(0), &mut Vec::new());
+        // The account is never asked for it; the client still reads it.
+        assert_eq!(upload(&chain, &mut host, THEMED).as_str(), Some(PLAIN));
+        assert_eq!(
+            answer(&chain, &mut host, "PATCH", PLAIN).as_str(),
+            Some(THEMED)
+        );
+        // The next start: the settings may come before READY, or in it, or from another client.
+        let chain = Chain::new(vec![Box::new(FakeNitro::new())]);
+        assert_eq!(
+            answer(&chain, &mut host, "GET", PLAIN).as_str(),
+            Some(THEMED)
+        );
+        let mut r = json(&format!(
+            r#"{{"op":0,"t":"READY","d":{{"user":{{"id":"1","premium_type":0}},"user_settings_proto":"{PLAIN}"}}}}"#
+        ));
+        chain.dispatch(&mut host, "READY", &mut r, &mut Vec::new());
+        assert_eq!(r.str_at(&["d", "user_settings_proto"]), Some(THEMED));
+        assert_eq!(r.at(&["d", "user", "premium_type"]), Some(&Val::Int(2)));
+        for (kind, want) in [(1, THEMED), (2, PLAIN)] {
+            let mut u = json(&format!(
+                r#"{{"op":0,"t":"USER_SETTINGS_PROTO_UPDATE","d":{{"partial":true,"settings":{{"type":{kind},"proto":"{PLAIN}"}}}}}}"#
+            ));
+            chain.dispatch(
+                &mut host,
+                "USER_SETTINGS_PROTO_UPDATE",
+                &mut u,
+                &mut Vec::new(),
+            );
+            assert_eq!(u.str_at(&["d", "settings", "proto"]), Some(want));
+        }
+        // A plain theme picked: forgotten.
+        assert_eq!(upload(&chain, &mut host, PLAIN).as_str(), Some(PLAIN));
+        assert_eq!(
+            answer(&chain, &mut host, "GET", PLAIN).as_str(),
+            Some(PLAIN)
+        );
+    }
+
+    #[test]
+    fn a_theme_is_its_accounts_own() {
+        let chain = Chain::new(vec![Box::new(FakeNitro::new())]);
+        let mut host = TestHost::default();
+        chain.dispatch(&mut host, "READY", &mut ready(0), &mut Vec::new());
+        upload(&chain, &mut host, THEMED);
+        let mut other = json(r#"{"op":0,"t":"READY","d":{"user":{"id":"2","premium_type":0}}}"#);
+        chain.dispatch(&mut host, "READY", &mut other, &mut Vec::new());
+        assert_eq!(
+            answer(&chain, &mut host, "GET", PLAIN).as_str(),
+            Some(PLAIN)
+        );
+    }
+
+    #[test]
+    fn with_nitro_or_the_unlock_off_the_settings_are_the_accounts() {
+        for (tier, unlock) in [(2, true), (0, false)] {
+            let chain = Chain::new(vec![Box::new(FakeNitro::new())]);
+            let mut host = TestHost {
+                settings: vec![("unlock_pickers", Val::Bool(unlock))],
+                ..TestHost::default()
+            };
+            chain.dispatch(&mut host, "READY", &mut ready(tier), &mut Vec::new());
+            assert_eq!(upload(&chain, &mut host, THEMED).as_str(), Some(THEMED));
+            assert!(host.kv.is_empty());
+            assert_eq!(
+                answer(&chain, &mut host, "GET", PLAIN).as_str(),
+                Some(PLAIN)
+            );
+        }
+    }
+
     fn send(chain: &Chain, host: &mut TestHost, route: &str, content: &str) -> (Outcome, Val) {
         let mut body = json(&format!(r#"{{"content":"{content}","nonce":"1"}}"#));
         let out = chain.rest_request(host, "POST", route, Some(&mut body));
@@ -366,13 +658,13 @@ mod tests {
     #[test]
     fn rewrites_only_unusable_emoji() {
         let s = "hi <:ember:111111> and <a:spin:222222>";
-        let out = rewrite(s, |id| id == 111111, 48, true);
+        let out = rewrite(s, |_, id| id == 111111, 48, true);
         assert_eq!(
             out,
             "hi <:ember:111111> and [spin](https://cdn.discordapp.com/emojis/222222.gif?size=48&name=spin)"
         );
         assert_eq!(
-            rewrite("<:x:333333>", |_| false, 64, false),
+            rewrite("<:x:333333>", |_, _| false, 64, false),
             "https://cdn.discordapp.com/emojis/333333.webp?size=64&name=x"
         );
     }
@@ -388,10 +680,10 @@ mod tests {
             "a < b > c <",
             "<é:x:12345>",
         ] {
-            assert_eq!(rewrite(s, |_| false, 48, true), s);
+            assert_eq!(rewrite(s, |_, _| false, 48, true), s);
         }
         assert_eq!(
-            rewrite("<<:x:12345>>", |_| false, 48, false),
+            rewrite("<<:x:12345>>", |_, _| false, 48, false),
             "<https://cdn.discordapp.com/emojis/12345.webp?size=48&name=x>"
         );
     }
@@ -445,6 +737,7 @@ mod tests {
                 ("hyperlinks", Val::Bool(false)),
                 ("unlock_pickers", Val::Bool(false)),
             ],
+            ..TestHost::default()
         };
         let mut r = ready(0);
         let mut extra = Vec::new();

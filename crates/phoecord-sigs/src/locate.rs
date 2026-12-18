@@ -6,6 +6,8 @@ pub mod animate;
 #[cfg(desktop_locators)]
 pub mod app;
 #[cfg(desktop_locators)]
+pub mod attach_button;
+#[cfg(desktop_locators)]
 pub mod autocomplete;
 #[cfg(desktop_locators)]
 pub mod build_expiry;
@@ -19,6 +21,8 @@ pub mod channel;
 pub mod chat;
 #[cfg(desktop_locators)]
 pub mod clickable;
+#[cfg(desktop_locators)]
+pub mod codecs;
 pub mod color_sighted;
 #[cfg(desktop_locators)]
 pub mod commands;
@@ -66,6 +70,8 @@ pub mod macos;
 #[cfg(desktop_locators)]
 pub mod media_viewer;
 #[cfg(desktop_locators)]
+pub mod member_header;
+#[cfg(desktop_locators)]
 pub mod mention_avatars;
 pub mod menu;
 #[cfg(desktop_locators)]
@@ -87,6 +93,8 @@ pub mod pending;
 pub mod profile_roles;
 #[cfg(desktop_locators)]
 pub mod rail;
+#[cfg(desktop_locators)]
+pub mod reaction_nodes;
 #[cfg(desktop_locators)]
 pub mod reactions;
 #[cfg(desktop_locators)]
@@ -814,6 +822,37 @@ pub const LOCATORS: &[Locator] = &[
         name: "stream hd gate",
         families: DESKTOP,
         run: |ix| stream::hd_gate_patch(ix).map(|patch| format!("check {:#x}", patch.site)),
+    },
+    #[cfg(desktop_locators)]
+    Locator {
+        name: "streamer mode",
+        families: DESKTOP,
+        run: |ix| {
+            streamer_mode::set_streamer_mode(ix).map(|at| format!("set_streamer_mode {at:#x}"))
+        },
+    },
+    #[cfg(desktop_locators)]
+    Locator {
+        name: "onboarding delay",
+        families: DESKTOP,
+        run: |ix| {
+            onboarding::delay_patches(ix)
+                .map(|[first, second]| format!("{:#x}, {:#x}", first.site, second.site))
+        },
+    },
+    #[cfg(desktop_locators)]
+    Locator {
+        name: "settings fade",
+        families: DESKTOP,
+        run: |ix| {
+            settings_fade::fade_patches(ix).map(|patches| {
+                let sites: Vec<String> = patches
+                    .iter()
+                    .map(|p| format!("{:#x} {:02x?}", p.site, &p.patched[..p.len]))
+                    .collect();
+                sites.join(", ")
+            })
+        },
     },
     #[cfg(desktop_locators)]
     Locator {
@@ -1745,7 +1784,8 @@ pub fn resolve_font<'ix>(ix: &'ix Index<'ix>) -> Found<Func<'ix>> {
         .one("resolve_font")
 }
 
-/// GPUI's Windows restart script.
+/// GPUI's Windows restart script, as it names its variables up to 2.0.101584. From Canary
+/// 2.0.101722 they start with `GPUI_` ([`RESTART_PREFIXES`]); the rest is unchanged.
 #[cfg(desktop_locators)]
 pub const WINDOWS_RESTART_SCRIPT: &str = r#"
             $pidToWaitFor = $env:ZED_RESTART_PID
@@ -1770,17 +1810,29 @@ pub const WINDOWS_RESTART_SCRIPT: &str = r#"
             }
             "#;
 
-/// Where [`WINDOWS_RESTART_SCRIPT`] sits, read from the image alone.
+/// What the restart script's variables start with: the old name, then the new one.
+#[cfg(desktop_locators)]
+pub const RESTART_PREFIXES: [&str; 2] = ["ZED_RESTART_", "GPUI_RESTART_"];
+
+/// Where [`WINDOWS_RESTART_SCRIPT`] sits under either prefix, read from the image alone.
 #[cfg(desktop_locators)]
 pub fn windows_restart_script(image: &Image<'_>) -> Found<usize> {
-    crate::one(
-        "Windows restart script",
-        &image.find_data(WINDOWS_RESTART_SCRIPT.as_bytes()),
-    )
+    let found = RESTART_PREFIXES
+        .iter()
+        .flat_map(|prefix| {
+            let script = WINDOWS_RESTART_SCRIPT.replace(RESTART_PREFIXES[0], prefix);
+            image.find_data(script.as_bytes())
+        })
+        .collect::<Vec<_>>();
+    crate::one("Windows restart script", &found)
 }
 
+/// What the page that reports a blocked account names: the event it tracked up to 2.0.101828,
+/// then the log line it writes from Canary 2.0.101917, which dropped the event.
+const GATE_PAGE: [&[u8]; 2] = [b"desktop_access_gate_blocked", b"access gate shown blocked"];
+
 /// The `ClientAccessGate` read the runtime makes answer "no gate". The
-/// blocked page calls the `signed_in && access(..) != 2` stub, whose first
+/// blocked page ([`GATE_PAGE`]) calls the `signed_in && access(..) != 2` stub, whose first
 /// call is the read, and then the read itself.
 ///
 /// A build whose compiler inlines that stub into the page loses the two-call
@@ -1791,9 +1843,11 @@ pub fn windows_restart_script(image: &Image<'_>) -> Found<usize> {
 pub fn access_gate<'ix>(ix: &'ix Index<'ix>) -> Found<Func<'ix>> {
     const STUB: usize = 64;
 
-    let page = ix
-        .literal(b"desktop_access_gate_blocked")
-        .one("access gate page")?;
+    let page = GATE_PAGE
+        .iter()
+        .map(|text| ix.literal(text).one("access gate page"))
+        .reduce(|found, next| found.or(next))
+        .ok_or("no access gate page text")??;
     let reads = page
         .calls()
         .windows(2)
@@ -1811,12 +1865,98 @@ pub fn access_gate<'ix>(ix: &'ix Index<'ix>) -> Found<Func<'ix>> {
     crate::one("access gate read", &reads)
 }
 
+/// `cmp w, #2` as an arm64 word, whose register field is masked out.
+pub const CMP_NO_GATE_MASK: (u32, u32) = (0xFFFF_FC1F, 0x7100_081F);
+
+/// `cmp wzr, wzr`, which leaves the Z flag set so the `b.eq` after it always branches.
+pub const CMP_EQUAL: [u8; 4] = [0xFF, 0x03, 0x1F, 0x6B];
+
+/// arm64 Stable 2.0.101652: the read returns an `Arc` to the gate's state, or null, and its
+/// callers load the state's `u32` at some offset and compare it with 2 ([`NO_GATE`]'s answer).
+/// The blocked page only reports the screen; the sign-in view that shows it is the other caller
+/// that makes that compare. Returns the address of that `cmp w, #2`; the loader turns it into
+/// [`CMP_EQUAL`], so the view always sees "no gate".
+pub fn access_gate_compare(ix: &Index<'_>) -> Found<usize> {
+    const PAGE: usize = 14;
+    const VIEW: usize = 80;
+    if ix.isa != crate::index::Isa::Aarch64 {
+        return Err("the access gate's compare is read on arm64 only".to_owned());
+    }
+    let page = GATE_PAGE
+        .iter()
+        .map(|text| ix.literal(text).one("access gate page"))
+        .reduce(|found, next| found.or(next))
+        .ok_or("no access gate page text")??;
+    let ret = ix.isa.ret();
+    // `(read, compare)` for each call of `steps` whose result's `u32` is compared with 2.
+    let compares = |steps: &[Step], after: usize| {
+        let mut found = Vec::new();
+        for (at, step) in steps.iter().enumerate() {
+            let Op::Call(read) = step.op else {
+                continue;
+            };
+            let window = &steps[at + 1..steps.len().min(at + 1 + after)];
+            // The result is often moved to a callee-saved register first.
+            let mut held = vec![ret];
+            let Some((load, reg)) = window.iter().enumerate().find_map(|(n, next)| {
+                if let Op::Move { dst, src } = next.op
+                    && held.contains(&src)
+                {
+                    held.push(dst);
+                }
+                match next.op {
+                    Op::Load {
+                        reg,
+                        base,
+                        size: 4,
+                        offset,
+                        ..
+                    } if held.contains(&base) && offset > 0 => Some((n, reg)),
+                    _ => None,
+                }
+            }) else {
+                continue;
+            };
+            if let Some(cmp) = window[load..]
+                .iter()
+                .find(|next| matches!(next.op, Op::Cmp { reg: r, value: 2 } if r == reg))
+            {
+                found.push((read, cmp.at));
+            }
+        }
+        found
+    };
+    let reads = compares(&page.steps(), PAGE)
+        .into_iter()
+        .map(|(read, _)| read)
+        .collect::<std::collections::BTreeSet<_>>();
+    let [read] = reads.into_iter().collect::<Vec<_>>()[..] else {
+        return Err("the access page reads the gate through no single call".to_owned());
+    };
+    let mut sites = ix
+        .func(read)?
+        .callers()
+        .into_iter()
+        .filter(|caller| caller.start != page.start)
+        .flat_map(|caller| compares(&caller.steps(), VIEW))
+        .filter(|&(target, _)| target == read)
+        .map(|(_, at)| at)
+        .collect::<Vec<_>>();
+    sites.sort_unstable();
+    sites.dedup();
+    crate::one("access gate compare", &sites)
+}
+
 /// [`access_gate`]'s second route, for a page that calls the read directly
 /// (its stub inlined away): the one call in the page whose very next step
 /// compares its result with the immediate `2`, the value [`NO_GATE`] answers
 /// and the only one the page's `!= 2` check can be comparing against. A
 /// second, later call to the same read for a different check (seen live as
 /// `test al, 1`) is not next to such a compare, so it does not also match.
+///
+/// From Canary 2.0.101917 the page also compares another function's answer with `2`, the state
+/// it writes to the log. The page asks that one once and the gate's read twice, which tells
+/// them apart.
 fn inlined_read<'ix>(ix: &'ix Index<'ix>, page: &Func<'ix>) -> Found<Func<'ix>> {
     // Every ISA [`Op`] decodes for here returns a value through its register 0 (`rax`, `x0` or
     // `r0`, the [`Reg`] doc), so a `cmp` right after a call is only about that call's own result
@@ -1838,7 +1978,17 @@ fn inlined_read<'ix>(ix: &'ix Index<'ix>, page: &Func<'ix>) -> Found<Func<'ix>> 
         })
         .filter_map(|target| ix.func(target).ok())
         .collect::<Vec<Func<'ix>>>();
-
+    if let [read] = reads[..] {
+        return Ok(read);
+    }
+    let asked_again = |read: &Func<'ix>| {
+        let calls = steps.iter().filter(|step| match step.op {
+            Op::Call(target) => page.through_outlined(target) == Some(read.start),
+            _ => false,
+        });
+        calls.count() > 1
+    };
+    let reads = reads.into_iter().filter(asked_again).collect::<Vec<_>>();
     crate::one("access gate read", &reads)
 }
 
@@ -2023,6 +2173,33 @@ mod access_gate_tests {
         );
         m.func(other, 0x10, &[]);
         m.func(reader, 0x10, &[]);
+        let image = m.image();
+        let ix = Index::new(&image, Isa::X86_64 { win64: true });
+        is_the_read(access_gate(&ix), reader);
+    }
+
+    #[test]
+    fn the_state_written_to_the_log_is_not_the_read() {
+        let mut m = Mock::new();
+        let string = m.string(0x00, b"access gate shown blocked");
+        let (page, reader, state) = (TEXT, TEXT + 0x100, TEXT + 0x200);
+        // Canary 2.0.101917: the read twice, as before, then the logged state, also compared
+        // with 2, and the log line in place of the event.
+        m.func(
+            page,
+            0x40,
+            &[
+                Insn::Call(reader),
+                Insn::Raw(CMP_AL_2),
+                Insn::Call(reader),
+                Insn::Raw(TEST_AL_1),
+                Insn::Call(state),
+                Insn::Raw(CMP_AL_2),
+                Insn::LeaRdx(string),
+            ],
+        );
+        m.func(reader, 0x10, &[]);
+        m.func(state, 0x10, &[]);
         let image = m.image();
         let ix = Index::new(&image, Isa::X86_64 { win64: true });
         is_the_read(access_gate(&ix), reader);

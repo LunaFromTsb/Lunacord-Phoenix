@@ -1418,3 +1418,42 @@ fn archive_records_include_profile_and_media_metadata() {
     assert_eq!(saved["message"]["attachments"][0]["width"], 640);
     assert_eq!(saved["content"], "saved text");
 }
+
+#[test]
+fn delete_style_decides_whether_deleted_messages_are_kept() {
+    assert!(!keeps_deleted(Some("off"), true));
+    assert!(!keeps_deleted(Some(" Off "), true));
+    assert!(keeps_deleted(Some("overlay"), false));
+    assert!(keeps_deleted(Some("text"), false));
+    // Unset (or unknown): the earlier switch counts, so an old config with it off stays off.
+    assert!(keeps_deleted(None, true));
+    assert!(!keeps_deleted(None, false));
+    assert!(!keeps_deleted(Some(""), false));
+}
+
+#[test]
+fn delete_style_off_keeps_no_deleted_message() {
+    let (p, marks) = in_rows();
+    let mut h = host();
+    h.settings
+        .insert("deleteStyle".into(), Val::Str("off".into()));
+    create(&p, &mut h, 120, 8, 2, "x");
+    assert_eq!(delete(&p, &mut h, 120, 8).0, Verdict::Pass);
+    assert!(marks.ids().is_empty());
+    h.settings
+        .insert("deleteStyle".into(), Val::Str("text".into()));
+    create(&p, &mut h, 121, 8, 2, "x");
+    delete(&p, &mut h, 121, 8);
+    assert!(!marks.ids().is_empty());
+}
+
+#[test]
+fn edit_history_decides_whether_edits_are_kept() {
+    assert!(!keeps_edits(Some("off"), true));
+    for v in ["link", "below", "above", " Above "] {
+        assert!(keeps_edits(Some(v), false), "{v}");
+    }
+    // Unset: the earlier switch, so an old config with it off stays off.
+    assert!(keeps_edits(None, true));
+    assert!(!keeps_edits(None, false));
+}

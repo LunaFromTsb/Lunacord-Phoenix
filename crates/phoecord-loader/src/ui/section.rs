@@ -292,6 +292,7 @@ pub enum Press {
     Tag(Layer),
     Language(Option<String>),
     FullReady,
+    NoExpiry,
     Filter(Filter),
     /// The filter's bar: opens or closes its list.
     FilterMenu,
@@ -530,6 +531,7 @@ impl State {
                 Effect::Own(phoecord_page::Edit::Language(language.clone()))
             }
             Press::FullReady => Effect::Own(phoecord_page::Edit::FullReady(on)),
+            Press::NoExpiry => Effect::Own(phoecord_page::Edit::NoExpiry(on)),
             Press::Analytics => Effect::Own(phoecord_page::Edit::Analytics(on)),
             Press::AutoUpdate => Effect::Own(phoecord_page::Edit::AutoUpdate(on)),
             Press::Transport(name) => Effect::Own(phoecord_page::Edit::Transport(
@@ -999,6 +1001,7 @@ pub fn phoecord(state: &State, config: &Config, ui: Ui<'_>) -> Vec<Node> {
                 label: field.label,
                 on,
                 press: match field.setting {
+                    phoecord_page::Setting::NoExpiry => Press::NoExpiry,
                     phoecord_page::Setting::Analytics => Press::Analytics,
                     phoecord_page::Setting::AutoUpdate => Press::AutoUpdate,
                     _ => Press::FullReady,

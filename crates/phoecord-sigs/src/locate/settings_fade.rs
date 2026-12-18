@@ -12,15 +12,18 @@
 //! - **open**: the `je` taken when the byte is clear, into the appear spring, gets a zero
 //!   displacement, so it falls through to the "already shown" value either way;
 //! - **close**: the `jne` taken when the byte is set, into the at-once removal, becomes a `jmp`;
+//!   Stable 2.0.101652 has it the other way round, a `je` past the removal that follows it, which
+//!   gets a zero displacement;
 //! - **sidebar**: the `je` taken when a layer has no sidebar fade becomes a `jmp`.
 //!
 //! The render is the one function loading the `standard-sidebar-view-fade` id; the byte is the
 //! one compared with zero right before the call that opens the layer through the function loading
-//! `layer-appear`. x86-64 only.
+//! `layer-appear`. On arm64 (macOS) the same three branches are `tbz`/`tbnz`/`cbz` on a stack
+//! byte: the open one becomes a `nop`, the other two a `b`.
 
 use crate::{
     Found,
-    index::{Func, Index, Isa, Op, Step},
+    index::{Func, Index, Isa, Op, Step, Value},
     locate::CodePatch,
     one,
 };
@@ -31,6 +34,13 @@ const SIDEBAR_FADE: &[u8] = b"standard-sidebar-view-fade";
 const LAYER_APPEAR: &[u8] = b"layer-appear";
 /// How many steps before the sidebar fade id its gate's branch may come.
 const GATE: usize = 4;
+/// How many steps before the id its gate may come where the fade's key is hashed inline in between
+/// (Stable 2.0.101652: 26).
+const FAR_GATE: usize = 40;
+/// How many steps the block such a gate skips to takes to jump past the fade.
+const SKIP: usize = 2;
+/// What the render writes to the layer's state to take it away at once.
+const REMOVED: u64 = 2;
 /// How many bytes past the open branch's target the call into the appear spring may come
 /// (`lea`, `mov dl, 1`, two `mov`s on 2.0.101321).
 const OPEN_BLOCK: usize = 0x20;
@@ -49,8 +59,8 @@ pub struct SettingsFade {
 }
 
 pub fn settings_fade(ix: &Index<'_>) -> Found<SettingsFade> {
-    if !matches!(ix.isa, Isa::X86_64 { .. }) {
-        return Err("x86-64 only".to_owned());
+    if !matches!(ix.isa, Isa::X86_64 { .. } | Isa::Aarch64) {
+        return Err("x86-64 and arm64 only".to_owned());
     }
     let ids = loads(ix, SIDEBAR_FADE);
     let id = one("standard-sidebar-view-fade id", &ids)?;
@@ -60,8 +70,12 @@ pub fn settings_fade(ix: &Index<'_>) -> Found<SettingsFade> {
     let steps = render.steps();
     let sidebar = sidebar_gate(&steps, id)?;
     let appear = appear(ix, &render)?;
-    let (flag, open) = open_branch(&steps, appear)?;
-    let close = close_branch(&steps, flag, open)?;
+    let (open, close) = if ix.isa == Isa::Aarch64 {
+        arm64_branches(&steps, &render, appear)?
+    } else {
+        let (flag, open) = open_branch(&steps, appear)?;
+        (open, close_branch(&steps, flag, open)?)
+    };
     Ok(SettingsFade {
         render: render.start,
         open,
@@ -73,6 +87,9 @@ pub fn settings_fade(ix: &Index<'_>) -> Found<SettingsFade> {
 /// The patches that turn the animations off, in the order to write them: open, close, sidebar.
 pub fn fade_patches(ix: &Index<'_>) -> Found<[CodePatch; 3]> {
     let found = settings_fade(ix)?;
+    if ix.isa == Isa::Aarch64 {
+        return arm64_patches(ix, &found);
+    }
     let read = |site: usize| {
         ix.image
             .read(site, 2)
@@ -89,7 +106,14 @@ pub fn fade_patches(ix: &Index<'_>) -> Found<[CodePatch; 3]> {
         // `jne rel32` made `nop; jmp rel32`, the same displacement.
         [0x0F, 0x85] => CodePatch::at(ix, found.close, &[0x90, 0xE9])?,
         [0x75, _] => CodePatch::at(ix, found.close, &[0xEB])?,
-        other => return Err(format!("the close branch {other:02x?} is no jne")),
+        // `je` past the removal: its displacement made zero, where the removal does follow.
+        [0x0F, 0x84] if removes_after(&ix.func(found.render)?.steps(), found.close) => {
+            CodePatch::at(ix, found.close + 2, &[0; 4])?
+        }
+        [0x74, _] if removes_after(&ix.func(found.render)?.steps(), found.close) => {
+            CodePatch::at(ix, found.close + 1, &[0])?
+        }
+        other => return Err(format!("the close branch {other:02x?} does not fit")),
     };
     let sidebar = match read(found.sidebar)? {
         [0x0F, 0x84] => CodePatch::at(ix, found.sidebar, &[0x90, 0xE9])?,
@@ -108,6 +132,151 @@ pub fn fade_patches(ix: &Index<'_>) -> Found<[CodePatch; 3]> {
     Ok([open, close, sidebar])
 }
 
+/// `nop`.
+const NOP_ARM64: [u8; 4] = 0xD503_201F_u32.to_le_bytes();
+
+/// The "no motion" byte's two tests on arm64: `ldrb w, [sp, #flag]; tbz w, #0, open` (the layer
+/// opens through the appear spring when the byte is clear) and `ldrb w, [sp, #flag]; tbnz w, #0,
+/// removal` (the layer is taken away at once when it is set). Returns (open, close).
+fn arm64_branches(steps: &[Step], render: &Func<'_>, appear: usize) -> Found<(usize, usize)> {
+    // The spring is reached through a one-instruction thunk, so ask for the calls that end there.
+    let calls = render
+        .calls_at()
+        .into_iter()
+        .filter(|&(_, target)| target == appear)
+        .map(|(site, _)| site)
+        .collect::<Vec<_>>();
+    // Every byte load followed at once by a branch, with the byte's place.
+    let tests = steps
+        .windows(2)
+        .filter_map(|pair| match (pair[0].op, pair[1].op) {
+            (
+                Op::Load {
+                    base,
+                    offset,
+                    size: 1,
+                    ..
+                },
+                Op::Branch(target),
+            ) => Some(((base, offset), pair[1].at, target)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let opens = tests
+        .iter()
+        .filter(|&&(_, _, target)| {
+            // The spring's call follows the branch's target within three instructions.
+            steps
+                .iter()
+                .position(|step| step.at == target)
+                .is_some_and(|at| {
+                    steps[at..steps.len().min(at + 3)]
+                        .iter()
+                        .any(|step| calls.contains(&step.at))
+                })
+        })
+        .collect::<Vec<_>>();
+    let &&(flag, open, _) = one_of(&opens, "layer open branch")?;
+    let closes = tests
+        .iter()
+        .filter(|&&(place, at, target)| place == flag && at != open && removes_at(steps, target))
+        .collect::<Vec<_>>();
+    let &&(_, close, _) = one_of(&closes, "layer close branch")?;
+    Ok((open, close))
+}
+
+fn one_of<'a, T>(all: &'a [T], what: &str) -> Found<&'a T> {
+    match all {
+        [one] => Ok(one),
+        [] => Err(format!("{what} matched 0 times")),
+        _ => Err(format!("{what} matched {} times", all.len())),
+    }
+}
+
+/// Whether the block at `target` marks the layer as taken away: `mov w, #2; strb w, [..]`.
+fn removes_at(steps: &[Step], target: usize) -> bool {
+    let Some(at) = steps.iter().position(|step| step.at == target) else {
+        return false;
+    };
+    match steps.get(at..at + 2) {
+        Some([a, b]) => match (a.op, b.op) {
+            (
+                Op::Imm {
+                    reg,
+                    value: REMOVED,
+                },
+                Op::Store {
+                    value: Value::Reg(stored),
+                    size: 1,
+                    ..
+                },
+            ) => reg == stored,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// An unconditional `b` from `site` to `target`.
+fn jump_arm64(site: usize, target: usize) -> Found<[u8; 4]> {
+    let words = (target as isize - site as isize) / 4;
+    if !(-(1 << 25)..(1 << 25)).contains(&words) {
+        return Err(format!("{target:#x} is out of reach of a b at {site:#x}"));
+    }
+    Ok((0x1400_0000_u32 | (words as u32 & 0x03FF_FFFF)).to_le_bytes())
+}
+
+/// The three patches on arm64: the open branch (taken when the byte is clear) becomes a `nop`, so
+/// the layer falls through to its shown values; the close branch (taken when it is set) and the
+/// sidebar's (taken when the layer has no fade) become `b`.
+fn arm64_patches(ix: &Index<'_>, found: &SettingsFade) -> Found<[CodePatch; 3]> {
+    let word = |site: usize| {
+        ix.image
+            .read(site, 4)
+            .map(|bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+            .ok_or_else(|| format!("{site:#x} is unmapped"))
+    };
+    // `cbz`/`cbnz` (0x34, 0x35; 0xB4, 0xB5) and `tbz`/`tbnz` (0x36, 0x37; 0xB6, 0xB7): bit 24
+    // tells the "not" form, and `b.eq` is 0x54 with condition 0.
+    let kind = |word: u32| match word >> 24 & 0x7F {
+        0x34 | 0x36 => Some(false),
+        0x35 | 0x37 => Some(true),
+        _ if word & 0xFF00_001F == 0x5400_0000 => Some(false),
+        _ => None,
+    };
+    let steps = ix.func(found.render)?.steps();
+    let target_of = |site: usize| {
+        steps
+            .iter()
+            .find_map(|step| match step.op {
+                Op::Branch(target) if step.at == site => Some(target),
+                _ => None,
+            })
+            .ok_or_else(|| format!("no branch at {site:#x}"))
+    };
+    if kind(word(found.open)?) != Some(false) {
+        return Err("the open branch is not taken when the byte is clear".to_owned());
+    }
+    if kind(word(found.close)?) != Some(true) {
+        return Err("the close branch is not taken when the byte is set".to_owned());
+    }
+    if kind(word(found.sidebar)?) != Some(false) {
+        return Err("the sidebar branch is not taken on a zero".to_owned());
+    }
+    let open = CodePatch::at(ix, found.open, &NOP_ARM64)?;
+    let close = CodePatch::at(
+        ix,
+        found.close,
+        &jump_arm64(found.close, target_of(found.close)?)?,
+    )?;
+    let sidebar = CodePatch::at(
+        ix,
+        found.sidebar,
+        &jump_arm64(found.sidebar, target_of(found.sidebar)?)?,
+    )?;
+    Ok([open, close, sidebar])
+}
+
 /// The code sites loading `text`, whether or not the pool ends it with a NUL.
 fn loads(ix: &Index<'_>, text: &[u8]) -> Vec<usize> {
     let mut sites = ix
@@ -121,17 +290,37 @@ fn loads(ix: &Index<'_>, text: &[u8]) -> Vec<usize> {
     sites
 }
 
-/// The branch right before the sidebar fade id that jumps past its block, after the gate's call.
+/// Whether the step after `branch` marks the layer as taken away.
+fn removes_after(steps: &[Step], branch: usize) -> bool {
+    steps
+        .iter()
+        .position(|step| step.at == branch)
+        .and_then(|at| steps.get(at + 1))
+        .is_some_and(|step| {
+            matches!(
+                step.op,
+                Op::Store {
+                    value: Value::Imm(REMOVED),
+                    size: 1,
+                    ..
+                }
+            )
+        })
+}
+
+/// The branch before the sidebar fade id that skips its block, after the gate's call.
 fn sidebar_gate(steps: &[Step], id: usize) -> Found<usize> {
     let at = steps
         .iter()
         .position(|step| step.at == id)
         .ok_or("the sidebar fade id is not decoded")?;
     let window = &steps[at.saturating_sub(GATE)..at];
-    let branch = window
+    let Some(branch) = window
         .iter()
         .rposition(|step| matches!(step.op, Op::Branch(target) if target > id))
-        .ok_or("no branch skips the sidebar fade")?;
+    else {
+        return far_gate(steps, at);
+    };
     if !window[..branch]
         .iter()
         .any(|step| matches!(step.op, Op::Call(_)))
@@ -139,6 +328,38 @@ fn sidebar_gate(steps: &[Step], id: usize) -> Found<usize> {
         return Err("the sidebar fade's branch follows no gate call".to_owned());
     }
     Ok(window[branch].at)
+}
+
+/// The gate where the fade's key is hashed between it and the id (`at` in `steps`): the one branch
+/// right after a call into a block, itself before the id, that at once jumps past the id.
+fn far_gate(steps: &[Step], at: usize) -> Found<usize> {
+    let id = steps[at].at;
+    let from = at.saturating_sub(FAR_GATE);
+    let leaves = |target: usize| {
+        steps
+            .iter()
+            .position(|step| step.at == target)
+            .is_some_and(|block| {
+                steps[block..]
+                    .iter()
+                    .take(SKIP)
+                    .any(|step| matches!(step.op, Op::Jump(past) if past > id))
+            })
+    };
+    let found = (from..at)
+        .filter(|&n| matches!(steps[n].op, Op::Branch(target) if target < id && leaves(target)))
+        .filter(|&n| {
+            steps[n.saturating_sub(GATE - 1)..n]
+                .iter()
+                .any(|step| matches!(step.op, Op::Call(_)))
+        })
+        .map(|n| steps[n].at)
+        .collect::<Vec<_>>();
+    match found[..] {
+        [gate] => Ok(gate),
+        [] => Err("no branch skips the sidebar fade".to_owned()),
+        _ => Err(format!("{} branches skip the sidebar fade", found.len())),
+    }
 }
 
 /// The render's callee that loads the `layer-appear` id, called twice (open and close).
@@ -216,4 +437,59 @@ fn close_branch(steps: &[Step], flag: (u8, isize), open: usize) -> Found<usize> 
         })
         .collect::<Vec<_>>();
     one("layer close branch", &found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        image::Format,
+        index::{
+            op,
+            test_image::{BASE, image},
+        },
+    };
+
+    fn steps(code: &[u8]) -> Vec<Step> {
+        let end = BASE + code.len();
+        let img = image(Format::Pe, code.to_vec());
+        op::decode(&img, Isa::X86_64 { win64: true }, BASE, end)
+    }
+
+    /// `call; nop; test al, al; je skip; nop; jmp on; skip: movaps xmm0, xmm1; jmp past; on: lea
+    /// rcx, [id]; nop x8; past: ret`, the shape of Stable 2.0.101652.
+    const FAR: &[u8] = &[
+        0xE8, 0x15, 0, 0, 0, 0x90, 0x84, 0xC0, 0x74, 0x03, 0x90, 0xEB, 0x05, 0x0F, 0x28, 0xC1,
+        0xEB, 0x08, 0x48, 0x8D, 0x0D, 0, 0, 0, 0, 0x90, 0xC3,
+    ];
+    /// Where `FAR`'s `je` and `lea` are.
+    const FAR_JE: usize = 8;
+    const FAR_ID: usize = 18;
+
+    #[test]
+    fn a_gate_before_the_hashed_key_is_found_by_where_it_skips_to() {
+        let gate = sidebar_gate(&steps(FAR), BASE + FAR_ID);
+        assert_eq!(gate, Ok(BASE + FAR_JE));
+    }
+
+    #[test]
+    fn a_branch_that_stays_before_the_id_is_no_gate() {
+        let mut code = FAR.to_vec();
+        // The skipped-to block now goes on to the id.
+        code[17] = 0;
+        assert!(sidebar_gate(&steps(&code), BASE + FAR_ID).is_err());
+        // No call decides it.
+        let mut code = FAR.to_vec();
+        code[..5].fill(0x90);
+        assert!(sidebar_gate(&steps(&code), BASE + FAR_ID).is_err());
+    }
+
+    #[test]
+    fn only_a_branch_before_the_removal_is_one() {
+        // `je +0x10; mov byte ptr [r8+61h], 2`, then the same with 1.
+        let removal = [0x74, 0x10, 0x41, 0xC6, 0x40, 0x61, 0x02];
+        assert!(removes_after(&steps(&removal), BASE));
+        let other = [0x74, 0x10, 0x41, 0xC6, 0x40, 0x61, 0x01];
+        assert!(!removes_after(&steps(&other), BASE));
+    }
 }

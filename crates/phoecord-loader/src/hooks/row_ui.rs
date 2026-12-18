@@ -2,8 +2,8 @@
 //! after `RowView`'s render the row is composed as [`crate::ui::row_ui::plan`] says
 //! ([`Builders::compose`]): the client's element in red or under a red tint painted over the
 //! whole row (so the client's own row background, its hover grey, cannot hide it), or folded
-//! away; MessageLogger's earlier versions right under the message's content, its body in the row
-//! (else first under the row); what goes under the message (the translation, the other
+//! away; MessageLogger's earlier versions right under the message's content, its body in the row,
+//! or right above it with `editStyle = "above"` (else first under the row); what goes under the message (the translation, the other
 //! plugins' lines) in the message text's column ([`RowSettings::text_column`]), drawn with the
 //! UI kit ([`super::kit_draw`]); a "Translate" button over its top right while it is hovered.
 //!
@@ -247,6 +247,11 @@ impl RowSource for Plugins {
             pronouns: phoecord_plugins::user_messages_pronouns::shared_pronouns().of_message(id),
             code: phoecord_plugins::shiki_codeblocks::shared_code().of_message(id),
             links: phoecord_plugins::message_link_embeds::shared_previews().of_message(id),
+            // On Linux the cached button has its own proxy-backed renderer. Even
+            // if that optional hook misses, never repeat the emoji below the row.
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            reactions: None,
+            #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
             reactions: phoecord_plugins::who_reacted::shared_reactors().show(id),
         }
     }
@@ -569,8 +574,8 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> RowUiHook<M, S> {
     /// the earlier versions above it. Asks the body for them when it is found in the row (the
     /// earlier versions are then taken out of `plan`); else the row keeps both, as before. The
     /// red wrapper around the row stays either way, for a body its closures do not draw (a
-    /// cached one).
-    fn ask_body(&self, id: u64, out: usize, plan: &mut row_ui::RowPlan) {
+    /// cached one). Whether the body was asked.
+    fn ask_body(&self, id: u64, out: usize, plan: &mut row_ui::RowPlan) -> bool {
         let text = plan
             .around
             .and_then(|a| a.text)
@@ -578,21 +583,21 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> RowUiHook<M, S> {
             .map(|rgb| Hsla::rgb(rgb, 1.0));
         if text.is_none() && plan.edits.is_none() && !plan.deleted {
             message_body::withdraw(id);
-            return;
+            return false;
         }
         let Some(layout) = message_body::layout() else {
             body_log(8, || {
                 "message rows: body: no body hook (its closures are not wrapped); red text and earlier versions on the row as before"
                     .into()
             });
-            return;
+            return false;
         };
         let Some(&image) = IMAGE.get() else {
             body_log(16, || {
                 "message rows: body: the client's image is not known; red text and earlier versions on the row as before"
                     .into()
             });
-            return;
+            return false;
         };
         let Some(found) = message_body::find_in_row(&self.memory, image, out, layout) else {
             message_body::withdraw(id);
@@ -600,7 +605,7 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> RowUiHook<M, S> {
                 "message rows: body: the message's body was not found in its row; red text and earlier versions as before"
                     .into()
             });
-            return;
+            return false;
         };
         let Some(key) = message_body::key(&self.memory, found.lowered, layout.len) else {
             message_body::withdraw(id);
@@ -608,7 +613,7 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> RowUiHook<M, S> {
                 "message rows: body: found in the row, but its value could not be read (or is empty); red text and earlier versions on the row as before"
                     .into()
             });
-            return;
+            return false;
         };
         let ask = message_body::Ask {
             message: id,
@@ -632,15 +637,18 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> RowUiHook<M, S> {
                 )
             });
         }
+        true
     }
 
-    /// MessageLogger's earlier versions right under the message's content, as in 1.0.4: the
-    /// body's view element (in a slot its parent owns, in the row's own element, which the list
-    /// measures, so the row grows by them) goes into a column over them, moved into the text's
-    /// column. Never above the text or the header, and never into a reply's quoted preview (its
+    /// MessageLogger's earlier versions right under the message's content, as in 1.0.4, or right
+    /// above it (`above`, `editStyle = "above"`, Vencord's place): the body's view element (in a
+    /// slot its parent owns, in the row's own element, which the list measures, so the row grows
+    /// by them) goes into a column with them, moved into the text's column
+    /// ([`header_name::place_beside`]). Never into the body itself (laid out later, it grew over
+    /// the header, live on 2.0.101321, 2026-12-13) and never into a reply's quoted preview (its
     /// author's name or text drew them there, over the header: Luna, live on 1.0.6). Whether they
     /// went there; else they go under the row.
-    fn place_under_body(&self, out: usize, edits: &Node, indent: f32) -> bool {
+    fn place_by_body(&self, out: usize, edits: &Node, indent: f32, above: bool) -> bool {
         let (Some(&image), Some(layout)) = (IMAGE.get(), message_body::layout()) else {
             return false;
         };
@@ -662,15 +670,23 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> RowUiHook<M, S> {
         // the element this render just made, in a slot its parent owns, and the drawn child is
         // used once.
         let placed = unsafe {
-            self.indented(&kit, edits, indent)
-                .map(|child| header_name::place_below(&self.builders, &self.memory, body, &[child]))
+            self.indented(&kit, edits, indent).map(|child| {
+                header_name::place_beside(&self.builders, &self.memory, body, &[child], above)
+            })
         };
         match placed {
             Some(Ok(true)) => {
-                edits_log(16, || {
+                edits_log(if above { 32 } else { 16 }, || {
                     format!(
-                        "message rows: edits: under the message's content (the body at depth {}, parent vt+{:#x} @{:#x})",
-                        body.depth, body.parent_rva, body.offset
+                        "message rows: edits: {} (the body at depth {}, parent vt+{:#x} @{:#x})",
+                        if above {
+                            "above the message's text (editStyle above, a message without a header: its body is its text)"
+                        } else {
+                            "under the message's content"
+                        },
+                        body.depth,
+                        body.parent_rva,
+                        body.offset
                     )
                 });
                 true
@@ -768,6 +784,14 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> RowUiHook<M, S> {
     }
 }
 
+/// `editStyle = "above"`: whether the earlier versions go right above the message's body (its
+/// text, for a message without a header), from whether its build added the author's name
+/// ([`header_nodes::header_of`]). With a header, or when that is not known, they go under the
+/// content: on 2.0.x the body holds the header too, and above it they went over the name.
+fn above_over_body(header: Option<bool>) -> bool {
+    header == Some(false)
+}
+
 /// The wrapper's style for [`row_ui::Around`]'s text colour; `None` without one (the overlay
 /// style needs no wrapper: its tint is [`tint`]).
 fn around_style(around: row_ui::Around) -> Option<Style> {
@@ -782,9 +806,13 @@ fn around_style(around: row_ui::Around) -> Option<Style> {
 /// (no picture is wrapped where the client keeps it, [`super::media_tint`]).
 const COVER_ALPHA: f32 = 0.25;
 
-/// The layer over a deleted row's content ([`Composed::cover`]).
-fn cover() -> Hsla {
-    Hsla::rgb(super::media_tint::RED, COVER_ALPHA)
+/// The layer over a deleted row's content ([`Composed::cover`]): only in the overlay style
+/// (`deleteStyle = "overlay"`, the plan's [`row_ui::Around`] has a wash). In the text style the
+/// row gets no red layer, only its text in red: a cover there drew the overlay all the same
+/// (1.2.0 to 1.3.6, a user on Stable with "Text (red text)" picked).
+fn cover(plan: &row_ui::RowPlan) -> Option<Hsla> {
+    let overlay = plan.around.is_some_and(|a| a.wash.is_some());
+    (plan.deleted && !plan.hide && overlay).then(|| Hsla::rgb(super::media_tint::RED, COVER_ALPHA))
 }
 
 /// The tint painted over the row for [`row_ui::Around`]'s wash ([`Composed::tint`]).
@@ -921,14 +949,36 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
                 super::media_tint::note_animated(&mark.current.content, &log);
             }
         }
+        // `editStyle = "above"` (Vencord's place, right above the text, under the header). On
+        // 2.0.x the body's element is the whole message, header and text, and its text is made
+        // of the client's own nodes inside it, out of reach when the body's closure returns
+        // ("the message's text was not found in its body", Stable 2.0.101652, 2026-12-18). Above
+        // the body they went over the author's name; put into the body above its content, with
+        // an invisible room kept above the body for them, they still went over the name and the
+        // room stayed an empty gap (1.3.7, live 2026-12-18). So the row places them itself, as
+        // `below` does, and never over a header: right above the body for a message without one
+        // (under another of its author's), whose body is its text; under its content otherwise.
+        let above = plan.edits_above && above_over_body(header_nodes::header_of(id));
+        if plan.edits_above && !above && edits.is_some() {
+            edits_log(64, || {
+                format!(
+                    "message rows: edits: editStyle above, but the row has a header ({}): its text is built inside the body, out of reach on 2.0.x; the earlier versions go under the content, never over the author's name",
+                    match header_nodes::header_of(id) {
+                        Some(true) => "its build added the author's name",
+                        _ =>
+                            "not known: no build of it was seen, or the header's name calls are not hooked",
+                    }
+                )
+            });
+        }
         self.ask_body(id, call.out, &mut plan);
         let kit = KitDraw {
             builders: &self.builders,
             key_base: ROW_KEYS,
         };
-        // Under the message's content, else first under the row (in the text's column, as the
-        // lines below are): never above it.
-        let edits = edits.filter(|edits| !self.place_under_body(call.out, edits, plan.indent));
+        // Under the message's content (or above its body), else first under the row (in the
+        // text's column, as the lines below are): never above the row.
+        let edits = edits.filter(|edits| !self.place_by_body(call.out, edits, plan.indent, above));
         // SAFETY (each draw): what `new` requires of the builders and of when this runs.
         let below: Vec<Child> = edits
             .iter()
@@ -943,7 +993,7 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
         let composed = Composed {
             around: plan.around.and_then(around_style),
             tint: plan.around.and_then(tint),
-            cover: (plan.deleted && !plan.hide).then(cover),
+            cover: cover(&plan),
             indent: plan.indent,
             hide: plan.hide,
             group: (!pinned.is_empty() || plan.reveals).then_some(ROW_GROUP),
@@ -1244,6 +1294,46 @@ mod tests {
                 .any(|(style, _)| crate::hooks::style::stand_in::padding_left(style) == Some(72.0)),
             "the lines start in the text column"
         );
+    }
+
+    /// `editStyle = "above"`: right above the body only for a message whose build added no
+    /// author's name (no header: its body is its text); with a header, or not known, under the
+    /// content, never over the name.
+    #[test]
+    fn above_goes_over_the_body_only_without_a_header() {
+        assert!(above_over_body(Some(false)));
+        assert!(!above_over_body(Some(true)));
+        assert!(!above_over_body(None));
+    }
+
+    /// "Text (red text)" picked: a deleted row gets no red layer at all, neither the overlay's
+    /// tint nor the cover (which drew the overlay in the text style, 1.2.0 to 1.3.6).
+    #[test]
+    fn only_the_overlay_style_covers_a_deleted_row() {
+        let plan = |around| row_ui::RowPlan {
+            around: Some(around),
+            deleted: true,
+            ..row_ui::RowPlan::default()
+        };
+        let text = plan(row_ui::Around {
+            text: Some(row_ui::DELETED_RED),
+            wash: None,
+        });
+        assert!(cover(&text).is_none(), "no cover in the text style");
+        assert!(
+            text.around.and_then(tint).is_none(),
+            "no tint in the text style"
+        );
+        let overlay = plan(row_ui::Around {
+            text: None,
+            wash: Some((row_ui::DELETED_RED, row_ui::WASH)),
+        });
+        assert_eq!(cover(&overlay).map(|c| c.a), Some(COVER_ALPHA));
+        let folded = row_ui::RowPlan {
+            hide: true,
+            ..overlay
+        };
+        assert!(cover(&folded).is_none(), "a folded row is not covered");
     }
 
     #[test]

@@ -27,6 +27,8 @@
 //! | `modal.op` | proxy → loader | `id`, `op?` ([`ModalOp`]: a plugin's window opened or closed) |
 //! | `timeout.get` | loader → proxy | `id`, `message` |
 //! | `timeout.value` | proxy → loader | `id`, `until_ms?`, `hover_only` |
+//! | `reactions.get` | loader → proxy | `message` (one message row being drawn) |
+//! | `reactions.value` | proxy → loader | `message`, `shown` ([`WireReaction`]), `pending` |
 //! | `menu.show.get` | loader → proxy | `id`, `code`, `target` (a message or channel id) |
 //! | `menu.show.value` | proxy → loader | `id`, `shown` (whether that menu entry applies to the target) |
 //! | `menu.gate.sub` | loader → proxy | `id`; the proxy keeps this connection and pushes `menu.gate.push` lines on it until it closes |
@@ -125,6 +127,16 @@ pub enum Msg {
         #[serde(default)]
         hover_only: bool,
     },
+    /// One visible message. Only the plugin knows its channel and reactions.
+    #[serde(rename = "reactions.get")]
+    ReactionsGet { message: u64 },
+    /// WhoReacted's current snapshot. Only its existing timer can fetch missing users.
+    #[serde(rename = "reactions.value")]
+    ReactionsValue {
+        message: u64,
+        shown: Vec<WireReaction>,
+        pending: bool,
+    },
     /// Ask whether a plugin's menu entry applies to a message or channel (`code` is
     /// `phoecord_plugins::menu_gate::code`).
     #[serde(rename = "menu.show.get")]
@@ -190,6 +202,19 @@ pub enum Msg {
         members: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         online: Option<u64>,
+    },
+    /// Ask how long you have been in the voice call (CallTimer), where the loader cannot read
+    /// the gateway itself and the plugin runs in the proxy (macOS).
+    #[serde(rename = "call.get")]
+    CallGet { id: u64 },
+    /// The proxy's answer to `call.get`; `millis` is absent while you are in no call.
+    #[serde(rename = "call.value")]
+    CallValue {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        millis: Option<u64>,
+        #[serde(default)]
+        streaming: bool,
     },
     /// The loader is drawing MentionAvatars but sees only gateway dispatches.
     #[serde(rename = "avatars.sub")]
@@ -307,6 +332,16 @@ pub enum Msg {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         remove: Vec<u64>,
     },
+}
+
+/// One emoji and up to five avatar hashes. The loader builds the CDN URLs itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireReaction {
+    pub name: String,
+    pub id: Option<u64>,
+    pub animated: bool,
+    pub count: u32,
+    pub avatars: Vec<(u64, Option<String>)>,
 }
 
 /// One of the client's own message commands on the pipe (`message.commands`): `command` is
@@ -1209,6 +1244,21 @@ mod tests {
             got.extend(add);
         }
         assert_eq!(got, ids);
+    }
+
+    #[test]
+    fn the_call_time_crosses_the_pipe_and_no_call_is_left_out() {
+        let ask = super::Msg::CallGet { id: 1 };
+        let wire = super::encode_line(&ask).unwrap();
+        assert_eq!(super::decode_line(&wire).unwrap(), ask);
+        let none = super::Msg::CallValue {
+            id: 1,
+            millis: None,
+            streaming: false,
+        };
+        let wire = super::encode_line(&none).unwrap();
+        assert!(!String::from_utf8_lossy(&wire).contains("millis"));
+        assert_eq!(super::decode_line(&wire).unwrap(), none);
     }
 
     #[test]

@@ -40,8 +40,11 @@
 //! keeps `write_log` and `phoecord log`.
 //!
 //! Settings (`[plugins.message_logger]`), Sunbird's keys, each also read under its earlier
-//! PhoeCord or Vencord name when the new one is not set: `keepDeleted` (`logDeletes`, true),
-//! `keepEdits` (`show_edits`, true), `keepAttachments` (`logDeletedAttachments`, true),
+//! PhoeCord or Vencord name when the new one is not set: `deleteStyle` (`off`, `overlay` or `text`; `off` keeps no deleted message, the others keep
+//! it in that style; the earlier `keepDeleted` / `logDeletes` switch still counts, when
+//! `deleteStyle` is unset, with false as `off`),
+//! `editHistory` (`off`, `link`, `below` or `above`; when unset the earlier `keepEdits` /
+//! `show_edits` switch, true, and the loader's `inlineEdits` / `editStyle` decide), `keepAttachments` (`logDeletedAttachments`, true),
 //! `ignoreBots` (`ignore_bots`, true), `ignoreSelf` (`ignore_self`, false: your own deletions and
 //! edits are kept), `ignoreUsers`, `ignoreChannels`, `ignoreGuilds` (ids separated by commas or
 //! spaces), `keepAcrossRestarts` (false), `daysToKeep` (30); PhoeCord's own `cache_size` (5000
@@ -601,6 +604,27 @@ pub fn shared_marks() -> Arc<Marks> {
     SHARED.get_or_init(Arc::default).clone()
 }
 
+/// Whether deleted messages are kept. `deleteStyle` (`off`, `overlay`, `text`) decides when it is
+/// set to one of those; otherwise the earlier switch (`keepDeleted`, `logDeletes`) does, so a
+/// config saved with the switch off stays off.
+fn keeps_deleted(style: Option<&str>, legacy_switch: bool) -> bool {
+    match style.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("off") => false,
+        Some("overlay" | "text") => true,
+        _ => legacy_switch,
+    }
+}
+
+/// Whether edit history is kept. `editHistory` (`off`, `link`, `below`, `above`) decides when it
+/// is set to one of those; otherwise the earlier `keepEdits` / `show_edits` switch does.
+fn keeps_edits(history: Option<&str>, legacy_switch: bool) -> bool {
+    match history.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("off") => false,
+        Some("link" | "below" | "above") => true,
+        _ => legacy_switch,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Settings {
     cache_size: usize,
@@ -646,8 +670,18 @@ impl Settings {
         Settings {
             cache_size: number("cache_size")
                 .map_or(DEFAULT_CACHE, |n| (n.max(0) as usize).max(MIN_CACHE)),
-            keep_deleted: flag(&["keepDeleted", "logDeletes"], true),
-            keep_edits: flag(&["keepEdits", "show_edits"], true),
+            keep_deleted: keeps_deleted(
+                host.setting("deleteStyle")
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .as_deref(),
+                flag(&["keepDeleted", "logDeletes"], true),
+            ),
+            keep_edits: keeps_edits(
+                host.setting("editHistory")
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .as_deref(),
+                flag(&["keepEdits", "show_edits"], true),
+            ),
             keep_attachments: flag(&["keepAttachments", "logDeletedAttachments"], true),
             ignore_bots: flag(&["ignoreBots", "ignore_bots"], true),
             ignore_self: flag(&["ignoreSelf", "ignore_self"], false),
@@ -1555,7 +1589,7 @@ impl MessageLogger {
             return Some(self.shown(host, s, e));
         }
         let why = if !s.keep_deleted {
-            Some("keepDeleted is off")
+            Some("deleteStyle is off")
         } else {
             None
         };

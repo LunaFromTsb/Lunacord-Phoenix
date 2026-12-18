@@ -166,11 +166,17 @@ impl Avatars {
             .insert(id, ());
     }
 
+    /// A deferred image needs the same check as the URL detour before the URL exists.
+    pub fn is_shown(&self, id: u64) -> bool {
+        lock(&self.shown)
+            .as_ref()
+            .is_some_and(|ids| ids.get(&id).is_some())
+    }
+
     /// The avatar URL for an inline item `id`, when the loader pushed it as an avatar (the
     /// loader's URL detour); `None` for any other id, a real emoji's.
     pub fn shown_url(&self, id: u64) -> Option<String> {
-        lock(&self.shown).as_ref()?.get(&id)?;
-        Some(self.url(id))
+        self.is_shown(id).then(|| self.url(id))
     }
 
     /// The loader's detours are in place.
@@ -189,7 +195,7 @@ pub fn default_url(id: u64) -> String {
 }
 
 /// An avatar hash: 32 lowercase hex digits, `a_` first for an animated one.
-fn is_hash(h: &str) -> bool {
+pub(crate) fn is_hash(h: &str) -> bool {
     let hex = h.strip_prefix("a_").unwrap_or(h);
     hex.len() == 32
         && hex

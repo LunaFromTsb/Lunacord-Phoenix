@@ -176,7 +176,11 @@ impl Structural {
             f::FRAME_SCHEDULE => t.frames.as_ref().map(|f| f.schedule).map_err(Clone::clone),
             f::APP_NOTIFY => t.frames.as_ref().map(|f| f.notify).map_err(Clone::clone),
             f::BYTES_STATIC => t.bytes_static.clone(),
-            f::CLIENT_STATE => t.client_state.clone(),
+            f::CLIENT_STATE => t
+                .client_state
+                .as_ref()
+                .map(|c| c.func)
+                .map_err(Clone::clone),
             f::USER_BUILDER => t.user_menu.clone(),
             // 2.4.30: a view render found from its type name; a miss falls back to the table.
             // A render that is no view of `VIEW_TYPES` (`avatar_render`) is a table name.
@@ -412,12 +416,14 @@ mod tests {
             taskbar_overlay: miss(),
             tray_icon: miss(),
             mention_avatars: miss(),
+            member_header: miss(),
             avatar_viewer: miss(),
             image_into_any: miss(),
             view_renders: Vec::new(),
             settings_page: Err("not in this test".into()),
             access_gate: Err("not in this test".into()),
             access_enforced: Err("not in this test".into()),
+            build_expiry: Err("not in this test".into()),
             element_ids: Err("not in this test".into()),
             element_rules: Err("not in this test".into()),
             add_fonts: Err("not in this test".into()),

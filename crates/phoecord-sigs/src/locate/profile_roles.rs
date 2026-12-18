@@ -28,12 +28,10 @@ use crate::{
 /// detour passes on is refused here, so the wrap stays off.
 pub fn roles_section(ix: &Index<'_>) -> Found<usize> {
     let func = ix.literal(b"Collapse Roles").one("profile roles")?;
-    // macOS arm64 2.0.101321 splits the toggle off too: its 0x298-byte toggle is no builder.
-    if matches!(ix.isa, Isa::Aarch64) && func.size() < SPLIT_TOGGLE {
-        return Err("the roles section's toggle is split off its builder".to_owned());
-    }
-    let start = if matches!(ix.isa, Isa::X86_64 { .. }) && func.size() < SPLIT_TOGGLE {
-        split_builder(&func)?
+    // macOS arm64 2.0.101321 splits the toggle off too: its 0x298-byte toggle is no builder, the
+    // same route as on x86-64 finds the one that is.
+    let start = if func.size() < SPLIT_TOGGLE {
+        split_builder(ix, &func)?
     } else {
         func.start
     };
@@ -58,10 +56,19 @@ pub const VIEW_WRAP_ARGS: usize = 16;
 /// fifth argument on the stack (the section's kind, 4 in the popout and 5 in the full profile),
 /// and its callers copy the four words it writes to `out` (the section's `AnyElement` and a flag).
 /// Read live on 2.0.101321: the viewed user's id sits at `ProfileView + 0x718` in both callers.
-fn split_builder(toggle: &crate::index::Func<'_>) -> Found<usize> {
+///
+/// Since Canary 2.0.101828 another view draws the section too, through a small builder of its
+/// own that takes no `ProfileView`. The profile's is the one whose popout keeps the expanded
+/// byte ([`popout_roles`]).
+fn split_builder(ix: &Index<'_>, toggle: &crate::index::Func<'_>) -> Found<usize> {
     let section = toggle.callers().one("profile roles section")?;
-    let body = section.callers().one("profile roles body")?;
-    Ok(body.start)
+    let bodies = section.callers();
+    if bodies.iter().count() == 1 {
+        return Ok(bodies.one("profile roles body")?.start);
+    }
+    one_decoded("profile roles body", bodies.iter(), |body| {
+        popout_roles(ix, body).map(|_| body.start)
+    })
 }
 
 /// The most steps between a value and its use here. The button's branch is 3
@@ -113,14 +120,20 @@ pub fn expand_roles(ix: &Index<'_>) -> Found<[CodePatch; 2]> {
 const SPLIT_TOGGLE: usize = 0x800;
 
 /// [`expand_roles`] on Windows and Linux 2.0.x. The toggle builder is called by the roles section, which
-/// one body builder calls, which the popout calls. The popout reads its expanded byte twice: the
+/// the profile's body builder calls, which the popout calls. The popout reads its expanded byte twice: the
 /// first read goes into the layout that picks the roles shown, the second into a `cmov` that
 /// picks the toggle's state, 2 (no toggle) when no role is hidden. The first patch turns the
 /// first read into `mov r8, 1; jmp` past the rest of the load, the second makes the `cmov` a
 /// `nop`, so the toggle is always left out.
 fn split_roles(ix: &Index<'_>, toggle: &crate::index::Func<'_>) -> Found<[CodePatch; 2]> {
     let section = toggle.callers().one("profile roles section")?;
-    let body = section.callers().one("profile roles body")?;
+    one_decoded("profile roles body", section.callers().iter(), |body| {
+        popout_roles(ix, body)
+    })
+}
+
+/// [`split_roles`]' patches in the popout that calls the section's builder `body`.
+fn popout_roles(ix: &Index<'_>, body: &crate::index::Func<'_>) -> Found<[CodePatch; 2]> {
     let win64 = ix.isa == (Isa::X86_64 { win64: true });
     let mut candidates = Vec::new();
     for popout in body.callers().iter() {

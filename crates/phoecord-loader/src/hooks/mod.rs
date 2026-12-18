@@ -115,6 +115,8 @@ pub mod client_state;
 mod client_string;
 /// ShikiCodeblocks' colours in the client's own code block (P.9).
 pub mod code_block;
+/// StreamCodecSelector: the codec list a voice connection advertises, rewritten in the client.
+pub mod codecs;
 /// Colours outside the palette: `[remap]` on the client's colour builder (task 3.1.4).
 pub mod colour_remap;
 pub mod composer_probe;
@@ -148,6 +150,9 @@ pub mod image;
 pub mod image_zoom;
 /// The UI kit's nodes as the client's elements (task 2.4.9).
 pub mod kit_draw;
+/// RoleColorEverywhere's `memberList`: a role group's header in the member list in the role's
+/// colour (P.57).
+pub mod member_header;
 /// MentionAvatars: an avatar beside a user mention in messages (P.36).
 pub mod mention_avatars;
 /// Which plugin entries a context menu draws for its message or channel.
@@ -155,7 +160,13 @@ pub mod mention_avatars;
 pub mod menu_gate;
 /// What a menu hook shows and where its clicks go, on every target (`context_menu`, `chat_bar`, `shortcut`).
 pub mod menu_sink;
+#[cfg(all(native_hooks, target_os = "linux", target_arch = "x86_64"))]
+pub mod node_image;
 pub mod radial_status;
+#[cfg(all(native_hooks, target_os = "linux", target_arch = "x86_64"))]
+pub mod reaction_nodes;
+#[cfg(all(native_hooks, target_os = "linux", target_arch = "x86_64"))]
+mod reactions;
 /// SpotifyControls' now-playing card over the account panel (task 2.3.17).
 pub mod spotify_player;
 pub mod status_bubble_probe;
@@ -171,6 +182,9 @@ pub mod ctrl_enter;
 pub mod diag;
 /// Joining the client's dismiss stack, so Escape closes a modal alone (task 2.3.24).
 pub mod dismiss;
+/// Marks after the recipient's name in the DM list on Discord 2.0.x (UserVoiceShow's badge).
+#[cfg(feature = "dll")]
+pub mod dm_name;
 /// The element ID recorder: a read-only container layout hook while recording (Midnight's port).
 #[cfg(native_hooks)]
 pub mod element_ids;
@@ -228,6 +242,9 @@ pub mod modal;
 /// The marks after a name in the member list: ForceOwnerCrown's crown (task 2.3.13).
 #[cfg(feature = "dll")]
 pub mod name_icons;
+/// Marks after a name in a GPUI row (2.0.x): the DM list's, shareable with the voice list's.
+#[cfg(feature = "dll")]
+pub mod name_marks;
 /// NoMosaic: a message's media one under another instead of the grid (task 2.4.15).
 pub mod no_mosaic;
 /// NoSystemBadge (P.64): no unread badge on the taskbar button or in the tray.
@@ -299,6 +316,8 @@ pub mod tweaks;
 #[cfg(feature = "dll")]
 pub mod typing;
 pub mod typing_row;
+/// BetterUploadButton: a plain click on "+" opens the file dialog, Shift+click the menu.
+pub mod upload_button;
 /// CallTimer's time inside the user area's panel stack, on the stack's own `Div` (Sunbird's way).
 pub mod user_stack;
 pub mod view_layout;

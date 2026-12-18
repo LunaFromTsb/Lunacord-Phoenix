@@ -295,6 +295,8 @@ pub const LAYOUT_NAMES: &[&str] = &[
     "message author",
     "pending delete",
     "gif picker start",
+    "attach button",
+    "dm name",
 ];
 
 /// The struct layouts the loader's hooks read, decoded from the code of a build without a
@@ -363,6 +365,9 @@ pub struct Layouts {
     /// are UI nodes (2.0.x, `hooks::header_nodes`).
     #[serde(default = "not_decoded")]
     pub header_nodes: Found<views::HeaderNodes>,
+    /// Optional native reaction button and its image leaf, as RVAs (Linux x86-64).
+    #[serde(default = "not_decoded")]
+    pub reaction_nodes: Found<locate::reaction_nodes::ReactionNodes>,
     /// Sunbird's `MessageRow::render` (`locate::message::message_row`) as the message row hooks
     /// wrap it on 2.0.x: its RVA, where the row keeps the message id, and which arguments are the
     /// window and the app.
@@ -391,6 +396,18 @@ pub struct Layouts {
     /// (`locate::gif_picker_start`, `hooks::gif_picker_start`), the constructor as an RVA.
     #[serde(default = "not_decoded")]
     pub gif_picker_start: Found<locate::gif_picker_start::GifPickerStart>,
+    /// The chat box's "+" click and the pane's menu slot, for BetterUploadButton
+    /// (`locate::attach_button`, `hooks::upload_button`), the click as an RVA.
+    #[serde(default = "not_decoded")]
+    pub attach_button: Found<locate::attach_button::AttachButton>,
+    /// The codec list a voice connection advertises (`locate::codecs`, `hooks::codecs`): the
+    /// serializer of Phoenix's `Vec<Codec>` as an RVA and the codec struct's field offsets.
+    #[serde(default = "not_decoded")]
+    pub codec_list: Found<locate::codecs::CodecList>,
+    /// The DM list's name call and the recipient in the row's frame, for the marks after a DM's
+    /// name (`hooks::dm_name`, UserVoiceShow's badge) on 2.0.x Windows; the call as an RVA.
+    #[serde(default = "not_decoded")]
+    pub dm_name: Found<views::DmName>,
 }
 
 /// The message body's builder as `hooks::body_tint` hooks it: `build` an RVA (its first argument
@@ -482,12 +499,16 @@ impl Layouts {
             avatar: Err(why.to_owned()),
             member_nodes: Err(why.to_owned()),
             header_nodes: Err(why.to_owned()),
+            reaction_nodes: Err(why.to_owned()),
             message_row: Err(why.to_owned()),
             message_body: Err(why.to_owned()),
             body_colors: Err(why.to_owned()),
             message_author: Err(why.to_owned()),
             pending_delete: Err(why.to_owned()),
             gif_picker_start: Err(why.to_owned()),
+            attach_button: Err(why.to_owned()),
+            codec_list: Err(why.to_owned()),
+            dm_name: Err(why.to_owned()),
         }
     }
 
@@ -535,6 +556,7 @@ impl Layouts {
             avatar: elements::avatar_layout(ix),
             member_nodes: views::member_nodes(ix, rva),
             header_nodes: views::header_nodes(ix, rva),
+            reaction_nodes: locate::reaction_nodes::locate(ix, rva),
             message_row: message_row(ix, rva),
             message_body: body::message_body(ix, rva),
             body_colors: body_colors(ix, rva),
@@ -558,6 +580,17 @@ impl Layouts {
                     ..start
                 }
             }),
+            attach_button: locate::attach_button::attach_button(ix).map(|b| {
+                locate::attach_button::AttachButton {
+                    click: rva(b.click),
+                    ..b
+                }
+            }),
+            codec_list: locate::codecs::codec_list(ix).map(|c| locate::codecs::CodecList {
+                serialize: rva(c.serialize),
+                ..c
+            }),
+            dm_name: views::dm_name(ix, rva),
         }
     }
 
@@ -712,6 +745,27 @@ impl Layouts {
             (
                 "gif picker start",
                 self.gif_picker_start
+                    .as_ref()
+                    .map(|v| format!("{v:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "attach button",
+                self.attach_button
+                    .as_ref()
+                    .map(|v| format!("{v:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "codec list",
+                self.codec_list
+                    .as_ref()
+                    .map(|v| format!("{v:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "dm name",
+                self.dm_name
                     .as_ref()
                     .map(|v| format!("{v:x?}"))
                     .map_err(Clone::clone),
