@@ -4,6 +4,18 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.3.9] - 2026-12-18
+
+Adds PhoeCord's SuperReactionTweaks to the Windows client. Keeps the Lunacord MessageLogger archive viewer and Midnight theme unchanged.
+
+### Added
+
+- SuperReactionTweaks (off by default, Windows x64): new reaction pickers open with Super Reaction enabled for Nitro users. Restart Discord after changing the setting.
+
+### Fixed
+
+- Includes PhoeCord's latest Windows loader fix for reaction picker targets built structurally.
+
 ## [1.3.8] - 2026-12-18
 
 PhoeCord v1.3.7 sync with LunaRBX attribution and the custom MessageLogger archive menu preserved. Adds new plugins and plugin-list import/export, and includes the latest MessageLogger settings and edit-history fixes.
