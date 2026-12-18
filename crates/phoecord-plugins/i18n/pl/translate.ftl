@@ -26,4 +26,4 @@ window-auto-off = Automatyczne tłumaczenie jest wyłączone.
 window-hint = Zostaw pole puste, aby zachować jego język. Wpisz kod, np. de, lub nazwę, np. German; auto wykrywa język źródła.
 window-save = Zapisz
 window-close = Zamknij
-window-not-here = Okno tłumaczenia wymaga PhoeCord wewnątrz Phoenix; zamiast tego użyj karty ustawień lub /phoecord translate.
+window-not-here = Okno tłumaczenia wymaga Lunacord Phoenix wewnątrz Phoenix; zamiast tego użyj karty ustawień lub /phoecord translate.

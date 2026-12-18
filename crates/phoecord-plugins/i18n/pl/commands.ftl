@@ -1,6 +1,6 @@
 # The /phoecord command. Every `/phoecord <name>` answer is rendered while this plugin runs, so
 # the answers of other plugins' subcommands live here too, with the plugin id as key prefix.
-plugins-header = Wtyczki PhoeCord
+plugins-header = Wtyczki Lunacord Phoenix
 plugin-off = Wtyczka `{ $id }` jest wyłączona. Włącz ją poleceniem `/phoecord toggle { $id }`.
 unknown-command = Nieznane polecenie `{ $name }`.
 toggle-unknown = Nie ma wtyczki o nazwie `{ $id }`. Spróbuj `/phoecord plugins`.
@@ -48,7 +48,7 @@ silent_delete-no-reply = Polecenie SilentDelete się nie wykonało. Czy wtyczka 
 voice_chat_utilities-no-reply = Nie ma nic do pokazania: uruchom to jako `/phoecord vcu`.
 # QuestMaster: `/phoecord quests`.
 quest_master-opening = Otwieranie okna QuestMaster.
-quest_master-starting = QuestMaster się uruchamia; postęp trafia do dziennika PhoeCord.
+quest_master-starting = QuestMaster się uruchamia; postęp trafia do dziennika Lunacord Phoenix.
 quest_master-already = QuestMaster już działa. `/phoecord quests status` pokazuje stan; `/phoecord quests retry` uruchamia go ponownie.
 quest_master-stopping = QuestMaster się zatrzymuje.
 quest_master-not-running = QuestMaster nie działa.

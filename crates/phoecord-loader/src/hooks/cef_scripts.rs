@@ -527,7 +527,7 @@ mod imp {
         NEXT_ID.fetch_add(1, Ordering::Relaxed)
     }
 
-    /// `cef_dev_tools_message_observer_t`, PhoeCord's: one for every browser, never freed.
+    /// `cef_dev_tools_message_observer_t`, Lunacord Phoenix's: one for every browser, never freed.
     #[repr(C)]
     struct Observer {
         size: usize,

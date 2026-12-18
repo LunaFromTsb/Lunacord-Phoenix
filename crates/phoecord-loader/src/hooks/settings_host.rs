@@ -646,7 +646,7 @@ impl Host {
         let tr = self.strings();
         let ui = packages::localized(&tr);
         let title = tr.t("phoenix-backup-export-pick");
-        let kind = ("PhoeCord backup", "*.toml");
+        let kind = ("Lunacord Phoenix backup", "*.toml");
         let Some(path) = file_dialog::save(&title, kind, backup::FILE_NAME, "toml") else {
             return;
         };
@@ -668,7 +668,7 @@ impl Host {
     fn pick_backup(&self) {
         let tr = self.strings();
         let title = tr.t("phoenix-backup-import-pick");
-        let Some(path) = file_dialog::open(&title, ("PhoeCord backup", "*.toml")) else {
+        let Some(path) = file_dialog::open(&title, ("Lunacord Phoenix backup", "*.toml")) else {
             return;
         };
         let plan = backup::plan_file(&path, &self.config(), &self.manifests(), &self.theme_file());
@@ -766,7 +766,7 @@ impl Host {
     fn install(&self) {
         let tr = self.strings();
         let title = tr.t("phoenix-settings-install-pick");
-        let kind = ("PhoeCord package", "*.zip;plugin.toml;plugin.wasm");
+        let kind = ("Lunacord Phoenix package", "*.zip;plugin.toml;plugin.wasm");
         let Some(path) = file_dialog::open(&title, kind) else {
             return;
         };

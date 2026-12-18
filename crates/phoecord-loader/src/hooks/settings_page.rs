@@ -385,7 +385,7 @@ fn after_render(state: &State, sret: usize, this: usize, window: usize, cx: usiz
     match shown {
         Ok(true) => {
             if !LOGGED.swap(true, Ordering::Relaxed) {
-                (state.log)("settings page: PhoeCord's page drawn");
+                (state.log)("settings page: Lunacord Phoenix's page drawn");
             }
             if state.page.host.modal_open()
                 && let (Some(dismiss), Some(at)) = (&state.page.dismiss, at)

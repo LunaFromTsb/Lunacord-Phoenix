@@ -88,7 +88,7 @@ struct Pic {
 
 pub struct State {
     pub project: Project,
-    /// The "PhoeCord themes" section above the editors.
+    /// The "Lunacord Phoenix themes" section above the editors.
     pub(crate) cards: crate::tabs::phoecord_themes::State,
     section: usize,
     /// Colour fields being typed into, by key.

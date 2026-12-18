@@ -98,7 +98,7 @@ impl HttpRange {
             .https_only(true)
             .max_redirects(redirects)
             .timeout_global(Some(Duration::from_secs(120)))
-            .user_agent(concat!("PhoeCord/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("Lunacord Phoenix/", env!("CARGO_PKG_VERSION")))
             .build()
             .into()
     }

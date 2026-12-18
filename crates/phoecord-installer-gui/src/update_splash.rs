@@ -268,7 +268,7 @@ fn paint(p: &egui::Painter, area: Rect, line: &str, t: f32, a: f32, failed: bool
     p.text(
         pos2(c.x, c.y + 66.0),
         Align2::CENTER_CENTER,
-        "PhoeCord",
+        "Lunacord Phoenix",
         theme::semibold(22.0),
         color::TEXT,
     );

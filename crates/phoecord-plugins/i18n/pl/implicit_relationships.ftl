@@ -1,6 +1,6 @@
 # Settings tab labels (2.4.2)
 setting-sort-by-affinity = Sortuj według bliskości
-# ImplicitRelationships (P.4): its page in PhoeCord's settings section.
+# ImplicitRelationships (P.4): its page in Lunacord Phoenix's settings section.
 implicit-friends = Ukryci znajomi
 implicit-heading = Ukryci — { $count }
 implicit-affinity = bliskość { $score }

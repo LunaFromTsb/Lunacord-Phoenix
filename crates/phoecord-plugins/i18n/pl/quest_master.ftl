@@ -1,5 +1,5 @@
-# QuestMaster: the script's log lines (PhoeCord log and questmaster.log) and notifications.
-qm-file-path = [System] Zapis do pliku: { $path } w folderze danych PhoeCord
+# QuestMaster: the script's log lines (Lunacord Phoenix log and questmaster.log) and notifications.
+qm-file-path = [System] Zapis do pliku: { $path } w folderze danych Lunacord Phoenix
 qm-session-start = === QuestMaster { $version }: początek sesji ===
 qm-timer-failed = [System] Nie udało się ustawić licznika czasu: { $error }
 qm-fatal = [System] BŁĄD KRYTYCZNY: { $error }

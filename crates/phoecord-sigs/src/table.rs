@@ -326,7 +326,7 @@ pub struct Layouts {
     /// (`hooks::context_menu`, issue #497).
     #[serde(default = "not_decoded")]
     pub menu_icon: Found<locate::menu::MenuIcon>,
-    /// `MenuItem::Submenu` beside `MenuItem::Action` in one menu record, for PhoeCord's own
+    /// `MenuItem::Submenu` beside `MenuItem::Action` in one menu record, for Lunacord Phoenix's own
     /// submenus in the 0x210-record menus (`hooks::context_menu`, PinDMs' "Pin DMs ›").
     #[serde(default = "not_decoded")]
     pub menu_submenu: Found<locate::menu::SubmenuItem>,

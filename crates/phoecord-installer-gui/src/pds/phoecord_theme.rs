@@ -99,7 +99,7 @@ fn hex_alpha(c: Hsla) -> (String, f64) {
 }
 
 /// The reverse of [`color_tokens`]: reads the same eight Phoenix tokens out of `theme` and puts
-/// them into the editor's settings, so a PhoeCord theme (Midnight, a saved one) can be the start
+/// them into the editor's settings, so a Lunacord Phoenix theme (Midnight, a saved one) can be the start
 /// of a project. Each editor field has one token it is read from (the first of the list that the
 /// theme sets): the chat surface, sidebar and rail colours, the accent (`background-brand`, else
 /// `text-link`), the text and muted text. The surface opacity comes from the chat surface's alpha.

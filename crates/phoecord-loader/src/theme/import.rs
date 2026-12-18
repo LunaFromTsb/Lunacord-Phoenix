@@ -226,7 +226,7 @@ fn is_placeholder(value: &str) -> bool {
     matches!(value, "lime" | "red" | "blue" | "yellow" | "magenta")
 }
 
-/// A colour value PhoeCord stores: as written when the plain reader knows it, else as `#rrggbb[aa]`.
+/// A colour value Lunacord Phoenix stores: as written when the plain reader knows it, else as `#rrggbb[aa]`.
 fn stored(value: &str) -> Option<String> {
     let lower = value.trim().to_ascii_lowercase();
     if lower.starts_with("oklch(") || lower.starts_with("color-mix(") || lower == "transparent" {

@@ -266,7 +266,7 @@ impl App {
             });
         }
 
-        // Desktop shortcut for "Discord Phoenix (PhoeCord)" (Windows; #845).
+        // Desktop shortcut for "Discord Phoenix (Lunacord Phoenix)" (Windows; #845).
         if phoecord_installer::system::Os::current() == phoecord_installer::system::Os::Windows {
             let t = self.tr.t("gui-settings-desktop-shortcut");
             let h = self.tr.t("gui-settings-desktop-shortcut-hint");

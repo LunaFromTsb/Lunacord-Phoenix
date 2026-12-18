@@ -1,6 +1,6 @@
-//! The "PhoeCord themes" section at the top of the themes tab: PhoeCord's own built-in Phoenix
+//! The "Lunacord Phoenix themes" section at the top of the themes tab: PhoeCord's own built-in Phoenix
 //! themes (`themes/*.toml`, `phoecord_loader::ui::themes::SHIPPED`) and the user's saved ones
-//! ("Save to PhoeCord"), a card each, with Apply, Open in editor and (saved ones) Delete.
+//! ("Save to Lunacord Phoenix"), a card each, with Apply, Open in editor and (saved ones) Delete.
 //!
 //! Apply is the in-Discord Themes page's own call, `phoecord_loader::ui::themes::select`: the
 //! chosen file's bytes are copied onto `theme.toml`, which the loader's theme watcher polls, so
@@ -61,7 +61,7 @@ pub struct Card {
 pub fn credit(id: &str) -> Option<&'static str> {
     match id {
         "midnight" => Some("refact0r (MIT)"),
-        "default" | "light" | "high-contrast" => Some("PhoeCord"),
+        "default" | "light" | "high-contrast" => Some("Lunacord Phoenix"),
         _ => None,
     }
 }
@@ -164,7 +164,7 @@ pub fn apply(dir: &Path, id: &str, active_file: &Path) -> Result<(), loader_them
     loader_themes::select(dir, id, active_file)
 }
 
-/// Deletes a saved theme: its file and the `<id>.bg.png` "Save to PhoeCord" bakes next to it.
+/// Deletes a saved theme: its file and the `<id>.bg.png` "Save to Lunacord Phoenix" bakes next to it.
 /// A shipped theme (the loader would only write it again) or an id that is not a bare file stem
 /// is refused. The active `theme.toml` is a copy and is left as it is.
 pub fn delete(dir: &Path, id: &str) -> std::io::Result<()> {

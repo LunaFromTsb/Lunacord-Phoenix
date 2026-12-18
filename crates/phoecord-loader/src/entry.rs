@@ -255,7 +255,7 @@ fn report_to_proxy(log: &Logger, r: Report) {
         Ok(n) => n,
         Err(e) => return log.log(&format!("ipc: cannot name the pipe: {e}")),
     };
-    // MessageLogger reads a message deleted before PhoeCord saw it from Phoenix's own cache:
+    // MessageLogger reads a message deleted before Lunacord Phoenix saw it from Phoenix's own cache:
     // in this process (in-process launch) and, over the pipe, in the proxy.
     let store_dir =
         phoecord_transport::phoenix_store::data_dir_here().map(|d| d.display().to_string());
@@ -747,7 +747,7 @@ fn install_context_menus(
         let mut targets = Vec::new();
         let mut server_size = None;
         // A build whose builders inline `Vec<MenuItem>::push` (2.0.101652, task 2.4.34): the push
-        // names are the client's grow, and PhoeCord's records go into the finished Vecs.
+        // names are the client's grow, and Lunacord Phoenix's records go into the finished Vecs.
         let grows = menus.is_some()
             && structural()
                 .is_some_and(|s| s.targets.layouts.menu_push_grows.as_ref().ok() == Some(&true));

@@ -1573,7 +1573,7 @@ mod tests {
             !calls.iter().any(
                 |c| matches!(c, stand_in::Call::Push { child, .. } if *child == picture_words)
             ),
-            "the picture is pushed into nothing of PhoeCord's"
+            "the picture is pushed into nothing of Lunacord Phoenix's"
         );
         // The client's element went whole into PhoeCord's root, with the cover over it.
         assert!(

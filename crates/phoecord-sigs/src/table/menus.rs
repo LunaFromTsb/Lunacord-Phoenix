@@ -239,7 +239,7 @@ pub fn target_names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String
 }
 
 /// The user and channel menus' rows passes and the channel menu's anchor, which the loader hooks
-/// where the builders inline `Vec<MenuItem>::push` (2.0.101652): PhoeCord's records go into the
+/// where the builders inline `Vec<MenuItem>::push` (2.0.101652): Lunacord Phoenix's records go into the
 /// finished `Vec<MenuItem>` right before the pass copies it into the Vec the menu is drawn from
 /// (dropping doubled separators on the way).
 #[derive(Debug, Clone, PartialEq, Eq)]

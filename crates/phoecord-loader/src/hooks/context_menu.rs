@@ -2439,7 +2439,7 @@ fn fill_group(state: &State, out: usize, value: usize) {
     };
     let Some(group) = group else {
         return once(state, LOG_GROUP_EMPTY, || {
-            "context menu: a submenu builder was called with a value that is no group of PhoeCord's; empty".into()
+            "context menu: a submenu builder was called with a value that is no group of Lunacord Phoenix's; empty".into()
         });
     };
     let Some(menu) = state

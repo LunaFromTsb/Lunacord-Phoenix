@@ -577,7 +577,7 @@ fn prepare_mac_panel_stack(
 }
 
 /// The view wraps on macOS (P.89), prepared in `set`: the surfaces whose client functions are all
-/// reached the arm64 way so far. The overlay (PhoeCord's toasts) for now; the others need the
+/// reached the arm64 way so far. The overlay (Lunacord Phoenix's toasts) for now; the others need the
 /// element styling, frame requests or call shapes not read on arm64 yet, and are added as they
 /// are. Returns the views prepared.
 #[cfg(target_os = "macos")]
@@ -2502,7 +2502,7 @@ pub struct MacSettings {
     image_end: usize,
 }
 
-/// Points the sidebar's list call at PhoeCord's section, once the page render it opens is hooked.
+/// Points the sidebar's list call at Lunacord Phoenix's section, once the page render it opens is hooked.
 #[cfg(target_os = "macos")]
 pub fn start_macos_settings(log: &Logger, s: MacSettings) {
     // The Sessions, Experiments, Implicit Friends and QuestMaster pages ask their plugin in the
@@ -2656,7 +2656,7 @@ pub fn prepare_unix_menus(
         return None;
     };
     // A build whose builders inline `Vec<MenuItem>::push` (2.0.101652, task 2.4.34): the push
-    // names are the client's grow, and PhoeCord's records go into the finished Vecs. Grow mode has
+    // names are the client's grow, and Lunacord Phoenix's records go into the finished Vecs. Grow mode has
     // System V entries (Linux) and no arm64 ones yet.
     let grows = crate::structural::layouts()
         .is_some_and(|l| l.menu_push_grows.as_ref().ok() == Some(&true));
@@ -2771,7 +2771,7 @@ pub fn prepare_unix_menus(
                 hide: None,
                 grows: None,
             }),
-            // The server menu with no push helper (Linux 2.0.101652): its PhoeCord record goes into
+            // The server menu with no push helper (Linux 2.0.101652): its Lunacord Phoenix record goes into
             // its finished records, as on Windows.
             #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
             Err(e) if matches!(ids, IdSource::Dispatcher { .. }) => {
@@ -5457,7 +5457,7 @@ fn body_tint_hook(base: usize, log: &Logger, config: &phoecord_transport::config
 
 /// IrcColors' colour, the pronouns and the header marks where message headers are UI nodes
 /// (Discord 2.0.x, [`crate::hooks::header_nodes`]): a detour on the name producers and the name
-/// calls pointed at PhoeCord's, where the structural locators found them. Whether they are in.
+/// calls pointed at Lunacord Phoenix's, where the structural locators found them. Whether they are in.
 #[cfg(all(windows, target_arch = "x86_64"))]
 fn header_nodes_hook(
     base: usize,
@@ -5925,7 +5925,7 @@ pub fn edit_history_rows(
 
 /// The settings of the 2.4.9 row: `[plugins.message_logger]`'s `deleteStyle`, `inlineEdits` and
 /// `collapseDeleted` (Vencord's names; `deleteStyle` defaults to `overlay` and `inlineEdits` to off, as the settings list shows),
-/// PhoeCord's `editStyle` (`below`, the default, or `above`, Vencord's look),
+/// Lunacord Phoenix's `editStyle` (`below`, the default, or `above`, Vencord's look),
 /// the "Translate" button while Translate is on, and where the row's message text starts.
 pub fn row_settings(config: &phoecord_transport::config::Config) -> crate::ui::row_ui::RowSettings {
     use crate::ui::row_ui::{DeleteStyle, RowSettings};

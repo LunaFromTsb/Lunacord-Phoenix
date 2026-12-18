@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 pub const MARKER: &str = "proxy-ca.trusted";
 
 /// The shared portable CA's folder under `%LOCALAPPDATA%`.
-pub const SHARED_DIR: &str = "PhoeCord-Portable";
+pub const SHARED_DIR: &str = "Lunacord Phoenix-Portable";
 
 /// The lock file that makes the shared CA's creation one at a time.
 const LOCK: &str = "ca.lock";
@@ -134,7 +134,7 @@ pub fn choose(store: &dyn CaStore, places: &Places) -> Result<Choice> {
         return Ok(c);
     }
     let Some(dir) = &places.shared else {
-        bail!("no %LOCALAPPDATA% folder for the shared PhoeCord certificate");
+        bail!("no %LOCALAPPDATA% folder for the shared Lunacord Phoenix certificate");
     };
     let made = create_shared(dir)?;
     Ok(Choice {
@@ -265,7 +265,7 @@ fn same_cert(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// After the PC's CA (`chosen_pem`) is trusted: the CA an older portable PhoeCord made in this
+/// After the PC's CA (`chosen_pem`) is trusted: the CA an older portable Lunacord Phoenix made in this
 /// folder's `data` is taken out of Trusted Root, by its own thumbprint only, and its `ca.pem` /
 /// `ca.key` deleted. Never touches a certificate that is the installed or shared CA. A refused
 /// removal keeps the files, so the next start tries again.
@@ -360,14 +360,14 @@ mod tests {
         PathBuf::from("ca.pem")
     }
 
-    /// A CA made the way an installed (or older portable) PhoeCord makes one, in `dir`.
+    /// A CA made the way an installed (or older portable) Lunacord Phoenix makes one, in `dir`.
     fn make_ca(dir: &Path) -> PathBuf {
         phoecord_proxy::ca::Authority::load_or_create(dir)
             .unwrap()
             .ca_pem_path
     }
 
-    /// A temp PC: `installed` (`%APPDATA%\phoecord`), `shared` (`%LOCALAPPDATA%\PhoeCord-Portable`)
+    /// A temp PC: `installed` (`%APPDATA%\phoecord`), `shared` (`%LOCALAPPDATA%\Lunacord Phoenix-Portable`)
     /// and two portable folders' `data`, all empty.
     struct Pc {
         _t: tempfile::TempDir,
@@ -497,7 +497,7 @@ mod tests {
     fn a_folders_own_old_ca_is_removed_and_nothing_else() {
         let pc = new_pc();
         let f = Fake::default();
-        // Two folders of 1.0.5 with a CA each, both trusted, and the installed PhoeCord's.
+        // Two folders of 1.0.5 with a CA each, both trusted, and the installed Lunacord Phoenix's.
         let old_a = make_ca(&pc.folder_a);
         let old_b = make_ca(&pc.folder_b);
         let installed = make_ca(pc.places.installed.as_ref().unwrap());

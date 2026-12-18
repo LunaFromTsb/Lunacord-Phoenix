@@ -961,7 +961,7 @@ mod tests {
             "MESSAGE_CREATE",
             r#"{"id":"30","channel_id":"300","author":{"id":"5"}}"#,
         );
-        // A message in a server channel PhoeCord does not know (a thread you did not join): left.
+        // A message in a server channel Lunacord Phoenix does not know (a thread you did not join): left.
         feed(
             &p,
             &mut h,

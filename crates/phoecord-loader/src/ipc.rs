@@ -1780,7 +1780,7 @@ mod tests {
     fn portable_pipe_names_differ_from_the_installed_one_and_follow_the_root() {
         use std::path::Path;
         let installed = pipe_name("S-1-5-21-1");
-        let a = portable_pipe_name("S-1-5-21-1", Path::new(r"C:\Nope\PhoeCord"));
+        let a = portable_pipe_name("S-1-5-21-1", Path::new(r"C:\Nope\Lunacord Phoenix"));
         assert!(a.starts_with(r"\\.\pipe\phoecord-S-1-5-21-1-p"));
         assert_ne!(a, installed);
         assert_eq!(a.len(), installed.len() + 2 + 12);
@@ -1791,7 +1791,7 @@ mod tests {
         );
         assert_eq!(
             a,
-            portable_pipe_name("S-1-5-21-1", Path::new("C:/Nope/PhoeCord"))
+            portable_pipe_name("S-1-5-21-1", Path::new("C:/Nope/Lunacord Phoenix"))
         );
         // Another folder: another pipe.
         assert_ne!(a, portable_pipe_name("S-1-5-21-1", Path::new(r"D:\Other")));

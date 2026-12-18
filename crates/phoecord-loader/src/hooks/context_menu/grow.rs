@@ -226,7 +226,7 @@ fn say_skip(state: &State, menu: &Menu, vec: usize, why: Skip) {
         None => "no anchor".to_owned(),
     };
     (state.log)(&format!(
-        "context menu: {} menu: a finished Vec {vec:#x} got no PhoeCord entries: {} ({anchor}){what}",
+        "context menu: {} menu: a finished Vec {vec:#x} got no Lunacord Phoenix entries: {} ({anchor}){what}",
         menu.kind.name(),
         why.name()
     ));

@@ -1374,7 +1374,7 @@ pub(crate) mod tests {
         assert!(matched(&[Some("chat-pane")]).is_empty());
     }
 
-    /// PhoeCord's own overlay row, pinned at `top: 4px` before the layout begins, is moved by a
+    /// Lunacord Phoenix's own overlay row, pinned at `top: 4px` before the layout begins, is moved by a
     /// rule on its element ID: the rule is written after the pin (it wins), and a rule on another
     /// ID leaves the pin alone.
     #[test]

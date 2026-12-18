@@ -1,4 +1,4 @@
-//! PhoeCord's section in Phoenix's settings sidebar (task 2.3.24): a "PhoeCord" heading with four
+//! PhoeCord's section in Phoenix's settings sidebar (task 2.3.24): a "Lunacord Phoenix" heading with four
 //! entries, from the static pass on Phoenix `0.1.0.2208` (private recon note
 //! `settings-sidebar-2.3.24-2026-12-01.md`).
 //!
@@ -1069,7 +1069,7 @@ fn add_section(state: &State, list: usize) {
     };
     if !LOGGED.swap(true, Ordering::Relaxed) {
         (state.log)(&match added {
-            Ok(()) => "settings sidebar: PhoeCord's section added".to_string(),
+            Ok(()) => "settings sidebar: Lunacord Phoenix's section added".to_string(),
             Err(e) => format!("settings sidebar: nothing added ({e:?})"),
         });
     }

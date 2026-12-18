@@ -465,7 +465,7 @@ fn notice_box(text: &str, error: bool) {
     }
     let body = if error {
         format!(
-            "{text}\n\nThe log to send: data\\phoecord\\portable.log (in the PhoeCord Portable folder)."
+            "{text}\n\nThe log to send: data\\phoecord\\portable.log (in the Lunacord Phoenix Portable folder)."
         )
     } else {
         text.to_string()
@@ -475,7 +475,7 @@ fn notice_box(text: &str, error: bool) {
             .chain(std::iter::once(0))
             .collect::<Vec<u16>>()
     };
-    let (b, t) = (wide(&body), wide("PhoeCord Portable"));
+    let (b, t) = (wide(&body), wide("Lunacord Phoenix Portable"));
     // SAFETY: both buffers are NUL-terminated and live for the call; no owner window.
     unsafe {
         MessageBoxW(
@@ -573,8 +573,8 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
         if phoecord_core::portable::current().is_some() && detach::opened_by_double_click() {
             tracing::info!("portable: started with no command (a double click); nothing to do");
             portable_notice(
-                "phoecord.exe is the engine of PhoeCord Portable and starts nothing by itself.\n\n\
-                 Start \"PhoeCord Portable.exe\" (in the folder above app\\) instead.",
+                "This executable is the engine and cannot be started by itself.\n\n\
+                 Start Lunacord Phoenix Portable from the folder above app\\ instead.",
             );
         }
         return Ok(());
@@ -808,10 +808,10 @@ pub(crate) fn ca_dir(paths: &Paths) -> Result<std::path::PathBuf> {
         return Ok(paths.data.clone());
     }
     let c = portable_ca::choose(&portable_ca::RealStore, &portable_ca::Places::system())
-        .context("finding the PhoeCord certificate of this PC")?;
+        .context("finding the Lunacord Phoenix certificate of this PC")?;
     match c.source {
         portable_ca::Source::Installed => {
-            tracing::info!("portable: using the installed PhoeCord's certificate")
+            tracing::info!("portable: using the installed Lunacord Phoenix's certificate")
         }
         portable_ca::Source::Shared => {
             tracing::info!("portable: using the shared portable certificate of this PC")
@@ -1739,7 +1739,7 @@ fn phoenix_start(
     l10n: &Localizer,
 ) -> Result<ClientStart> {
     use phoecord_proxy::config::GateOnly;
-    // macOS: with PhoeCord's CA not trusted in the keychain every connection would fail, so nothing
+    // macOS: with Lunacord Phoenix's CA not trusted in the keychain every connection would fail, so nothing
     // starts (no CA yet: the proxy would make one now, and macOS would not trust it either).
     #[cfg(target_os = "macos")]
     {
@@ -1803,7 +1803,7 @@ fn phoenix_start(
     #[cfg(target_os = "linux")]
     warm_linux_locators(client, paths, l10n);
     // macOS (P.89): Discord's own Phoenix keeps the hardened runtime, which ignores
-    // `DYLD_INSERT_LIBRARIES`; the loader goes into PhoeCord's re-signed copy of it.
+    // `DYLD_INSERT_LIBRARIES`; the loader goes into Lunacord Phoenix's re-signed copy of it.
     #[cfg(target_os = "macos")]
     let copied;
     #[cfg(target_os = "macos")]
@@ -1943,8 +1943,8 @@ fn warm_mac_locators(
 }
 
 /// The first start after a Discord update: the locators read the client for seconds before it
-/// starts, so PhoeCord's splash says it is preparing; it closes when the client has started
-/// ([`upgrade::splash_done`]). One window only: an open PhoeCord window shows the splash itself,
+/// starts, so Lunacord Phoenix's splash says it is preparing; it closes when the client has started
+/// ([`upgrade::splash_done`]). One window only: an open Lunacord Phoenix window shows the splash itself,
 /// else a small one opens. A failure is only logged and the start goes on.
 #[cfg(target_os = "macos")]
 fn first_start_splash(paths: &Paths, l10n: &Localizer) {

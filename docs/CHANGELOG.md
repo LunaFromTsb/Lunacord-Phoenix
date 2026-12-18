@@ -4,6 +4,15 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-18
+
+Rebrands all current app and installer text as Lunacord Phoenix. Legacy internal identifiers remain in place so existing installs, data and update paths continue to work. Midnight and the custom MessageLogger viewer are unchanged.
+
+### Changed
+
+- Replaced PhoeCord wording in the installer, update and repair screens, settings, theme pages, shortcuts, and command help with Lunacord Phoenix.
+- Updated the English, Russian and Polish interface translations. Removed the “open source” claim from the in-app About text.
+
 ## [1.3.9] - 2026-12-18
 
 Adds PhoeCord's SuperReactionTweaks to the Windows client. Keeps the Lunacord MessageLogger archive viewer and Midnight theme unchanged.

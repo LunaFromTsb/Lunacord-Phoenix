@@ -1144,7 +1144,7 @@ mod tests {
         }
     }
 
-    /// PhoeCord's own Phoenix install under `local`, listed in `clients` as after the update.
+    /// Lunacord Phoenix's own Phoenix install under `local`, listed in `clients` as after the update.
     fn picked(local: &Path) -> Vec<Client> {
         merge(Vec::new(), &[phoenix_app_dir(local)])
     }
@@ -1168,7 +1168,7 @@ mod tests {
         touch(&discord.join("phoenix/device_prefs.json"));
         fs::create_dir_all(discord.join("phoenix-2.0.101500")).unwrap();
         touch(&discord.join("phoenix-old/Discord.exe"));
-        // PhoeCord's own install is no longer looked for by default.
+        // Lunacord Phoenix's own install is no longer looked for by default.
         phoenix_exe(t.path(), Some((0, 1, 0, 2208)));
         let got = discover_in(&roots(t.path()));
         assert_eq!(got.len(), 2, "{got:?}");
