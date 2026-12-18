@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.3.8] - 2026-12-18
+
+PhoeCord v1.3.7 sync with LunaRBX attribution and the custom MessageLogger archive menu preserved. Adds new plugins and plugin-list import/export, and includes the latest MessageLogger settings and edit-history fixes.
+
 ### Fixed
 
 - MessageLogger, edit history `above` (still only in config.toml): no empty gap above an edited message, and the earlier versions never go over the author's name. On 2.0.x the message's text is built inside its body, out of PhoeCord's reach, so a message with a header gets them under its content, a message under another of its author's right above its text; the current text is the body's own, untouched. `loader.log`: `message rows: edits: above the message's text ...` or `... editStyle above, but the row has a header ...`. Not checked live yet.
