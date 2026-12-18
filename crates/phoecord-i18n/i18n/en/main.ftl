@@ -1048,7 +1048,7 @@ overlay-notice-features-off =
        *[other] { $count } features are off on this Discord build.
     }
 overlay-update-applied-title = Lunacord Phoenix updated to { $version }
-overlay-update-applied-body = What's new: { $link }
+overlay-update-applied-body = Update installed successfully.
 overlay-update-ready-title = Lunacord Phoenix { $version } is ready
 overlay-update-ready-body = Restart Discord to update (Ctrl+R).
 

@@ -1032,7 +1032,7 @@ overlay-notice-features-off =
        *[many] Na tej kompilacji Discorda wyłączonych jest { $count } funkcji.
     }
 overlay-update-applied-title = Zaktualizowano Lunacord Phoenix do { $version }
-overlay-update-applied-body = Co nowego: { $link }
+overlay-update-applied-body = Aktualizacja została zainstalowana.
 overlay-update-ready-title = Lunacord Phoenix { $version } jest gotowy
 overlay-update-ready-body = Uruchom ponownie Discorda, aby zaktualizować (Ctrl+R).
 

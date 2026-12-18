@@ -4,6 +4,13 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-18
+
+### Changed
+
+- Removed the external release URL from the in-Discord update notification.
+- Show a short update-installed confirmation instead, in English, Polish and Russian.
+
 ## [1.4.0] - 2026-12-18
 
 Rebrands all current app and installer text as Lunacord Phoenix. Legacy internal identifiers remain in place so existing installs, data and update paths continue to work. Midnight and the custom MessageLogger viewer are unchanged.

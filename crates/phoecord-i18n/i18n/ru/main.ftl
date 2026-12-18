@@ -1056,7 +1056,7 @@ overlay-notice-features-off =
        *[many] На этой сборке Discord отключено { $count } функций.
     }
 overlay-update-applied-title = Lunacord Phoenix обновлён до { $version }
-overlay-update-applied-body = Что нового: { $link }
+overlay-update-applied-body = Обновление успешно установлено.
 overlay-update-ready-title = Lunacord Phoenix { $version } готов
 overlay-update-ready-body = Перезапустите Discord, чтобы обновиться (Ctrl+R).
 

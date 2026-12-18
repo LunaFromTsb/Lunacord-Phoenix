@@ -46,11 +46,6 @@ pub enum UpdateToast {
     Ready { version: String },
 }
 
-/// The release page of `version`: what's new in it.
-pub fn release_link(version: &str) -> String {
-    format!("https://github.com/LunaFromTsb/Lunacord-Phoenix/releases/tag/v{version}")
-}
-
 /// `x.y.z` as numbers; anything else (a pre-release, garbage) is `None`.
 fn triple(v: &str) -> Option<(u64, u64, u64)> {
     let mut it = v.trim().split('.').map(|p| p.parse::<u64>().ok());
@@ -104,7 +99,6 @@ pub fn words(toast: &UpdateToast, tr: &Localizer) -> (String, String) {
     match toast {
         UpdateToast::Updated { version } => {
             args.set("version", version.clone());
-            args.set("link", release_link(version));
             (
                 tr.t_args("overlay-update-applied-title", &args),
                 tr.t_args("overlay-update-applied-body", &args),
@@ -340,7 +334,7 @@ mod tests {
     }
 
     #[test]
-    fn the_words_carry_the_version_and_the_release_link() {
+    fn updated_toast_does_not_include_a_release_link() {
         for lang in ["en", "ru"] {
             let tr = Localizer::new(lang);
             let (title, body) = words(
@@ -350,12 +344,7 @@ mod tests {
                 &tr,
             );
             assert!(title.contains("0.10.3"), "{lang}: {title}");
-            assert!(
-                body.contains(
-                    "https://github.com/LunaFromTsb/Lunacord-Phoenix/releases/tag/v0.10.3"
-                ),
-                "{lang}: {body}"
-            );
+            assert!(!body.contains("https://"), "{lang}: {body}");
             let (title, body) = words(
                 &UpdateToast::Ready {
                     version: "0.10.4".into(),
