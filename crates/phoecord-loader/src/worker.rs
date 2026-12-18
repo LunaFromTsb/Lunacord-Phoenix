@@ -6418,4 +6418,5 @@ mod tests {
         assert_eq!(row_settings(&unset).edit_style, EditStyle::Below);
         let none = config("");
         assert_eq!(row_settings(&none).edit_style, EditStyle::Below);
+    }
 }
