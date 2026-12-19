@@ -91,7 +91,10 @@ fn archive_images(job: &Job) -> Option<Value> {
     let items = row["message"]["attachments"].as_array_mut()?;
     let hosts = vec!["cdn.discordapp.com".into(), "media.discordapp.net".into()];
     let mut saved = 0;
-    for item in items.iter_mut().take(4) {
+    for item in items.iter_mut() {
+        if saved >= 4 {
+            break;
+        }
         if item["archived_data"].is_string() {
             continue;
         }
@@ -127,6 +130,7 @@ fn archive_images(job: &Job) -> Option<Value> {
             .iter()
             .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
             .map(|(_, value)| value.split(';').next().unwrap_or(value).trim())
+            .filter(|value| value.starts_with("image/"))
             .unwrap_or(mime);
         if !matches!(
             mime,
@@ -199,7 +203,7 @@ mod tests {
                 .map_err(|e| e.to_string())?;
             let mut response = HostResponse::new(200);
             response.bytes = Some(vec![1, 2, 3]);
-            response.headers = vec![("content-type".into(), "image/png".into())];
+            response.headers = vec![("content-type".into(), "application/octet-stream".into())];
             Ok(response)
         }
         fn fetch_with(
@@ -232,6 +236,11 @@ mod tests {
             release: Mutex::new(gate),
         });
         let first = serde_json::json!({"kind":"deleted","id":"1","author":"sender","message":{"attachments":[{"url":"https://cdn.discordapp.com/1.png","content_type":"image/png"}]}});
+        let mut first = first;
+        let items = first["message"]["attachments"].as_array_mut().unwrap();
+        for index in 0..4 {
+            items.insert(0,serde_json::json!({"url":format!("https://cdn.discordapp.com/{index}.pdf"),"content_type":"application/pdf","filename":"document.pdf"}));
+        }
         enqueue(path.clone(), &first.to_string(), net, None).unwrap();
         started
             .recv_timeout(Duration::from_secs(3))
@@ -271,7 +280,7 @@ mod tests {
                     .unwrap();
                 assert_eq!(patch["id"], "1");
                 assert_eq!(
-                    patch["attachments"][0]["archived_data"],
+                    patch["attachments"][4]["archived_data"],
                     "data:image/png;base64,AQID"
                 );
                 break;

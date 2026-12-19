@@ -750,7 +750,7 @@ fn prepare_media(row: &mut Value) {
                 continue;
             };
             let mut limits = image::Limits::default();
-            limits.max_alloc = Some(32 * 1024 * 1024);
+            limits.max_alloc = Some(64 * 1024 * 1024);
             reader.limits(limits);
             let Ok(image) = reader.decode() else {
                 continue;
@@ -1146,7 +1146,7 @@ mod tests {
     }
     #[test]
     fn archived_previews_are_small_and_original_bytes_are_retained() {
-        let image = image::DynamicImage::new_rgb8(1200, 900);
+        let image = image::DynamicImage::new_rgb8(4000, 3000);
         let mut png = std::io::Cursor::new(Vec::new());
         image.write_to(&mut png, image::ImageFormat::Png).unwrap();
         let original = format!(
