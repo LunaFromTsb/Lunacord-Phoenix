@@ -804,12 +804,37 @@ unsafe fn archive_scrim(
                             .and_then(|item| item["height"].as_u64())
                             .unwrap_or(240)
                             .max(1);
-                        let url = archive::full_resolution_url(display_url);
+                        // Prefer the live GIF URL while it is still available: the client's
+                        // image source can animate it, while the archived data URL is retained
+                        // as a local fallback after Discord expires the attachment.
+                        let saved_url = attachment.and_then(|item| item["archived_data"].as_str());
+                        let live_url = archive::full_resolution_url(original_url);
+                        let is_gif = file_name
+                            .is_some_and(|name| name.to_ascii_lowercase().ends_with(".gif"))
+                            || attachment
+                                .and_then(|item| item["content_type"].as_str())
+                                .is_some_and(|mime| mime.eq_ignore_ascii_case("image/gif"))
+                            || live_url
+                                .split('?')
+                                .next()
+                                .is_some_and(|path| path.to_ascii_lowercase().ends_with(".gif"));
+                        let url = if is_gif {
+                            live_url.clone()
+                        } else {
+                            saved_url.unwrap_or(&live_url).to_owned()
+                        };
+                        let fallback_url = if is_gif { saved_url } else { None };
                         let image_key = archive::register_image(&url, width as u32, height as u32);
                         let (preview_width, preview_height) =
                             archive::image_dimensions(width as u32, height as u32, 320);
-                        let preview =
-                            archive_image(builders, &url, preview_width, preview_height, image_key);
+                        let preview = archive_image(
+                            builders,
+                            &url,
+                            fallback_url,
+                            preview_width,
+                            preview_height,
+                            image_key,
+                        );
                         let link = archive::register_link(original_url).and_then(|id| {
                             let label = intern("Open image in browser")?;
                             block(
@@ -934,9 +959,14 @@ unsafe fn archive_scrim(
                         let image_key = archive::register_image(&url, width, height);
                         let (preview_width, preview_height) =
                             archive::image_dimensions(width, height, 320);
-                        if let Some(preview) =
-                            archive_image(builders, &url, preview_width, preview_height, image_key)
-                        {
+                        if let Some(preview) = archive_image(
+                            builders,
+                            &url,
+                            None,
+                            preview_width,
+                            preview_height,
+                            image_key,
+                        ) {
                             card.extend(block(
                                 builders,
                                 Style {
@@ -1440,6 +1470,7 @@ unsafe fn image(builders: &Builders, url: &str, width: u32, height: u32) -> Opti
 unsafe fn archive_image(
     builders: &Builders,
     url: &str,
+    fallback_url: Option<&str>,
     width: u32,
     height: u32,
     image_id: usize,
@@ -1450,7 +1481,19 @@ unsafe fn archive_image(
     w = (w * scale).max(1.0);
     h = (h * scale).max(1.0);
     // SAFETY: forwarded from the caller's contract.
-    let picture = match crate::ui::message_archive::preview_status(url) {
+    let status = crate::ui::message_archive::preview_status(url);
+    let (url, status) = if status == Some(false)
+        && fallback_url.is_some_and(|fallback| {
+            crate::ui::message_archive::preview_status(fallback) != Some(false)
+        }) {
+        (
+            fallback_url.unwrap(),
+            crate::ui::message_archive::preview_status(fallback_url.unwrap()),
+        )
+    } else {
+        (url, status)
+    };
+    let picture = match status {
         Some(true) => unsafe { builders.image(url, w, h) }.or_else(|| unsafe {
             text(builders, "Click to open image", text_style(13.0, 0x00A8FC))
         })?,
