@@ -166,9 +166,6 @@ css = '''
 /* The whole window (the title bar included) over the picture, and the app's inside. */
 #workspace { background: var(--app-shading); }
 #app-body { background: var(--inner-shading); }
-/* Phoenix's gradient surface layers otherwise leave opaque strips beside the rail and
-   activity column, even when the palette backgrounds are transparent. */
-mana_gpui::gradient_theme::SurfaceFill > div { display: none; }
 
 /* The containers between the panels lose any background of their own, and Phoenix's frame
    around the column right of the server list (a line with a rounded corner, drawn by its surface
@@ -206,10 +203,8 @@ mana_gpui::gradient_theme::SurfaceFill > div { display: none; }
 #chat-pane { background: var(--chat-shading); border-width: 0; }
 #chat-messages-document, #chat-messages-section, #chat-messages { background-tint: #00000000; }
 
-/* Only the actual input backing gets a ring. Anonymous siblings include empty accessory
-   rows; outlining those draws stray horizontal bars above the message input. */
-#composer-area > div:not([id]) { border-width: 0; }
-#composer-backing { background: var(--input-shading); border: 1px solid var(--input-border); border-radius: 8px; }
+/* Chat bar (.channelTextArea): --input-shading with a 2px ring of the same at 0.1. */
+#composer-area > div:not([id]) { border: 2px solid var(--input-border); border-radius: 8px; }
 
 /* Member list (.members) and the DM profile (.user-profile-sidebar): 0.3. */
 #member-list-aside, #dm-profile-aside { background: var(--members-shading); border-width: 0; }

@@ -404,6 +404,7 @@ const PREVIOUS: &[(&str, &[&str])] = &[
     (
         "midnight",
         &[
+            "5f2dab53af845220e2152c0082b8652d43b5994a826cb65dfca41bf243f43efd",
             "aa1975de6f9935541e6855cfb4e8205cd0afc415598395124cf287fd3c497155",
             "7db5a627c40df538633ca85247189cb12635769a95f0eff284dad907ffefc0df",
             "83a739e915080351b303cc615be4ab1d89eb48e48f4c1ef9512a3b73874e1f7c",
@@ -470,6 +471,7 @@ const PREVIOUS: &[(&str, &[&str])] = &[
     (
         "clearvision",
         &[
+            "bb29fbcbf6c42dee757f563ca8377f9831118f8bc309aad00eab3c94378671e4",
             "b1fb06c95e229a58557e0b7965625db92aa2aac45507e49fb2cb8a1166b66e64",
             "b332bbeb67dc5ee096025fe141fd4b443788927cfc05ca586154eca0a8f1253f",
         ],

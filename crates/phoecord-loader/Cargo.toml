@@ -47,6 +47,7 @@ libc = "0.2"
 iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "block_encoder", "instr_info"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", optional = true, features = ["Win32_Media_MediaFoundation", "Win32_System_Com"] }
 retour = { version = "0.3", default-features = false, optional = true }
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
@@ -99,6 +100,7 @@ windows-sys = { version = "0.101", features = [
 # for the IPC protocol and the pipe server only.
 default = ["dll"]
 dll = [
+    "dep:windows",
     "dep:retour",
     "dep:iced-x86",
     "dep:phoecord-transport",

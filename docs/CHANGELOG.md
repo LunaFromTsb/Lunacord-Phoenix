@@ -23,6 +23,11 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+### Fixed
+
+- MessageLogger plays GIF and Klipy gifv/MP4 previews inline and in the expanded viewer using bounded background decoding on Windows. Expired video URLs retain the still thumbnail.
+- Restored upstream ClearVision after the custom surface/composer changes caused crashes.
+
 ## [1.4.8] - 2026-12-19
 
 ### Fixed
