@@ -27,6 +27,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ### Fixed
 
+- A closed logger retains only a lightweight scroll placeholder instead of rebuilding all hidden message rows on every Discord redraw.
 - Reduced MessageLogger stutter by sharing cached pages, reusing saved-image click targets, generating small thumbnails off the UI thread, and reducing idle modal redraws.
 - Deleted-image downloads and archive disk syncs run outside the gateway/plugin lock. Original image copies remain in the archive, associated with their saved sender.
 - Image bytes from older saved logger state no longer travel through live Discord message updates.

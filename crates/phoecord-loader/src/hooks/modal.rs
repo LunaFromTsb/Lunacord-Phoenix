@@ -398,7 +398,7 @@ pub unsafe fn scrim(
 ) -> Option<Child> {
     if view.title == crate::ui::message_archive::TITLE {
         // SAFETY: forwarded from this function's contract; the archive uses the same builders.
-        return unsafe { archive_scrim(builders, mem, view, inputs) };
+        return unsafe { archive_scrim(builders, mem, view, inputs, false) };
     }
     let mut parts: Vec<Child> = Vec::new();
     // The title, and a Corner button (the ✕) at its right.
@@ -559,6 +559,7 @@ unsafe fn archive_scrim(
     mem: &dyn Memory,
     view: &ModalView,
     mut inputs: Option<InputDraw<'_>>,
+    retained_only: bool,
 ) -> Option<Child> {
     use crate::ui::message_archive as archive;
     let filter = view.body.iter().find(|item| {
@@ -710,7 +711,22 @@ unsafe fn archive_scrim(
                 "↑ Load newer 100",
             ));
         }
-        for (row_index, row) in snapshot.rows.iter().enumerate() {
+        if retained_only {
+            // Keep the scroll element and its offset alive while parked, without constructing
+            // the messages or image sources. A tall spacer prevents the offset being clamped
+            // while the actual rows are absent; the visible page restores its real extent.
+            messages.extend(block(
+                builders,
+                Style {
+                    height: Some(Length::Px(1_000_000.0)),
+                    min_height: Some(Length::Px(1_000_000.0)),
+                    ..Style::default()
+                },
+                None,
+                &[],
+            ));
+        }
+        for (row_index, row) in snapshot.rows.iter().enumerate().filter(|_| !retained_only) {
             let deleted = row["kind"] == "deleted";
             let color = if deleted { 0xF23F43 } else { 0xDBDEE1 };
             let mut heading = Vec::new();
@@ -1882,6 +1898,9 @@ impl<M: Memory + Send + Sync + 'static, R: Redraw> WrapClient<M, R> {
             .filter(|_| self.builders.inputs.is_some());
         let mut children = Vec::new();
         if let Some(archive) = &archive {
+            let hidden = !view.is_some_and(|view| {
+                view.seq == archive.seq || view.title == "Image Preview" || profile
+            });
             // When a saved profile overlays the archive, keep one native selection region alive:
             // the profile's. The archive remains visible underneath but shares the same native
             // selection handle, so registering both regions steals pointer selection from it.
@@ -1894,13 +1913,11 @@ impl<M: Memory + Send + Sync + 'static, R: Redraw> WrapClient<M, R> {
                 typed: if active { &mut *typed } else { &mut ignored },
             });
             // SAFETY: these are the current client's builders on the root render thread.
-            let archive_child = unsafe { scrim(&self.builders, &self.memory, archive, inputs) };
+            let archive_child =
+                unsafe { archive_scrim(&self.builders, &self.memory, archive, inputs, hidden) };
             crate::hooks::selectable_text::selection_mode(true);
             let archive_child = archive_child.ok_or("archive could not be built")?;
             // Preserve the same element path and viewport while hidden, outside the hit area.
-            let hidden = !view.is_some_and(|view| {
-                view.seq == archive.seq || view.title == "Image Preview" || profile
-            });
             let host = Block {
                 id: Some("lunacord-retained-archive"),
                 style: Style {
