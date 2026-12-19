@@ -2,6 +2,12 @@
 
 All notable changes to the project ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [SemVer](https://semver.org/)). Every PR adds its line under "Unreleased"; a release moves those lines under its version and date.
 
+## [1.4.6] - 2026-12-19
+
+### Fixed
+
+- Clicking archived image copies now opens the saved image in the full image preview, even after the Discord attachment link expires.
+
 ## [1.4.5] - 2026-12-19
 
 ### Fixed

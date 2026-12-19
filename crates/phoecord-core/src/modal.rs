@@ -15,6 +15,9 @@ pub const MAX_PARTS: usize = 32;
 pub const MAX_TEXT: usize = 4000;
 /// The longest side of a [`ModalItem::Image`], in pixels; a larger one is refused.
 pub const MAX_IMAGE_SIDE: u32 = 2048;
+/// Largest embedded image accepted by a local image preview. MessageLogger archives at most
+/// five MiB of image bytes (about 6.7 MiB after base64 encoding).
+pub const MAX_ARCHIVED_IMAGE_URL: usize = 8 * 1024 * 1024;
 /// The most list lines ([`ModalItem::Entry`] and [`ModalItem::Flag`]) in a body, and in the side
 /// pane ([`Modal::side`]); they do not count against [`MAX_PARTS`] (P.1: a server has up to 250
 /// roles, a role 50-odd permissions).
@@ -34,7 +37,8 @@ pub enum ModalItem {
     /// [`UiEvent::ModalField`](crate::UiEvent::ModalField) with `id` before each action, as long
     /// as it is not empty. A new field is empty: the client's text field cannot be given a value.
     Field { id: String, label: String },
-    /// A picture from an `https` URL, `width` by `height` pixels (task 2.4.10). The client loads
+    /// A picture from an `https` URL or bounded raster data URL, `width` by `height` pixels
+    /// (task 2.4.10). The client loads
     /// and draws it as it does its own pictures; where the host cannot build an image element
     /// the link is shown as text instead.
     Image {
@@ -182,7 +186,7 @@ pub enum ModalError {
     TooLong,
     /// Two fields or two buttons share an id.
     Duplicate(String),
-    /// An image whose URL is not `https`, or whose size is zero or above [`MAX_IMAGE_SIDE`].
+    /// An image whose URL is not `https` or a bounded raster data URL, or whose size is invalid.
     BadImage,
 }
 
@@ -247,7 +251,7 @@ impl Modal {
         })
     }
 
-    /// A picture from an `https` URL ([`ModalItem::Image`]).
+    /// A picture from an `https` URL or bounded raster data URL ([`ModalItem::Image`]).
     pub fn image(self, url: impl Into<String>, width: u32, height: u32) -> Modal {
         self.with(ModalItem::Image {
             url: url.into(),
@@ -281,7 +285,9 @@ impl Modal {
             || items().any(|item| match item {
                 ModalItem::Text(t) | ModalItem::Muted(t) | ModalItem::Alert(t) => long(t),
                 ModalItem::Field { label, .. } => long(label),
-                ModalItem::Image { url, .. } => long(url),
+                ModalItem::Image { url, .. } => {
+                    !url.starts_with("data:image/") && long(url)
+                }
                 ModalItem::Row {
                     title, detail, tag, ..
                 } => long(title) || long(detail) || long(tag),
@@ -306,14 +312,14 @@ impl Modal {
             return Err(ModalError::TooLong);
         }
         let side = |n: u32| (1..=MAX_IMAGE_SIDE).contains(&n);
-        let bad_url = |url: &str| !url.starts_with("https://") || url.len() <= "https://".len();
+        let bad_url = |url: &str| !valid_image_url(url);
         let bad_image = items().any(|item| match item {
             ModalItem::Image { url, width, height } => {
                 bad_url(url) || !side(*width) || !side(*height)
             }
             ModalItem::Entry {
                 icon: Some(url), ..
-            } => bad_url(url),
+            } => !url.starts_with("https://") || url.len() <= "https://".len(),
             _ => false,
         });
         if bad_image {
@@ -335,6 +341,36 @@ impl Modal {
         }
         Ok(())
     }
+}
+
+/// Accept the normal remote image URLs and bounded raster data URLs used by archived previews.
+/// SVG and other active content are intentionally not accepted as embedded data.
+fn valid_image_url(url: &str) -> bool {
+    if url.starts_with("https://") {
+        return url.len() > "https://".len();
+    }
+    if url.len() > MAX_ARCHIVED_IMAGE_URL {
+        return false;
+    }
+    let Some((header, encoded)) = url.split_once(',') else {
+        return false;
+    };
+    if !matches!(
+        header,
+        "data:image/png;base64"
+            | "data:image/jpeg;base64"
+            | "data:image/gif;base64"
+            | "data:image/webp;base64"
+            | "data:image/avif;base64"
+            | "data:image/bmp;base64"
+    ) {
+        return false;
+    }
+    !encoded.is_empty()
+        && encoded.len().is_multiple_of(4)
+        && encoded
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
 }
 
 /// How a modal was closed, as [`UiEvent::ModalClosed`](crate::UiEvent::ModalClosed) says.
