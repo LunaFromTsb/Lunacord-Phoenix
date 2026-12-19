@@ -51,7 +51,6 @@
 //! messages remembered before an edit or deletion) and `write_log` (true). Ephemeral messages are
 //! never kept.
 
-use base64::Engine as _;
 use phoecord_core::route::message_route_channel;
 use phoecord_core::{
     ButtonTone, Event, EventKind, Host, LOCAL_DELETE_EVENT, Manifest, MenuEntry, MenuKind, Modal,
@@ -845,6 +844,12 @@ fn slim(msg: &Val) -> Val {
     }
     let mut copy = msg.clone();
     strip(&mut copy, false);
+    if let Some(items) = copy.get_mut("attachments").and_then(Val::as_list_mut) {
+        for item in items {
+            item.remove("archived_data");
+            item.remove("archive_preview");
+        }
+    }
     if let Some(author) = copy.get_mut("author") {
         strip(author, true);
     }
@@ -1290,7 +1295,7 @@ impl MessageLogger {
                 })
                 .unwrap_or_default();
             let e = Logged {
-                msg: msg.clone(),
+                msg: slim(msg),
                 changes,
                 removed,
                 deleted_at: row
@@ -1467,77 +1472,6 @@ impl MessageLogger {
         let line = serde_json_line(kind, msg, was);
         if let Err(e) = host.append_data(LOG_FILE, &line) {
             host.log(&format!("could not write {LOG_FILE}: {e}"));
-        }
-    }
-
-    /// Download image attachments while their CDN URLs are still fresh. The copy is stored in
-    /// the archived message as a data URL, so the viewer does not depend on Discord's expiring
-    /// attachment URL. Only Discord CDN image URLs and small image files are accepted.
-    fn archive_images(host: &mut dyn Host, msg: &mut Val) {
-        const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
-        const MAX_IMAGES: usize = 4;
-        let Some(attachments) = msg.get_mut("attachments").and_then(Val::as_list_mut) else {
-            return;
-        };
-        let mut archived = 0;
-        for attachment in attachments {
-            if archived >= MAX_IMAGES || attachment.str_at(&["archived_data"]).is_some() {
-                continue;
-            }
-            let Some(url) = attachment.str_at(&["url"]).map(str::to_owned) else {
-                continue;
-            };
-            let mime = attachment.str_at(&["content_type"]).unwrap_or_default();
-            let filename = attachment
-                .str_at(&["filename"])
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            if !mime.starts_with("image/")
-                && ![".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp"]
-                    .iter()
-                    .any(|ext| filename.ends_with(ext))
-            {
-                continue;
-            }
-            let Ok(response) = host.fetch("GET", &url, None) else {
-                continue;
-            };
-            if !(200..300).contains(&response.status) {
-                continue;
-            }
-            let Some(bytes) = response
-                .bytes
-                .filter(|bytes| !bytes.is_empty() && bytes.len() <= MAX_IMAGE_BYTES)
-            else {
-                continue;
-            };
-            let content_type = response
-                .headers
-                .iter()
-                .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
-                .map(|(_, value)| value.split(';').next().unwrap_or(value).trim())
-                .filter(|value| value.starts_with("image/"))
-                .or_else(|| (!mime.is_empty()).then_some(mime))
-                .unwrap_or("application/octet-stream");
-            if !matches!(
-                content_type,
-                "image/png"
-                    | "image/jpeg"
-                    | "image/gif"
-                    | "image/webp"
-                    | "image/avif"
-                    | "image/bmp"
-            ) {
-                continue;
-            }
-            attachment.set(
-                "archived_data",
-                Val::Str(format!(
-                    "data:{content_type};base64,{}",
-                    base64::engine::general_purpose::STANDARD.encode(bytes)
-                )),
-            );
-            archived += 1;
         }
     }
 
@@ -1722,7 +1656,6 @@ impl MessageLogger {
         {
             e.msg.set("guild_id", Val::Str(guild.to_string()));
         }
-        Self::archive_images(host, &mut e.msg);
         e.deleted_at = Some(now_ms());
         self.write(host, s, "deleted", &e.msg, None);
         let shown = self.shown(host, s, &e);
@@ -2221,7 +2154,7 @@ fn serde_json_line(kind: &str, msg: &Val, was: Option<&str>) -> String {
         .map(V::as_list)
         .unwrap_or_default()
         .iter()
-        .filter_map(|a| a.str_at(&["archived_data"]).or_else(|| a.str_at(&["url"])))
+        .filter_map(|a| a.str_at(&["url"]))
         .map(|u| V::Str(u.into()))
         .collect();
     let s = |v: Option<&str>| v.map_or(V::Null, |x| V::Str(x.into()));

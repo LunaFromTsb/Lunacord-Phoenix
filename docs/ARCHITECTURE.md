@@ -355,3 +355,7 @@ The app ships in **English** first; **Russian** is the first translation (ROADMA
 - WASM plugins run in a sandbox with explicit rights in the manifest; native plugins are only built-in ones or ones the user installed by hand.
 - The loader loads the real system DLL only by full path from `System32`, so it never becomes a DLL hijacking point itself.
 - No telemetry; `NoTrack` is on by default. The one request PhoeCord makes on its own is the daily update check to GitHub (`api.github.com`, then the release files), which tells GitHub the user's IP address; `[update] auto = false` turns it off (2.4.5, Q5).
+
+### MessageLogger archive work
+
+MessageLogger appends lightweight message records through the transport host. A bounded background writer persists them, while a separate bounded worker downloads image copies through the existing Network host restrictions. Full image data stays in `media-cache` archive records keyed by message ID, rather than entering live message state or gateway updates. The viewer merges those records into the original deleted entry without adding another visible message. Existing archives with embedded image data remain readable. The archive reader generates small thumbnails off the UI thread; cached pages and full-image targets are shared across redraws, with original image data retained for expanded viewing and saving. Queued work is in memory until the writer persists it; a saturated queue falls back to saving the message text synchronously.

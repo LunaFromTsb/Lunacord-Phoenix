@@ -708,6 +708,14 @@ impl Host for ProxyHost<'_> {
             return Ok(());
         }
         let path = self.shared.plugins_dir.join(&self.plugin).join(file);
+        if self.plugin == "message_logger" && file == "messages.jsonl" {
+            return crate::archive_writer::enqueue(
+                path,
+                line,
+                self.shared.net.clone(),
+                self.upstream().map(str::to_owned),
+            );
+        }
         let write = || -> std::io::Result<()> {
             std::fs::create_dir_all(path.parent().unwrap())?;
             let mut f = std::fs::OpenOptions::new()

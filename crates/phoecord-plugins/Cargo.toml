@@ -12,7 +12,6 @@ publish = false
 [dependencies]
 phoecord-core.workspace = true
 phoecord-i18n = { path = "../phoecord-i18n" }
-base64.workspace = true
 image.workspace = true
 # VoiceMessages: encoding a recorded take (pure Rust, BSD-3-Clause).
 opus-pure = "0.2"

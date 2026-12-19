@@ -28,7 +28,14 @@ pub fn run(paths: &Paths, n: usize, l10n: &Localizer) -> Result<()> {
 
 /// The last `n` non-empty lines.
 fn tail(body: &str, n: usize) -> Vec<&str> {
-    let all: Vec<&str> = body.lines().filter(|l| !l.trim().is_empty()).collect();
+    let all: Vec<&str> = body
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .filter(|line| {
+            !serde_json::from_str::<serde_json::Value>(line)
+                .is_ok_and(|row| row["kind"] == "media-cache")
+        })
+        .collect();
     all[all.len().saturating_sub(n)..].to_vec()
 }
 
@@ -87,6 +94,8 @@ mod tests {
         assert_eq!(tail(body, 2), vec!["b", "c"]);
         assert_eq!(tail(body, 10), vec!["a", "b", "c"]);
         assert!(tail("", 5).is_empty());
+        let body = "{\"kind\":\"deleted\",\"id\":\"1\"}\n{\"kind\":\"media-cache\",\"id\":\"1\"}\n";
+        assert_eq!(tail(body, 1), vec!["{\"kind\":\"deleted\",\"id\":\"1\"}"]);
     }
 
     #[test]

@@ -561,7 +561,6 @@ unsafe fn archive_scrim(
     mut inputs: Option<InputDraw<'_>>,
 ) -> Option<Child> {
     use crate::ui::message_archive as archive;
-    archive::begin_frame();
     let filter = view.body.iter().find(|item| {
         matches!(&item.item,
         ModalItem::Field { id, .. } if id == "filter")
@@ -574,6 +573,7 @@ unsafe fn archive_scrim(
         filter.map(|item| item.typed.as_str()).unwrap_or(""),
         username.map(|item| item.typed.as_str()).unwrap_or(""),
     );
+    archive::begin_frame(&snapshot.rows);
     // SAFETY: all elements are constructed on the client's render thread using its builders;
     // each constructed child is consumed once by its parent in this tree.
     unsafe {
@@ -819,17 +819,20 @@ unsafe fn archive_scrim(
                                 .next()
                                 .is_some_and(|path| path.to_ascii_lowercase().ends_with(".gif"));
                         let url = if is_gif {
-                            live_url.clone()
+                            std::borrow::Cow::Borrowed(live_url.as_str())
                         } else {
-                            saved_url.unwrap_or(&live_url).to_owned()
+                            std::borrow::Cow::Borrowed(saved_url.unwrap_or(&live_url))
                         };
                         let fallback_url = if is_gif { saved_url } else { None };
                         let image_key = archive::register_image(&url, width as u32, height as u32);
                         let (preview_width, preview_height) =
                             archive::image_dimensions(width as u32, height as u32, 320);
+                        let preview_url = attachment
+                            .and_then(|item| item["archive_preview"].as_str())
+                            .unwrap_or(&url);
                         let preview = archive_image(
                             builders,
-                            &url,
+                            preview_url,
                             fallback_url,
                             preview_width,
                             preview_height,
@@ -1991,7 +1994,14 @@ impl<M: Memory + Send + Sync + 'static> Redraw for FrameRedraw<M> {
         }
         // SAFETY: `call` is the root view's render that has just returned, on the client's UI
         // thread, and the frames are the client's own (`entry::modal_surface`).
-        let _ = unsafe { self.frames.request(&self.memory, call.window, call.cx) };
+        let _ = unsafe {
+            self.frames.request_in(
+                &self.memory,
+                call.window,
+                call.cx,
+                std::time::Duration::from_millis(50),
+            )
+        };
     }
 
     fn notify(&self, app: usize) {

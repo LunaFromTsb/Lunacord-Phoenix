@@ -23,6 +23,7 @@
 //! go to the server as client → server frames. Nothing here knows about sockets, TLS or HTTP.
 
 pub mod account;
+mod archive_writer;
 pub mod config;
 pub mod dev;
 pub mod full_ready;

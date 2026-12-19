@@ -6,7 +6,7 @@ use phoecord_transport::modal::ModalSink;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub const OWNER: &str = "lunacord_message_archive";
@@ -23,6 +23,7 @@ pub const LINK_CLICK_OFFSET: usize = 66 << 20;
 /// Building client elements for thousands of archived messages on every keystroke/render can
 /// freeze Discord. Keep the UI tree bounded; the archive on disk remains complete.
 const VISIBLE_LIMIT: usize = 100;
+type CachedPage = (usize, usize, bool, usize, String, Arc<[Value]>);
 
 #[derive(Default)]
 struct Archive {
@@ -39,13 +40,27 @@ struct Archive {
     filters_open: bool,
     file_type: usize,
     messages_only: bool,
-    cached: Option<(usize, usize, bool, usize, String, Vec<Value>)>,
+    cached: Option<CachedPage>,
     busy: bool,
     checked: Option<Instant>,
     error: Option<String>,
 }
 
 impl Archive {
+    fn add_rows(&mut self, rows: Vec<Value>) {
+        for row in rows {
+            if row["kind"] == "media-cache" {
+                for original in &mut self.rows {
+                    if original["id"] == row["id"] && original["kind"] == "deleted" {
+                        original["message"]["attachments"] = row["attachments"].clone();
+                    }
+                }
+                self.cached = None;
+            } else {
+                self.rows.push(row);
+            }
+        }
+    }
     fn visible_len(&mut self) -> usize {
         if self.loaded && self.snapshot_len.is_none() {
             self.snapshot_len = Some(self.rows.len());
@@ -79,8 +94,9 @@ pub struct ImageTarget {
 #[derive(Default)]
 struct ImageLinks {
     next: usize,
-    by_target: HashMap<ImageTarget, usize>,
     by_id: HashMap<usize, ImageTarget>,
+    by_source: HashMap<usize, (usize, usize, u32, u32)>,
+    page: Option<Arc<[Value]>>,
 }
 
 fn image_links() -> &'static Mutex<ImageLinks> {
@@ -114,8 +130,18 @@ fn link_targets() -> &'static Mutex<LinkTargets> {
 
 /// The archive renders at most 100 rows. Reuse click slots instead of allocating a callback
 /// for every historical URL ever viewed; every occurrence gets its own element identity.
-pub fn begin_frame() {
-    *image_links().lock().unwrap_or_else(|e| e.into_inner()) = ImageLinks::default();
+pub fn begin_frame(page: &Arc<[Value]>) {
+    let mut images = image_links().lock().unwrap_or_else(|e| e.into_inner());
+    if !images
+        .page
+        .as_ref()
+        .is_some_and(|old| Arc::ptr_eq(old, page))
+    {
+        *images = ImageLinks::default();
+        images.page = Some(page.clone());
+    }
+    images.next = 0;
+    drop(images);
     *profile_links().lock().unwrap_or_else(|e| e.into_inner()) = ProfileLinks::default();
     *link_targets().lock().unwrap_or_else(|e| e.into_inner()) = LinkTargets::default();
 }
@@ -374,15 +400,19 @@ fn show_profile(user: &Value, profile: Option<&Value>) {
 /// Registers a full-resolution image target and returns its stable click id.
 pub fn register_image(url: &str, width: u32, height: u32) -> usize {
     let (width, height) = image_dimensions(width, height, 640);
+    let mut links = image_links().lock().unwrap_or_else(|e| e.into_inner());
+    links.next = links.next.wrapping_add(1).max(1);
+    let id = links.next;
+    let source = (url.as_ptr() as usize, url.len(), width, height);
+    if url.starts_with("data:image/") && links.by_source.get(&id) == Some(&source) {
+        return id;
+    }
     let target = ImageTarget {
         url: full_resolution_url(url),
         width: width.clamp(1, 2048),
         height: height.clamp(1, 2048),
     };
-    let mut links = image_links().lock().unwrap_or_else(|e| e.into_inner());
-    links.next = links.next.wrapping_add(1).max(1);
-    let id = links.next;
-    links.by_target.insert(target.clone(), id);
+    links.by_source.insert(id, source);
     links.by_id.insert(id, target);
     id
 }
@@ -642,13 +672,15 @@ fn refresh() {
                 .plugin_dir("message_logger")
                 .join("messages.jsonl");
             let result = read_tail(&path, offset);
+            if let Ok((_, rows)) = &result {
+                remember_authors(rows);
+            }
             let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
             archive.busy = false;
             match result {
                 Ok((offset, rows)) => {
-                    remember_authors(&rows);
                     archive.offset = offset;
-                    archive.rows.extend(rows);
+                    archive.add_rows(rows);
                     archive.loaded = true;
                     archive.error = None;
                 }
@@ -683,11 +715,66 @@ fn read_tail(path: &std::path::Path, mut offset: u64) -> Result<(u64, Vec<Value>
             break;
         }
         offset += bytes as u64;
-        if let Ok(row) = serde_json::from_str(&line) {
+        if let Ok(mut row) = serde_json::from_str::<Value>(&line) {
+            prepare_media(&mut row);
             rows.push(row);
         }
     }
     Ok((offset, rows))
+}
+
+/// Prepare small previews on the archive reader, never on Discord's UI thread.
+fn prepare_media(row: &mut Value) {
+    let patch = row["kind"] == "media-cache";
+    let attachments = if patch {
+        &mut row["attachments"]
+    } else {
+        &mut row["message"]["attachments"]
+    };
+    if let Some(items) = attachments.as_array_mut() {
+        for item in items {
+            let Some(encoded) = item["archived_data"]
+                .as_str()
+                .and_then(|url| url.split_once(",").map(|(_, data)| data))
+            else {
+                continue;
+            };
+            if encoded.len() > 8 * 1024 * 1024 {
+                continue;
+            }
+            let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(encoded) else {
+                continue;
+            };
+            let reader = image::ImageReader::new(std::io::Cursor::new(bytes));
+            let Ok(mut reader) = reader.with_guessed_format() else {
+                continue;
+            };
+            let mut limits = image::Limits::default();
+            limits.max_alloc = Some(32 * 1024 * 1024);
+            reader.limits(limits);
+            let Ok(image) = reader.decode() else {
+                continue;
+            };
+            let image = image.thumbnail(380, 280);
+            let mut png = std::io::Cursor::new(Vec::new());
+            if image.write_to(&mut png, image::ImageFormat::Png).is_ok() {
+                item["archive_preview"] = format!(
+                    "data:image/png;base64,{}",
+                    base64::engine::general_purpose::STANDARD.encode(png.into_inner())
+                )
+                .into();
+            }
+        }
+    }
+    if !patch && let Some(items) = row["message"]["attachments"].as_array() {
+        let links: Vec<Value> = items
+            .iter()
+            .filter_map(|item| item["url"].as_str().map(|url| Value::String(url.into())))
+            .collect();
+        if !links.is_empty() {
+            row["attachments"] = links.into();
+        }
+    }
 }
 
 pub struct Snapshot {
@@ -697,7 +784,7 @@ pub struct Snapshot {
     pub filters_open: bool,
     pub file_type: usize,
     pub messages_only: bool,
-    pub rows: Vec<Value>,
+    pub rows: Arc<[Value]>,
     pub first: usize,
     pub total: usize,
     pub can_newer: bool,
@@ -753,7 +840,7 @@ pub fn snapshot(filter: &str, username: &str) -> Snapshot {
             archive.oldest,
             archive.page,
             filter.clone(),
-            rows,
+            rows.into(),
         ));
     }
     let rows = archive
@@ -1046,6 +1133,47 @@ fn avatar_for_author(user: &Value, size: usize) -> String {
 mod tests {
     use super::*;
     #[test]
+    fn media_patches_update_the_saved_sender_without_extra_entries() {
+        let mut archive = Archive::default();
+        archive.add_rows(vec![serde_json::json!({"kind":"deleted","id":"123","author":"sender","message":{"attachments":[{"url":"https://cdn.discordapp.com/test.png"}]}})]);
+        archive.add_rows(vec![serde_json::json!({"kind":"media-cache","id":"123","attachments":[{"url":"https://cdn.discordapp.com/test.png","archived_data":"data:image/png;base64,AQID"}]})]);
+        assert_eq!(archive.rows.len(), 1);
+        assert_eq!(archive.rows[0]["author"], "sender");
+        assert_eq!(
+            archive.rows[0]["message"]["attachments"][0]["archived_data"],
+            "data:image/png;base64,AQID"
+        );
+    }
+    #[test]
+    fn archived_previews_are_small_and_original_bytes_are_retained() {
+        let image = image::DynamicImage::new_rgb8(1200, 900);
+        let mut png = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let original = format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(png.into_inner())
+        );
+        let mut row = serde_json::json!({"kind":"deleted","attachments":[original],"message":{"attachments":[{"url":"https://cdn.discordapp.com/original.png","archived_data":original}]}});
+        prepare_media(&mut row);
+        assert_eq!(
+            row["attachments"][0],
+            "https://cdn.discordapp.com/original.png"
+        );
+        let item = &row["message"]["attachments"][0];
+        assert_eq!(item["archived_data"], original);
+        let preview = item["archive_preview"]
+            .as_str()
+            .unwrap()
+            .split_once(',')
+            .unwrap()
+            .1;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(preview)
+            .unwrap();
+        let image = image::load_from_memory(&bytes).unwrap();
+        assert!(image.width() <= 380 && image.height() <= 280);
+    }
+    #[test]
     fn an_id_only_profile_response_keeps_saved_identity() {
         let saved = serde_json::json!({"id":"123", "username":"actual_username", "global_name":"Display", "avatar":"hash"});
         let merged = merged_profile_user(
@@ -1209,12 +1337,26 @@ mod tests {
     }
     #[test]
     fn archive_click_slots_reuse_frame_budget_and_distinguish_duplicate_images() {
-        begin_frame();
+        let page: Arc<[Value]> = vec![serde_json::json!({"page":0})].into();
+        begin_frame(&page);
         let first = register_image("https://cdn.discordapp.com/test.png", 320, 240);
         let duplicate = register_image("https://cdn.discordapp.com/test.png", 320, 240);
         assert_ne!(first, duplicate);
+        let data = format!("data:image/png;base64,{}", "A".repeat(2 * 1024 * 1024));
+        let id = register_image(&data, 320, 240);
+        let pointer = image_links().lock().unwrap().by_id[&id].url.as_ptr();
+        begin_frame(&page);
+        register_image("https://cdn.discordapp.com/test.png", 320, 240);
+        register_image("https://cdn.discordapp.com/test.png", 320, 240);
+        assert_eq!(register_image(&data, 320, 240), id);
+        assert_eq!(
+            image_links().lock().unwrap().by_id[&id].url.as_ptr(),
+            pointer,
+            "cached image bytes must not be copied every frame"
+        );
         for n in 0..6000 {
-            begin_frame();
+            let page: Arc<[Value]> = vec![serde_json::json!({"page":n})].into();
+            begin_frame(&page);
             let url = format!("https://cdn.discordapp.com/{n}.png");
             let id = register_image(&url, 320, 240);
             assert_eq!(id, 1);

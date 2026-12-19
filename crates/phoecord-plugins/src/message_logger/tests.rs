@@ -1529,3 +1529,22 @@ fn edit_history_decides_whether_edits_are_kept() {
     assert!(keeps_edits(None, true));
     assert!(!keeps_edits(None, false));
 }
+
+#[test]
+fn saved_image_bytes_never_enter_live_message_state() {
+    let message = Val::from_json(
+        serde_json::json!({"id":"123","content":"hello","attachments":[{"url":"https://cdn.discordapp.com/original.png","archived_data":"data:image/png;base64,AQID","archive_preview":"data:image/png;base64,AQID"}]}),
+    );
+    let live = slim(&message);
+    assert!(
+        live.get("attachments").unwrap().as_list()[0]
+            .get("archived_data")
+            .is_none()
+    );
+    assert!(
+        live.get("attachments").unwrap().as_list()[0]
+            .get("archive_preview")
+            .is_none()
+    );
+    assert_eq!(live.str_at(&["content"]), Some("hello"));
+}
