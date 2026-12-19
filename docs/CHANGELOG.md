@@ -23,6 +23,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.4.9] - 2026-12-19
+
 ### Fixed
 
 - MessageLogger plays GIF and Klipy gifv/MP4 previews inline and in the expanded viewer using bounded background decoding on Windows. Expired video URLs retain the still thumbnail.
