@@ -13,6 +13,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+base64.workspace = true
 phoecord-core.workspace = true
 phoecord-transport = { workspace = true, optional = true }
 phoecord-plugin-runtime = { workspace = true, optional = true }

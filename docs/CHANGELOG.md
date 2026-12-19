@@ -2,6 +2,13 @@
 
 All notable changes to the project ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [SemVer](https://semver.org/)). Every PR adds its line under "Unreleased"; a release moves those lines under its version and date.
 
+## [1.4.5] - 2026-12-19
+
+### Fixed
+
+- Message Logger now saves bounded copies of deleted image attachments with the original message and sender, so expired Discord CDN links do not erase the archived preview.
+- Archived image previews remain downloadable from the image viewer.
+
 ## [Unreleased]
 
 ## [1.4.4] - 2026-12-19

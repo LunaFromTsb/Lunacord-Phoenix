@@ -1,5 +1,6 @@
 //! MessageLogger's persistent archive, displayed by the client's existing modal surface.
 use crate::ui::modal::{Outgoing, SharedSink};
+use base64::Engine as _;
 use phoecord_core::{ButtonTone, Modal, ModalButton};
 use phoecord_transport::modal::ModalSink;
 use serde_json::Value;
@@ -388,6 +389,9 @@ pub fn register_image(url: &str, width: u32, height: u32) -> usize {
 
 /// Check previews off the UI thread so failed/expired requests show a useful state.
 pub fn preview_status(url: &str) -> Option<bool> {
+    if url.starts_with("data:image/") {
+        return Some(true);
+    }
     static STATUS: OnceLock<Mutex<HashMap<String, Option<bool>>>> = OnceLock::new();
     let statuses = STATUS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut status = statuses.lock().unwrap_or_else(|e| e.into_inner());
@@ -531,14 +535,39 @@ pub fn consume(event: &Outgoing) -> bool {
                     .as_deref()
                 {
                     if action == "image-download" {
-                        let name = crate::download::file_name(
-                            url.split('?')
-                                .next()
-                                .unwrap_or(url)
-                                .rsplit('/')
-                                .next()
-                                .unwrap_or("image.png"),
-                        );
+                        let name = url
+                            .split('?')
+                            .next()
+                            .unwrap_or(url)
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or("image.png");
+                        if let Some((mime, encoded)) = url
+                            .strip_prefix("data:image/")
+                            .and_then(|data| data.split_once(","))
+                        {
+                            let mime = mime.split(';').next().unwrap_or("");
+                            let extension = match mime {
+                                "png" => "png",
+                                "jpeg" => "jpg",
+                                "gif" => "gif",
+                                "webp" => "webp",
+                                "avif" => "avif",
+                                "bmp" => "bmp",
+                                _ => "png",
+                            };
+                            if let Ok(bytes) =
+                                base64::engine::general_purpose::STANDARD.decode(encoded)
+                            {
+                                #[cfg(windows)]
+                                crate::download::save_bytes_as(
+                                    bytes,
+                                    &format!("archived-image.{extension}"),
+                                );
+                            }
+                            return true;
+                        }
+                        let name = crate::download::file_name(name);
                         #[cfg(windows)]
                         crate::download::save_as(url, &name);
                         #[cfg(not(windows))]

@@ -1,4 +1,4 @@
-//! A picture from an `https` URL, as an element (2.4.12): built by the client's own functions,
+//! A picture from an `https` URL or a bounded archived-image data URL, as an element (2.4.12): built by the client's own functions,
 //! never laid out by hand. ken's own RE, `phoecord-recon` `ken-static-2.4.12-image-2026-12-03.md`
 //! (static, then live, 0.1.0.2208), gives the way the client builds one of its pictures:
 //!
@@ -14,7 +14,8 @@
 //!    of four words, which is a [`Child::Ready`].
 //!
 //! The client loads and draws the picture as it does its own: a URL it cannot load stays an
-//! empty box of the asked size. Only `https` URLs are taken. A build that moves the element's
+//! empty box of the asked size. Remote URLs must use `https`; archived data URLs are limited to
+//! raster image types and 8 MiB. A build that moves the element's
 //! fields misses the locator ([`crate::hooks::found::Scan::element_image`]): no images, nothing
 //! built by guess.
 //!
@@ -30,8 +31,9 @@ use crate::hooks::element::{
 pub const IMAGE_SIZE: usize = 0x320;
 /// The element id Lunacord's pictures carry: a `&'static str`, as the client's are.
 pub const IMAGE_ID: &str = "phoecord-image";
-/// The longest URL taken.
+/// The longest remote URL taken.
 pub const MAX_URL: usize = 2048;
+const MAX_ARCHIVED_DATA_URL: usize = 8 * 1024 * 1024;
 
 /// `ImageSource` from a `&str`: the `Rc`'s pointer.
 pub type SourceFn = unsafe extern "C-unwind" fn(usize, usize) -> usize;
@@ -193,12 +195,31 @@ struct Buffer([u8; IMAGE_SIZE]);
 
 /// Whether `url` is taken: `https`, not too long, with nothing a URL does not hold.
 pub fn takes(url: &str) -> bool {
-    let Some(rest) = url.strip_prefix("https://") else {
+    if url.bytes().any(|b| b.is_ascii_control() || b == b' ') {
         return false;
-    };
-    !rest.is_empty()
-        && url.len() <= MAX_URL
-        && !url.bytes().any(|b| b.is_ascii_control() || b == b' ')
+    }
+    if let Some(rest) = url.strip_prefix("https://") {
+        return !rest.is_empty() && url.len() <= MAX_URL;
+    }
+    url.len() <= MAX_ARCHIVED_DATA_URL
+        && [
+            "data:image/png;base64,",
+            "data:image/jpeg;base64,",
+            "data:image/gif;base64,",
+            "data:image/webp;base64,",
+            "data:image/avif;base64,",
+            "data:image/bmp;base64,",
+        ]
+        .iter()
+        .any(|prefix| {
+            url.strip_prefix(prefix).is_some_and(|encoded| {
+                !encoded.is_empty()
+                    && encoded.len() % 4 == 0
+                    && encoded
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+            })
+        })
 }
 
 impl Images {

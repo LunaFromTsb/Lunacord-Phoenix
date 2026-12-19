@@ -761,17 +761,27 @@ unsafe fn archive_scrim(
             }
             if let Some(attachments) = row["attachments"].as_array() {
                 for url in attachments.iter().filter_map(serde_json::Value::as_str) {
-                    let path = url.split('?').next().unwrap_or(url).to_lowercase();
+                    let path = if url.starts_with("data:image/") {
+                        String::new()
+                    } else {
+                        url.split('?').next().unwrap_or(url).to_lowercase()
+                    };
                     let attachment = row["message"]["attachments"].as_array().and_then(|items| {
                         items.iter().find(|item| {
                             item["url"].as_str() == Some(url)
                                 || item["proxy_url"].as_str() == Some(url)
+                                || item["archived_data"].as_str() == Some(url)
                         })
                     });
                     let display_url = attachment
-                        .and_then(|item| item["url"].as_str())
+                        .and_then(|item| item["archived_data"].as_str())
+                        .or_else(|| attachment.and_then(|item| item["url"].as_str()))
                         .or_else(|| attachment.and_then(|item| item["proxy_url"].as_str()))
                         .unwrap_or(url);
+                    let original_url = attachment
+                        .and_then(|item| item["url"].as_str())
+                        .or_else(|| attachment.and_then(|item| item["proxy_url"].as_str()))
+                        .unwrap_or(display_url);
                     let file_name = attachment.and_then(|item| item["filename"].as_str());
                     if [".png", ".jpg", ".jpeg", ".gif", ".webp"]
                         .iter()
@@ -800,7 +810,7 @@ unsafe fn archive_scrim(
                             archive::image_dimensions(width as u32, height as u32, 320);
                         let preview =
                             archive_image(builders, &url, preview_width, preview_height, image_key);
-                        let link = archive::register_link(&url).and_then(|id| {
+                        let link = archive::register_link(original_url).and_then(|id| {
                             let label = intern("Open image in browser")?;
                             block(
                                 builders,

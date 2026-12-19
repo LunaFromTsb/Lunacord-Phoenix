@@ -157,6 +157,34 @@ pub fn save_as(url: &str, name: &str) {
     });
 }
 
+/// Save an already archived image through the same native picker as a downloaded attachment.
+#[cfg(windows)]
+pub fn save_bytes_as(bytes: Vec<u8>, name: &str) {
+    let name = file_name(name);
+    let _ = std::thread::Builder::new()
+        .name("lunacord-save-archived-image".into())
+        .spawn(move || {
+            use phoecord_transport::modal::ModalSink;
+            let extension = name.rsplit_once('.').map_or("png", |(_, ext)| ext);
+            let Some(destination) = crate::ui::file_dialog::save(
+                "Save image",
+                ("Images and files", "*.*"),
+                &name,
+                extension,
+            ) else {
+                return;
+            };
+            if let Err(error) = std::fs::write(&destination, bytes) {
+                let _ = crate::ui::modal::SharedSink.open(
+                    crate::ui::message_archive::OWNER,
+                    phoecord_core::Modal::new("image_download_error", "Image download failed")
+                        .text(error.to_string())
+                        .button(phoecord_core::ModalButton::new("close", "Close")),
+                );
+            }
+        });
+}
+
 /// Starts saving `url` as `name` in the Downloads folder; the path it will have, or `None` when
 /// the link is refused, an upstream proxy is set or no name could be claimed.
 pub fn start(url: &str, name: &str) -> Option<String> {
