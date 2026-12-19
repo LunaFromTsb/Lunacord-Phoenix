@@ -4,6 +4,17 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.4.4] - 2026-12-19
+
+### Fixed
+
+- Plugin detail links now open the Lunacord Phoenix plugins website, and the log collection hint uses the Lunacord Phoenix name.
+- Removed the title-bar Lunacord dropdown while keeping the Message Logger button.
+
+### Release notes
+
+Plugin detail links now open the Lunacord Phoenix plugins website. The title-bar Lunacord dropdown is removed while the Message Logger button stays available. The log collection help text now uses the Lunacord Phoenix name.
+
 ## [1.4.3] - 2026-12-19
 
 Windows sync with the latest PhoeCord update for Discord Stable 2.0.101989. The custom Message Logger archive menu and the Midnight theme are preserved.
