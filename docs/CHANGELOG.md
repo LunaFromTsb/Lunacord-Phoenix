@@ -25,6 +25,11 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [1.4.8] - 2026-12-19
 
+### Fixed
+
+- ClearVision hides opaque gradient surface strips and draws the composer border only around the input backing.
+- Bundled theme cards display the LunaRBX byline.
+
 ### Changed
 
 - Synced Windows compatibility, translation UI, plugin availability reporting, and download recovery with upstream b65ba3e5. Preserved the custom MessageLogger and Midnight theme and retained Lunacord Phoenix branding.

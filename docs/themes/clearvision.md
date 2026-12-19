@@ -16,7 +16,7 @@ Needs Discord's Dark appearance: ClearVision's "Ash" shading is ported, and a Ni
 | Server list unshaded (`.guilds wrapper`: transparent), no separator | `#rail-nav` and its parts see-through, its line hidden |
 | Channel list's top-left corner rounded 10px, no border | `#sidebar-nav`; Phoenix's frame line hidden |
 | DMs button on `--card-shading`, `--hover-color` under the pointer | `#home-face`, `#home-face:hover` |
-| Chat bar on `--input-shading` with a 2px ring at 0.1 | `channeltextarea-background`, `chat-input-background`; `#composer-area > div` 2px border, rounded 8px |
+| Chat bar on `--input-shading` with a 2px ring at 0.1 | `channeltextarea-background`, `chat-input-background`; `#composer-backing` 1px border, rounded 8px; empty accessory wrappers have no border |
 | Popouts and menus `--popout-shading` 0.6, cards `--card-shading` 0.2, modals `--modal-shading` 0.4 | `background-surface-*`, `bg-surface-raised`; `card-*`; `modal-*` |
 | `--main-color` #2780e6 / `--hover-color` #1e63b3 on filled buttons, links, the selected channel, number badges, switches, check boxes and radios, focus, the speaking ring | `control-primary-*`, `background-brand`, `text-link`, `text-brand`, `interactive-background-selected`, `badge-*`, `switch-*`, `checkbox-*`, `radio-*`, `border-focus`, `status-speaking` |
 | Mentioned and replied-to messages: the accent at 0.1 | `message-mentioned-background-*` |

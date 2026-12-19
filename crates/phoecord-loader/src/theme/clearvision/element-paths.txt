@@ -35,6 +35,7 @@ page-language > root > workspace > app-body > sidebar-nav > div > dm-header
 page-language > root > workspace > app-body > sidebar-nav > div > guild-header-row
 page-language > root > workspace > div
 # Added by hand: views the 2.0.101652 recording did not open, from the Stable 2.0.101321 recording
+page-language > root > workspace > app-body > div > chat-pane > div > composer-area > composer-backing
 # (crates/phoecord-loader/src/theme/midnight/element-paths.txt).
 page-language > root > workspace > app-body > div > div > friends-main > friends-header
 page-language > root > workspace > layer > layer-trap-user-settings > {}-scrim > {} > el > el > div > user-settings-sidebar-landmark > div > user-settings-sidebar
