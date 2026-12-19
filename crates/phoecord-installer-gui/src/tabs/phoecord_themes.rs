@@ -494,8 +494,7 @@ fn card_ui(ui: &mut egui::Ui, tr: &crate::text::Tr, card: &Card, enter: f32) -> 
     let name_pos = pos2(strip.left(), text_top);
     p.galley(name_pos, name_galley.clone(), fade(color::TEXT));
     let sub = match (card.builtin, card.credit) {
-        (true, Some(c)) => tr.f("gui-pt-by", &[("who", c)]),
-        (true, None) => tr.t("gui-pt-builtin"),
+        (true, _) => tr.f("gui-pt-by", &[("who", "LunaRBX")]),
         (false, _) => tr.t("gui-pt-saved"),
     };
     p.text(
