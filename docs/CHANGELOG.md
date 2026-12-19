@@ -23,6 +23,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.4.8] - 2026-12-19
+
 ### Changed
 
 - Synced Windows compatibility, translation UI, plugin availability reporting, and download recovery with upstream b65ba3e5. Preserved the custom MessageLogger and Midnight theme and retained Lunacord Phoenix branding.
