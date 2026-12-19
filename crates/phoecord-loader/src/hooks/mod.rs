@@ -155,6 +155,7 @@ pub mod kit_draw;
 pub mod member_header;
 /// MentionAvatars: an avatar beside a user mention in messages (P.36).
 pub mod mention_avatars;
+pub mod mention_colour;
 /// Which plugin entries a context menu draws for its message or channel.
 #[cfg(native_hooks)]
 pub mod menu_gate;
@@ -320,7 +321,7 @@ pub mod typing;
 pub mod typing_row;
 /// BetterUploadButton: a plain click on "+" opens the file dialog, Shift+click the menu.
 pub mod upload_button;
-/// CallTimer's time inside the user area's panel stack, on the stack's own `Div` (Sunbird's way).
+/// CallTimer's time inside the user area's panel stack, on the stack's own `Div` (the reference mod way).
 pub mod user_stack;
 pub mod view_layout;
 pub mod view_wrap;

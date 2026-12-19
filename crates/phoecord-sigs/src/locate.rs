@@ -1629,7 +1629,10 @@ pub const LOCATORS: &[Locator] = &[
                     "glyph {}, image {}, svg {}, quad {}, {:x?}",
                     hookable(ix, found.glyph)?,
                     hookable(ix, found.image)?,
-                    hookable(ix, found.svg)?,
+                    match found.svg {
+                        Some(svg) => hookable(ix, svg)?,
+                        None => "none (more arguments than a hook passes on)".to_owned(),
+                    },
                     hookable(ix, found.quad)?,
                     (found.subject, found.shape)
                 ))
@@ -1704,7 +1707,7 @@ fn on_elements_target(ix: &Index<'_>, found: impl FnOnce() -> Found<String>) -> 
 }
 
 /// GPUI's `TextSystem::add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) ->
-/// anyhow::Result<()>` (from Sunbird's sigs, EUPL-1.2).
+/// anyhow::Result<()>` (third-party code, EUPL-1.2: see LICENSES/).
 ///
 /// It is called as `(text_system, &mut fonts) -> error or null`, on the
 /// `TextSystem` [`resolve_font`] takes. Discord calls it with each font file

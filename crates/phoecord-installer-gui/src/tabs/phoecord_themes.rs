@@ -1,4 +1,4 @@
-//! The "Lunacord Phoenix themes" section at the top of the themes tab: PhoeCord's own built-in Phoenix
+//! The "Lunacord Phoenix themes" section at the top of the themes tab: Lunacord Phoenix's built-in Phoenix
 //! themes (`themes/*.toml`, `phoecord_loader::ui::themes::SHIPPED`) and the user's saved ones
 //! ("Save to Lunacord Phoenix"), a card each, with Apply, Open in editor and (saved ones) Delete.
 //!
@@ -45,7 +45,7 @@ pub struct Card {
     /// The file stem (`midnight` for `midnight.toml`).
     pub id: String,
     pub name: String,
-    /// One of PhoeCord's shipped themes (its id is in `SHIPPED`); the others are the user's.
+    /// One of Lunacord Phoenix's shipped themes (its id is in `SHIPPED`); the others are the user's.
     pub builtin: bool,
     /// The one `theme.toml` holds now.
     pub active: bool,
@@ -56,11 +56,16 @@ pub struct Card {
 }
 
 /// Credit line of a shipped theme. The `.toml` has no author field (its comments carry the
-/// attribution), so the setup knows them by id: PhoeCord's own, and Midnight by refact0r (MIT,
-/// `LICENSES/MIT-midnight-discord.txt`).
+/// attribution), so the setup knows them by id: Lunacord Phoenix's own, Midnight and system24 by refact0r (MIT,
+/// `LICENSES/MIT-midnight-discord.txt`, `LICENSES/MIT-system24.txt`) and ClearVision by the ClearVision Team (Apache-2.0,
+/// `LICENSES/Apache-2.0-clearvision.txt`).
 pub fn credit(id: &str) -> Option<&'static str> {
     match id {
-        "midnight" => Some("refact0r (MIT)"),
+        "midnight" | "system24" => Some("refact0r (MIT)"),
+        "catppuccin-latte" | "catppuccin-frappe" | "catppuccin-macchiato" | "catppuccin-mocha" => {
+            Some("Catppuccin (MIT)")
+        }
+        "clearvision" => Some("ClearVision Team (Apache-2.0)"),
         "default" | "light" | "high-contrast" => Some("Lunacord Phoenix"),
         _ => None,
     }

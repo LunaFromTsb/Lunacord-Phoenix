@@ -1,8 +1,8 @@
-//! The themes page inside Lunacord's own settings tab (task 2.3.22): list, preview, switch,
+//! The themes page inside PhoeCord's own settings tab (task 2.3.22): list, preview, switch,
 //! import (2.3.1, 2.3.2).
 //!
 //! `docs/phase-2/README.md`'s scoping note (confirmed, 2026-11-27) stands: this page is
-//! Lunacord's own, drawn by the same native settings page `ui::settings` already builds
+//! PhoeCord's own, drawn by the same native settings page `ui::settings` already builds
 //! (task 2.3.3) — it needs no Phoenix function of its own, only data. Like `ui::settings`
 //! and `ui::packages`, everything here is plain data; the native page only draws it.
 //!
@@ -19,11 +19,11 @@
 //!   or without that file (`entry.rs`, [`crate::theme::Theme::at_start`]), so the first pick on
 //!   a fresh install applies without a restart too. The live run on Phoenix is in 2.5.1.
 //! * [`import`]: a Vencord CSS theme ([`crate::theme::import`]) saved as a new file in the
-//!   themes directory, so it then shows up in [`page`]. Mirrors `lunacord-phoenix theme import`
+//!   themes directory, so it then shows up in [`page`]. Mirrors `phoecord theme import`
 //!   (`phoecord-cli`), as a tab action instead of a command.
 //! * [`save_new`]: the same new-file-named-after step `import` uses, public so the setup's
 //!   PDSTheme editor (`phoecord-installer-gui`) writes its own `theme.toml` text straight into
-//!   the themes directory ("Save to Lunacord", task 3.1.3) without going through CSS at all.
+//!   the themes directory ("Save to PhoeCord", task 3.1.3) without going through CSS at all.
 
 use crate::theme::{Hsla, Theme, import};
 use std::fmt;
@@ -116,7 +116,7 @@ pub enum ThemeError {
     /// `id` names no file in the themes directory (or is not a bare file stem at all).
     NotFound(String),
     Io(std::io::Error),
-    /// [`import::import`] read not one colour Lunacord knows.
+    /// [`import::import`] read not one colour PhoeCord knows.
     NothingImported,
 }
 
@@ -197,7 +197,7 @@ fn slug(name: &str) -> String {
 /// named after `name` ([`slug`]); an id already in use gets `-2`, `-3`, … appended so an import
 /// never overwrites an existing theme (the file is created with `create_new`, so not even one
 /// written between the check and the write). Returns the saved id and what did not carry over
-/// (unsupported variables, then ones with a value Lunacord could not read as a colour).
+/// (unsupported variables, then ones with a value PhoeCord could not read as a colour).
 pub fn import(
     dir: &Path,
     css: &str,
@@ -214,7 +214,7 @@ pub fn import(
 /// `text` as a new theme file in `dir`, named after `name` ([`slug`]). An id already in use gets
 /// `-2`, `-3`, …: an existing theme is never overwritten. Returns the id.
 ///
-/// Public so the setup's "Save to Lunacord" (task 3.1.3, `phoecord-installer-gui`) writes
+/// Public so the setup's "Save to PhoeCord" (task 3.1.3, `phoecord-installer-gui`) writes
 /// straight into the themes directory this crate already watches, the same way [`import`] does.
 pub fn save_new(dir: &Path, name: &str, text: &str) -> Result<String, ThemeError> {
     std::fs::create_dir_all(dir)?;
@@ -241,7 +241,7 @@ fn create(path: &Path, text: &str) -> std::io::Result<bool> {
     }
 }
 
-/// The themes Lunacord ships (`themes/*.toml`), as `(id, contents)`. The loader carries them
+/// The themes PhoeCord ships (`themes/*.toml`), as `(id, contents)`. The loader carries them
 /// because the release has no `themes/` folder (ruling, 2026-12-01).
 pub const SHIPPED: &[(&str, &str)] = &[
     ("default", include_str!("../../../../themes/default.toml")),
@@ -251,6 +251,27 @@ pub const SHIPPED: &[(&str, &str)] = &[
     ),
     ("light", include_str!("../../../../themes/light.toml")),
     ("midnight", include_str!("../../../../themes/midnight.toml")),
+    (
+        "catppuccin-latte",
+        include_str!("../../../../themes/catppuccin-latte.toml"),
+    ),
+    (
+        "catppuccin-frappe",
+        include_str!("../../../../themes/catppuccin-frappe.toml"),
+    ),
+    (
+        "catppuccin-macchiato",
+        include_str!("../../../../themes/catppuccin-macchiato.toml"),
+    ),
+    (
+        "catppuccin-mocha",
+        include_str!("../../../../themes/catppuccin-mocha.toml"),
+    ),
+    (
+        "clearvision",
+        include_str!("../../../../themes/clearvision.toml"),
+    ),
+    ("system24", include_str!("../../../../themes/system24.toml")),
 ];
 
 /// The files the shipped themes' `[elements]` read, as `(path in the themes folder, bytes)`:
@@ -321,6 +342,15 @@ pub const SHIPPED_FILES: &[(&str, &[u8])] = &[
         "fonts/MidnightMoon.ttf",
         include_bytes!("../../../../themes/fonts/MidnightMoon.ttf"),
     ),
+    // system24's font: DM Mono, SIL OFL 1.1, `LICENSES/OFL-dm-mono.txt`.
+    (
+        "fonts/DMMono-Regular.ttf",
+        include_bytes!("../../../../themes/fonts/DMMono-Regular.ttf"),
+    ),
+    (
+        "fonts/DMMono-Medium.ttf",
+        include_bytes!("../../../../themes/fonts/DMMono-Medium.ttf"),
+    ),
 ];
 
 /// Writes each of [`SHIPPED_FILES`] that `dir` lacks or holds other bytes for, and returns their
@@ -374,6 +404,11 @@ const PREVIOUS: &[(&str, &[&str])] = &[
     (
         "midnight",
         &[
+            "aa1975de6f9935541e6855cfb4e8205cd0afc415598395124cf287fd3c497155",
+            "7db5a627c40df538633ca85247189cb12635769a95f0eff284dad907ffefc0df",
+            "83a739e915080351b303cc615be4ab1d89eb48e48f4c1ef9512a3b73874e1f7c",
+            "2256beb2c724093bd8e8fd4f9eb34a0dd3a63641dcffbf46c517e154dcc3b0b3",
+            "b01522834d92c60aa0f117bb9b11a4ea08636ef54b6ee1d5e526bede782ad4fe",
             "5633f852949aa74780292d0e1fd4e53fe0e4e2b0818b2a82cf5f013c1ddbca19",
             "5a7fca96d7046103636e3f150873581e67ca8c19195207db733989b0274d1a17",
             "ae766b89a6b878cb0f711dddad258caa1d786a1e506a47b387fa0e730f0a2ff6",
@@ -411,7 +446,39 @@ const PREVIOUS: &[(&str, &[&str])] = &[
             "fe4b8167794176dbf49c3c74013e84b48872266c3a31139821abb31518486f57",
             "82ac4269b76ed4f47a7014aef8e97d768117c2815d3598bcf7f71ae24ed1eb86",
             "99d1ea1c2b237f9f5c002e5763814d03adbdbbaebe1aefbdd9b9dd6b9fb16d68",
-            "6ecc9ebe5f1244069e90a2861c54d7326b78aa722b8974f84a8731089bf5fb49",
+        ],
+    ),
+    // Catppuccin, new in the release after 1.3.8.
+    (
+        "catppuccin-latte",
+        &["5e9fb139c4ca4cf2b26cb4158683186a43213889216cb30a9c0fbc3aec05b5e5"],
+    ),
+    (
+        "catppuccin-frappe",
+        &["e26c8c5725f8a4764e337dc41acbf43cd258ca34dcfc366aa9db00ed02a9748a"],
+    ),
+    (
+        "catppuccin-macchiato",
+        &["7e9527e11f4f57afa1264936f4f7c927e4dfb9bf784fd2a6363651fd7774da21"],
+    ),
+    (
+        "catppuccin-mocha",
+        &["54eff37b432a0af65da918fd8fe6ed44f44c55af70e6cf2ac4ab4e99ade872bb"],
+    ),
+    // ClearVision, new in the release after 1.3.8.
+    (
+        "clearvision",
+        &[
+            "b1fb06c95e229a58557e0b7965625db92aa2aac45507e49fb2cb8a1166b66e64",
+            "b332bbeb67dc5ee096025fe141fd4b443788927cfc05ca586154eca0a8f1253f",
+        ],
+    ),
+    // system24, new in the release after 1.3.8.
+    (
+        "system24",
+        &[
+            "514198b12c4b9f27da16d895ab5e339d4e6dbc02be206bee29ca7bcf5d11b804",
+            "c788687bec10ff39861d10388e5a09db077750be4c439c00ab12004ffcf788bf",
         ],
     ),
 ];
@@ -492,7 +559,7 @@ pub fn load_missing(dir: &Path) -> Result<Vec<String>, ThemeError> {
 /// What [`refresh`] did.
 #[derive(Debug, Default, PartialEq)]
 pub struct Refreshed {
-    /// Shipped themes rewritten with Lunacord Phoenix's newer text (they were not edited).
+    /// Shipped themes rewritten with PhoeCord's newer text (they were not edited).
     pub updated: Vec<String>,
     /// Of those, the ones the active file was copied from and refreshed too.
     pub active: Vec<String>,
@@ -799,7 +866,7 @@ mod tests {
         let dir = base.join("themes");
         assert_eq!(
             load_missing(&dir).unwrap(),
-            ["default", "high-contrast", "light", "midnight"]
+            SHIPPED.iter().map(|(id, _)| *id).collect::<Vec<_>>()
         );
         let listed = page(&dir, &base.join("theme.toml"));
         assert_eq!(
