@@ -4,6 +4,19 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.4.3] - 2026-12-19
+
+Windows sync with the latest PhoeCord update for Discord Stable 2.0.101989. The custom Message Logger archive menu and the Midnight theme are preserved.
+
+### Added
+
+- Message Logger: remove a kept deleted message from its row and clear deleted messages for a user from the Discord user menu, using the updated logger plugin.
+- Added Catppuccin, ClearVision and system24 built-in themes.
+
+### Fixed
+
+- Updated Windows Discord 2.0.101989 locators and loader hooks, including the message row and media rendering paths.
+
 ## [1.4.2] - 2026-12-18
 
 ### Changed

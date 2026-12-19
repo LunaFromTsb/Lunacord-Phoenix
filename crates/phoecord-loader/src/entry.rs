@@ -4503,10 +4503,10 @@ fn install_view_wraps(
         );
         match &row {
             crate::hooks::message_row::RowTarget::RowView => {}
-            crate::hooks::message_row::RowTarget::Sunbird(layout) => {
+            crate::hooks::message_row::RowTarget::Structural(layout) => {
                 view_wrap::set_args(View::MessageRow, layout.window, layout.app);
                 log.log(&format!(
-                    "message rows: Sunbird's MessageRow render at {:#x} (message id +{:#x}, window arg {}, app arg {})",
+                    "message rows: Discord's MessageRow render at {:#x} (message id +{:#x}, window arg {}, app arg {})",
                     layout.render, layout.id, layout.window, layout.app
                 ));
             }
@@ -4611,7 +4611,7 @@ fn install_view_wraps(
             return false;
         };
         let locate = |view| match (&row, view) {
-            (crate::hooks::message_row::RowTarget::Sunbird(layout), View::MessageRow)
+            (crate::hooks::message_row::RowTarget::Structural(layout), View::MessageRow)
                 if layout.render < image_len() as usize =>
             {
                 Ok(base + layout.render)
@@ -4677,7 +4677,7 @@ fn install_view_wraps(
                 }
                 if on.contains(&View::MessageRow.signature()) {
                     // On the proxy transport the marks come from the proxy's MessageLogger,
-                    // where the rows know which message they draw (Sunbird's row on 2.0.x).
+                    // where the rows know which message they draw (Discord's row on 2.0.x).
                     if crate::worker::in_process().is_none()
                         && crate::hooks::message_row::rows_known()
                         && phoecord_transport::config::Config::load(
