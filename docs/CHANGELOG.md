@@ -23,6 +23,12 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.4.10] - 2026-12-19
+
+### Changed
+
+- Restored MessageLogger to v1.4.8, removing the Klipy/GIF frame decoder introduced in v1.4.9. Kept the upstream ClearVision revert.
+
 ## [1.4.9] - 2026-12-19
 
 ### Fixed

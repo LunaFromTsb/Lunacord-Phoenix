@@ -951,17 +951,7 @@ unsafe fn archive_scrim(
                                 .map(|url| (url, &embed["thumbnail"]))
                         })
                     {
-                        let poster_url = archive::full_resolution_url(url);
-                        let animation_url = (embed["type"].as_str() == Some("gifv"))
-                            .then(|| {
-                                embed["video"]["proxy_url"]
-                                    .as_str()
-                                    .or_else(|| embed["video"]["url"].as_str())
-                            })
-                            .flatten()
-                            .filter(|url| crate::video_window::allowed(url));
-                        let url =
-                            archive::full_resolution_url(animation_url.unwrap_or(&poster_url));
+                        let url = archive::full_resolution_url(url);
                         let width =
                             dimensions["width"].as_u64().unwrap_or(640).clamp(1, 2048) as u32;
                         let height =
@@ -972,7 +962,7 @@ unsafe fn archive_scrim(
                         if let Some(preview) = archive_image(
                             builders,
                             &url,
-                            Some(&poster_url),
+                            None,
                             preview_width,
                             preview_height,
                             image_key,
@@ -1460,8 +1450,6 @@ fn panel_width(view: &ModalView) -> f32 {
 /// # Safety
 /// As [`scrim`].
 unsafe fn image(builders: &Builders, url: &str, width: u32, height: u32) -> Option<Child> {
-    let frame = crate::ui::archive_animation::frame(url);
-    let url = frame.as_deref().unwrap_or(url);
     let room = PANEL_MAX_WIDTH - 2.0 * PANEL_PADDING;
     let (mut w, mut h) = (width as f32, height as f32);
     if w > room {
@@ -1492,18 +1480,6 @@ unsafe fn archive_image(
     let scale = (room / w).min(280.0 / h).min(1.0);
     w = (w * scale).max(1.0);
     h = (h * scale).max(1.0);
-    let frame = crate::ui::archive_animation::frame(url);
-    let url = frame.as_deref().unwrap_or_else(|| {
-        if url
-            .split('?')
-            .next()
-            .is_some_and(|path| path.ends_with(".mp4"))
-        {
-            fallback_url.unwrap_or(url)
-        } else {
-            url
-        }
-    });
     // SAFETY: forwarded from the caller's contract.
     let status = crate::ui::message_archive::preview_status(url);
     let (url, status) = if status == Some(false)
