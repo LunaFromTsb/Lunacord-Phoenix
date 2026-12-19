@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-/// The output of the background download, in PhoeCord's data folder.
+/// The output of the background download, in Lunacord Phoenix's data folder.
 const LOG: &str = "phoenix-update.log";
 /// Pause between tries of one range.
 const RETRY_WAIT: Duration = Duration::from_secs(2);
@@ -303,7 +303,7 @@ fn download_in_background(release: PhoenixRelease, data: &Path) {
 }
 
 /// `phoecord phoenix install`: the newest build of the release into Discord's own folder, and
-/// the shortcuts that start it through PhoeCord. On Linux the build goes to
+/// the shortcuts that start it through Lunacord Phoenix. On Linux the build goes to
 /// `~/.local/share/phoecord-phoenix/app` and the shortcut is a `.desktop` entry.
 pub(crate) fn install_command(
     paths: &Paths,
@@ -388,7 +388,7 @@ pub(crate) fn install_command(
     if machine {
         print_lines(&lines.unpacked());
     }
-    // PhoeCord's install is "installed somewhere else" for discovery: listed in `clients`.
+    // Lunacord Phoenix's install is "installed somewhere else" for discovery: listed in `clients`.
     let mut chosen = cfg.clone();
     chosen.phoenix.release = release;
     let listed = phoecord_installer::early_access::list_phoecord_install(&app, &mut chosen.clients);
@@ -400,7 +400,7 @@ pub(crate) fn install_command(
         rules::create_shortcuts(
             &env,
             &phoecord_installer::system::RealSystem,
-            dirs::desktop_dir().as_deref(),
+            phoecord_installer::early_access::desktop_dir_if_enabled(&chosen.extra).as_deref(),
         )?;
     } else {
         linux_shortcuts(paths, &chosen);
@@ -419,7 +419,7 @@ pub(crate) fn install_command(
     Ok(())
 }
 
-/// `progress: <stage> <percent>`: the machine lines of `phoenix install --progress` (PhoeCord
+/// `progress: <stage> <percent>`: the machine lines of `phoenix install --progress` (Lunacord Phoenix
 /// Portable's launcher reads them). Stage and format are not localized.
 fn progress_line(stage: &str, percent: u64) -> String {
     format!("progress: {stage} {percent}")
@@ -484,7 +484,7 @@ impl ProgressLines {
     }
 }
 
-/// The exit code of a failed `phoecord phoenix install` (the contract of PhoeCord Portable's
+/// The exit code of a failed `phoecord phoenix install` (the contract of Lunacord Phoenix Portable's
 /// launcher): 10 network, 11 hash mismatch or a package that is not one, 12 disk (full, not
 /// writable), 1 anything else.
 pub(crate) fn install_exit_code(e: &anyhow::Error) -> i32 {
@@ -548,8 +548,8 @@ pub(crate) fn update_command(
 ) -> Result<()> {
     let cfg = Config::load_or_init(&paths.config)?;
     let release = release.unwrap_or(cfg.phoenix.release);
-    // Builds are downloaded for PhoeCord's own Phoenix installs only: Discord updates the
-    // early-access one in its own folder, and nothing of PhoeCord's goes in there.
+    // Builds are downloaded for Lunacord Phoenix's own Phoenix installs only: Discord updates the
+    // early-access one in its own folder, and nothing of Lunacord Phoenix's goes in there.
     let clients = phoecord_installer::discover::discover_with(&cfg.clients);
     let Some(client) = clients.into_iter().find(|c| {
         c.channel == phoecord_installer::Channel::Phoenix

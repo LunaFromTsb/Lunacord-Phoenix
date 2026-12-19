@@ -1,8 +1,8 @@
-//! The themes page inside PhoeCord's own settings tab (task 2.3.22): list, preview, switch,
+//! The themes page inside Lunacord Phoenix's own settings tab (task 2.3.22): list, preview, switch,
 //! import (2.3.1, 2.3.2).
 //!
 //! `docs/phase-2/README.md`'s scoping note (confirmed, 2026-11-27) stands: this page is
-//! PhoeCord's own, drawn by the same native settings page `ui::settings` already builds
+//! Lunacord Phoenix's own, drawn by the same native settings page `ui::settings` already builds
 //! (task 2.3.3) — it needs no Phoenix function of its own, only data. Like `ui::settings`
 //! and `ui::packages`, everything here is plain data; the native page only draws it.
 //!
@@ -23,7 +23,7 @@
 //!   (`phoecord-cli`), as a tab action instead of a command.
 //! * [`save_new`]: the same new-file-named-after step `import` uses, public so the setup's
 //!   PDSTheme editor (`phoecord-installer-gui`) writes its own `theme.toml` text straight into
-//!   the themes directory ("Save to PhoeCord", task 3.1.3) without going through CSS at all.
+//!   the themes directory ("Save to Lunacord Phoenix", task 3.1.3) without going through CSS at all.
 
 use crate::theme::{Hsla, Theme, import};
 use std::fmt;
@@ -116,7 +116,7 @@ pub enum ThemeError {
     /// `id` names no file in the themes directory (or is not a bare file stem at all).
     NotFound(String),
     Io(std::io::Error),
-    /// [`import::import`] read not one colour PhoeCord knows.
+    /// [`import::import`] read not one colour Lunacord Phoenix knows.
     NothingImported,
 }
 
@@ -197,7 +197,7 @@ fn slug(name: &str) -> String {
 /// named after `name` ([`slug`]); an id already in use gets `-2`, `-3`, … appended so an import
 /// never overwrites an existing theme (the file is created with `create_new`, so not even one
 /// written between the check and the write). Returns the saved id and what did not carry over
-/// (unsupported variables, then ones with a value PhoeCord could not read as a colour).
+/// (unsupported variables, then ones with a value Lunacord Phoenix could not read as a colour).
 pub fn import(
     dir: &Path,
     css: &str,
@@ -214,7 +214,7 @@ pub fn import(
 /// `text` as a new theme file in `dir`, named after `name` ([`slug`]). An id already in use gets
 /// `-2`, `-3`, …: an existing theme is never overwritten. Returns the id.
 ///
-/// Public so the setup's "Save to PhoeCord" (task 3.1.3, `phoecord-installer-gui`) writes
+/// Public so the setup's "Save to Lunacord Phoenix" (task 3.1.3, `phoecord-installer-gui`) writes
 /// straight into the themes directory this crate already watches, the same way [`import`] does.
 pub fn save_new(dir: &Path, name: &str, text: &str) -> Result<String, ThemeError> {
     std::fs::create_dir_all(dir)?;
@@ -241,7 +241,7 @@ fn create(path: &Path, text: &str) -> std::io::Result<bool> {
     }
 }
 
-/// The themes PhoeCord ships (`themes/*.toml`), as `(id, contents)`. The loader carries them
+/// The themes Lunacord Phoenix ships (`themes/*.toml`), as `(id, contents)`. The loader carries them
 /// because the release has no `themes/` folder (ruling, 2026-12-01).
 pub const SHIPPED: &[(&str, &str)] = &[
     ("default", include_str!("../../../../themes/default.toml")),
@@ -280,7 +280,7 @@ pub const SHIPPED: &[(&str, &str)] = &[
 /// `LICENSES/OFL-font-awesome.txt`). An `@font-face` `url()` is looked for next to the theme
 /// file and then in the themes folder, so the copy the picker puts next to `config.toml` finds
 /// them here too. Written by [`seed`] and [`load_missing`] where missing or different: they are
-/// PhoeCord's, not the user's to edit.
+/// Lunacord Phoenix's, not the user's to edit.
 pub const SHIPPED_FILES: &[(&str, &[u8])] = &[
     (
         "fonts/Figtree-Light.ttf",
@@ -373,7 +373,7 @@ pub fn write_shipped_files(dir: &Path) -> std::io::Result<Vec<&'static str>> {
 
 /// SHA-256 (hex) of every earlier version of each [`SHIPPED`] theme, line endings as LF, taken
 /// from the git history of `themes/*.toml`. An install made before the record
-/// ([`RECORD_FILE`]) existed has no record of what PhoeCord wrote, so a file equal to one of
+/// ([`RECORD_FILE`]) existed has no record of what Lunacord Phoenix wrote, so a file equal to one of
 /// these counts as never edited. Append the hash of a shipped theme's new text here whenever
 /// it changes again (the test `previous_hashes_cover_the_shipped_text` fails until you do).
 const PREVIOUS: &[(&str, &[&str])] = &[
@@ -446,6 +446,7 @@ const PREVIOUS: &[(&str, &[&str])] = &[
             "fe4b8167794176dbf49c3c74013e84b48872266c3a31139821abb31518486f57",
             "82ac4269b76ed4f47a7014aef8e97d768117c2815d3598bcf7f71ae24ed1eb86",
             "99d1ea1c2b237f9f5c002e5763814d03adbdbbaebe1aefbdd9b9dd6b9fb16d68",
+            "da517864749cfc92f3d19613472330de44a0fb83ddb0d62f44f684dcaf39bd9e",
         ],
     ),
     // Catppuccin, new in the release after 1.3.8.
@@ -483,7 +484,7 @@ const PREVIOUS: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// What PhoeCord last wrote for each shipped theme, in the themes folder. Not a `.toml`, so the
+/// What Lunacord Phoenix last wrote for each shipped theme, in the themes folder. Not a `.toml`, so the
 /// themes list never picks it up.
 const RECORD_FILE: &str = ".shipped";
 
@@ -497,7 +498,7 @@ fn digest(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// One line of the record: the hash PhoeCord last wrote (`-` when it never did, i.e. the file was
+/// One line of the record: the hash Lunacord Phoenix last wrote (`-` when it never did, i.e. the file was
 /// already hand-edited), and the shipped hash a "kept your edit" line was last logged for.
 #[derive(Clone, Default, PartialEq, Debug)]
 struct Written {
@@ -559,7 +560,7 @@ pub fn load_missing(dir: &Path) -> Result<Vec<String>, ThemeError> {
 /// What [`refresh`] did.
 #[derive(Debug, Default, PartialEq)]
 pub struct Refreshed {
-    /// Shipped themes rewritten with PhoeCord's newer text (they were not edited).
+    /// Shipped themes rewritten with Lunacord Phoenix's newer text (they were not edited).
     pub updated: Vec<String>,
     /// Of those, the ones the active file was copied from and refreshed too.
     pub active: Vec<String>,
@@ -568,7 +569,7 @@ pub struct Refreshed {
     pub kept: Vec<String>,
 }
 
-/// Brings the shipped themes in `dir` up to date. A theme file that PhoeCord wrote and the user
+/// Brings the shipped themes in `dir` up to date. A theme file that Lunacord Phoenix wrote and the user
 /// has not touched (it equals the record, or, with no record yet, an earlier shipped text) is
 /// overwritten with the current text; the active file (`active_path`) is refreshed too when it
 /// is still a byte-for-byte copy of that old file. An edited file is kept. A missing file stays
@@ -650,7 +651,7 @@ pub fn refresh_logged(dir: &Path, active_path: &Path, log: &mut dyn FnMut(String
 /// A folder that is not there gets all of them ([`load_missing`]). In a folder that is there, a
 /// shipped theme with no file is written only when the record ([`RECORD_FILE`]) has never held
 /// it: that is a built-in theme added by an update (Midnight), so it shows up without a click on
-/// "Load missing themes". A theme PhoeCord wrote once and that is gone now has a record line, so
+/// "Load missing themes". A theme Lunacord Phoenix wrote once and that is gone now has a record line, so
 /// it stays deleted. An existing file, edited or not, is never touched ([`refresh`] updates the
 /// unedited ones).
 pub fn seed(dir: &Path) -> Result<Vec<String>, ThemeError> {
@@ -1009,7 +1010,7 @@ mod tests {
     fn refresh_updates_an_unedited_old_version_and_syncs_the_record() {
         let dir = temp_dir("rf-old");
         let active = dir.join("active.toml");
-        // PhoeCord wrote an earlier text of `light` on a previous start.
+        // Lunacord Phoenix wrote an earlier text of `light` on a previous start.
         let prev = OLD_LIGHT;
         write_theme(&dir, "light.toml", prev);
         with_record(&dir, "light", prev);
@@ -1061,7 +1062,7 @@ mod tests {
             refresh(&dir, &active).unwrap().kept.is_empty(),
             "logged once"
         );
-        // Also with a record: PhoeCord wrote OLD_LIGHT, the user then edited it.
+        // Also with a record: Lunacord Phoenix wrote OLD_LIGHT, the user then edited it.
         write_theme(&dir, "light.toml", "edited after the write");
         with_record(&dir, "light", OLD_LIGHT);
         assert!(refresh(&dir, &active).unwrap().updated.is_empty());

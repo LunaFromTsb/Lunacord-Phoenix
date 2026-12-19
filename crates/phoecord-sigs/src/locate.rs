@@ -62,6 +62,8 @@ pub mod home_nav;
 #[cfg(desktop_locators)]
 pub mod hosted;
 #[cfg(desktop_locators)]
+pub mod hover_bar;
+#[cfg(desktop_locators)]
 pub mod http;
 #[cfg(desktop_locators)]
 pub mod image;
@@ -1566,6 +1568,11 @@ pub const LOCATORS: &[Locator] = &[
         families: DESKTOP,
         run: |ix| {
             let parse = ready_parse(ix)?;
+            if ready::text_absent(ix, &parse) {
+                // Discord 2.0.101989 parses READY only through the session; nothing in Lunacord Phoenix
+                // hooks the text parse.
+                return Ok("none on this build (READY parses only through the session)".to_owned());
+            }
             hookable(ix, ready::ready_text(ix, &parse)?)
         },
     },

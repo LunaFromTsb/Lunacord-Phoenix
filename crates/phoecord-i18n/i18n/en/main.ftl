@@ -1143,6 +1143,7 @@ phoenix-translate-translating = Translating…
 phoenix-translate-from = Translated from { $language }
 phoenix-translate-failed = Could not translate: { $error }
 phoenix-translate-dismiss = Dismiss
+phoenix-translate-copy = Copy
 phoenix-translate-button = Translate
 phoenix-remove-deleted-button = Remove
 phoenix-chatbar-silent-enable = Enable Silent Message
@@ -1602,3 +1603,11 @@ gui-plist-apply = Apply
 gui-plist-done = Applied the changes to { $count } plugins.
 cmd-plugins-export = Write which plugins are on and their settings to a file (phoecord-plugins.toml)
 cmd-plugins-import = Read a plugin list file: show what would change, ask, then apply
+
+# Plugins whose part is off on this build (#1154)
+cli-plugin-inactive = inactive on { $build }: { $parts }
+cli-plugin-partly = partly: { $parts } off
+phoenix-parts-inactive = Does nothing on this build:
+phoenix-parts-partly = Partly off on this build:
+phoenix-parts-member-list = member list
+phoenix-parts-video-player = video player

@@ -366,7 +366,7 @@ fn init_logs(data: &std::path::Path) {
         .with_filter(tracing_subscriber::filter::dynamic_filter_fn(
             move |meta, _| verbose_log::wanted(meta) && switch.on(),
         ));
-    // Portable mode: `<data>\portable.log` always gets PhoeCord's info messages, whatever the
+    // Portable mode: `<data>\portable.log` always gets Lunacord Phoenix's info messages, whatever the
     // switches say, written from the first line on (a launch that hangs still leaves it).
     let portable_dir = data.to_path_buf();
     let portable_file = phoecord_core::portable::current().map(|_| {
@@ -568,7 +568,7 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
     // window all pass `run` or `launch` explicitly, so this is only someone opening the program.
     let Some(cmd) = cli.cmd else {
         println!("{}", l10n.t("cli-intro").trim_end());
-        // PhoeCord Portable: the program in `app\` was double-clicked. Its window would close at
+        // Lunacord Phoenix Portable: the program in `app\` was double-clicked. Its window would close at
         // once with nothing started; say what to open instead.
         if phoecord_core::portable::current().is_some() && detach::opened_by_double_click() {
             tracing::info!("portable: started with no command (a double click); nothing to do");
@@ -802,7 +802,7 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
 
 /// The warning for `run` and `launch` when the CA they load is not in the OS trust stores.
 /// The folder of the proxy CA (`ca.pem` + `ca.key`): the data folder, or in portable mode the
-/// PC's one PhoeCord CA (the installed PhoeCord's, else the shared portable one, made once).
+/// PC's one Lunacord Phoenix CA (the installed Lunacord Phoenix's, else the shared portable one, made once).
 pub(crate) fn ca_dir(paths: &Paths) -> Result<std::path::PathBuf> {
     if phoecord_core::portable::current().is_none() {
         return Ok(paths.data.clone());
@@ -979,7 +979,7 @@ async fn run(
     let cfg = early_access::startup(&paths, &cfg, l10n).unwrap_or(cfg);
     timing::step("config and early-access shortcuts");
     // Portable mode (M7): a launch never goes through a proxy this folder did not start (the
-    // installed PhoeCord's, with the PC's config and plugins). It reuses its own recorded proxy
+    // installed Lunacord Phoenix's, with the PC's config and plugins). It reuses its own recorded proxy
     // or listens on a free port of its own; the client is told that address.
     let portable = phoecord_core::portable::current().is_some();
     let (listen, _reuses_own) = if portable && launch.is_some() {
@@ -1007,7 +1007,7 @@ async fn run(
         && phoecord_installer::launch::probe_proxy(&listen) == Occupant::Nobody
     {
         // The same for `%LOCALAPPDATA%\DiscordPhoenix` of the PC, which the client made and a
-        // crash kept (M9): only what the marker says PhoeCord saw not exist.
+        // crash kept (M9): only what the marker says Lunacord Phoenix saw not exist.
         if let Some(real) = portable_phoenix_dir::real_dir() {
             match portable_phoenix_dir::cleanup_leftover(portable, &real, &paths.data) {
                 Ok(true) => tracing::info!(
@@ -1098,7 +1098,7 @@ async fn run(
         }
     }
     let paths_data = paths.data.clone();
-    // Portable: the PC's one PhoeCord CA, never one of this folder's own.
+    // Portable: the PC's one Lunacord Phoenix CA, never one of this folder's own.
     let ca_dir = ca_dir(&paths)?;
     let proxy = Proxy::with_ca_dir(paths, cfg, chain(), false, &ca_dir)?;
     timing::step("proxy: plugin chain built");
@@ -1163,11 +1163,11 @@ async fn run(
 
     if let Some(ClientStart::Injected(s)) = &client_start {
         // Portable: this launch owns the proxy, so the PC's one CA is trusted now (once per PC,
-        // kept; no prompt when it is trusted already). Then the CA an older portable PhoeCord made
+        // kept; no prompt when it is trusted already). Then the CA an older portable Lunacord Phoenix made
         // in this folder leaves Trusted Root (that one only, by thumbprint).
         if portable {
             tracing::info!(
-                "portable: checking that Windows trusts the PhoeCord certificate {} (if not, Windows \
+                "portable: checking that Windows trusts the Lunacord Phoenix certificate {} (if not, Windows \
                  asks once: answer Yes; waits {} s at most)",
                 proxy.ca.ca_pem_path.display(),
                 phoecord_proxy::trust::PROMPT_LIMIT.as_secs()
@@ -2516,17 +2516,41 @@ fn plugin_description(l10n: &Localizer, id: &str, fallback: &str) -> String {
         .unwrap_or_else(|| fallback.to_string())
 }
 
+/// "inactive on 2.0.101989: member list" / "partly: video player off".
+fn parts_note(l10n: &Localizer, state: &phoecord_transport::parts::State) -> String {
+    use phoecord_transport::parts::State;
+    let labels = state
+        .labels()
+        .iter()
+        .map(|l| l10n.t(&format!("phoenix-parts-{l}")))
+        .collect::<Vec<_>>()
+        .join(", ");
+    match state {
+        State::Inactive { build, .. } => tf(
+            l10n,
+            "cli-plugin-inactive",
+            &[("build", build), ("parts", &labels)],
+        ),
+        State::Partly { .. } => tf(l10n, "cli-plugin-partly", &[("parts", &labels)]),
+    }
+}
+
 fn plugins(paths: &Paths, l10n: &Localizer) -> Result<()> {
     let cfg = Config::load_or_init(&paths.config)?;
     let (on_text, off_text) = (l10n.t("cli-plugin-on"), l10n.t("cli-plugin-off"));
     let width = on_text.chars().count().max(off_text.chars().count());
+    // What the loader could not put on the Discord build it last started on (#1154).
+    let parts = phoecord_transport::parts::read(&paths.data);
     for m in chain().manifests() {
-        let state = if cfg.is_enabled(&m.id) {
-            &on_text
-        } else {
-            &off_text
-        };
-        let state = format!("{state:<width$}");
+        let enabled = cfg.is_enabled(&m.id);
+        let state = if enabled { &on_text } else { &off_text };
+        let note = parts
+            .as_ref()
+            .filter(|_| enabled)
+            .and_then(|s| phoecord_transport::parts::state(&m.id, s))
+            .map(|st| format!(" ({})", parts_note(l10n, &st)))
+            .unwrap_or_default();
+        let state = format!("{:<width$}{note}", state);
         let vencord = m
             .vencord
             .as_deref()

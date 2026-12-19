@@ -462,12 +462,17 @@ pub fn prepare_linux_views(
     role_dots_surface(&mut hooks, scan, base, log);
     media_buttons_surface(&mut hooks, scan, base, log);
     quest_card_surface(&mut hooks, scan, base, log);
+    // SAFETY: `scan` and `base` describe this running ELF image.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    let hover_bar = unsafe { crate::hooks::hover_bar::prepare(log, set, scan, base) };
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    let hover_bar = false;
     let skip = std::env::var(crate::hooks::skip::VAR).unwrap_or_default();
     if !skip.is_empty() {
         log.log(&format!("{}: leaving out {skip}", crate::hooks::skip::VAR));
     }
     hooks.skip(|view| crate::hooks::skip::names(&skip, view.signature()));
-    if hooks.is_empty() {
+    if hooks.is_empty() && !hover_bar {
         log.log("view wrap: off (no surface on this build)");
         return Vec::new();
     }
@@ -486,6 +491,9 @@ pub fn prepare_linux_views(
     // SAFETY: each address is the unique match of that view's render locator in this image.
     let results = unsafe { view_wrap::prepare(set, hooks, locate, &hook_log) };
     let mut on = Vec::new();
+    if hover_bar {
+        on.push("hover_bar");
+    }
     for (view, result) in results {
         match result {
             Ok(()) => on.push(view.signature()),
@@ -1955,7 +1963,41 @@ pub fn located_images(
     })
 }
 
-/// What stands behind Lunacord's switches: one for the process, shared by the settings page and
+/// GPUI's `img(&str)` as the picture builder, where the client's own image element is not located
+/// (arm64): it loads a URL through the client's HTTP client.
+fn located_img_images(base: usize) -> Result<crate::hooks::image::Images, String> {
+    located_img_picture(base).map(crate::hooks::image::Images::from_img)
+}
+
+/// GPUI's `img(&str)` and `Img::into_any_element` as the structural locators found them.
+fn located_img_picture(base: usize) -> Result<crate::hooks::image::ImgPicture, String> {
+    use crate::hooks::element::{Two, returns_through_slot};
+    use crate::hooks::image::ImgPicture;
+    let found = crate::structural::current()
+        .ok_or("no structural locators")?
+        .targets
+        .tweaks
+        .img
+        .as_ref()
+        .map_err(Clone::clone)?;
+    // SAFETY: each address is the structural locator's match for that function in this image;
+    // both return through a slot, called through the x86-shaped thunk.
+    Ok(unsafe {
+        ImgPicture {
+            new: std::mem::transmute::<
+                usize,
+                unsafe extern "C-unwind" fn(usize, usize, usize, usize),
+            >(returns_through_slot(base + found.new)),
+            into_any: std::mem::transmute::<usize, Two>(returns_through_slot(
+                base + found.into_any,
+            )),
+            size: found.size,
+            style_box: found.style_box,
+        }
+    })
+}
+
+/// What stands behind Lunacord Phoenix's switches: one for the process, shared by the settings page and
 /// the account panel, because there is one click handler. The first call sets it.
 pub fn settings_host_of_process()
 -> Result<std::sync::Arc<crate::hooks::settings_host::Host>, String> {
@@ -2517,7 +2559,7 @@ pub fn start_macos_settings(log: &Logger, s: MacSettings) {
             s.list_call
         )),
         Err(e) => log.log(&format!(
-            "settings sidebar: not installed ({e}); PhoeCord's pages cannot be opened"
+            "settings sidebar: not installed ({e}); Lunacord Phoenix's pages cannot be opened"
         )),
     }
 }
@@ -2666,7 +2708,7 @@ pub fn prepare_unix_menus(
             );
             return None;
         }
-        log.log("context menu: the menu builders inline their push; PhoeCord's entries go into the built menus");
+        log.log("context menu: the menu builders inline their push; Lunacord Phoenix's entries go into the built menus");
     }
     let found = |name: &str| {
         crate::structural::current()
@@ -2780,7 +2822,7 @@ pub fn prepare_unix_menus(
                 match server_records(scan, base, &found) {
                     Ok(records) => {
                         log.log(&format!(
-                            "context menu: server menu without a push helper ({e}); its PhoeCord record goes into its {:#x}-byte records",
+                            "context menu: server menu without a push helper ({e}); its Lunacord Phoenix record goes into its {:#x}-byte records",
                             records.size
                         ));
                         targets.push(MenuTarget {
@@ -4348,7 +4390,18 @@ pub fn background_surface(
         let builders = scan.element_builders().map_err(|e| e.to_string())?;
         let styling = scan.element_styling().map_err(|e| e.to_string())?;
         scan.element_layout().map_err(|e| e.to_string())?;
-        let images = located_images(scan, base)?;
+        let mut images = located_images(scan, base)?;
+        // The picture is built with GPUI's `img` where that is located too: its `object_fit` can
+        // be set to cover (the client's image element, which built it alone on Windows Stable
+        // 2.0.101989, always fits whole), #1151.
+        if images.img.is_none() {
+            match located_img_picture(base) {
+                Ok(img) => images = images.with_img(img),
+                Err(e) => log.log(&format!(
+                    "background: no GPUI img, the picture is fitted whole ({e})"
+                )),
+            }
+        }
         Ok::<_, String>((builders, styling, images))
     })();
     let (found, styling, images) = match found {
@@ -5094,7 +5147,10 @@ pub fn row_ui_surface(
                     LazyMenu.click("translate", "translate", click);
                 });
             },
-            |message| phoecord_plugins::translate::shared_translations().dismiss(message),
+            |message| {
+                phoecord_plugins::translate::shared_translations().dismiss(message);
+                crate::hooks::translations::dismiss_remote(message);
+            },
         )
         .with_frames(frames)
         .with_rickroll(|channel, message| {
@@ -6321,6 +6377,12 @@ pub(crate) fn apply_background(theme: &crate::theme::Theme, log: &Logger) {
     if !crate::worker::BACKGROUND_ON.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
+    crate::hooks::background::set_cover(
+        theme
+            .background
+            .as_ref()
+            .is_none_or(|b| b.fit == crate::theme::BackgroundFit::Cover),
+    );
     let file = match theme.background.as_ref().map(|b| &b.image) {
         Some(crate::theme::Picture::File(path)) => Some(path),
         Some(crate::theme::Picture::Url(url)) => {
@@ -6361,33 +6423,6 @@ pub(crate) fn apply_background(theme: &crate::theme::Theme, log: &Logger) {
             log.log(&format!("background: not drawn ({e})"));
         }
     }
-}
-
-fn located_img_images(base: usize) -> Result<crate::hooks::image::Images, String> {
-    use crate::hooks::element::{Two, returns_through_slot};
-    use crate::hooks::image::{Images, ImgPicture};
-    let found = crate::structural::current()
-        .ok_or("no structural locators")?
-        .targets
-        .tweaks
-        .img
-        .as_ref()
-        .map_err(Clone::clone)?;
-    // SAFETY: each address is the structural locator's match for that function in this image;
-    // both return through a slot, called through the x86-shaped thunk.
-    Ok(unsafe {
-        Images::from_img(ImgPicture {
-            new: std::mem::transmute::<
-                usize,
-                unsafe extern "C-unwind" fn(usize, usize, usize, usize),
-            >(returns_through_slot(base + found.new)),
-            into_any: std::mem::transmute::<usize, Two>(returns_through_slot(
-                base + found.into_any,
-            )),
-            size: found.size,
-            style_box: found.style_box,
-        })
-    })
 }
 
 #[cfg(test)]

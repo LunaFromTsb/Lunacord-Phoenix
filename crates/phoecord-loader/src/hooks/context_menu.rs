@@ -166,7 +166,7 @@ pub struct MenuTarget {
     /// The message menu only: leave a deleted message's actions out.
     pub hide: Option<HideDeleted>,
     /// A build whose builders inline `Vec<MenuItem>::push` (2.0.101652): `push` is the client's
-    /// `RawVec<MenuItem>::grow_one`, no helper is detoured, and PhoeCord's records go into the
+    /// `RawVec<MenuItem>::grow_one`, no helper is detoured, and Lunacord Phoenix's records go into the
     /// finished Vec ([`grow`]).
     pub grows: Option<Grow>,
 }
@@ -178,7 +178,7 @@ pub struct Grow {
     /// channel menus: `user_menu_rows`, `channel_menu_rows`), detoured; `None` for the message
     /// menu, whose build call (`IdSource::BuildCall`) returns the Vec.
     pub pass: Option<usize>,
-    /// The record PhoeCord's go right after.
+    /// The record Lunacord Phoenix's go right after.
     pub anchor: Anchor,
 }
 
@@ -290,7 +290,7 @@ struct State {
     group_look: Mutex<[Option<Vec<u8>>; MenuKind::ALL.len()]>,
 }
 
-/// One of PhoeCord's submenu rows in a 0x210-record menu: the entries of `menu` whose labels start
+/// One of Lunacord Phoenix's submenu rows in a 0x210-record menu: the entries of `menu` whose labels start
 /// with `name` and [`layout::GROUP_SEPARATOR`].
 struct Group {
     menu: MenuKind,
@@ -590,7 +590,7 @@ pub unsafe fn prepare(
         on_click as *const () as usize,
     ]));
     // A submenu row's builder, `Fn() -> Vec<MenuItem>`: its call slots (`call_once`, `call_mut`,
-    // `call`) all fill the return slot from PhoeCord's entries.
+    // `call`) all fill the return slot from Lunacord Phoenix's entries.
     let group_vtable: &'static [usize; 6] = Box::leak(Box::new([
         noop_drop as *const () as usize,
         16, // size of the value: the group index and a spare word
@@ -804,13 +804,13 @@ pub unsafe fn prepare(
         };
         // SAFETY: forwarded from the caller's contract: the entry of a menu's rows pass
         // `fn(out, &Vec<MenuItem>)`, whole relocatable instructions first; the detour passes every
-        // argument register and the stack on after it has put PhoeCord's records into the Vec.
+        // argument register and the stack on after it has put Lunacord Phoenix's records into the Vec.
         let hook = unsafe { set.add(*entry as *const (), detour as *const ()) }?;
         note_site("rows pass", *entry);
         original.store(hook.original() as usize, Ordering::Release);
     }
     if let Some(site) = build_call {
-        // Grow mode: the detour runs the builder itself and then puts PhoeCord's records into the
+        // Grow mode: the detour runs the builder itself and then puts Lunacord Phoenix's records into the
         // Vec it returns, on the builder's entry, so whichever of its callers builds the menu on a
         // right click goes through it (on 2.0.101652 the patched call of the build call locator
         // showed no sign of running); otherwise the stub only reads the ids and jumps to the
@@ -875,7 +875,7 @@ pub unsafe fn prepare(
 
 /// `MenuItem::Submenu` of this build's 0x210 records, from the structural layouts
 /// (`phoecord sigs`: `menu submenu item`), checked against the hook's record size; `None` (and a
-/// line saying why) leaves PhoeCord's entries flat, as before.
+/// line saying why) leaves Lunacord Phoenix's entries flat, as before.
 fn submenu_shape(
     item_size: usize,
     icon: Option<usize>,
@@ -1821,7 +1821,7 @@ fn before_separator(state: &State, menu: &Menu, vec: usize) {
     if !mem.read(record_at(len - 1), separator) || shape.id_of(separator).is_some() {
         return;
     }
-    // One of PhoeCord's submenu rows keeps its id elsewhere: it is no separator.
+    // One of Lunacord Phoenix's submenu rows keeps its id elsewhere: it is no separator.
     if state
         .submenu
         .is_some_and(|s| s.size == size && s.id_of(separator).is_some())
@@ -2088,7 +2088,7 @@ fn already_appended(state: &State, shape: &layout::RecordShape, vec: usize) -> b
     };
     let mut record = [0u8; ITEM_MAX];
     let record = &mut record[..shape.size];
-    // A submenu row PhoeCord made keeps its id where a Submenu record does.
+    // A submenu row Lunacord Phoenix made keeps its id where a Submenu record does.
     let submenu = state
         .submenu
         .filter(|s| s.size == shape.size && shape.handler.is_some());
@@ -2326,7 +2326,7 @@ fn append_from(state: &State, menu: &Menu, vec: usize, template_at: Option<usize
     }
 }
 
-/// PhoeCord's record for `slot` in `menu`: a copy of `look` with the slot's handler, `label` (its
+/// Lunacord Phoenix's record for `slot` in `menu`: a copy of `look` with the slot's handler, `label` (its
 /// whole label, or its own text in a submenu) and element id, and its own icon or none, never the
 /// copied entry's (issue #497; only the 0x210 records have the field located, the 2.0.x server
 /// menu's are of another type).
@@ -2527,8 +2527,8 @@ fn record_label(shape: &layout::RecordShape, at: usize) -> Option<String> {
 extern "C" fn noop_drop(_value: usize) {}
 
 /// The handler's call slots: `Fn(&ClickEvent, &mut Window, &mut App)` with `self` (the value in
-/// Lunacord's `RcBox`: the slot index) first.
-extern "C" fn on_click(value: *const u64, _event: usize, window: usize, _app: usize) {
+/// Lunacord Phoenix's `RcBox`: the slot index) first.
+extern "C" fn on_click(value: *const u64, _event: usize, window: usize, app: usize) {
     let Some(state) = STATE.get() else { return };
     state.breaker.guard(
         &state.log,
@@ -2568,6 +2568,15 @@ extern "C" fn on_click(value: *const u64, _event: usize, window: usize, _app: us
                 pin_dms::shared_pins().click_now(&slot.entry, user_id, guild_id, channel_id);
             }
             let sink = state.sink.clone();
+            if slot.plugin == "translate"
+                && slot.entry == "translate"
+                && let MenuClick::Message { message_id, .. } = click
+            {
+                // The translation is drawn under this row: wake it now and while the answer is
+                // on its way (P.96).
+                // SAFETY: a click runs on the UI thread with the client's own app, outside a draw.
+                unsafe { crate::hooks::row_ui::wake_row(app, message_id) };
+            }
             let _ = std::thread::Builder::new()
                 .name("phoecord-menu-click".into())
                 .spawn(move || sink.click(&slot.plugin, &slot.entry, click));

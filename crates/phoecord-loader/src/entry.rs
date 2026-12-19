@@ -63,7 +63,7 @@ pub unsafe extern "system" fn DllMain(module: HMODULE, reason: u32, reserved: *m
                 // client's own sign-in path runs, the same reasoning as `client_state` above.
                 #[cfg(target_arch = "x86_64")]
                 crate::hooks::access_gate::early_install();
-                // PhoeCord Portable (M8): Phoenix's token goes to the portable folder, not to the
+                // Lunacord Phoenix Portable (M8): Phoenix's token goes to the portable folder, not to the
                 // PC's Credential Manager; only with `PHOECORD_PORTABLE_ROOT` set, first of all
                 // so no read of the real store can come before it.
                 #[cfg(target_arch = "x86_64")]
@@ -391,6 +391,11 @@ fn analyze(log: &Logger) -> Option<Report> {
         }
     });
     locate_structural(log, &v, pristine.as_deref());
+    // The early access_gate hook's second chance (#1135): straight after the structural scan,
+    // before anything else this worker installs, so a client stuck on the access screen leaves
+    // it as early as the worker can make it.
+    #[cfg(target_arch = "x86_64")]
+    late_access_gate(log, &v);
     // NoSystemBadge goes in first, before the signatures and the UI hooks (over a second on
     // 2.0.x, longer when the locators run): the client draws its unread badge as soon as it knows
     // the count and draws it again only when the count changes, so a later detour left the badge
@@ -630,6 +635,30 @@ fn report_access_gate(log: &Logger) {
     log.log(&format!("access_gate: {status}"));
 }
 
+/// When the early `access_gate` hook stayed off (its live search missed, #1135), hooks the
+/// reader at the rva the structural locator found instead (`hooks::access_gate::late_install`)
+/// and logs which path did it. Nothing is logged when the early hook is already in: its own
+/// line ([`report_access_gate`]) already said so.
+#[cfg(target_arch = "x86_64")]
+fn late_access_gate(log: &Logger, v: &version::ClientVersion) {
+    let structural =
+        match structural() {
+            Some(s) => s.targets.access_gate.clone().and_then(|rva| {
+                u32::try_from(rva).map_err(|_| format!("rva {rva:#x} does not fit"))
+            }),
+            None => Err("the structural locators did not run".into()),
+        };
+    // SAFETY: a null module name returns the host exe's base, mapped for the life of the process.
+    let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+    if base == 0 {
+        return log.log("access_gate: late hook off (cannot get the host module)");
+    }
+    let version = v.file_version.as_deref().unwrap_or("");
+    if let Some(line) = crate::hooks::access_gate::late_install(base, version, structural) {
+        log.log(&line);
+    }
+}
+
 /// How long the worker waits to report the first emptied `IDENTIFY`.
 #[cfg(target_arch = "x86_64")]
 const FULL_READY_WAIT: Duration = Duration::from_secs(30);
@@ -752,7 +781,7 @@ fn install_context_menus(
             && structural()
                 .is_some_and(|s| s.targets.layouts.menu_push_grows.as_ref().ok() == Some(&true));
         if grows {
-            log.log("context menu: the menu builders inline their push; PhoeCord's entries go into the built menus");
+            log.log("context menu: the menu builders inline their push; Lunacord Phoenix's entries go into the built menus");
         }
         match menus.map(|_| scan.message_menu()) {
             None => {}
@@ -4624,11 +4653,34 @@ fn install_view_wraps(
         // SAFETY: each address is the unique match of that view's render locator in this image.
         let results = unsafe { view_wrap::prepare(&mut set, hooks, locate, &hook_log) };
         let mut on = Vec::new();
+        let mut off: Vec<String> = Vec::new();
         for (view, result) in results {
             match result {
                 Ok(()) => on.push(view.signature()),
-                Err(e) => log.log(&format!("view wrap: {} off ({e})", view.signature())),
+                Err(e) => {
+                    log.log(&format!("view wrap: {} off ({e})", view.signature()));
+                    off.push(view.signature().to_string());
+                }
             }
+        }
+        if !views.is_some_and(|l| l.member_known()) {
+            off.push(View::MemberRow.signature().to_string());
+        }
+        // For the plugin list: `phoecord plugins` and the Plugins page say which plugins are on
+        // with a part off here (#1154).
+        let status = phoecord_transport::parts::Status {
+            build: v.file_version.clone().unwrap_or_default(),
+            off,
+        };
+        phoecord_transport::parts::write(
+            &phoecord_transport::config::Paths::resolve().data,
+            &status,
+        );
+        phoecord_transport::parts::set_current(status);
+        // SAFETY: `scan` and `base` describe this running image.
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        if unsafe { crate::hooks::hover_bar::prepare(log, &mut set, &scan, base) } {
+            on.push("hover_bar");
         }
         // Before the detours go live: the chat bar is drawn beside the client's button row from
         // the first frame, and over the composer only on a build where that row is not hooked.
@@ -4653,6 +4705,10 @@ fn install_view_wraps(
         match set.install_all() {
             Ok(()) => {
                 log.log(&format!("view wrap: on ({})", on.join(", ")));
+                if on.contains(&"hover_bar") {
+                    crate::ui::row_ui::set_native_translate(true);
+                    log.log("hover bar: Translate button on");
+                }
                 // The rows now say what was deleted or edited, so the plugin running in this
                 // process stops writing it into the messages' text; and they show
                 // translations, so Translate stops answering its menu entry in the chat.
@@ -4679,6 +4735,15 @@ fn install_view_wraps(
                         .is_ok_and(|cfg| cfg.is_enabled("message_logger"))
                     {
                         crate::hooks::logger_marks::start();
+                    }
+                    if crate::worker::in_process().is_none()
+                        && crate::hooks::message_row::rows_known()
+                        && phoecord_transport::config::Config::load(
+                            &phoecord_transport::config::Paths::resolve().config,
+                        )
+                        .is_ok_and(|cfg| cfg.is_enabled("translate"))
+                    {
+                        crate::hooks::translations::start();
                     }
                     phoecord_plugins::message_logger::shared_marks().show_in_rows();
                     // In this process the plugin learns here that the client keeps your own

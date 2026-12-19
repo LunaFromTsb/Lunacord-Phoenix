@@ -19,7 +19,7 @@
 //!   launch` applies it before it starts Phoenix, and the app applies it at once when Discord is
 //!   not running.
 //!
-//! The Discord build itself is never changed: PhoeCord installs exactly the package Discord's
+//! The Discord build itself is never changed: Lunacord Phoenix installs exactly the package Discord's
 //! servers sent, after its hash matched. Nothing downloaded is ever run here. The network is
 //! behind [`Http`], so tests use a fake and never touch it.
 
@@ -41,7 +41,7 @@ pub const RETRIES: u32 = 3;
 pub const MAX_UNPACKED: u64 = 4 << 30;
 /// The most files a package may hold (0.1.0.2498 has 24).
 pub const MAX_FILES: usize = 10_000;
-/// The folder under PhoeCord's data folder that holds staged builds.
+/// The folder under Lunacord Phoenix's data folder that holds staged builds.
 pub const DIR: &str = "discord";
 /// Where a package names its executable (2.0.x packages; 0.1.0.2498's has none).
 const PACKAGING: &str = "discord-packaging.json";
@@ -88,7 +88,7 @@ fn net(text: String) -> anyhow::Error {
     anyhow::Error::new(NetworkError(text))
 }
 
-/// The real network, through the same client as PhoeCord's own updates: `https://` only, no
+/// The real network, through the same client as Lunacord Phoenix's own updates: `https://` only, no
 /// redirects (Discord's download host answers ranges itself).
 pub struct HttpRange;
 
@@ -97,6 +97,11 @@ impl HttpRange {
         ureq::Agent::config_builder()
             .https_only(true)
             .max_redirects(redirects)
+            .timeout_resolve(Some(Duration::from_secs(10)))
+            .timeout_connect(Some(Duration::from_secs(15)))
+            .timeout_recv_response(Some(Duration::from_secs(30)))
+            // One range is 4 MB (`CHUNK`): that long without finishing is a stall, and the
+            // range is asked again (`RETRIES`) from where it began, progress kept.
             .timeout_global(Some(Duration::from_secs(120)))
             .user_agent(concat!("Lunacord Phoenix/", env!("CARGO_PKG_VERSION")))
             .build()
@@ -109,12 +114,12 @@ impl Http for HttpRange {
         let mut resp = HttpRange::agent(3)
             .get(url)
             .call()
-            .map_err(|e| net(format!("{url}: {e}")))?;
+            .map_err(|e| net(format!("{url}: {}", crate::update::describe(&e))))?;
         resp.body_mut()
             .with_config()
             .limit(limit)
             .read_to_vec()
-            .map_err(|e| net(format!("{url}: {e}")))
+            .map_err(|e| net(format!("{url}: {}", crate::update::describe(&e))))
     }
 
     fn range(&self, url: &str, start: u64, end: u64) -> Result<Vec<u8>> {
@@ -125,7 +130,7 @@ impl Http for HttpRange {
             .get(url)
             .header("Range", format!("bytes={start}-{end}"))
             .call()
-            .map_err(|e| net(e.to_string()))?;
+            .map_err(|e| net(crate::update::describe(&e)))?;
         // A server that ignores the range would send the whole file.
         if resp.status().as_u16() != 206 {
             bail!("the server answered {} to a range request", resp.status());
@@ -144,7 +149,7 @@ impl Http for HttpRange {
         let resp = HttpRange::agent(0)
             .head(url)
             .call()
-            .map_err(|e| net(format!("{url}: {e}")))?;
+            .map_err(|e| net(format!("{url}: {}", crate::update::describe(&e))))?;
         resp.headers()
             .get("content-length")
             .and_then(|v| v.to_str().ok())
@@ -192,7 +197,7 @@ pub enum Platform {
 }
 
 impl Platform {
-    /// The OS PhoeCord runs on.
+    /// The OS Lunacord Phoenix runs on.
     #[must_use]
     pub const fn current() -> Platform {
         if cfg!(windows) {
