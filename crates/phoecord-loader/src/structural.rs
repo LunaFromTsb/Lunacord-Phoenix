@@ -398,6 +398,7 @@ mod tests {
             mana_theme: miss(),
             overlay_render: miss(),
             tweaks: phoecord_sigs::targets::Tweaks::missed("not in this test"),
+            startup_splash: miss(),
             calls: miss(),
             collapse_channels: miss(),
             sound_play: miss(),

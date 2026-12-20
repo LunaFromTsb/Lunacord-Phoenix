@@ -270,6 +270,7 @@ mod tests {
             mana_theme: Err("x".into()),
             overlay_render: Err("x".into()),
             tweaks: phoecord_sigs::targets::Tweaks::missed("x"),
+            startup_splash: Err("x".into()),
             calls: Err("x".into()),
             collapse_channels: Err("x".into()),
             sound_play: Err("x".into()),

@@ -125,6 +125,7 @@ pub mod settings_page;
 pub mod sounds;
 pub mod spotify;
 pub mod staff;
+pub mod startup_splash;
 #[cfg(desktop_locators)]
 pub mod sticker;
 #[cfg(desktop_locators)]

@@ -109,6 +109,7 @@ pub struct Targets {
     pub overlay_render: Found<OverlayRender>,
     /// The client behaviour switches of the 2.4.23 plugins, each on its own.
     pub tweaks: Tweaks,
+    pub startup_splash: Found<crate::locate::startup_splash::StartupSplash>,
     /// The DM header's call buttons function ([`CallButtons`]), `func`'s RVA; NoAccidentalCalls
     /// (2.4.23) replaces the whole function. Kept apart from [`Targets::report`] like `tweaks`:
     /// a plugin's miss is not a failed build check.
@@ -857,6 +858,7 @@ impl Targets {
             mana_theme: Err(not_x86()),
             overlay_render: Err(not_x86()),
             tweaks: Tweaks::missed(&not_x86()),
+            startup_splash: Err(not_x86()),
             calls: Err(not_x86()),
             collapse_channels: Err(not_x86()),
             sound_play: Err(not_x86()),
@@ -976,6 +978,7 @@ impl Targets {
                 ..o
             }),
             tweaks: Tweaks::locate(ix, rva),
+            startup_splash: crate::locate::startup_splash::locate(ix).map(|s| s.relative(base)),
             calls: crate::locate::calls::call_buttons(ix).map(|c| CallButtons {
                 func: rva(c.func),
                 video: c.video,
