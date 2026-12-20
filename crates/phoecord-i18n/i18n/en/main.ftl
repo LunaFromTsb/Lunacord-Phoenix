@@ -1611,3 +1611,5 @@ phoenix-parts-inactive = Does nothing on this build:
 phoenix-parts-partly = Partly off on this build:
 phoenix-parts-member-list = member list
 phoenix-parts-video-player = video player
+
+plugin-desc-startup_splash = Plays the native fiery welcome at startup with your own title and logo

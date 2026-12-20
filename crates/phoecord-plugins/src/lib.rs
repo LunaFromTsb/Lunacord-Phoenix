@@ -148,6 +148,7 @@ pub mod spoiler_mode;
 pub mod spotify_controls;
 pub mod spotify_share_commands;
 pub mod spotify_tweaks;
+pub mod startup_splash;
 pub mod state;
 pub mod sticker_paste;
 pub mod stream_codec_selector;
@@ -201,6 +202,21 @@ mod testutil;
 /// and language, `crates/lunacord-plugins/i18n/<lang>/<plugin id>.ftl`. A plugin without a file
 /// has no strings of its own. `scripts/check_i18n.py` checks `ru` against `en`.
 pub const I18N: &[(&str, &str, &str)] = &[
+    (
+        "startup_splash",
+        "en",
+        include_str!("../i18n/en/startup_splash.ftl"),
+    ),
+    (
+        "startup_splash",
+        "ru",
+        include_str!("../i18n/ru/startup_splash.ftl"),
+    ),
+    (
+        "startup_splash",
+        "pl",
+        include_str!("../i18n/pl/startup_splash.ftl"),
+    ),
     (
         "permissions_viewer",
         "en",
@@ -2104,6 +2120,7 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         // AlwaysAnimate applies its Game Mode opt-out after local experiment choices so enabling
         // it consistently removes the hover-only animation gate.
         Box::new(always_animate::AlwaysAnimate::new()),
+        Box::new(startup_splash::StartupSplash::default()),
         Box::new(expression_manager::ExpressionManager::new()),
         Box::new(typing_tweaks::TypingTweaks::new()),
         Box::new(no_typing_animation::NoTypingAnimation::new()),

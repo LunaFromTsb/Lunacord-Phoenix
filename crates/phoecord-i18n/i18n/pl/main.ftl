@@ -1599,3 +1599,5 @@ phoenix-parts-inactive = Nic nie robi w tym wydaniu:
 phoenix-parts-partly = Częściowo wyłączona w tym wydaniu:
 phoenix-parts-member-list = lista członków
 phoenix-parts-video-player = odtwarzacz wideo
+
+plugin-desc-startup_splash = Wyświetla ognisty ekran powitalny przy starcie z własnym tytułem i logo

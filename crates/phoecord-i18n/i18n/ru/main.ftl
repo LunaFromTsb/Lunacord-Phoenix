@@ -1607,3 +1607,5 @@ phoenix-parts-inactive = Ничего не делает на этой сборк
 phoenix-parts-partly = Частично выключен на этой сборке:
 phoenix-parts-member-list = список участников
 phoenix-parts-video-player = видеоплеер
+
+plugin-desc-startup_splash = Показывает огненную заставку при запуске с вашим заголовком и логотипом
