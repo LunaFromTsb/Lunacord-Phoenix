@@ -1074,7 +1074,14 @@ mod tests {
         let active = dir.join("active.toml");
         // The very first shipped Light (8156a851); its hash is in PREVIOUS.
         let first = include_str!("../../tests/data/light-first.toml");
-        assert!(PREVIOUS[2].1.contains(&digest(first.as_bytes()).as_str()));
+        assert!(
+            PREVIOUS
+                .iter()
+                .find(|(id, _)| *id == "light")
+                .unwrap()
+                .1
+                .contains(&digest(first.as_bytes()).as_str())
+        );
         write_theme(&dir, "light.toml", first);
         let r = refresh(&dir, &active).unwrap();
         assert_eq!(r.updated, ["light"]);
