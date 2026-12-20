@@ -23,6 +23,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.4.12] - 2026-12-20
+
 ### Added
 
 - Optional Windows StartupSplash plugin replays the native fiery welcome once per launch, with an editable title and local PNG logo. Defaults to LUNACORD PHOENIX and the supplied purple logo. Changing settings requires restarting Discord; the existing Phoenix “Rise again” button previews the same branding.
