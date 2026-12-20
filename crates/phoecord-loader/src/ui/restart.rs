@@ -15,6 +15,7 @@ use crate::hooks::{tweaks, voice_join};
 /// own sections that are no plugin (`always_trust`, `picture_hook`, `quick_toggles`, `toolbox`,
 /// ...) have no card there and are left out.
 pub const AT_START: &[&str] = &[
+    "startup_splash",
     // Patches of the client's code (`hooks::tweaks`, `behaviour`, ...).
     tweaks::SPOTIFY_ID,
     tweaks::FORWARD_ID,

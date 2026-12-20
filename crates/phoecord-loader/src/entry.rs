@@ -4587,6 +4587,7 @@ fn install_view_wraps(
             crate::worker::typing_row_surface(&mut hooks, &scan, base, log);
             crate::worker::streamer_mode_surface(&mut hooks, &scan, base, log);
         }
+        crate::worker::startup_splash_surface(&scan, base, log);
         member_nodes_surface(base, log);
         dm_name_surface(&scan, base, log);
         image_zoom_surface(&mut hooks, v, log);

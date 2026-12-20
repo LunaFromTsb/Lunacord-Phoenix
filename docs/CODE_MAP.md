@@ -1,5 +1,7 @@
 # Code map: which file does what
 
+StartupSplash: `crates/phoecord-plugins/src/startup_splash.rs` declares the optional plugin and its `title`/`logo_path` settings; `crates/phoecord-sigs/src/locate/startup_splash.rs` uniquely locates native welcome replay, title and encoded-image decoder; `crates/phoecord-loader/src/hooks/startup_splash.rs` substitutes branding only during a scoped native welcome replay (including Rise again previews). `crates/phoecord-loader/assets/startup-logo.png` is the supplied default logo. No copied native shaders or client assets are distributed.
+
 Checked against code: every source file has a row and every path in a first column exists (2026-12-16, script, `5586f736`: three duplicate rows were removed, `hooks/media_tint.rs` and `ui/contrast.rs` were added; the files the sigs `locate/*.rs` and `table/*.rs` glob rows cover were not listed one by one); before: 2026-12-13, script, `6b26c3fd`: the tree was diffed against this page, the sigs `table` and `hosted` files and the transport's `streamer_mode.rs` were missing and are added; rows naming removed plugins were fixed); the rows themselves were last read against the code on 23.11.2026 (`a965f75`) except those touched since. Whoever re-checks this document (or a section of it) against the code updates this line (rule in `AGENTS.md`).
 
 A reference to the repository: which file holds what, why it exists and what is easy to break in it. Also every config key, environment variable and on-disk file the app uses. This is a living document and describes the `main` branch.

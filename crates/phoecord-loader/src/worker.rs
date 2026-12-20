@@ -4378,6 +4378,52 @@ pub fn streamer_mode_surface(
 
 /// The theme's background picture (3.1.4): registered when the element, style and image builders
 /// are all found. What it draws is set by [`apply_background`].
+/// StartupSplash is Windows-only and optional. Its native hooks never touch theme or logger.
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub fn startup_splash_surface(scan: &crate::hooks::found::Scan<'_>, base: usize, log: &Logger) {
+    use phoecord_plugins::startup_splash::{DEFAULT_TITLE, ID};
+    use phoecord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    if !config.is_enabled(ID) {
+        return;
+    }
+    let result = (|| {
+        let target = scan
+            .structural
+            .ok_or("no structural locators")?
+            .targets
+            .startup_splash
+            .as_ref()
+            .map_err(Clone::clone)?;
+        scan.frame_requests().map_err(|e| e.to_string())?;
+        let allocator = scan.allocator().map_err(|e| e.to_string())?;
+        let table = config.plugins.get(ID);
+        let title = table
+            .and_then(|t| t.get("title"))
+            .and_then(|v| v.as_str())
+            .unwrap_or(DEFAULT_TITLE);
+        let logo = table
+            .and_then(|t| t.get("logo_path"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        // SAFETY: unique structural targets and the allocator belong to this running image.
+        unsafe {
+            crate::hooks::startup_splash::install(
+                target,
+                base,
+                base + allocator.rva as usize,
+                base + allocator.target.dealloc_rva as usize,
+                title,
+                logo,
+            )
+        }
+    })();
+    match result {
+        Ok(()) => log.log("startup splash: armed for the first rendered frame"),
+        Err(why) => log.log(&format!("startup splash: off ({why})")),
+    }
+}
+
 pub fn background_surface(
     hooks: &mut crate::hooks::view_wrap::ViewHooks,
     scan: &crate::hooks::found::Scan<'_>,

@@ -303,6 +303,8 @@ pub mod settings_title;
 #[cfg(feature = "dll")]
 pub mod shortcut;
 pub mod skip;
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub mod startup_splash;
 /// StreamerModeOnStream's switch: the client's own streamer mode setter at the next frame (P.73).
 pub mod streamer_mode;
 /// Layout and colours of a `div` of Lunacord's own (task 2.3.24).

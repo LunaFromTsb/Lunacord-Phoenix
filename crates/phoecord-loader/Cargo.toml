@@ -32,7 +32,7 @@ toml = "1.2"
 # The in-process `Network` (`net`): HTTPS for plugins' `rest` and `fetch` inside the client.
 ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }
 # oneko's sprite sheet (P.79), a GIF decoded once per run.
-image = { workspace = true, optional = true }
+image = { workspace = true, optional = true, features = ["webp"] }
 
 # `mprotect`, `process_vm_readv`, the stop-the-world signal (`linux`) and the IPC socket's peer
 # check (`pipe` on Unix, which the proxy uses too).
