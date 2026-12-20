@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 const SPOTIFY_API: &str = "api.spotify.com";
 
 /// Plugins that are on until the user switches them off. Everything else is off by default.
-pub const DEFAULT_ON: &[&str] = &["no_track"];
+pub const DEFAULT_ON: &[&str] = &["no_track", "startup_splash"];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -591,6 +591,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn startup_splash_defaults_on_but_an_explicit_opt_out_wins() {
+        assert!(Config::default().is_enabled("startup_splash"));
+        let sparse: Config = toml::from_str("").unwrap();
+        assert!(sparse.is_enabled("startup_splash"));
+        let off: Config = toml::from_str("[plugins.startup_splash]\nenabled = false\n").unwrap();
+        assert!(!off.is_enabled("startup_splash"));
     }
 
     #[test]

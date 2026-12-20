@@ -404,6 +404,15 @@ fn analyze(log: &Logger) -> Option<Report> {
         == version::ClientKind::Phoenix
         && !crate::hooks::skip::skipped("patches")
         && install_no_system_badge(log);
+    // The theme's palette goes in as soon as the structural result names `ManaTheme` (#1160): it
+    // needs nothing the signature table, the view wraps or the settings page find, and installed
+    // after them (seconds later on 2.0.x) the client's own colours showed first. Its colour remap
+    // and background picture follow at the old place ([`install_theme_late`]).
+    let early_theme = (version::ClientKind::of(&exe.to_string_lossy(), v.file_version.as_deref())
+        == version::ClientKind::Phoenix
+        && !crate::hooks::skip::skipped("patches"))
+    .then(|| install_theme_early(log))
+    .flatten();
     let text = pristine.as_deref().unwrap_or(text);
     log.log(&format!("using signature table {key}"));
     let mut missed = 0;
@@ -483,12 +492,13 @@ fn analyze(log: &Logger) -> Option<Report> {
         patched |= install_view_wraps(log, sigs, text, &v);
         if patches {
             patched |= install_settings_page(log, sigs, text, &v);
-            patched |= install_theme(log);
+            patched |= install_theme_late(log, early_theme);
             patched |= install_tweaks(log);
             patched |= install_no_accidental_calls(log);
             patched |= install_voice_join(log);
             patched |= install_gif_paste(log);
             patched |= install_super_reaction(log);
+            patched |= install_no_server_emojis(log);
             patched |= install_gif_picker_start(log);
             patched |= install_upload_button(log);
             patched |= install_stream_codecs(log);
@@ -790,7 +800,10 @@ fn install_context_menus(
                 push: base + f.rva as usize,
                 after_anchor: 0,
                 anchor_id: Some(crate::ui::context_menu::MESSAGE_ANCHOR_ID),
-                ids: IdSource::BuildCall(base + f.target.build_call_rva as usize),
+                ids: IdSource::BuildCall(
+                    base + f.target.build_call_rva as usize,
+                    menus.map_or(layout::BuildContext::UP_TO_101652, |m| m.context),
+                ),
                 // No push helper whose cleanup leads to the record's drop glue.
                 hide: None,
                 grows: Some(context_menu::Grow {
@@ -808,7 +821,10 @@ fn install_context_menus(
                     .after_anchor_rva
                     .map_or(0, |rva| base + rva as usize),
                 anchor_id: Some(crate::ui::context_menu::MESSAGE_ANCHOR_ID),
-                ids: IdSource::BuildCall(base + f.target.build_call_rva as usize),
+                ids: IdSource::BuildCall(
+                    base + f.target.build_call_rva as usize,
+                    menus.map_or(layout::BuildContext::UP_TO_101652, |m| m.context),
+                ),
                 hide: hide_deleted_actions(log, &scan, f.rva, base),
                 grows: None,
             }),
@@ -976,11 +992,38 @@ fn install_context_menus(
             }
             None => None,
         };
+        // Stable 2.0.101989 (#1136): a DM row's menu in the DM list has a builder of its own
+        // beside the user menu's; its user and channel ids are read there, and its finished Vec
+        // gets the user menu's entries. Only with a grow-mode user menu.
+        // Canary 2.0.102037 inlines that builder into the user builder's caller
+        // (`dm_menu_inline`), which takes the ids another way.
+        let grow_user = targets
+            .iter()
+            .any(|t| t.kind == MenuKind::User && t.grows.is_some());
+        let dm_builder = grow_user
+            .then(|| match found("dm_menu_builder") {
+                Some(Err(e)) => match found("dm_menu_inline") {
+                    Some(Ok(entry)) => Some(Ok((entry, true))),
+                    _ => Some(Err(e)),
+                },
+                other => other.map(|r| r.map(|entry| (entry, false))),
+            })
+            .flatten();
         let installed = match crate::hook::global().lock() {
             // SAFETY: every target is the unique match of its locator inside this image.
             Ok(mut set) => unsafe {
                 context_menu::prepare(&mut set, targets, item_size, icons, sink, hook_log)
             }
+            .map(|()| match dm_builder {
+                // SAFETY: the DM row menu builder `phoecord-sigs` found as the one other menu
+                // builder the user builder's callers run, inside this image.
+                Some(Ok((entry, inline))) => match unsafe { context_menu::hook_dm_builder(&mut set, entry, inline) } {
+                    Ok(()) => log.log("context menu: DM row menu builder hooked; DM rows get the user menu's entries"),
+                    Err(e) => log.log(&format!("context menu: DM row menu off ({e})")),
+                },
+                Some(Err(e)) => log.log(&format!("context menu: no DM row menu builder ({e})")),
+                None => {}
+            })
             .and_then(|()| set.install_all()),
             Err(_) => {
                 log.log("context menu: off (hook set poisoned)");
@@ -1818,10 +1861,20 @@ fn install_super_reaction(log: &Logger) -> bool {
                 return false;
             }
         };
+        use phoecord_sigs::locate::reactions::{BurstNitro, BurstPicker};
+        let (picker_id, new_at) = match toggle.picker {
+            BurstPicker::Id(at) => (Some(at), None),
+            BurstPicker::New(new) => (None, Some(new)),
+        };
         let at = super_reaction::Offsets {
             on: toggle.on,
-            id: toggle.id,
+            id: picker_id,
             shown: toggle.shown,
+            shown_too: toggle.shown_too,
+            nitro: match toggle.nitro {
+                BurstNitro::Next => super_reaction::Nitro::Next,
+                BurstNitro::Tag { offset, value } => super_reaction::Nitro::Tag { offset, value },
+            },
         };
         // SAFETY: a null module name returns the host exe's base, mapped for the life of the
         // process.
@@ -1829,8 +1882,10 @@ fn install_super_reaction(log: &Logger) -> bool {
         let installed = match crate::hook::global().lock() {
             // SAFETY: the target is the unique match of its locator in this image, and the
             // offsets come from the same function.
-            Ok(mut set) => unsafe { super_reaction::prepare(&mut set, base + toggle.model, at) }
-                .and_then(|()| set.install_all()),
+            Ok(mut set) => unsafe {
+                super_reaction::prepare(&mut set, base + toggle.model, new_at.map(|n| base + n), at)
+            }
+            .and_then(|()| set.install_all()),
             Err(_) => {
                 log.log(&format!("{id}: off (hook set poisoned)"));
                 return false;
@@ -1840,6 +1895,92 @@ fn install_super_reaction(log: &Logger) -> bool {
             Ok(()) => {
                 log.log(&format!(
                     "{id}: the reaction picker opens with Super Reaction on"
+                ));
+                true
+            }
+            Err(e) => {
+                log.log(&format!("{id}: not installed ({e})"));
+                false
+            }
+        }
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        let _ = log;
+        false
+    }
+}
+
+/// NoServerEmojis, if the user switched it on, from the structural `autocomplete` target.
+/// Returns whether it is in place.
+fn install_no_server_emojis(log: &Logger) -> bool {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        use crate::hooks::no_server_emojis::{self as hook, Shown};
+        use phoecord_transport::config::{Config, Paths, same_setting};
+        let id = hook::ID;
+        let Ok(cfg) = Config::load(&Paths::resolve().config) else {
+            return false;
+        };
+        if !cfg.is_enabled(id) {
+            return false;
+        }
+        let shown = Shown::parse(cfg.plugins.get(id).and_then(|table| {
+            table
+                .iter()
+                .find(|(key, _)| same_setting(key, hook::SHOWN))
+                .and_then(|(_, value)| value.as_str())
+        }));
+        match shown {
+            Shown::OnlyUnicode => {}
+            Shown::All => {
+                log.log(&format!("{id}: off (shownEmojis = all keeps every emoji)"));
+                return false;
+            }
+            Shown::CurrentServer => {
+                log.log(&format!(
+                    "{id}: off (shownEmojis = currentServer is not supported: an emoji match carries no server)"
+                ));
+                return false;
+            }
+        }
+        let found = match structural().map(|s| &s.targets.autocomplete) {
+            Some(Ok(v)) => v.clone(),
+            Some(Err(e)) => {
+                log.log(&format!("{id}: off ({e})"));
+                return false;
+            }
+            None => {
+                log.log(&format!("{id}: off (no structural locators on this build)"));
+                return false;
+            }
+        };
+        let at = hook::Offsets {
+            ptr: found.ptr,
+            end: found.end,
+            item_size: found.item_size,
+            kind: found.kind,
+            emoji: found.emoji,
+            id: found.id,
+        };
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let installed = match crate::hook::global().lock() {
+            // SAFETY: the target is the unique match of its locator in this image, the `:` collect
+            // step under the autocomplete builder, and the offsets come from its own loop and the
+            // emoji id helper its converter calls.
+            Ok(mut set) => unsafe { hook::prepare(&mut set, base + found.collect, at) }
+                .and_then(|()| set.install_all()),
+            Err(_) => {
+                log.log(&format!("{id}: off (hook set poisoned)"));
+                return false;
+            }
+        };
+        match installed {
+            Ok(()) => {
+                log.log(&format!(
+                    "{id}: server emoji are left out of the emoji autocomplete"
                 ));
                 true
             }
@@ -2112,10 +2253,11 @@ fn install_stream_codecs(log: &Logger) -> bool {
     }
 }
 
-/// CtrlEnterSend (P.87) and ComposerSelect (P.88), if the user switched either on, from the
-/// structural `ctrl_enter` targets: all four hooks or none, shared by both. ComposerSelect also
-/// needs the `text_selection` layout and the client's allocator; without them it stays off and
-/// CtrlEnterSend is installed alone. Returns whether the hooks are in place.
+/// CtrlEnterSend (P.87), ComposerSelect (P.88) and NoMaskedUrlPaste (P.37), if the user switched
+/// any on, from the structural `ctrl_enter` targets: all four hooks or none, shared by all three.
+/// ComposerSelect and NoMaskedUrlPaste also need the `text_selection` layout and the client's
+/// allocator, to read the selection and send keys; without them they stay off and CtrlEnterSend
+/// is installed alone. Returns whether the hooks are in place.
 fn install_ctrl_enter_send(
     log: &Logger,
     sigs: &[signatures::Signature],
@@ -2124,7 +2266,7 @@ fn install_ctrl_enter_send(
 ) -> bool {
     #[cfg(all(windows, target_arch = "x86_64"))]
     {
-        use crate::hooks::{ctrl_enter, line_select};
+        use crate::hooks::{ctrl_enter, line_select, no_masked_url_paste};
         use phoecord_transport::config::{Config, Paths};
         let cfg = Config::load(&Paths::resolve().config).unwrap_or_default();
         let enter = cfg.is_enabled(ctrl_enter::ID);
@@ -2134,7 +2276,8 @@ fn install_ctrl_enter_send(
         let archive_copy = crate::structural::layouts()
             .and_then(|layouts| layouts.selectable_text.as_ref().ok())
             .is_some_and(|layout| layout.copy_selection.is_some());
-        if !ctrl_enter::needs_dispatch(enter, select_on, archive_copy) {
+        let unmask_on = cfg.is_enabled(no_masked_url_paste::ID);
+        if !unmask_on && !ctrl_enter::needs_dispatch(enter, select_on, archive_copy) {
             return false;
         }
         let ids = match (enter, select_on) {
@@ -2167,8 +2310,16 @@ fn install_ctrl_enter_send(
         // SAFETY: a null module name returns the host exe's base, mapped for the life of the
         // process.
         let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
-        let select = if select_on {
-            let id = line_select::ID;
+        let select = if select_on || unmask_on {
+            // The key sender's setup, shared by ComposerSelect and NoMaskedUrlPaste.
+            let id = [
+                (select_on, line_select::ID),
+                (unmask_on, no_masked_url_paste::ID),
+            ]
+            .into_iter()
+            .filter_map(|(on, id)| on.then_some(id))
+            .collect::<Vec<_>>()
+            .join(", ");
             let scan = crate::hooks::found::Scan {
                 sigs,
                 text,
@@ -2185,13 +2336,15 @@ fn install_ctrl_enter_send(
             let image = crate::hooks::input_handler::image_range();
             // QuickReply declares Ctrl+Up/Down: while it is on they stay its keys.
             let quick_reply = cfg.is_enabled("quick_reply");
-            if quick_reply {
+            if quick_reply && select_on {
                 log.log(&format!(
-                    "{id}: Ctrl+Up/Down are left to QuickReply (on); only Ctrl+Shift+Up/Down are taken"
+                    "{}: Ctrl+Up/Down are left to QuickReply (on); only Ctrl+Shift+Up/Down are taken",
+                    line_select::ID
                 ));
             }
             // The key-down's layout, checked against the client's own destructor: the keys
-            // sent are copies of it, so anything unsure leaves ComposerSelect off.
+            // sent are copies of it, so anything unsure leaves ComposerSelect and
+            // NoMaskedUrlPaste off.
             let none = line_select::key_char_none(
                 &crate::hooks::detour::ProcessMemory,
                 base + found.drop_event,
@@ -2205,10 +2358,12 @@ fn install_ctrl_enter_send(
                         found.key_down.key, found.key_down.key_char
                     ));
                     Some(line_select::Setup {
+                        select: select_on,
+                        unmask: unmask_on,
                         layout,
                         whole: cfg
                             .plugins
-                            .get(id)
+                            .get(line_select::ID)
                             .and_then(|t| t.get(line_select::WHOLE_TEXT))
                             .and_then(|v| v.as_bool())
                             .unwrap_or(false),
@@ -2242,8 +2397,9 @@ fn install_ctrl_enter_send(
         } else {
             None
         };
-        let selects = select.is_some();
-        if !ctrl_enter::needs_dispatch(enter, selects, archive_copy) {
+        let selects = select.is_some() && select_on;
+        let unmasks = select.is_some() && unmask_on;
+        if !unmasks && !ctrl_enter::needs_dispatch(enter, selects, archive_copy) {
             return false;
         }
         let installed = match crate::hook::global().lock() {
@@ -2271,6 +2427,12 @@ fn install_ctrl_enter_send(
                     log.log(&format!(
                         "{}: Ctrl+Shift+Up/Down extend the selection and Ctrl+Up/Down move the caret by paragraph in the message box",
                         line_select::ID
+                    ));
+                }
+                if unmasks {
+                    log.log(&format!(
+                        "{}: a link pasted over selected text in the message box goes in plain",
+                        no_masked_url_paste::ID
                     ));
                 }
                 true
@@ -3701,16 +3863,24 @@ fn voice_user_card_surface(scan: &crate::hooks::found::Scan<'_>, base: usize, lo
 /// ShowHiddenThings' timeout mark (P.3). Registered only when one of them is on at start (the
 /// crown only where the client's own crown hook is not found) and the element functions (with
 /// their layout, to pin) are found. After PlatformIndicators' pills, which it keeps clear of.
-/// UserVoiceShow's voice badge (`showInMemberList`, Sunbird's voice-indicator) goes first.
+/// UserVoiceShow's voice badge (`showInMemberList`, the reference mod voice-indicator) goes first.
+///
+/// Returns whether the member list's marks can be drawn this way on this build (#1154): the
+/// locator found the rows' name builder and, when a plugin needing it is on, its calls were
+/// pointed at the hook. `false` puts `member_nodes` in `parts-off.json`.
 #[cfg(target_arch = "x86_64")]
-fn member_nodes_surface(base: usize, log: &Logger) {
+fn member_nodes_surface(base: usize, log: &Logger) -> bool {
     use crate::hooks::member_nodes;
     use phoecord_transport::config::{Config, Paths};
     // Only where the member list's rows are UI nodes (Discord 2.0.x): 0.1.0.2498's rows are GPUI
     // views, drawn on by the member-row and name-icon surfaces.
-    let Some(nodes) = crate::structural::layouts().and_then(|l| l.member_nodes.as_ref().ok())
-    else {
-        return;
+    let nodes = match crate::structural::layouts().map(|l| &l.member_nodes) {
+        Some(Ok(nodes)) => nodes,
+        Some(Err(e)) => {
+            log.log(&format!("member nodes: not on this build ({e})"));
+            return false;
+        }
+        None => return false,
     };
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
     let on = crate::ui::name::On {
@@ -3722,7 +3892,8 @@ fn member_nodes_surface(base: usize, log: &Logger) {
     let voice_on = config.is_enabled("user_voice_show")
         && crate::worker::plugin_flag(&config, "user_voice_show", "showInMemberList", true);
     if !on.force_owner_crown && !on.show_hidden_things && !platforms && !voice_on {
-        return;
+        // Located, so a plugin switched on (after a restart) draws.
+        return true;
     }
     let names = phoecord_plugins::names::shared_names();
     let hidden = phoecord_plugins::show_hidden_things::shared_hidden();
@@ -3807,11 +3978,17 @@ fn member_nodes_surface(base: usize, log: &Logger) {
         )
     };
     match done {
-        Ok(n) => log.log(&format!(
-            "member nodes: on ({n} calls; crown: {}, timeouts: {}, platforms: {platforms}, voice: {voice_on}, icons: {icons})",
-            on.force_owner_crown, on.show_hidden_things
-        )),
-        Err(e) => log.log(&format!("member nodes: off ({e})")),
+        Ok(n) => {
+            log.log(&format!(
+                "member nodes: on ({n} calls; crown: {}, timeouts: {}, platforms: {platforms}, voice: {voice_on}, icons: {icons})",
+                on.force_owner_crown, on.show_hidden_things
+            ));
+            true
+        }
+        Err(e) => {
+            log.log(&format!("member nodes: off ({e})"));
+            false
+        }
     }
 }
 
@@ -4164,14 +4341,19 @@ fn image_zoom_surface(
     let Some(settings) = Settings::from_config(&config) else {
         return;
     };
+    // A part left off is marked for the plugin list (#1205).
+    let off = |why: &str| {
+        phoecord_transport::parts::mark_off(phoecord_transport::parts::IMAGE_VIEWER);
+        log.log(&format!("image zoom: viewer off ({why})"));
+    };
     if let Err(e) = build_checked(v) {
-        return log.log(&format!("image zoom: viewer off ({e})"));
+        return off(&e);
     }
     let Some(layout) = image_zoom::for_build(v.file_version.as_deref()) else {
-        return log.log("image zoom: viewer off (no viewer layout for this build, 2.5.1)");
+        return off("no viewer layout for this build, 2.5.1");
     };
     if !image_zoom::wanted(&layout) {
-        return log.log("image zoom: viewer off (the zoom write is not confirmed for this build)");
+        return off("the zoom write is not confirmed for this build");
     }
     let out: crate::hooks::guard::LogFn =
         std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
@@ -4184,7 +4366,11 @@ fn image_zoom_surface(
 
 /// The built-in plugins whose member list marks need the server that is open.
 #[cfg(target_arch = "x86_64")]
-const OPEN_SERVER_PLUGINS: &[&str] = &["force_owner_crown", "show_hidden_things"];
+const OPEN_SERVER_PLUGINS: &[&str] = &[
+    "account_panel_server_profile",
+    "force_owner_crown",
+    "show_hidden_things",
+];
 
 /// Where the server list keeps the server that is open, when a plugin that marks the member list
 /// is on at start and the structural locator found it; the reader is configured with it. `None`
@@ -4255,20 +4441,35 @@ fn open_server_surface(
     }
 }
 
-/// The theme hook (2.3.1, from the client's start since 2.4.20): [`install_palette`] themes the
-/// client with `theme.toml` next to `config.toml` (the file the themes picker writes, 2.3.22),
-/// and a thread that reads the file again every `theme::POLL_INTERVAL`, so an edit or a
-/// pick applies without a restart (an emptied or removed file gives the client its own colours
-/// back). The detour goes on even when there is no `theme.toml` at start
+/// What [`install_theme_early`] leaves for [`install_theme_late`].
+#[cfg_attr(not(all(windows, target_arch = "x86_64")), allow(dead_code))]
+struct EarlyTheme {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    path: std::path::PathBuf,
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    config: std::path::PathBuf,
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    theme: crate::theme::Theme,
+    /// The palette hook is in.
+    palette: bool,
+}
+
+/// The theme hook (2.3.1, from the client's start since 2.4.20), first half: [`install_palette`]
+/// themes the client with `theme.toml` next to `config.toml` (the file the themes picker writes,
+/// 2.3.22). Run straight after the structural locators (#1160), before the signature table, the
+/// view wraps and the settings page: the palette hook needs only the structural `ManaTheme` (or,
+/// on 0.1.0.2208, the palette accessor's own locator), so a theme picked before the start is in
+/// before the client's first frame instead of after the view wraps (about 4 s later on 2.0.x
+/// without a table). The detour goes on even when there is no `theme.toml` at start
 /// ([`crate::theme::Theme::at_start`]): with nothing to paint a call costs one lock and one
 /// check, and the very first pick then applies live too. A locator miss or a refused target
-/// turns off only this hook. Not run on Phoenix yet (2.5.1); its first call logs the live tag and the first default
-/// colours.
-fn install_theme(log: &Logger) -> bool {
+/// turns off only this hook. `None` when the theme is off altogether (logged).
+fn install_theme_early(log: &Logger) -> Option<EarlyTheme> {
     #[cfg(all(windows, target_arch = "x86_64"))]
     {
         use crate::hooks::theme::ID;
         use phoecord_transport::config::Paths;
+        let started = Instant::now();
         let paths = Paths::resolve();
         // The release has no `themes/` folder: the loader writes its own copies on a first run
         // (ruling, 2026-12-01).
@@ -4294,7 +4495,7 @@ fn install_theme(log: &Logger) -> bool {
             }
             Err(e) => {
                 log.log(&format!("{ID}: off ({}: {e})", path.display()));
-                return false;
+                return None;
             }
         };
         theme.tint = crate::worker::client_tint(&paths.config, log);
@@ -4309,44 +4510,90 @@ fn install_theme(log: &Logger) -> bool {
                 path.display()
             ));
         }
-        // SAFETY: a null module name returns the host exe's base, mapped for `image_len()` bytes
-        // for the life of the process.
-        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
-        let len = image_len() as usize;
-        if base == 0 || len == 0 {
-            log.log(&format!("{ID}: off (cannot read the client image)"));
-            return false;
-        }
-        // SAFETY: as above; the image is only read.
-        let bytes = unsafe { std::slice::from_raw_parts(base as *const u8, len) };
-        let image = match crate::pe::Pe::parse_mapped(bytes)
-            .map_err(|e| e.to_string())
-            .and_then(|pe| {
-                crate::locators::Image::from_pe(&pe).ok_or_else(|| "no .text section".to_string())
-            }) {
-            Ok(image) => image,
+        let palette = match theme_image() {
+            Ok((base, image)) => install_palette(log, &image, base, &theme),
             Err(e) => {
                 log.log(&format!("{ID}: off ({e})"));
-                return false;
+                return None;
             }
         };
-        let palette = install_palette(log, &image, base, &theme);
-        let remap = install_colour_remap(log, &image, base, &theme);
+        log.log(&format!(
+            "{ID}: palette {} early, in {} ms (before the view wraps)",
+            if palette { "on" } else { "off" },
+            started.elapsed().as_millis()
+        ));
+        Some(EarlyTheme {
+            path,
+            config: paths.config,
+            theme,
+            palette,
+        })
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        let _ = log;
+        None
+    }
+}
+
+/// The client's base and its [`crate::locators::Image`], for the theme's locators.
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn theme_image() -> Result<(usize, crate::locators::Image<'static>), String> {
+    // SAFETY: a null module name returns the host exe's base, mapped for `image_len()` bytes
+    // for the life of the process.
+    let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+    let len = image_len() as usize;
+    if base == 0 || len == 0 {
+        return Err("cannot read the client image".into());
+    }
+    // SAFETY: as above; the image is only read, and stays mapped for the life of the process.
+    let bytes: &'static [u8] = unsafe { std::slice::from_raw_parts(base as *const u8, len) };
+    let pe = crate::pe::Pe::parse_mapped(bytes).map_err(|e| e.to_string())?;
+    let image =
+        crate::locators::Image::from_pe(&pe).ok_or_else(|| "no .text section".to_string())?;
+    Ok((base, image))
+}
+
+/// The theme hook's second half, at its place after the view wraps: the `[remap]` hook
+/// ([`install_colour_remap`]), the background picture (whose surface the view wraps add) and a
+/// thread that reads `theme.toml` again every `theme::POLL_INTERVAL`, so an edit or a pick
+/// applies without a restart (an emptied or removed file gives the client its own colours back).
+/// `early` is what [`install_theme_early`] did; `None` keeps the theme off.
+fn install_theme_late(log: &Logger, early: Option<EarlyTheme>) -> bool {
+    let Some(early) = early else {
+        return false;
+    };
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        use crate::hooks::theme::ID;
+        let EarlyTheme {
+            path,
+            config,
+            theme,
+            palette,
+        } = early;
+        let remap = match theme_image() {
+            Ok((base, image)) => install_colour_remap(log, &image, base, &theme),
+            Err(e) => {
+                log.log(&format!("{ID}: remap off ({e})"));
+                false
+            }
+        };
         crate::worker::apply_background(&theme, log);
         let background = crate::worker::BACKGROUND_ON.load(std::sync::atomic::Ordering::Relaxed);
         if palette || remap || background {
-            crate::worker::watch_theme(path, paths.config.clone(), theme);
+            crate::worker::watch_theme(path, config, theme);
         }
         palette || remap
     }
     #[cfg(not(all(windows, target_arch = "x86_64")))]
     {
         let _ = log;
-        false
+        early.palette
     }
 }
 
-/// The palette hook of [`install_theme`]: the theme from the client's start (2.4.20), a detour on
+/// The palette hook of [`install_theme_early`]: the theme from the client's start (2.4.20), a detour on
 /// `App::set_global::<ManaTheme>` and a flush in the overlay render, found by the structural
 /// locators; when they miss or their targets refuse, the palette accessor's detour of 2.3.1,
 /// found by its AOB (0.1.0.2208 only).
@@ -4419,7 +4666,7 @@ fn install_palette_accessor(
     }
 }
 
-/// The `[remap]` hook of [`install_theme`] (3.1.4): a detour on every copy of the client's colour
+/// The `[remap]` hook of [`install_theme_late`] (3.1.4): a detour on every copy of the client's colour
 /// builder. Goes on with an empty table too (one atomic load per colour), so a `[remap]` added
 /// later applies live. A locator miss or a refused target turns off only this hook.
 #[cfg(all(windows, target_arch = "x86_64"))]
@@ -4552,6 +4799,7 @@ fn install_view_wraps(
             if layout.profile_known() {
                 profile_surface(&mut hooks, &scan, base, log);
             } else {
+                phoecord_transport::parts::mark_off(phoecord_transport::parts::PROFILE_USER);
                 log.log(
                     "view wrap: profile off (the viewed user's offset is not known on this build); \
                      probing its state instead (`profile probe` lines)",
@@ -4576,7 +4824,7 @@ fn install_view_wraps(
                 crate::worker::member_row_surface(&mut hooks, &scan, base, log);
                 crate::worker::name_icons_surface(&mut hooks, &scan, base, log);
             } else {
-                log.log("view wrap: member rows off (no member row view on this build)");
+                log.log("view wrap: member rows off (no member row view on this build; 2.0.x: see `member nodes`)");
             }
             crate::worker::voice_row_surface(&mut hooks, &scan, base, log);
             crate::worker::member_count_surface(&mut hooks, &scan, base, log);
@@ -4588,7 +4836,7 @@ fn install_view_wraps(
             crate::worker::streamer_mode_surface(&mut hooks, &scan, base, log);
         }
         crate::worker::startup_splash_surface(&scan, base, log);
-        member_nodes_surface(base, log);
+        let member_nodes_on = member_nodes_surface(base, log);
         dm_name_surface(&scan, base, log);
         image_zoom_surface(&mut hooks, v, log);
         shortcut_surface(&mut hooks, log);
@@ -4622,6 +4870,14 @@ fn install_view_wraps(
             crate::worker::gif_provider_surface(&mut hooks, &scan, base, log);
             crate::worker::spotify_player_surface(&mut hooks, &scan, base, log);
         }
+        // On `PanelView`'s render with the account entries' own builders: it reads none of the
+        // panel's fields, only what the render leaves in `out`, so it needs no settings page
+        // (Stable 2.0.101989 started without one, and without the time on the voice panel).
+        crate::worker::call_timer_surface(&mut hooks, &scan, base, log);
+        crate::worker::account_profile_surface(&mut hooks, &scan, base, log);
+        // The plugins' buttons beside mute and deafen (#1159): pinned onto the panel stack, which
+        // needs no settings page either.
+        crate::worker::panel_buttons_surface(&mut hooks, &scan, base, log);
         // Not a view: its own inline hook.
         voice_user_card_surface(&scan, base, log);
         let rail_wanted = crate::worker::rail_wanted();
@@ -4664,15 +4920,25 @@ fn install_view_wraps(
                 }
             }
         }
+        // The member list is drawn on through the member row view (0.1.0.x) or the member name
+        // builder's node hooks (2.0.x); the plugin list warns only when both are off, and about
+        // RoleColorEverywhere's role headers when their builder is not located
+        // (`phoecord_transport::parts::REQUIRES`).
         if !views.is_some_and(|l| l.member_known()) {
             off.push(View::MemberRow.signature().to_string());
         }
+        if !member_nodes_on {
+            off.push(phoecord_transport::parts::MEMBER_NODES.to_string());
+        }
+        if !structural().is_some_and(|s| s.targets.member_header.is_ok()) {
+            off.push(phoecord_transport::parts::MEMBER_HEADER.to_string());
+        }
         // For the plugin list: `phoecord plugins` and the Plugins page say which plugins are on
         // with a part off here (#1154).
-        let status = phoecord_transport::parts::Status {
-            build: v.file_version.clone().unwrap_or_default(),
-            off,
-        };
+        // Plus the parts a plugin turned off at runtime (`parts::mark_off`, #1205).
+        off.extend(phoecord_transport::parts::runtime_off());
+        let status =
+            phoecord_transport::parts::Status::new(v.file_version.clone().unwrap_or_default(), off);
         phoecord_transport::parts::write(
             &phoecord_transport::config::Paths::resolve().data,
             &status,
@@ -4810,19 +5076,30 @@ fn locate_structural(log: &Logger, v: &version::ClientVersion, pristine: Option<
         return log.log("structural locators: cannot parse the mapped exe");
     };
     let cache = crate::structural::Cache::default_path(phoecord_core::portable::local_app_data());
-    let found =
-        crate::structural::cached_or(cache.as_deref(), &crate::structural::build_key(v), || {
-            crate::structural::locate(&pe, image.as_ptr() as usize, pristine)
-        });
-    let Some((targets, cached)) = found else {
+    // The fingerprint is read where the locators read (#1160): the file's `.text` when another
+    // DLL patched the running code, else the mapped image.
+    let probes = crate::structural::pe_probes(&pe, pristine);
+    let found = crate::structural::cached_checked(
+        cache.as_deref(),
+        &crate::structural::build_key(v),
+        &probes,
+        || crate::structural::locate(&pe, image.as_ptr() as usize, pristine),
+    );
+    let Some((targets, source)) = found else {
         return log
             .log("structural locators: not an x86-64 exe with a function table; signatures only");
     };
+    let cached = source == crate::structural::Source::Cached;
+    log.log(&match &source {
+        crate::structural::Source::Cached => "structural cache: hit".to_string(),
+        crate::structural::Source::Located { lookup } => format!("structural cache: {lookup}"),
+    });
     log.log(&format!(
-        "structural locators: {} in {} ms (source {})",
+        "structural locators: {} in {} ms (source {}, Lunacord Phoenix {})",
         if cached { "read from the cache" } else { "ran" },
         started.elapsed().as_millis(),
-        phoecord_sigs::SOURCE
+        phoecord_sigs::SOURCE,
+        crate::structural::PHOECORD
     ));
     let s = crate::structural::Structural { targets };
     for line in s.report() {

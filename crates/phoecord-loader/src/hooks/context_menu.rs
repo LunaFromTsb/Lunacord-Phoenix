@@ -85,8 +85,9 @@ mod grow;
 
 /// Where a menu's ids come from.
 pub enum IdSource {
-    /// The `call` (E8 rel32) of the build function, whose context holds the channel and message.
-    BuildCall(usize),
+    /// The `call` (E8 rel32) of the build function, whose context holds the channel and message
+    /// where the build's [`layout::BuildContext`] says.
+    BuildCall(usize, layout::BuildContext),
     /// The anchor entry's click handler: the offsets of the ids in its closure.
     Closure(ClosureIds),
     /// The entry of the user menu's builder (found by `phoecord-sigs`, the same on every build),
@@ -311,10 +312,21 @@ static BUILDER: AtomicUsize = AtomicUsize::new(0);
 /// The ids of the last message menu built (0: unknown).
 static CHANNEL: AtomicU64 = AtomicU64::new(0);
 static MESSAGE: AtomicU64 = AtomicU64::new(0);
+/// Where this build's message menu build context keeps the channel and message ids
+/// ([`layout::BuildContext`], set by [`prepare`]).
+static CONTEXT_CHANNEL_AT: AtomicUsize = AtomicUsize::new(layout::CONTEXT_CHANNEL);
+static CONTEXT_MESSAGE_AT: AtomicUsize = AtomicUsize::new(layout::CONTEXT_MESSAGE);
 /// The ids of the last user menu built (0: none, a DM has no server), and the builder's original.
 static USER: AtomicU64 = AtomicU64::new(0);
 static USER_GUILD: AtomicU64 = AtomicU64::new(0);
 static USER_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+/// The DM row menu (Stable 2.0.101989, #1136): its builder's original, the DM channel of the last
+/// one built (0: the last user menu was not a DM row's), and whether one was built and has not had
+/// Lunacord Phoenix's entries put in yet ([`grow::insert_dm`]).
+#[cfg_attr(not(windows), allow(dead_code))]
+static DM_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static DM_CHANNEL: AtomicU64 = AtomicU64::new(0);
+pub(super) static DM_PENDING: AtomicBool = AtomicBool::new(false);
 /// The server menu's id dispatcher's original (Discord 2.0.x, [`IdSource::Dispatcher`]).
 static DISPATCH_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 /// The server menu's submenu builder's original (Discord 2.0.x, [`IdSource::Dispatcher`]).
@@ -402,6 +414,36 @@ const LOG_USER_MISS: u32 = 8192;
 
 /// A user menu was built and has not had Lunacord's entries appended yet.
 static USER_PENDING: AtomicBool = AtomicBool::new(false);
+/// When the user or DM row menu's builder was last entered (ms since [`user_clock`]'s start; 0:
+/// never, or a message menu was built since): a user menu Vec told by its ids
+/// ([`grow::is_user_menu`]) gets the entries at any rows pass while this is fresh, every time the
+/// open menu is redrawn, not only at the first pass after a build.
+static USER_BUILT_AT: AtomicU64 = AtomicU64::new(0);
+/// How long after its builder ran a user menu Vec is taken as that menu's (a redraw of the open
+/// menu calls the builder again, which renews it).
+const USER_FRESH_MS: u64 = 30_000;
+
+/// Milliseconds since the first call, at least 1.
+fn user_clock() -> u64 {
+    static START: OnceLock<std::time::Instant> = OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis() as u64
+        + 1
+}
+
+/// The user or DM row menu's builder ran now.
+fn note_user_built() {
+    USER_BUILT_AT.store(user_clock(), Ordering::Relaxed);
+}
+
+/// Whether a user menu's builder ran in the last [`USER_FRESH_MS`] with a user id read, and no
+/// message menu was built since: a user menu Vec now is that menu's.
+pub(super) fn user_menu_fresh() -> bool {
+    let at = USER_BUILT_AT.load(Ordering::Relaxed);
+    at != 0 && USER.load(Ordering::Relaxed) != 0 && user_clock().saturating_sub(at) <= USER_FRESH_MS
+}
 /// The pushes through the user menu's helper since that build began (`return:id`), for the log
 /// when the build ends without an append (a place whose anchor is pushed elsewhere: the friends
 /// list on Linux 2.0.101321, 3.4.4).
@@ -417,6 +459,9 @@ const LOG_GROUP_FLAT: u32 = 1 << 19;
 const LOG_GROUP_ROW: u32 = 1 << 20;
 const LOG_GROUP_EMPTY: u32 = 1 << 21;
 const LOG_PANE: u32 = 1 << 22;
+#[cfg_attr(not(windows), allow(dead_code))]
+const LOG_FIRST_DM: u32 = 1 << 23;
+const LOG_TARGET_AT: u32 = 1 << 24;
 
 /// How often the entry list is asked for again (plugins turned on or off, a language change).
 const REFRESH: Duration = Duration::from_secs(3);
@@ -645,8 +690,10 @@ pub unsafe fn prepare(
         let mut shape = layout::RecordShape::ITEM.sized(item_size);
         let mut dispatched = false;
         let closure = match t.ids {
-            IdSource::BuildCall(site) => {
+            IdSource::BuildCall(site, context) => {
                 build_call = Some(site);
+                CONTEXT_CHANNEL_AT.store(context.channel, Ordering::Relaxed);
+                CONTEXT_MESSAGE_AT.store(context.message, Ordering::Relaxed);
                 hide = t.hide.map(|h| (index, h));
                 None
             }
@@ -1515,6 +1562,11 @@ extern "C" fn on_user(user: u64, guild: u64) {
         || (),
         || {
             remember_user(user, guild);
+            note_user_built();
+            DM_CHANNEL.store(0, Ordering::Relaxed);
+            // A user menu, not a DM row's: where one function builds both (Canary 2.0.102037), a
+            // call it took for a DM row's is undone.
+            DM_PENDING.store(false, Ordering::Relaxed);
             // The previous user menu got no entries: say once where its helper's pushes returned.
             if USER_PENDING.swap(true, Ordering::Relaxed)
                 && let Ok(mut pushes) = USER_PUSHES.try_lock()
@@ -1548,6 +1600,163 @@ extern "C" fn on_user(user: u64, guild: u64) {
     );
 }
 
+/// The DM row menu's builder was entered (Stable 2.0.101989, #1136): a user menu for `user` in the
+/// DM `channel`, no server. Its finished Vec gets the user menu's entries at whichever rows pass it
+/// reaches ([`grow::insert_dm`]).
+#[cfg_attr(not(windows), allow(dead_code))]
+extern "C" fn on_dm(user: u64, channel: u64) {
+    count_call(CALL_USER);
+    let Some(state) = STATE.get() else { return };
+    state.breaker.guard(
+        &state.log,
+        || (),
+        || {
+            remember_user(user, 0);
+            note_user_built();
+            let channel = if layout::plausible_user_id(channel) {
+                channel
+            } else {
+                0
+            };
+            DM_CHANNEL.store(channel, Ordering::Relaxed);
+            DM_PENDING.store(USER.load(Ordering::Relaxed) != 0, Ordering::Relaxed);
+            once(state, LOG_FIRST_DM, || {
+                format!(
+                    "context menu: first DM row menu built (user id {}, channel id {})",
+                    if USER.load(Ordering::Relaxed) != 0 {
+                        "read"
+                    } else {
+                        "not an id"
+                    },
+                    if channel != 0 { "read" } else { "not an id" }
+                )
+            });
+        },
+    );
+}
+
+/// The channel a user menu's click goes with: the DM row's whose menu it is, else the chat open.
+fn user_menu_channel() -> Option<u64> {
+    match DM_CHANNEL.load(Ordering::Relaxed) {
+        0 => crate::hooks::row_ui::last_channel(),
+        c => Some(c),
+    }
+}
+
+/// Detours the DM row menu's builder at `entry` (Stable 2.0.101989, #1136; `phoecord-sigs`'
+/// `dm_menu_builder`): it takes the user's id in `rdx` and the DM channel's in `r8`, by value.
+/// With `inline`, `entry` is the user builder's caller that builds DM rows' menus itself (Canary
+/// 2.0.102037, `dm_menu_inline`): the user's id in `rdx`, the server's in `r8` and the DM channel
+/// behind the fifth argument ([`on_dm_inline`]). Call after [`prepare`], before the set is
+/// installed.
+///
+/// # Safety
+/// `entry` must be the entry of that builder in the client's code, whole relocatable instructions
+/// first.
+#[cfg(windows)]
+pub unsafe fn hook_dm_builder(
+    set: &mut HookSet,
+    entry: usize,
+    inline: bool,
+) -> Result<(), HookError> {
+    if STATE.get().is_none_or(|s| {
+        !s.menus
+            .iter()
+            .any(|m| m.kind == MenuKind::User && m.grow.is_some())
+    }) {
+        return Err(HookError::Detour(
+            "no grow-mode user menu is prepared".into(),
+        ));
+    }
+    let detour = if inline {
+        dm_inline_entry as *const ()
+    } else {
+        dm_entry as *const ()
+    };
+    // SAFETY: forwarded from the caller's contract; the detour passes every argument register on.
+    let hook = unsafe { set.add(entry as *const (), detour) }?;
+    note_site("DM row menu builder", entry);
+    DM_ORIGINAL.store(hook.original() as usize, Ordering::Release);
+    Ok(())
+}
+
+#[cfg(windows)]
+/// The detour on the DM row menu's builder: keeps the user's id (`rdx`) and the channel's (`r8`),
+/// then runs the builder with every argument register as it came.
+#[unsafe(naked)]
+unsafe extern "C" fn dm_entry() {
+    std::arch::naked_asm!(
+        "push rcx",
+        "push rdx",
+        "push r8",
+        "push r9",
+        "sub rsp, 0x28",
+        "mov rcx, rdx",
+        "mov rdx, r8",
+        "call {hook}",
+        "add rsp, 0x28",
+        "pop r9",
+        "pop r8",
+        "pop rdx",
+        "pop rcx",
+        "jmp qword ptr [rip + {original}]",
+        hook = sym on_dm,
+        original = sym DM_ORIGINAL,
+    );
+}
+
+#[cfg(windows)]
+/// The detour on the user builder's caller that builds DM rows' menus itself (Canary 2.0.102037):
+/// hands [`on_dm_inline`] the user's id (`rdx`), the server's (`r8`) and the fifth argument (at
+/// `rsp + 0x28` on entry), then runs the function with every argument as it came.
+#[unsafe(naked)]
+unsafe extern "C" fn dm_inline_entry() {
+    std::arch::naked_asm!(
+        "push rcx",
+        "push rdx",
+        "push r8",
+        "push r9",
+        "sub rsp, 0x28",
+        "mov rcx, rdx",
+        "mov rdx, r8",
+        // The fifth argument: past the 0x28 bytes taken, the four registers kept, the return
+        // address and the 0x20 bytes of home space.
+        "mov r8, qword ptr [rsp + 0x70]",
+        "call {hook}",
+        "add rsp, 0x28",
+        "pop r9",
+        "pop r8",
+        "pop rdx",
+        "pop rcx",
+        "jmp qword ptr [rip + {original}]",
+        hook = sym on_dm_inline,
+        original = sym DM_ORIGINAL,
+    );
+}
+
+/// The DM channel a call of the inlined DM builder is for: with no server, the id at `+8` of what
+/// `channel` points to when its first byte is set (Canary 2.0.102037 builds the DM row's menu
+/// then, and the user menu otherwise).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn inline_dm_channel(guild: u64, channel: usize, mem: &dyn Memory) -> Option<u64> {
+    if guild != 0 || channel == 0 {
+        return None;
+    }
+    let mut set = [0u8];
+    if !mem.read(channel, &mut set) || set[0] == 0 {
+        return None;
+    }
+    mem.word(channel.checked_add(8)?).map(|id| id as u64)
+}
+
+/// [`on_dm`] for the inlined DM builder, when the call is for a DM row ([`inline_dm_channel`]).
+#[cfg_attr(not(windows), allow(dead_code))]
+extern "C" fn on_dm_inline(user: u64, guild: u64, channel: usize) {
+    if let Some(channel) = inline_dm_channel(guild, channel, &ProcessMemory) {
+        on_dm(user, channel);
+    }
+}
+
 /// Keeps the ids of the user menu being built; one that is not a snowflake (a DM has no server,
 /// a pointer is not an id) is stored as none.
 fn remember_user(user: u64, guild: u64) {
@@ -1566,13 +1775,33 @@ extern "C" fn on_build(ctx: usize, pair: usize) {
             once(state, LOG_FIRST_BUILD, || {
                 "context menu: first message menu built".into()
             });
-            let target = layout::read_target(ctx, |a| ProcessMemory.word(a));
-            let (c, m) = target.map_or((0, 0), |t| (t.channel_id, t.message_id));
-            if target.is_none() {
-                once(state, LOG_NO_TARGET, || {
-                    "context menu: the message menu's build context holds no channel/message ids"
-                        .into()
-                });
+            // Another menu is open now: no later Vec is the last user menu's.
+            USER_BUILT_AT.store(0, Ordering::Relaxed);
+            let first = layout::BuildContext {
+                channel: CONTEXT_CHANNEL_AT.load(Ordering::Relaxed),
+                message: CONTEXT_MESSAGE_AT.load(Ordering::Relaxed),
+            };
+            let target = layout::read_target(ctx, first, |a| ProcessMemory.word(a));
+            let (c, m) = target.map_or((0, 0), |(t, _)| (t.channel_id, t.message_id));
+            match target {
+                None => once(state, LOG_NO_TARGET, || {
+                    format!(
+                        "context menu: the message menu's build context holds no channel/message ids (at +{:#x}/+{:#x} nor another build's)",
+                        first.channel, first.message
+                    )
+                }),
+                Some((_, at)) => once(state, LOG_TARGET_AT, || {
+                    format!(
+                        "context menu: the message menu's channel and message ids read at build context +{:#x}/+{:#x}{}",
+                        at.channel,
+                        at.message,
+                        if at == first {
+                            ""
+                        } else {
+                            " (not where this build's layout says)"
+                        }
+                    )
+                }),
             }
             CHANNEL.store(c, Ordering::Relaxed);
             MESSAGE.store(m, Ordering::Relaxed);
@@ -1967,7 +2196,7 @@ fn click_of(menu: &Menu, template: &[u8]) -> Option<MenuClick> {
         return (user != 0).then_some(MenuClick::User {
             user_id: user,
             guild_id: (guild != 0).then_some(guild),
-            channel_id: crate::hooks::row_ui::last_channel(),
+            channel_id: user_menu_channel(),
         });
     }
     let Some(offsets) = &menu.closure else {
@@ -2732,6 +2961,44 @@ mod tests {
     }
 
     #[test]
+    fn the_inlined_dm_builder_reads_a_dm_channel_only_with_no_server() {
+        struct Info([u8; 16]);
+        impl Memory for Info {
+            fn read(&self, addr: usize, buf: &mut [u8]) -> bool {
+                let Some(at) = addr.checked_sub(0x1000) else {
+                    return false;
+                };
+                match self.0.get(at..at + buf.len()) {
+                    Some(bytes) => {
+                        buf.copy_from_slice(bytes);
+                        true
+                    }
+                    None => false,
+                }
+            }
+        }
+        let channel = 1_169_437_455_220_809_808_u64;
+        let mut dm = [0u8; 16];
+        dm[0] = 1;
+        dm[8..].copy_from_slice(&channel.to_le_bytes());
+        let mem = Info(dm);
+        assert_eq!(inline_dm_channel(0, 0x1000, &mem), Some(channel));
+        assert_eq!(
+            inline_dm_channel(42, 0x1000, &mem),
+            None,
+            "a server's user menu"
+        );
+        assert_eq!(inline_dm_channel(0, 0, &mem), None);
+        let mut none = dm;
+        none[0] = 0;
+        assert_eq!(
+            inline_dm_channel(0, 0x1000, &Info(none)),
+            None,
+            "no DM channel"
+        );
+    }
+
+    #[test]
     fn the_record_pass_names_its_record_size() {
         // The pass's prologue on 2.0.101441, then `imul r10, [rdx + 0x10], 0x498`, padded.
         let mut code = vec![
@@ -2931,6 +3198,21 @@ mod tests {
                 user_id: old_user,
                 guild_id: Some(old_guild),
                 channel_id: None
+            })
+        );
+        // A DM row's menu (2.0.101989, #1136): the click goes with the DM it was opened on, not
+        // the chat that is open.
+        let dm = 1_451_234_567_890_123_456_u64;
+        remember_user(user, 0);
+        DM_CHANNEL.store(dm, Ordering::Relaxed);
+        let click = click_of(&user_menu(), &[]);
+        DM_CHANNEL.store(0, Ordering::Relaxed);
+        assert_eq!(
+            click,
+            Some(MenuClick::User {
+                user_id: user,
+                guild_id: None,
+                channel_id: Some(dm)
             })
         );
     }

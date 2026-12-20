@@ -285,9 +285,7 @@ impl Modal {
             || items().any(|item| match item {
                 ModalItem::Text(t) | ModalItem::Muted(t) | ModalItem::Alert(t) => long(t),
                 ModalItem::Field { label, .. } => long(label),
-                ModalItem::Image { url, .. } => {
-                    !url.starts_with("data:image/") && long(url)
-                }
+                ModalItem::Image { url, .. } => !url.starts_with("data:image/") && long(url),
                 ModalItem::Row {
                     title, detail, tag, ..
                 } => long(title) || long(detail) || long(tag),

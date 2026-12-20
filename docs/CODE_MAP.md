@@ -854,3 +854,13 @@ Planned in 1.1; the table is filled as each item lands.
 | `PHOECORD_GUI_SANDBOX` | env | `<temp>/phoecord-gui-dry-run` | `phoecord-installer --dry-run`: the sandbox folder |
 
 `crates/phoecord-transport/src/archive_writer.rs`: bounded background MessageLogger text writer and image-copy queue; media-cache records enrich the original message by ID.
+
+The theme picker ships `themes/midnight-v2.toml` under the independent `midnight-v2` ID; this is the upstream Midnight snapshot, separate from the preserved custom Midnight. Upstream Cyberpunk assets and the Windows compatibility/plugin modules are synced through `8e7e15a0`.
+
+Upstream Windows/shared additions in this sync:
+
+- `crates/phoecord-plugins/src/{game_activity_toggle,muted_servers_activity_badge,account_panel_server_profile,timezone_db,no_masked_url_paste,no_server_emojis}.rs`: the new builtin plugin implementations; TimezoneDB uses the bundled `jiff` timezone database.
+- `crates/phoecord-loader/src/hooks/{no_masked_url_paste,no_server_emojis}.rs`: native Windows hooks for those plugins.
+- `crates/phoecord-loader/src/theme/cyberpunk_elements.rs`, `theme/cyberpunk/element-paths.txt`, `themes/cyberpunk.toml`, `themes/fonts/Rajdhani-*.ttf`: upstream Cyberpunk theme and its font assets.
+- `crates/phoecord-i18n/i18n/es/` and `crates/phoecord-plugins/i18n/es/`: Spanish translations, selected from the language picker.
+- `crates/phoecord-transport/src/config.rs::DEFAULT_ON`: includes `startup_splash`; explicit per-plugin disabled values still override defaults.

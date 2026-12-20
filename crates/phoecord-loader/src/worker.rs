@@ -436,7 +436,7 @@ pub fn prepare_linux_views(
         member_row_surface(&mut hooks, scan, base, log);
         name_icons_surface(&mut hooks, scan, base, log);
     } else {
-        log.log("view wrap: member rows off (no member row view on this build)");
+        log.log("view wrap: member rows off (no member row view on this build; 2.0.x: see `member nodes`)");
     }
     voice_row_surface(&mut hooks, scan, base, log);
     member_count_surface(&mut hooks, scan, base, log);
@@ -454,8 +454,11 @@ pub fn prepare_linux_views(
         account_surface(&mut hooks, scan, structural_settings_page(), base, log);
     }
     call_timer_surface(&mut hooks, scan, base, log);
+    #[cfg(target_arch = "x86_64")]
+    account_profile_surface(&mut hooks, scan, base, log);
     gif_provider_surface(&mut hooks, scan, base, log);
     spotify_player_surface(&mut hooks, scan, base, log);
+    panel_buttons_surface(&mut hooks, scan, base, log);
     avatar_surface(&mut hooks, scan, base, log);
     radial_status_surface(&mut hooks, scan, base, log);
     role_button_surface(&mut hooks, scan, base, log);
@@ -1532,7 +1535,7 @@ pub fn role_button_surface(
 /// (P.16, P.83; Discord 2.0.x): registered only when one of the two plugins is on at start and the
 /// element, text, style and click functions are found; each hooks its player's view render
 /// ([`crate::found::View::VoiceMessage`], [`crate::found::View::VideoPlayer`]), which only 2.0.x
-/// builds have. A click opens a voice message's link in the browser, or plays a video in
+/// builds have (the video player's is its component's render from 2.0.101652 on). A click opens a voice message's link in the browser, or plays a video in
 /// PictureInPicture's window.
 pub fn media_buttons_surface(
     hooks: &mut crate::hooks::view_wrap::ViewHooks,
@@ -1651,6 +1654,7 @@ pub fn quest_card_surface(
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
     let wanted = hide_nitro_clutter::wanted(&config);
     if cfg!(not(target_os = "linux")) && wanted.iter().any(|i| *i != Item::QuestCard) {
+        phoecord_transport::parts::mark_off(phoecord_transport::parts::NITRO_ROWS);
         log.log(&format!(
             "{ID} rows: off (hidden before the client's main, Linux only for now)"
         ));
@@ -2722,7 +2726,7 @@ pub fn prepare_unix_menus(
             push: base + f.rva as usize,
             after_anchor: 0,
             anchor_id: Some(layout::MESSAGE_ANCHOR_ID),
-            ids: IdSource::BuildCall(base + f.target.build_call_rva as usize),
+            ids: IdSource::BuildCall(base + f.target.build_call_rva as usize, menus.context),
             hide: None,
             grows: Some(context_menu::Grow {
                 pass: None,
@@ -2737,7 +2741,7 @@ pub fn prepare_unix_menus(
                 .after_anchor_rva
                 .map_or(0, |rva| base + rva as usize),
             anchor_id: Some(layout::MESSAGE_ANCHOR_ID),
-            ids: IdSource::BuildCall(base + f.target.build_call_rva as usize),
+            ids: IdSource::BuildCall(base + f.target.build_call_rva as usize, menus.context),
             hide: None,
             grows: None,
         }),
@@ -4655,6 +4659,109 @@ impl crate::hooks::call_timer::Elapsed for ProxyCall {
     }
 }
 
+/// AccountPanelServerProfile's press area (P.69): registered only when the plugin is enabled at
+/// start and the client's profile opener is located.
+#[cfg(target_arch = "x86_64")]
+pub fn account_profile_surface(
+    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+) {
+    use crate::hooks::{account_profile, element};
+    use phoecord_transport::config::{Config, Paths};
+    const ID: &str = phoecord_plugins::account_panel_server_profile::ID;
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    if !config.is_enabled(ID) {
+        return;
+    }
+    let found = scan.element_builders().and_then(|b| {
+        let styling = scan.element_styling()?;
+        scan.element_layout()?;
+        Ok((b, styling, scan.profile_press()?))
+    });
+    let (builders, styling, press) = match found {
+        Ok(found) => found,
+        Err(e) => {
+            log.log(&format!("account panel profile: off ({e})"));
+            return;
+        }
+    };
+    let abs = |rva: u32| base + rva as usize;
+    let mut workspace_type = [0u8; 16];
+    if !crate::hooks::abi::Memory::read(
+        &crate::hooks::ProcessMemory,
+        abs(press.workspace_type),
+        &mut workspace_type,
+    ) {
+        log.log("account panel profile: off (the workspace type cannot be read)");
+        return;
+    }
+    // SAFETY: each address is the unique match of that function's locator in this image, and the
+    // style's layout was located in it.
+    let (builders, client) = unsafe {
+        (
+            element::Builders::at(
+                abs(builders.rva),
+                abs(builders.target.push_child_rva),
+                abs(builders.target.into_any_rva),
+            )
+            .with_styling(element::Styling::at(
+                abs(styling.rva),
+                abs(styling.target.interactivity_rva),
+                abs(styling.target.default_style_rva),
+                abs(styling.target.alloc_rva),
+            ))
+            .with_layout(),
+            account_profile::Client {
+                open: std::mem::transmute::<usize, account_profile::Open>(abs(press.open)),
+                hovered: std::mem::transmute::<usize, account_profile::Hovered>(abs(
+                    press.hitbox_is_hovered
+                )),
+                interactivity: std::mem::transmute::<usize, element::Accessor>(abs(styling
+                    .target
+                    .interactivity_rva)),
+                alloc: std::mem::transmute::<
+                    usize,
+                    unsafe extern "C-unwind" fn(usize, usize) -> usize,
+                >(abs(styling.target.alloc_rva)),
+                listeners: press.mouse_down_listeners as usize,
+                propagate_event: press.propagate_event as usize,
+                workspace_type,
+            },
+        )
+    };
+    // The settings as they are now; as they were at start where no engine runs here.
+    fn settings(config: &phoecord_transport::config::Config) -> (bool, bool) {
+        use phoecord_plugins::account_panel_server_profile::PRIORITIZE;
+        let left = config
+            .plugins
+            .get(ID)
+            .and_then(|t| t.get(PRIORITIZE)?.as_bool());
+        (config.is_enabled(ID), left.unwrap_or(false))
+    }
+    let started = settings(&config);
+    let now = move || crate::start::engine().map_or(started, |e| settings(&e.cfg()));
+    let now = std::sync::Arc::new(now);
+    let left = now.clone();
+    let ask = account_profile::Ask {
+        enabled: Box::new(move || now().0),
+        left_too: Box::new(move || left().1),
+        own_user: Box::new(|| {
+            crate::start::engine().and_then(|e| e.shared.account.lock().ok()?.user_id)
+        }),
+        open_server: Box::new(crate::hooks::open_server::current),
+    };
+    let out: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    // SAFETY: the functions are the client's own, and each hook goes on the view it is made for.
+    let made =
+        unsafe { account_profile::hooks(crate::hooks::ProcessMemory, builders, client, ask, out) };
+    for (view, hook) in made.into_iter().flatten() {
+        hooks.add(view, hook);
+    }
+}
+
 /// The call timer on the account panel (2.3.16): registered only when `[plugins.call_timer]` is
 /// enabled at start and the functions it draws with are found. The frame functions are optional:
 /// without them the time moves only when the panel is drawn anyway.
@@ -4798,6 +4905,7 @@ fn prepare_linux_panel_stack(
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
     if !crate::ui::spotify_player::wanted(&config)
         && crate::ui::call_timer::wanted(&config).is_none()
+        && crate::hooks::panel_buttons::wanted(&config).is_empty()
     {
         return;
     }
@@ -5094,6 +5202,112 @@ pub fn spotify_player_surface(
     hooks.add(crate::found::View::AccountPanel, hook);
 }
 
+/// The plugins' buttons on the account panel, beside mute and deafen (#1159): pinned onto the
+/// panel stack from its wrapper hook ([`crate::hooks::panel_buttons`]). Registered when a button
+/// is wanted (`showButton` is not `false`) and the element, style, click and stack functions are
+/// found; otherwise `loader.log` says why and the quick toggles stay the way to flip the plugin.
+#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+pub fn panel_buttons_surface(
+    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    log: &Logger,
+) {
+    use crate::hooks::{element, panel_buttons};
+    use phoecord_transport::config::{Config, Paths};
+    if crate::hooks::skip::skipped("panel_buttons") {
+        return log.log("panel buttons: off (PHOECORD_SKIP)");
+    }
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    let wanted = panel_buttons::wanted(&config);
+    if wanted.is_empty() {
+        return;
+    }
+    let text = |e: crate::hooks::found::LocatorError| e.to_string();
+    let found = (|| {
+        let builders = scan.element_builders().map_err(text)?;
+        let label = scan.element_text().map_err(text)?;
+        let styling = scan.element_styling().map_err(text)?;
+        scan.element_layout().map_err(text)?;
+        let clicks = scan.element_clicks().map_err(text)?;
+        let host = settings_host_of_process()?;
+        Ok::<_, String>((builders, label, styling, clicks, host))
+    })();
+    let (found, label, styling, clicks, host) = match found {
+        Ok(found) => found,
+        Err(e) => return log.log(&format!("panel buttons: off ({e})")),
+    };
+    let abs = |rva: u32| base + rva as usize;
+    // SAFETY: each address is the unique match of that function's locator in this image, and the
+    // style's layout was located in it.
+    let builders = unsafe {
+        element::Builders::at(
+            abs(found.rva),
+            abs(found.target.push_child_rva),
+            abs(found.target.into_any_rva),
+        )
+        .with_text(abs(label.rva))
+        .with_styling(element::Styling::at(
+            abs(styling.rva),
+            abs(styling.target.interactivity_rva),
+            abs(styling.target.default_style_rva),
+            abs(styling.target.alloc_rva),
+        ))
+        .with_layout()
+        .with_clicks(crate::hooks::click::Clicks::at(
+            abs(clicks.target.interactivity_rva),
+            abs(clicks.target.alloc_rva),
+        ))
+    };
+    // The controller is the client's own icon; without it, its glyph.
+    let builders = match located_icons(base) {
+        Ok(icons) => builders.with_icons(icons),
+        Err(e) => {
+            log.log(&format!("panel buttons: no icons, glyphs only ({e})"));
+            builders
+        }
+    };
+    if !user_stack_hooks(scan, base, log) {
+        return log.log("panel buttons: off (no panel stack hook)");
+    }
+    let out: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    let names: Vec<&str> = wanted.iter().map(|b| b.plugin).collect();
+    // SAFETY: the builders are the client's own, with their styling, layout, icons and clicks.
+    let buttons = unsafe { panel_buttons::PanelButtons::new(builders, host, wanted, out) };
+    if !buttons.route() {
+        return log.log("panel buttons: off (the clicks are not routed)");
+    }
+    crate::hooks::user_stack::add_pin(buttons.clone());
+    // The mute button's place is read live, and the name beside it makes room; without them the
+    // buttons keep the fixed place of the default layout.
+    #[cfg(native_hooks)]
+    crate::hooks::element_ids::want_anchors(panel_buttons::ROOM);
+    hooks.add(
+        crate::found::View::AccountPanel,
+        panel_buttons::Entity(buttons),
+    );
+    log.log(&format!("panel buttons: on ({})", names.join(", ")));
+}
+
+/// Everywhere else there is no panel stack hook for the buttons (the structural hooks are
+/// x86-64's, Windows and Linux): they stay off.
+#[cfg(not(all(any(windows, target_os = "linux"), target_arch = "x86_64")))]
+pub fn panel_buttons_surface(
+    _hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    _scan: &crate::hooks::found::Scan<'_>,
+    _base: usize,
+    log: &Logger,
+) {
+    let config = phoecord_transport::config::Config::load(
+        &phoecord_transport::config::Paths::resolve().config,
+    )
+    .unwrap_or_default();
+    if !crate::hooks::panel_buttons::wanted(&config).is_empty() {
+        log.log("panel buttons: off (no panel stack hook on this platform)");
+    }
+}
+
 /// Everywhere else the card has no panel stack hook to ride on (the structural hooks are
 /// x86-64's, Windows and Linux): it stays off.
 #[cfg(not(all(any(windows, target_os = "linux"), target_arch = "x86_64")))]
@@ -5118,12 +5332,13 @@ pub fn role_colors_on(config: &phoecord_transport::config::Config) -> bool {
         && plugin_flag(config, "role_color_everywhere", "colorChatMessages", false)
 }
 
-/// Whether the header marks are on at start: (UserVoiceShow's speaker, MessageLatency's clock).
+/// Whether the header marks are on at start: (UserVoiceShow's speaker, the clocks of MessageLatency
+/// and TimezoneDB).
 pub fn header_marks_on(config: &phoecord_transport::config::Config) -> (bool, bool) {
     (
         config.is_enabled("user_voice_show")
             && plugin_flag(config, "user_voice_show", "showInMessages", true),
-        config.is_enabled("message_latency"),
+        config.is_enabled("message_latency") || config.is_enabled("timezone_db"),
     )
 }
 

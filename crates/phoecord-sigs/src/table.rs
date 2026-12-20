@@ -28,6 +28,11 @@ pub const NAMES: &[&str] = &[
     "element_input_into_any",
     "dismiss_build",
     "dismiss_register",
+    "profile_popout_open",
+    "profile_popout_workspace_type",
+    "press_hitbox_is_hovered",
+    "press_mouse_down_listeners",
+    "press_propagate_event",
     "layer_host_render",
     "member_row_build",
     "message_menu_push",
@@ -45,6 +50,8 @@ pub const NAMES: &[&str] = &[
     "user_menu_rows",
     "channel_menu_rows",
     "channel_menu_anchor",
+    "dm_menu_builder",
+    "dm_menu_inline",
     "voice_user_row",
     "user_panel_render",
     "user_panel_wrap",
@@ -154,6 +161,50 @@ pub fn locate(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Foun
         dismiss.as_ref().map(|d| d.register).map_err(Clone::clone),
     );
 
+    let popout = locate::profile_popout::profile_popout(ix);
+    put(
+        "profile_popout_open",
+        popout.as_ref().map(|p| p.open).map_err(Clone::clone),
+    );
+    put(
+        "profile_popout_workspace_type",
+        popout
+            .as_ref()
+            .map(|p| p.workspace_type)
+            .map_err(Clone::clone),
+    );
+
+    // How a press on a `Div` is listened for, as the native modal's backdrop does: offsets, not
+    // addresses, but for `Hitbox::is_hovered`.
+    let press = gpui.as_ref().map_err(Clone::clone).and_then(|g| {
+        let layouts = locate::gpui_layout::gpui_layouts(ix, g)
+            .map_err(|e| format!("needs the layouts ({e})"))?;
+        locate::modal::modal(ix, g.div_into_any, &layouts.div).map(|m| m.dismiss)
+    });
+    // Offsets, so they pass through no `rva`: put in their place once `put` is done.
+    let offsets = [
+        (
+            "press_mouse_down_listeners",
+            press
+                .as_ref()
+                .map(|d| d.mouse_down_listeners)
+                .map_err(Clone::clone),
+        ),
+        (
+            "press_propagate_event",
+            press
+                .as_ref()
+                .map(|d| d.propagate_event)
+                .map_err(Clone::clone),
+        ),
+    ];
+    put(
+        "press_hitbox_is_hovered",
+        press
+            .as_ref()
+            .map(|d| d.hitbox_is_hovered)
+            .map_err(Clone::clone),
+    );
     put("layer_host_render", locate::settings::settings_layer(ix));
     // Only the row builder of 0.1.0.2498's shape, `(out, &item, _, &view, ..)`: on Discord 2.0.x the
     // member row locator finds the name builder instead, `(user_id, ..) -> node`
@@ -214,6 +265,14 @@ pub fn locate(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Foun
             .map_err(Clone::clone)
             .and_then(|s| locate::settings::settings_sidebar_rows(ix, s.page_offset))
             .map(|rows| rows.push),
+    );
+    let at = found
+        .iter()
+        .position(|(name, _)| name == "layer_host_render")
+        .unwrap_or(found.len());
+    found.splice(
+        at..at,
+        offsets.map(|(name, value)| (name.to_owned(), value)),
     );
     found.extend(menus::target_names(ix, rva));
     found.extend(views::names(ix, rva));

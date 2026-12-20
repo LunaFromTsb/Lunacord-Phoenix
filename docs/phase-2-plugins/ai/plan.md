@@ -156,11 +156,11 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 ### P.36. MentionAvatars (owner: not assigned; 1.x)
 
-**Left:** everything. **Where:** chat input, message rows, reactions, pickers. **From:** 3.2.1.
+**Left:** the live check (2.5.1): with the plugin on, select a word in the message box, copy `https://example.com` and press Ctrl+V, then Shift+Insert: the word is replaced by the plain link; with the plugin off Phoenix should make `[word](https://example.com)` (if it does not, the plugin has nothing to do on Phoenix and is closed as such); a plain text paste over a selection and a link paste with nothing selected are unchanged; `loader.log` has `no_masked_url_paste: ... Backspace sent, selection deleted`. **Where:** chat input. **From:** 3.2.1. **Done:** `phoecord_plugins::no_masked_url_paste` (the switch), `hooks::no_masked_url_paste` (paste keys, link test), `line_select::Live::unmask` (Backspace through the client's key dispatch before the paste), `ui::clipboard::read_text`; no new locator: CtrlEnterSend's four hooks and the `text_selection` offsets.
 
 ### P.37. NoMaskedUrlPaste (owner: not assigned; 1.x)
 
-**Left:** everything. **Where:** chat input, message rows, reactions, pickers. **From:** 3.2.1.
+**Left:** the live check (2.5.1) on Linux x86-64, on X11 and on Wayland: select a word somewhere, middle-click the message box: nothing is pasted with the plugin on (`pasteScope = "always"`); with `"focus"`, a middle click into the box that already has the focus pastes and one into a box without it does not; the plugin off pastes as before; `loader.log` has `no_middle_click_paste: App::read_from_primary: read patched to "None"` or `no_middle_click_paste: a middle click pastes only into a field that already had the focus (...)`. Also: whether a bare gpui-base field (`field_primary`) is left with `"focus"` as expected, and whether the locators hold on 2.0.101652 and Canary (not checked: only Stable 2.0.101989 was read). **Where:** chat input, message rows, reactions, pickers. **From:** 3.2.1. **Done:** `phoecord_plugins::no_middle_click_paste` (the switch, `pasteScope`, `blocks`), `phoecord_sigs::locate::middle_paste` (`read_from_primary`, `middle_press`, `X86_NO_PRIMARY`), `hooks::middle_paste` (`plan`, `had_focus`, `disarms`, the System V press entry), `linux::entry::middle_paste`.
 
 ### P.38. NoMiddleClickPaste (owner: not assigned; 1.x)
 
@@ -168,7 +168,7 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 ### P.39. NoServerEmojis (owner: not assigned; 1.x)
 
-**Left:** everything. **Where:** chat input, message rows, reactions, pickers. **From:** 3.2.1.
+**Left:** the live check (typing `:` in a server shows no server emoji, Unicode ones and `@` mentions stay, the section headers and the selection follow the shorter list); `currentServer`, which needs each emoji match's server: a match carries only a section label, and the composer's channel is likely the builder's third argument, which it hands to every search. `phoecord sigs` finds "autocomplete builder" on Windows Stable 2.0.101989 (offline, 2026-12-20). **Where:** chat input, message rows, reactions, pickers. **From:** 3.2.1.
 
 ### P.40. NoTypingAnimation (owner: meeeooooowwwwwww (ruling 2026-12-12); 1.x)
 
@@ -264,9 +264,11 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 **Left:** the live confirmation (2.5.1): restart the client in a server's channel, then switch servers and come back; if Phoenix does not come back, the plugin is reopened.
 
-### P.62. MutedServersActivityBadge (owner: not assigned; 1.x)
+### P.62. MutedServersActivityBadge (owner: meeeooooowwwwwww, ruling 2026-12-19; 1.x)
 
-**Left:** everything. **Where:** rail, channel and member lists, roles, friends. **From:** 3.2.3.
+**Done:** `muted_servers_activity_badge`, Vencord's port (the badge of voice, streams, stages and activities, not unread or mention badges). On Stable 2.0.101989 one function sums up a server's activity and returns an empty answer for a muted server; `locate::muted_media` finds it from the mute check the server tooltip uses, and the loader turns the `test al, al` behind that call into `xor al, al`. Stand-in tests and the locator on the installed build.
+
+**Left:** the live comparison with the plugin off (with it on, the voice icon showed on a muted server). **Where:** rail, channel and member lists, roles, friends. **From:** 3.2.3.
 
 ### P.63. NoOnboardingDelay (owner: ken; 1.x)
 
@@ -300,9 +302,11 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 **Left:** everything. **Where:** rail, channel and member lists, roles, friends. **From:** 3.2.3.
 
-### P.69. AccountPanelServerProfile (owner: not assigned; 1.x)
+### P.69. AccountPanelServerProfile (owner: meeeooooowwwwwww (ruling 2026-12-19); 1.x)
 
-**Left:** everything. **Where:** account panel, profiles. **From:** 3.2.4.
+**Done:** `account_panel_server_profile`, Vencord's port: a right click on the account panel's avatar and name opens your profile popout for the open server (`locate::profile_popout`, `hooks::account_profile`), `prioritizeServerProfile` for the left click; stand-in tests; `sigs` finds the opener on Windows Stable 2.0.101989.
+
+**Left:** the live run; the opener on 2.0.101321 (a wider argument block) and 0.1.0.2498; Vencord's menu with the two "View … Profile" entries. **Where:** account panel, profiles. **From:** 3.2.4.
 
 ### P.70. BetterActivities (owner: ken; 1.x)
 

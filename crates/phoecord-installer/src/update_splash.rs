@@ -24,7 +24,7 @@ use std::process::Command;
 /// The command-line flag of the installer window that shows the splash:
 /// `--update-splash <version> --data <data folder> --lang <code>`.
 pub const FLAG: &str = "--update-splash";
-/// The "version" that makes the splash say PhoeCord is preparing, not updating: the first start
+/// The "version" that makes the splash say Lunacord Phoenix is preparing, not updating: the first start
 /// of the macOS Phoenix copy after an update, while the loader's targets are found (about ten
 /// seconds).
 pub const PREPARING: &str = "first-launch";
@@ -47,6 +47,20 @@ pub fn max_secs(version: &str) -> u64 {
         MAX_SECS
     }
 }
+/// After the client has started, the first-start splash waits for the client's own window, then
+/// stays this long (seconds) so the first frame settles behind it.
+pub const WINDOW_GRACE_SECS: f32 = 0.8;
+/// The most the first-start splash stays after the client started when no window of it is seen
+/// (seconds): it must not outlive Discord's window by long.
+pub const SETTLE_MAX_SECS: f32 = 8.0;
+
+/// Whether the first-start splash that was told the client started `since_started` seconds ago
+/// should fade out now: the client's window has been visible for [`WINDOW_GRACE_SECS`]
+/// (`window_seen_for`), or [`SETTLE_MAX_SECS`] passed without one.
+pub fn settle_over(since_started: f32, window_seen_for: Option<f32>) -> bool {
+    window_seen_for.is_some_and(|s| s >= WINDOW_GRACE_SECS) || since_started >= SETTLE_MAX_SECS
+}
+
 /// A [`START_FILE`] older than this is stale: [`finish`] ignores it.
 pub const FRESH_SECS: u64 = MAX_SECS;
 
@@ -180,12 +194,12 @@ pub fn current(data: &Path, now: u64) -> Option<Started> {
     (now.saturating_sub(s.at) < FRESH_SECS).then_some(s)
 }
 
-/// File an open PhoeCord window touches about every half second ([`touch_window`]).
+/// File an open Lunacord Phoenix window touches about every half second ([`touch_window`]).
 pub const WINDOW_FILE: &str = "window.alive";
 /// A [`WINDOW_FILE`] younger than this (seconds) means the window is open.
 const WINDOW_FRESH_SECS: u64 = 5;
 
-/// The PhoeCord window says it is open (call about twice a second).
+/// The Lunacord Phoenix window says it is open (call about twice a second).
 pub fn touch_window(data: &Path, now: u64) {
     let d = dir(data);
     if std::fs::create_dir_all(&d).is_ok() {
@@ -193,7 +207,7 @@ pub fn touch_window(data: &Path, now: u64) {
     }
 }
 
-/// Whether a PhoeCord window is open now: it touched [`WINDOW_FILE`] a moment ago, or (macOS) a
+/// Whether a Lunacord Phoenix window is open now: it touched [`WINDOW_FILE`] a moment ago, or (macOS) a
 /// `phoecord-installer` process runs (the splash's own copy has another name).
 pub fn window_open(data: &Path, now: u64) -> bool {
     let alive = std::fs::read_to_string(dir(data).join(WINDOW_FILE))
@@ -246,6 +260,14 @@ mod tests {
         assert_eq!(next("1.2.3", Some(&Outcome::Started), 3), Next::Close);
         let failed = Outcome::Failed { why: "x".into() };
         assert_eq!(next("1.2.3", Some(&failed), 3), Next::Failed);
+    }
+
+    #[test]
+    fn the_first_start_splash_leaves_soon_after_the_client_window() {
+        assert!(!settle_over(1.0, None), "no window yet: keep waiting");
+        assert!(!settle_over(2.0, Some(0.3)), "window just appeared");
+        assert!(settle_over(2.0, Some(WINDOW_GRACE_SECS)));
+        assert!(settle_over(SETTLE_MAX_SECS, None), "no window: hard stop");
     }
 
     #[test]

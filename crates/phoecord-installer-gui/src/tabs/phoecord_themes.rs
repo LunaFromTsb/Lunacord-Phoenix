@@ -58,15 +58,17 @@ pub struct Card {
 /// Credit line of a shipped theme. The `.toml` has no author field (its comments carry the
 /// attribution), so the setup knows them by id: Lunacord Phoenix's own, Midnight and system24 by refact0r (MIT,
 /// `LICENSES/MIT-midnight-discord.txt`, `LICENSES/MIT-system24.txt`) and ClearVision by the ClearVision Team (Apache-2.0,
-/// `LICENSES/Apache-2.0-clearvision.txt`).
+/// `LICENSES/Apache-2.0-clearvision.txt`). Cyberpunk is Lunacord Phoenix's own, after bielak's look (its
+/// docs say so; nothing of that theme is copied).
 pub fn credit(id: &str) -> Option<&'static str> {
     match id {
-        "midnight" | "system24" => Some("refact0r (MIT)"),
+        "midnight" | "midnight-v2" | "system24" => Some("refact0r (MIT)"),
         "catppuccin-latte" | "catppuccin-frappe" | "catppuccin-macchiato" | "catppuccin-mocha" => {
             Some("Catppuccin (MIT)")
         }
         "clearvision" => Some("ClearVision Team (Apache-2.0)"),
         "default" | "light" | "high-contrast" => Some("Lunacord Phoenix"),
+        "cyberpunk" => Some("Lunacord Phoenix, after bielak's Cyberpunk 2077"),
         _ => None,
     }
 }
@@ -117,7 +119,7 @@ fn read_theme(dir: &Path, id: &str) -> Option<Theme> {
 }
 
 /// The shipped themes first (in their own order), then the user's, each as a [`Card`]. `dir` is
-/// PhoeCord's themes folder and `active_file` the `theme.toml` next to `config.toml`; which card
+/// Lunacord Phoenix's themes folder and `active_file` the `theme.toml` next to `config.toml`; which card
 /// is active is the loader's own rule (`ui::themes::page`: the file whose bytes `theme.toml`
 /// holds; with no `theme.toml` at all, the default theme).
 pub fn cards(dir: &Path, active_file: &Path) -> Vec<Card> {

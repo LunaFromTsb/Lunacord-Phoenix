@@ -176,6 +176,15 @@ impl System for DrySystem {
     fn run_key_list(&self) -> Result<Vec<(String, String)>> {
         Ok(Vec::new())
     }
+    fn startup_approved_list(&self) -> Result<Vec<(String, Vec<u8>)>> {
+        Ok(Vec::new())
+    }
+    fn startup_approved_set(&self, _: &str, _: &[u8]) -> Result<()> {
+        Ok(())
+    }
+    fn startup_approved_delete(&self, _: &str) -> Result<()> {
+        Ok(())
+    }
     fn launchctl_load(&self, _: &Path) -> Result<()> {
         Ok(())
     }
@@ -367,10 +376,17 @@ pub fn read_status(mode: &Mode) -> Status {
         listen,
         proxy_exe_found: mode.is_dry() || proxy_exe.is_file(),
         proxy_exe,
+        // Off too when the user switched Lunacord Phoenix's entry off in Task Manager (StartupApproved).
         discord_autostart: !portable
             && log
                 .iter()
-                .any(|e| matches!(e.step, Step::DiscordRunKey { .. })),
+                .any(|e| matches!(e.step, Step::DiscordRunKey { .. }))
+            && !env.as_ref().is_some_and(|env| {
+                phoecord_installer::discord_autostart::disabled_in_task_manager(
+                    env,
+                    mode.system().as_ref(),
+                )
+            }),
         portable,
     }
 }
@@ -528,7 +544,8 @@ impl Backend {
                 if on {
                     da::set_opted_out(&env, false)?;
                     if let Some(t) = &target {
-                        da::enable(&env, sys.as_ref(), &log, t)?;
+                        // The user asked for it just now: no "disabled" state is carried over.
+                        da::enable_explicit(&env, sys.as_ref(), &log, t)?;
                     }
                     Ok(())
                 } else {

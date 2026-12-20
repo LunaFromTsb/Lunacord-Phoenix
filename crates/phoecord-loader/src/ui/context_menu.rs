@@ -14,9 +14,9 @@
 //! on plain bytes.
 
 /// The largest entry record of any build and menu ([`RecordShape::size`]), for the buffers that
-/// hold one: Discord 2.0.x's server menu records are 0x488 bytes (2.0.101321) or 0x498 bytes
-/// (2.0.101441).
-pub const ITEM_MAX: usize = 0x498;
+/// hold one: Discord 2.0.x's server menu records are 0x488 bytes (2.0.101321), 0x498 bytes
+/// (2.0.101441) or 0x4b0 bytes (Stable 2.0.101989).
+pub const ITEM_MAX: usize = 0x4b0;
 /// The handler: `Rc<dyn Fn>` data pointer (to the `RcBox`) and vtable.
 pub const HANDLER_RC: usize = 0x10;
 pub const HANDLER_VTABLE: usize = 0x18;
@@ -26,9 +26,41 @@ pub const LABEL_LEN: usize = 0xc0;
 /// The element id, inline: a length byte and up to [`ID_MAX`] bytes, 16 bytes in all.
 pub const ELEMENT_ID: usize = 0xc8;
 pub const ID_MAX: usize = 15;
-/// Offsets of the channel and message ids (`u64`) in the build function's context (`rdx`).
+/// Offsets of the channel and message ids (`u64`) in the message menu build function's context
+/// (`rdx`) up to Stable 2.0.101652 ([`BuildContext::UP_TO_101652`]).
 pub const CONTEXT_CHANNEL: usize = 0x80;
 pub const CONTEXT_MESSAGE: usize = 0x88;
+
+/// Where the message menu's build context (the builder's second argument) keeps the channel and
+/// message ids (`u64`) of the message the menu is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BuildContext {
+    pub channel: usize,
+    pub message: usize,
+}
+
+impl BuildContext {
+    /// 0.1.0.2208 to Stable 2.0.101652: the channel at `+0x80`, the message at `+0x88`.
+    pub const UP_TO_101652: BuildContext = BuildContext {
+        channel: CONTEXT_CHANNEL,
+        message: CONTEXT_MESSAGE,
+    };
+    /// Stable 2.0.101989 (#1186): two words were put in before them, the channel is at `+0x90`
+    /// and the message at `+0x98`. Read in its code: the builder (rva `0x60f0a8a`) copies
+    /// `ctx+0x90` and `ctx+0x98` into the environment of its action items' map (`0x6241d72`),
+    /// whose "end-poll-early" item takes both by value (channel, message) and whose "copy-link",
+    /// "copy-id", "share-link" and "pin" items capture `ctx+0x98` alone, which their click looks
+    /// up among the chat's messages. `+0x80` is no longer an id there (the builder passes it to a
+    /// lookup by value) and `+0x88` is a struct passed by address, so the old offsets read no
+    /// snowflakes and the menu got no Lunacord Phoenix entries.
+    pub const FROM_101989: BuildContext = BuildContext {
+        channel: 0x90,
+        message: 0x98,
+    };
+    /// Every layout a build was read with, tried in turn when a build's own misses (a build
+    /// nobody read yet may keep either).
+    pub const KNOWN: [BuildContext; 2] = [BuildContext::UP_TO_101652, BuildContext::FROM_101989];
+}
 
 /// Where the ids sit in a native anchor entry's click handler: offsets into its closure (the value
 /// of its `RcBox`, at `+0x10`). Found live on Phoenix 0.1.0.2208 (2.3.11).
@@ -54,6 +86,8 @@ pub struct MenuLayout {
     pub channel: ClosureIds,
     /// The server menu's "Mark As Read" entry: the server.
     pub server: ClosureIds,
+    /// Where the message menu's build context keeps the channel and message ids.
+    pub context: BuildContext,
 }
 
 /// Phoenix 0.1.0.2208, found live (2.3.5, 2.3.11).
@@ -74,6 +108,7 @@ pub const LAYOUT_2208: MenuLayout = MenuLayout {
         guild: Some(0x0),
         channel: None,
     },
+    context: BuildContext::UP_TO_101652,
 };
 
 /// Phoenix 0.1.0.2498, read from the code (2.4.21): the record grew by one 0x18-byte field after
@@ -98,6 +133,7 @@ pub const LAYOUT_2498: MenuLayout = MenuLayout {
         guild: Some(0x0),
         channel: None,
     },
+    context: BuildContext::UP_TO_101652,
 };
 
 /// The menu layout of the build `file_version` (`None` for a build nobody checked).
@@ -120,11 +156,27 @@ pub const LAYOUT_101652: MenuLayout = MenuLayout {
     ..LAYOUT_2498
 };
 
+/// Stable 2.0.101989 (issue #1136): records of 0x220 bytes, 8 bytes more props than 2.0.101652
+/// past the element id (the icon at `+0x1f8`, decoded with the size). Read in its code: the
+/// `MenuItem::Action` constructor keeps the props at `+0x20` and the handler at `+0x10`,
+/// `MenuItemProps::new` writes the label at props `+0x90` (record `+0xb0`), `with_id` the element
+/// id at props `+0xa8` (record `+0xc8`), and the channel menu's Copy Link handler reads the
+/// channel at closure `+0x38`. Without it the user, channel and message menus were off on that
+/// build, PinDMs' "Pin DMs" entries with them.
+/// Its message menu's build context keeps the ids 0x10 bytes further on
+/// ([`BuildContext::FROM_101989`], #1186).
+pub const LAYOUT_101989: MenuLayout = MenuLayout {
+    item_size: 0x220,
+    context: BuildContext::FROM_101989,
+    ..LAYOUT_2498
+};
+
 /// The layout of a build whose structural record size is `size`: 0.1.0.2498's for 0x210
-/// (2.0.101321, 2.0.101329: the same props at +0x20), [`LAYOUT_101652`] for 0x218. The closures'
-/// ids are read the same way; a menu whose own targets miss stays off.
+/// (2.0.101321, 2.0.101329: the same props at +0x20), [`LAYOUT_101652`] for 0x218,
+/// [`LAYOUT_101989`] for 0x220. The closures' ids are read the same way; a menu whose own targets
+/// miss stays off.
 pub fn layout_of_size(size: usize) -> Option<MenuLayout> {
-    [LAYOUT_2498, LAYOUT_101652]
+    [LAYOUT_2498, LAYOUT_101652, LAYOUT_101989]
         .into_iter()
         .find(|l| l.item_size == size)
 }
@@ -162,7 +214,7 @@ pub struct MenuTarget {
 /// The first and last moments a plausible id was made, in ms since Discord's epoch: Discord's
 /// launch (2015-05-01) and 2040-01-01. A wrong context offset reads a pointer, a length or a tag,
 /// which lands far outside; a channel, message, account or server of any age is inside. (Until
-/// 1.2.0 ids from before 2020 were refused, so a server channel made in 2019 had no PhoeCord
+/// 1.2.0 ids from before 2020 were refused, so a server channel made in 2019 had no Lunacord Phoenix
 /// entries in its message menu, and none made after 2026 would have had any.)
 const PLAUSIBLE: std::ops::Range<u64> = 10_368_000_000..788_918_400_000;
 
@@ -178,15 +230,32 @@ pub fn plausible_user_id(v: u64) -> bool {
     plausible_snowflake(v)
 }
 
-/// The channel and message ids from the build function's context at `ctx`, read through `word`;
-/// `None` when either is unreadable or does not look like a snowflake.
-pub fn read_target(ctx: usize, word: impl Fn(usize) -> Option<usize>) -> Option<MenuTarget> {
-    let channel_id = word(ctx.checked_add(CONTEXT_CHANNEL)?)? as u64;
-    let message_id = word(ctx.checked_add(CONTEXT_MESSAGE)?)? as u64;
+/// The channel and message ids from the build function's context at `ctx` where `at` says they
+/// are, read through `word`; `None` when either is unreadable or does not look like a snowflake.
+pub fn read_target_at(
+    ctx: usize,
+    at: BuildContext,
+    word: impl Fn(usize) -> Option<usize>,
+) -> Option<MenuTarget> {
+    let channel_id = word(ctx.checked_add(at.channel)?)? as u64;
+    let message_id = word(ctx.checked_add(at.message)?)? as u64;
     (plausible_snowflake(channel_id) && plausible_snowflake(message_id)).then_some(MenuTarget {
         channel_id,
         message_id,
     })
+}
+
+/// The channel and message ids from the build context at `ctx`: where the build's layout `first`
+/// keeps them, else where another build does ([`BuildContext::KNOWN`]), with the layout they were
+/// read at; `None` when no layout holds two snowflakes.
+pub fn read_target(
+    ctx: usize,
+    first: BuildContext,
+    word: impl Fn(usize) -> Option<usize>,
+) -> Option<(MenuTarget, BuildContext)> {
+    std::iter::once(first)
+        .chain(BuildContext::KNOWN.into_iter().filter(|c| *c != first))
+        .find_map(|at| read_target_at(ctx, at, &word).map(|t| (t, at)))
 }
 
 /// The 16 inline bytes of an element id: its length, then the bytes, zero padded. `None` when the
@@ -309,6 +378,17 @@ impl RecordShape {
         ..RecordShape::SERVER_2_0
     };
 
+    /// Stable 2.0.101989's server menu record: the id and label where they were, 0x4b0 bytes. The
+    /// submenu record constructor sets `+0x49f`, the server builder stores `+0x4a4` right after
+    /// it ("Notification Settings"), and `xor al, 1; mov [record + 0x49e], al` follows "Mark As
+    /// Read" (its server's unread test).
+    pub const SERVER_2_0_4B0: RecordShape = RecordShape {
+        size: 0x4b0,
+        submenu: Some((0x49f, 0x4a4)),
+        disabled: Some(0x49e),
+        ..RecordShape::SERVER_2_0
+    };
+
     /// The 2.0.x server menu's shape for records of `size` bytes, the size the menu's
     /// record-to-item pass multiplies by; `None` for a size no build was read with.
     #[must_use]
@@ -316,6 +396,7 @@ impl RecordShape {
         match size {
             0x488 => Some(RecordShape::SERVER_2_0),
             0x498 => Some(RecordShape::SERVER_2_0_498),
+            0x4b0 => Some(RecordShape::SERVER_2_0_4B0),
             _ => None,
         }
     }
@@ -705,7 +786,7 @@ mod tests {
     #[test]
     fn ids_of_any_age_are_plausible() {
         // An account from 2016, a server from 2017, a channel from 2019 (whose message menu had no
-        // PhoeCord entries while 2020 was the floor), and one of 2027.
+        // Lunacord Phoenix entries while 2020 was the floor), and one of 2027.
         for id in [
             168_290_535_847_493_632,
             336_081_411_050_045_440,
@@ -886,6 +967,18 @@ mod tests {
         assert_eq!(canary.element_id, shape.element_id);
         assert_eq!(RecordShape::server(0x488), Some(shape));
         assert_eq!(RecordShape::server(0x490), None);
+        // Stable 2.0.101989's 0x4b0-byte records: the same id and label, the submenu byte at
+        // +0x49f and the clickable one at +0x4a4.
+        let stable = RecordShape::server(0x4b0).unwrap();
+        let mut record = vec![0u8; stable.size];
+        record[0x4a4] = 1;
+        assert!(stable.set_submenu(&mut record, true));
+        assert_eq!((record[0x49f], record[0x4a4]), (1, 0));
+        assert_eq!(
+            (stable.element_id, stable.label_ptr),
+            (shape.element_id, shape.label_ptr)
+        );
+        const { assert!(RecordShape::SERVER_2_0_4B0.size <= ITEM_MAX) };
         // Not a dispatcher entry: a click on the submenu itself sends nothing.
         assert_eq!(
             phoecord_entry(SUBMENU_ID.as_bytes(), &[inline_id("phoecord-0").unwrap()]),
@@ -1035,7 +1128,11 @@ mod tests {
     #[test]
     fn a_server_record_copied_from_a_disabled_anchor_is_enabled() {
         // "Mark As Read" on a server with nothing unread: its disabled byte set.
-        for shape in [RecordShape::SERVER_2_0, RecordShape::SERVER_2_0_498] {
+        for shape in [
+            RecordShape::SERVER_2_0,
+            RecordShape::SERVER_2_0_498,
+            RecordShape::SERVER_2_0_4B0,
+        ] {
             let mut template = vec![0u8; shape.size];
             let at = shape.disabled.unwrap();
             template[at] = 1;
@@ -1157,15 +1254,84 @@ mod tests {
         };
         // The owner's ids from the live check.
         let (c, m) = (1219803441186996275, 1574877017390981191);
+        let old = BuildContext::UP_TO_101652;
         assert_eq!(
-            read_target(ctx, mem(c, m)),
-            Some(MenuTarget {
-                channel_id: c,
-                message_id: m
-            })
+            read_target(ctx, old, mem(c, m)),
+            Some((
+                MenuTarget {
+                    channel_id: c,
+                    message_id: m
+                },
+                old
+            ))
         );
-        assert_eq!(read_target(ctx, mem(c, 0x20)), None, "not a snowflake");
-        assert_eq!(read_target(ctx, |_| None), None, "unreadable");
+        assert_eq!(read_target(ctx, old, mem(c, 0x20)), None, "not a snowflake");
+        assert_eq!(read_target(ctx, old, |_| None), None, "unreadable");
+    }
+
+    /// A build context as Stable 2.0.101989's message menu builder gets it (#1186): a pointer at
+    /// `+0x80`, a struct from `+0x88`, the channel at `+0x90`, the message at `+0x98`.
+    fn context_101989(ctx: usize, channel: u64, message: u64) -> impl Fn(usize) -> Option<usize> {
+        move |a: usize| match a.checked_sub(ctx)? {
+            0x80 => Some(0x0000_01d4_5a3c_2e80),
+            0x88 => Some(0x0000_0000_0000_0003),
+            0x90 => Some(channel as usize),
+            0x98 => Some(message as usize),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn the_target_of_2_0_101989_is_read_0x10_bytes_further_on() {
+        let ctx = 0x7000;
+        let (c, m) = (1219803441186996275, 1574877017390981191);
+        let mem = context_101989(ctx, c, m);
+        assert_eq!(LAYOUT_101989.context, BuildContext::FROM_101989);
+        assert_eq!(
+            read_target_at(ctx, BuildContext::UP_TO_101652, &mem),
+            None,
+            "the old offsets read no ids there (loader.log: the build context holds no ids)"
+        );
+        let want = MenuTarget {
+            channel_id: c,
+            message_id: m,
+        };
+        assert_eq!(
+            read_target(ctx, LAYOUT_101989.context, &mem),
+            Some((want, BuildContext::FROM_101989))
+        );
+        // A build whose layout says the old offsets still finds them where 101989 keeps them.
+        assert_eq!(
+            read_target(ctx, BuildContext::UP_TO_101652, &mem),
+            Some((want, BuildContext::FROM_101989))
+        );
+    }
+
+    #[test]
+    fn older_builds_keep_the_target_at_0x80() {
+        for layout in [LAYOUT_2208, LAYOUT_2498, LAYOUT_101652] {
+            assert_eq!(layout.context, BuildContext::UP_TO_101652);
+        }
+        assert_eq!(
+            layout_of_size(0x210).map(|l| l.context),
+            Some(BuildContext::UP_TO_101652)
+        );
+        assert_eq!(
+            layout_of_size(0x220).map(|l| l.context),
+            Some(BuildContext::FROM_101989)
+        );
+        // The build's own offsets come first: where both would read snowflakes, they win.
+        let ctx = 0x9000;
+        let (c, m) = (1_219_803_441_186_996_275_u64, 1_574_877_017_390_981_191_u64);
+        let both = move |a: usize| match a - ctx {
+            0x80 | 0x90 => Some(c as usize),
+            0x88 | 0x98 => Some(m as usize + 1),
+            _ => None,
+        };
+        let old = read_target(ctx, BuildContext::UP_TO_101652, both).map(|(_, at)| at);
+        assert_eq!(old, Some(BuildContext::UP_TO_101652));
+        let new = read_target(ctx, BuildContext::FROM_101989, both).map(|(_, at)| at);
+        assert_eq!(new, Some(BuildContext::FROM_101989));
     }
 
     #[test]
@@ -1187,7 +1353,7 @@ mod tests {
         // 0x218 bytes on Stable 2.0.101652 (task 2.4.34), 0x210 on 2.0.101321.
         assert_eq!(layout_of_size(0x218), Some(LAYOUT_101652));
         assert_eq!(layout_of_size(0x210), Some(LAYOUT_2498));
-        assert_eq!(layout_of_size(0x220), None, "a size nobody read");
+        assert_eq!(layout_of_size(0x228), None, "a size nobody read");
         assert_eq!(LAYOUT_101652.channel.channel, Some(0x38));
         let shape = RecordShape::ITEM.sized(LAYOUT_101652.item_size);
         let template = vec![0x5a; 0x218];
@@ -1204,5 +1370,57 @@ mod tests {
             "the bytes past 2.0.101321's record are the template's"
         );
         assert_eq!(USER_GROW_ANCHORS[0], USER_SECTION_ANCHOR_ID);
+    }
+
+    /// The build watch's `phoecord sigs` fails a build whose menu record size has no layout or
+    /// shape here: its lists are these.
+    #[cfg(any(target_arch = "x86_64", target_os = "macos"))]
+    #[test]
+    fn the_build_check_knows_every_record_size_the_menus_have_a_layout_for() {
+        use phoecord_sigs::check::{MENU_ITEM_SIZES, SERVER_RECORD_SIZES};
+        let items: Vec<usize> = [LAYOUT_2498, LAYOUT_101652, LAYOUT_101989]
+            .iter()
+            .map(|l| l.item_size)
+            .collect();
+        assert_eq!(items, MENU_ITEM_SIZES);
+        for &size in MENU_ITEM_SIZES {
+            assert!(layout_of_size(size).is_some(), "{size:#x}");
+        }
+        for &size in SERVER_RECORD_SIZES {
+            assert!(RecordShape::server(size).is_some(), "{size:#x}");
+        }
+        for size in (0x400..0x600).step_by(8) {
+            assert_eq!(
+                RecordShape::server(size).is_some(),
+                SERVER_RECORD_SIZES.contains(&size),
+                "{size:#x}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_record_of_2_0_101989_keeps_its_handler_label_and_id_where_they_were() {
+        // 0x220 bytes on Stable 2.0.101989 (issue #1136): PinDMs' menu needs this layout.
+        assert_eq!(layout_of_size(0x220), Some(LAYOUT_101989));
+        assert_eq!(LAYOUT_101989.channel.channel, Some(0x38));
+        assert!(
+            LAYOUT_101989.user.is_none(),
+            "the user menu's ids come from the builder"
+        );
+        const { assert!(LAYOUT_101989.item_size <= ITEM_MAX) };
+        let shape = RecordShape::ITEM.sized(LAYOUT_101989.item_size);
+        let template = vec![0x5a; 0x220];
+        let id = inline_id("pc-1").unwrap();
+        let r = shape.build(&template, (0x1111, 0x2222), 0x3333, 4, &id);
+        assert_eq!(r.len(), 0x220);
+        let word = |at: usize| u64::from_le_bytes(r[at..at + 8].try_into().unwrap());
+        assert_eq!((word(0x10), word(0x18)), (0x1111, 0x2222));
+        assert_eq!((word(0xb8), word(0xc0)), (0x3333, 4));
+        assert_eq!(shape.id_of(&r), Some("pc-1"));
+        assert_eq!(
+            r[0x218..],
+            [0x5a; 8],
+            "the bytes past 2.0.101652's record are the template's"
+        );
     }
 }

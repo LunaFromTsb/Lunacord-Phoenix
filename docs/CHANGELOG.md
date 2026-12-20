@@ -2,6 +2,12 @@
 
 All notable changes to the project ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [SemVer](https://semver.org/)). Every PR adds its line under "Unreleased"; a release moves those lines under its version and date.
 
+## Unreleased
+
+- Synced upstream Windows and shared compatibility fixes and new plugins through `8e7e15a0`, retaining Lunacord Phoenix branding and the custom MessageLogger.
+- Added upstream Midnight as **Midnight v2**, alongside the unchanged custom Midnight; the active theme stays selected.
+- StartupSplash is enabled by default. An explicit disabled setting remains respected.
+
 ## [1.4.7] - 2026-12-19
 
 ### Fixed

@@ -1,4 +1,4 @@
-//! What stands behind PhoeCord's settings page on the running Phoenix (task 2.3.3): where its
+//! What stands behind Lunacord Phoenix's settings page on the running Phoenix (task 2.3.3): where its
 //! rows come from, what a click does, and installing a package.
 //!
 //! * **In-process launch:** the loader's own engine ([`engine_page`], [`engine_commit`],
@@ -6,12 +6,12 @@
 //! * **Proxy transport:** the plugins come over the loader IPC (`plugins.get`, asked on a thread
 //!   of its own, never the client's), a click is written to `config.toml` ([`file_commit`]) and an
 //!   install only commits to the store; the proxy picks both up live.
-//! * **PhoeCord's pages (2.3.24):** [`Host::section`] lays out the page the sidebar opened
+//! * **Lunacord Phoenix's pages (2.3.24):** [`Host::section`] lays out the page the sidebar opened
 //!   ([`crate::ui::section`], rebuilt at most once in [`FRESH`]); [`Host::section_press`] runs
 //!   what a click on it asks for. [`Host::items`] and [`Host::click`] are the switches of the
 //!   account panel and the toolbox.
 //! * **Windows' dialogs** (a package, a theme, a backup; [`crate::ui::file_dialog`]) and the
-//!   slow work after them run on a thread of PhoeCord's, one at a time, never the client's UI
+//!   slow work after them run on a thread of Lunacord Phoenix's, one at a time, never the client's UI
 //!   thread. **Install** asks with everything the package wants ([`packages::confirm`]) before
 //!   committing. `comdlg32` and `user32` are loaded only then: the loader sideloads as a system
 //!   DLL and must not add imports.
@@ -61,7 +61,7 @@ pub enum Plugins {
 struct Cache {
     items: Option<(Instant, Arc<Vec<Item>>)>,
     labels: Option<(Instant, Labels)>,
-    /// The page of PhoeCord's section last laid out.
+    /// The page of Lunacord Phoenix's section last laid out.
     section: Option<(Instant, SectionPage, Arc<Vec<Node>>)>,
     /// The proxy's last answer.
     infos: Option<Arc<Vec<PluginInfo>>>,
@@ -78,7 +78,7 @@ pub struct Host {
     /// The plugins' favourites and what was seen, read from their file once; the second part
     /// is what this run found new.
     marks: Mutex<Option<(Marks, BTreeSet<String>)>>,
-    /// What PhoeCord's pages remember between draws.
+    /// What Lunacord Phoenix's pages remember between draws.
     state: Mutex<State>,
     presses: Mutex<Presses>,
     /// A thread with a dialog or slow work is running.
@@ -138,7 +138,7 @@ impl Host {
         Localizer::new(&settings::language(&self.config()))
     }
 
-    /// The names of PhoeCord's section in the settings sidebar (2.3.24), in the language set
+    /// The names of Lunacord Phoenix's section in the settings sidebar (2.3.24), in the language set
     /// now; `None` when a string cannot be kept. They are asked for on every draw, so they are
     /// built as seldom as the page.
     pub fn sidebar_labels(&self) -> Option<Labels> {
@@ -245,12 +245,12 @@ impl Host {
         cache.asked = None;
     }
 
-    /// The keys PhoeCord's pages report their clicks with.
+    /// The keys Lunacord Phoenix's pages report their clicks with.
     pub fn presses(&self) -> MutexGuard<'_, Presses> {
         lock(&self.presses)
     }
 
-    /// The page `which` of PhoeCord's section as it is now.
+    /// The page `which` of Lunacord Phoenix's section as it is now.
     pub fn section(self: &Arc<Host>, which: SectionPage) -> Arc<Vec<Node>> {
         self.ask_the_proxy();
         // A plugin's window arrives from its own thread: its page is never taken from the cache.
@@ -359,7 +359,7 @@ impl Host {
         }
     }
 
-    /// The pages the sidebar lists: PhoeCord's own, and a plugin's while it is on.
+    /// The pages the sidebar lists: Lunacord Phoenix's own, and a plugin's while it is on.
     pub fn sidebar_pages(&self) -> Vec<PhoeCordPage> {
         let config = self.config();
         PhoeCordPage::ALL
@@ -549,7 +549,7 @@ impl Host {
         }
     }
 
-    /// Runs `work` on a thread of PhoeCord's, unless one is running; the pages are built again
+    /// Runs `work` on a thread of Lunacord Phoenix's, unless one is running; the pages are built again
     /// after it.
     fn background(self: &Arc<Host>, work: impl FnOnce(&Host) + Send + 'static) {
         if self.busy.swap(true, Ordering::AcqRel) {
@@ -707,7 +707,7 @@ impl Host {
 
     /// The switch with `key` was clicked and now shows `on`. Called on the client's UI thread.
     pub fn click(self: &Arc<Host>, key: usize, on: bool) {
-        // A switch row of PhoeCord's pages shares the client's switch handler.
+        // A switch row of Lunacord Phoenix's pages shares the client's switch handler.
         if key >= SWITCH_KEYS {
             self.section_press(key - SWITCH_KEYS, on);
             return;
@@ -762,7 +762,7 @@ impl Host {
         std::thread::spawn(move || dialogs::tell(&title, &body));
     }
 
-    /// The whole install, on PhoeCord's own thread.
+    /// The whole install, on Lunacord Phoenix's own thread.
     fn install(&self) {
         let tr = self.strings();
         let title = tr.t("phoenix-settings-install-pick");
@@ -808,6 +808,29 @@ impl crate::hooks::account::Source for Arc<Host> {
 
     fn actions(&self) -> MutexGuard<'_, Actions> {
         Host::actions(self)
+    }
+}
+
+impl crate::hooks::panel_buttons::Toggles for Arc<Host> {
+    fn enabled(&self, plugin: &str) -> Option<bool> {
+        Host::items(self).iter().find_map(|item| match item {
+            Item::Switch {
+                on,
+                action: Action::Enable { plugin: p },
+                ..
+            } if p == plugin => Some(*on),
+            _ => None,
+        })
+    }
+
+    fn set_enabled(&self, plugin: &str, on: bool) {
+        // The settings page's own switch: the same edit, written the same way, so the proxy
+        // (or the engine) applies it as it applies a switch there.
+        self.save(Ok(Some(settings::Edit::Enable {
+            plugin: plugin.to_owned(),
+            on,
+        })));
+        lock(&self.cache).items = None;
     }
 }
 

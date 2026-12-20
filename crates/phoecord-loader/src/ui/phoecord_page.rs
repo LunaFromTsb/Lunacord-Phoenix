@@ -18,8 +18,13 @@ use std::path::Path;
 /// The community Discord (the README's invite), from the page's banner.
 pub const COMMUNITY_URL: &str = "https://discord.gg/shMmM2uS86";
 
-/// The languages Lunacord has strings for, each named in itself.
-pub const LANGUAGES: &[(&str, &str)] = &[("en", "English"), ("ru", "Русский")];
+/// The languages Lunacord Phoenix has strings for, each named in itself.
+pub const LANGUAGES: &[(&str, &str)] = &[
+    ("en", "English"),
+    ("ru", "Русский"),
+    ("pl", "Polski"),
+    ("es", "Español"),
+];
 
 /// The keys of the page's strings, so a test can check both languages have them.
 pub const KEYS: &[&str] = &[

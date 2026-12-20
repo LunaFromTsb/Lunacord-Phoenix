@@ -33,6 +33,8 @@
 #[cfg(test)]
 mod clearvision_elements;
 mod css_color;
+#[cfg(test)]
+mod cyberpunk_elements;
 pub mod elements;
 pub mod import;
 #[cfg(test)]

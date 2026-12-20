@@ -1,5 +1,5 @@
 //! The menus of a build whose builders inline `Vec<MenuItem>::push` (Stable 2.0.101652, task
-//! 2.4.34): there is no append helper to detour, so PhoeCord's records go into the finished
+//! 2.4.34): there is no append helper to detour, so Lunacord Phoenix's records go into the finished
 //! `Vec<MenuItem>` instead, right after the menu's anchor record:
 //! - the message menu: after its build call returns (the patched `call` lands in
 //!   [`build_entry_after`], which runs the builder and then [`on_built`] on its return slot);
@@ -33,7 +33,7 @@ pub(super) static ROWS_ORIGINAL_1: AtomicUsize = AtomicUsize::new(0);
 /// How many rows passes can be detoured (the user menu's and the channel menu's).
 pub const MAX_PASSES: usize = 2;
 
-/// Where a grow-mode menu's PhoeCord records go: after the anchor record, told by its element id
+/// Where a grow-mode menu's Lunacord Phoenix records go: after the anchor record, told by its element id
 /// (the first of `ids` the Vec holds) or by its click handler's vtable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Anchor {
@@ -135,7 +135,7 @@ pub(super) extern "C" fn grow_push(vec: usize, item: *const u8) {
     }
     // SAFETY: `grow` is the client's `RawVec<MenuItem>::grow_one` (`phoecord-sigs` checked it grows
     // records of `size` bytes, the size the builders copy); `vec` is the finished menu Vec the hook
-    // was handed on the client's UI thread; `item` is one of PhoeCord's records of that size.
+    // was handed on the client's UI thread; `item` is one of Lunacord Phoenix's records of that size.
     unsafe {
         let grow: unsafe extern "C" fn(usize) = std::mem::transmute(grow);
         push_with(vec, item, size, grow);
@@ -166,20 +166,160 @@ impl Skip {
     }
 }
 
-/// Puts PhoeCord's records for `menu` into the finished `Vec<MenuItem>` at `vec`, right after the
+/// Puts Lunacord Phoenix's records for `menu` into the finished `Vec<MenuItem>` at `vec`, right after the
 /// anchor: they are appended as copies of it (the same as at a push helper, [`super::append_from`])
-/// and then moved there. Nothing when the Vec holds no anchor or PhoeCord's records already.
+/// and then moved there. Nothing when the Vec holds no anchor or Lunacord Phoenix's records already.
 pub(super) fn insert_finished(state: &State, menu: &Menu, vec: usize) -> Result<(), Skip> {
-    let Some(grow) = &menu.grow else {
-        return Err(Skip::NotGrow);
-    };
     // The user menu's ids are the ones its builder was entered with (`on_user`): a pass another
     // builder hands a Vec with the same anchor gets no entries, which would act on a stale user.
     if menu.kind == phoecord_core::MenuKind::User
+        && menu.grow.is_some()
         && !super::USER_PENDING.swap(false, Ordering::Relaxed)
     {
         return Err(Skip::NoUserBuild);
     }
+    insert_at_anchor(state, menu, vec)
+}
+
+/// The element ids only a DM row's menu holds (Stable 2.0.101989, #1136): its Vec is told by them
+/// at any rows pass. The DM builder hands its Vec to the user menu's pass itself
+/// (`0x14125fb01` calls `user_menu_rows`), which is taken without them.
+pub const DM_ROW_IDS: &[&str] = &["close-dm", "pin-dm"];
+
+/// Whether `ids` (a finished Vec's element ids, in order) are a DM row's menu ([`DM_ROW_IDS`]).
+pub fn is_dm_row(ids: impl IntoIterator<Item = Option<String>>) -> bool {
+    ids.into_iter()
+        .flatten()
+        .any(|id| DM_ROW_IDS.contains(&id.as_str()))
+}
+
+/// A DM row's menu (Stable 2.0.101989, #1136) was built ([`super::DM_PENDING`]) and the finished
+/// Vec at `vec`, handed to rows pass `index`, is it (the user menu's pass, or a Vec with
+/// [`DM_ROW_IDS`]): the user menu's entries go in after its anchor (Add Note), with the ids the DM
+/// builder was entered with. `false` when no DM row menu is pending or `vec` is not one.
+fn insert_dm(state: &State, index: usize, vec: usize) -> bool {
+    if !super::DM_PENDING.load(Ordering::Relaxed) {
+        return false;
+    }
+    let Some(menu) = state
+        .menus
+        .iter()
+        .find(|m| m.kind == phoecord_core::MenuKind::User && m.grow.is_some())
+    else {
+        return false;
+    };
+    let mem = ProcessMemory;
+    let Some((len, ids)) = vec_ids(menu, vec) else {
+        return false;
+    };
+    let user_pass = menu.grow.as_ref().and_then(|g| g.pass) == Some(index);
+    if !user_pass && !is_dm_row(ids) {
+        return false;
+    }
+    super::DM_PENDING.store(false, Ordering::Relaxed);
+    super::USER_PENDING.store(false, Ordering::Relaxed);
+    match insert_at_anchor(state, menu, vec) {
+        Ok(()) => {
+            if DM_SAID.fetch_add(1, Ordering::Relaxed) < 3 {
+                (state.log)(&format!(
+                    "context menu: DM row menu: Lunacord Phoenix's user menu entries put in at rows pass {index} (length {len} -> {})",
+                    mem.word(vec + 0x10)
+                        .map_or("?".to_owned(), |l| l.to_string())
+                ));
+            }
+        }
+        Err(why) => say_skip(state, menu, vec, why),
+    }
+    true
+}
+
+/// How many DM row menu inserts were logged.
+static DM_SAID: AtomicUsize = AtomicUsize::new(0);
+
+/// The element ids only a user menu holds: its profile entry, with its message or note entry
+/// beside it (a server member, a voice channel member, a DM row, the member list alike). A channel,
+/// server or message menu holds no `user-profile`.
+pub const USER_MENU_IDS: &[&str] = &["message-user", "note"];
+
+/// Whether `ids` (a finished Vec's element ids) are a user menu's: `user-profile` and one of
+/// [`USER_MENU_IDS`].
+pub fn is_user_menu(ids: impl IntoIterator<Item = Option<String>>) -> bool {
+    let (mut profile, mut other) = (false, false);
+    for id in ids.into_iter().flatten() {
+        profile |= id == "user-profile";
+        other |= USER_MENU_IDS.contains(&id.as_str());
+    }
+    profile && other
+}
+
+/// The element ids of the records of the Vec at `vec` (`None` per record without one or not
+/// readable), as the user menu's shape reads them; `None` when the header is not readable.
+fn vec_ids(menu: &Menu, vec: usize) -> Option<(usize, Vec<Option<String>>)> {
+    let mem = ProcessMemory;
+    let (ptr, len) = (mem.word(vec + 8)?, mem.word(vec + 0x10)?);
+    let size = menu.shape.size;
+    let mut record = [0u8; ITEM_MAX];
+    let record = &mut record[..size];
+    let ids = (0..len.min(super::SCAN_MAX))
+        .map(|i| {
+            mem.read(ptr + i * size, record)
+                .then(|| menu.shape.id_of(record).map(str::to_owned))
+                .flatten()
+        })
+        .collect();
+    Some((len, ids))
+}
+
+/// Rows passes (by index) whose user menu insert by ids was logged, and how many such inserts.
+static USER_SAID: AtomicUsize = AtomicUsize::new(0);
+static USER_SAID_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+/// A user menu Vec, told by its ids ([`is_user_menu`]), reached rows pass `index` while the user
+/// menu's builder ran lately ([`super::user_menu_fresh`]): the user menu's entries go in after its
+/// anchor (Add Note), with the ids of the menu that is open. Every Vec the open menu is (re)built
+/// into gets them, at whichever pass (2.0.101989 converts a voice channel member's menu again at
+/// the generic rows pass, and rebuilds it on every redraw while the pointer moves over it), so
+/// the menu never shows a frame without them; a Vec that holds them already gets none again.
+/// `false` when `vec` is no user menu or no user menu is open.
+fn insert_user(state: &State, index: usize, vec: usize) -> bool {
+    if !super::user_menu_fresh() {
+        return false;
+    }
+    let Some(menu) = state
+        .menus
+        .iter()
+        .find(|m| m.kind == phoecord_core::MenuKind::User && m.grow.is_some())
+    else {
+        return false;
+    };
+    let Some((len, ids)) = vec_ids(menu, vec) else {
+        return false;
+    };
+    if !is_user_menu(ids) {
+        return false;
+    }
+    super::USER_PENDING.store(false, Ordering::Relaxed);
+    match insert_at_anchor(state, menu, vec) {
+        Ok(()) => {
+            let after = ProcessMemory.word(vec + 0x10).unwrap_or(len);
+            let bit = 1 << index.min(usize::BITS as usize - 1);
+            let first = USER_SAID.fetch_or(bit, Ordering::Relaxed) & bit == 0;
+            if after > len && (first || USER_SAID_COUNT.fetch_add(1, Ordering::Relaxed) < 3) {
+                (state.log)(&format!(
+                    "context menu: user menu Vec told by its ids at rows pass {index}: Lunacord Phoenix's entries put in (length {len} -> {after})"
+                ));
+            }
+        }
+        Err(why) => say_skip(state, menu, vec, why),
+    }
+    true
+}
+
+/// [`insert_finished`] past the user menu's build check.
+fn insert_at_anchor(state: &State, menu: &Menu, vec: usize) -> Result<(), Skip> {
+    let Some(grow) = &menu.grow else {
+        return Err(Skip::NotGrow);
+    };
     let mem = ProcessMemory;
     let (Some(ptr), Some(len)) = (mem.word(vec + 8), mem.word(vec + 0x10)) else {
         return Err(Skip::Unreadable);
@@ -204,7 +344,7 @@ pub(super) fn insert_finished(state: &State, menu: &Menu, vec: usize) -> Result<
 /// The (menu, reason) pairs whose skip was logged ([`say_skip`]).
 static SKIPS_SAID: Mutex<Vec<(phoecord_core::MenuKind, Skip)>> = Mutex::new(Vec::new());
 
-/// Says once per menu and reason why a finished Vec got no PhoeCord entries, with what the Vec
+/// Says once per menu and reason why a finished Vec got no Lunacord Phoenix entries, with what the Vec
 /// holds (the length, each record's element id, and for an anchor told by its handler, the
 /// handler vtables as RVAs), so a live check names the cause at once.
 fn say_skip(state: &State, menu: &Menu, vec: usize, why: Skip) {
@@ -354,6 +494,15 @@ extern "C" fn on_rows(index: usize, vec: usize) {
                         .word(vec + 0x10)
                         .map_or("?".to_owned(), |l| l.to_string())
                 ));
+            }
+            // A DM row's menu (2.0.101989) gets the user menu's entries at whichever pass it
+            // reaches.
+            if insert_dm(state, index, vec) {
+                return;
+            }
+            // A user menu, at any pass and on every rebuild of the open menu.
+            if insert_user(state, index, vec) {
+                return;
             }
             for menu in &state.menus {
                 if menu.grow.as_ref().and_then(|g| g.pass) != Some(index) {
@@ -666,6 +815,100 @@ mod tests {
             r[0x30..0x40].copy_from_slice(&inline_id(id).unwrap());
         }
         r
+    }
+
+    #[test]
+    fn a_dm_row_menu_is_told_by_close_dm_or_pin_dm() {
+        // 2.0.101989's DM row menu (#1136), as the live check read it.
+        let dm = [
+            None,
+            None,
+            Some("pin-dm"),
+            Some("favorites-add"),
+            Some("user-profile"),
+            Some("note"),
+            Some("close-dm"),
+            Some("ignore"),
+            Some("block"),
+        ];
+        assert!(is_dm_row(dm.map(|id| id.map(str::to_owned))));
+        assert!(is_dm_row([Some("close-dm".to_owned())]));
+        // A user menu elsewhere (the member list) has neither.
+        let user = [
+            Some("user-profile"),
+            Some("note"),
+            Some("message-user"),
+            None,
+        ];
+        assert!(!is_dm_row(user.map(|id| id.map(str::to_owned))));
+        assert!(!is_dm_row(Vec::<Option<String>>::new()));
+        // And the DM row menu's records get the user menu's entries after Add Note.
+        let records = dm.map(|id| record(id, 0));
+        let at = anchor_index(
+            &shape(),
+            records.len(),
+            Anchor::Ids(crate::ui::context_menu::USER_GROW_ANCHORS),
+            |i, buf| {
+                buf.copy_from_slice(&records[i]);
+                true
+            },
+        );
+        assert_eq!(at, Some(5));
+    }
+
+    fn owned<const N: usize>(ids: [Option<&str>; N]) -> [Option<String>; N] {
+        ids.map(|id| id.map(str::to_owned))
+    }
+
+    #[test]
+    fn a_user_menu_is_told_by_its_ids_at_any_pass_and_a_channel_menu_is_not() {
+        // 2.0.101989's voice channel member menu as the generic rows pass gets it (live log).
+        let voice = owned([
+            Some("user-profile"),
+            Some("row-mention"),
+            Some("message-user"),
+            None,
+            Some("note"),
+            None,
+            Some("row-mute"),
+            Some("ignore"),
+            Some("block"),
+            Some("row-server-mute"),
+            Some("row-disconnect"),
+        ]);
+        assert!(is_user_menu(voice));
+        // The user menu's own pass, and a DM row's.
+        assert!(is_user_menu(owned([
+            None,
+            Some("user-profile"),
+            None,
+            Some("message-user"),
+            None,
+            Some("note"),
+        ])));
+        assert!(is_user_menu(owned([
+            Some("pin-dm"),
+            Some("user-profile"),
+            Some("note"),
+            Some("close-dm"),
+        ])));
+        // A channel menu, a message menu, a lone profile entry: not a user menu.
+        assert!(!is_user_menu(owned([
+            Some("mark-read"),
+            None,
+            Some("copy-link"),
+            Some("mute-channel"),
+            Some("copy-id"),
+        ])));
+        assert!(!is_user_menu(owned([
+            Some("reply"),
+            Some("forward"),
+            Some("copy-text"),
+            Some("copy-link"),
+            Some("copy-id"),
+        ])));
+        assert!(!is_user_menu(owned([Some("user-profile"), None])));
+        assert!(!is_user_menu(Vec::<Option<String>>::new()));
     }
 
     /// A client `Vec` header over a buffer of the global allocator, as the stand-in grow frees it.

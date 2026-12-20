@@ -301,6 +301,7 @@ pub struct RenderCaptures {
 /// alone.
 pub fn settings_section(ix: &Index<'_>) -> Found<Section> {
     const HEAD: usize = 96;
+    const LONGER: usize = 160;
 
     // Canary 2.0.101584 dropped `notifications-loading`, and 2.0.101828 `privacy-loading`;
     // Accessibility's id is loaded by the same function on every build that has either.
@@ -319,16 +320,37 @@ pub fn settings_section(ix: &Index<'_>) -> Found<Section> {
     let this = ix.isa.slot_arg(0).ok_or("no self register")?;
     // 2.0.100825 Linux spills `self` and reloads it before the read.
     let steps = func.flat_steps();
-    let head = &steps[..steps.len().min(HEAD)];
-    if let Some(page_offset) = page_byte(ix, head, this) {
-        return Ok(Section {
-            func: func.start,
-            page_offset,
-            captures: None,
-        });
+    // Canary 2.0.102028 asks whether the page is ready before it reads the byte, past the
+    // first 96 steps: the longer head is read only where the short one finds nothing.
+    let mut missed = String::new();
+    for len in [HEAD, LONGER] {
+        let head = &steps[..steps.len().min(len)];
+        if let Some(page_offset) = page_byte(ix, head, this) {
+            return Ok(Section {
+                func: func.start,
+                page_offset,
+                captures: None,
+            });
+        }
+        match section_captures(ix, head) {
+            Ok(Some((page_offset, captures))) => {
+                return Ok(Section {
+                    func: func.start,
+                    page_offset,
+                    captures: Some(captures),
+                });
+            }
+            Ok(None) => missed = "settings section active page load not found".to_owned(),
+            Err(err) => missed = err,
+        }
     }
-    // Linux 2.0.101652 takes a `u16` second and its captures third: the render's state is the
-    // captures' first word (`mov r12, [rbx]` after `mov rbx, rdx`).
+    Err(missed)
+}
+
+/// Linux 2.0.101652 takes a `u16` second and its captures third: the render's state is the
+/// captures' first word (`mov r12, [rbx]` after `mov rbx, rdx`). The page byte it reads off
+/// that word and where the captures hold the window and the context, if `head` reads one.
+fn section_captures(ix: &Index<'_>, head: &[Step]) -> Found<Option<(usize, RenderCaptures)>> {
     let outer = ix.isa.slot_arg(1).ok_or("no third argument register")?;
     let mut loads = Vec::new();
     flow::follow(ix.isa, head, outer, |step, holds| {
@@ -344,10 +366,12 @@ pub fn settings_section(ix: &Index<'_>) -> Found<Section> {
         }
     });
     let after = |at: usize| head.iter().position(|step| step.at == at).map(|i| i + 1);
-    let (page_offset, this) = loads
+    let Some((page_offset, this)) = loads
         .iter()
         .find_map(|&(at, reg, offset)| Some((page_byte(ix, &head[after(at)?..], reg)?, offset)))
-        .ok_or("settings section active page load not found")?;
+    else {
+        return Ok(None);
+    };
     // The context is the capture whose own first word is read next (the `&mut App`,
     // `mov r14, [r13]`); the window is the word before it.
     let cx = loads
@@ -365,15 +389,14 @@ pub fn settings_section(ix: &Index<'_>) -> Found<Section> {
         ));
     }
     let word = |offset: isize| usize::try_from(offset).map_err(|err| err.to_string());
-    Ok(Section {
-        func: func.start,
+    Ok(Some((
         page_offset,
-        captures: Some(RenderCaptures {
+        RenderCaptures {
             this: word(this)?,
             window: word(window)?,
             cx: word(cx)?,
-        }),
-    })
+        },
+    )))
 }
 
 /// The first page byte `steps` read off `this` or a copy of it.
@@ -600,7 +623,28 @@ pub fn settings_sidebar_group(ix: &Index<'_>, rows: &SidebarRows) -> Found<Sideb
                     })
             })
             .flatten();
-        separator = direct.or(inlined);
+        // macOS arm64 2.0.101652 builds the entry in its frame first, grows the Vec only when
+        // it is full, and then copies the entry out with vector loads (`ldr q0, [sp, #slot]`):
+        // the separator is what the frame slot's first word holds.
+        let vector =
+            (direct.is_none() && inlined.is_none() && ix.isa == crate::index::Isa::Aarch64)
+                .then(|| {
+                    steps[idx + 1..(idx + 24).min(at)].iter().find_map(|step2| {
+                        let word = u32::from_le_bytes(ix.image.read(step2.at, 4)?.try_into().ok()?);
+                        // `ldr q<t>, [sp, #imm]`, the immediate in 16-byte units.
+                        let on_sp = word & 0xFFC0_03E0 == 0x3DC0_03E0;
+                        let slot = (word >> 10 & 0xFFF) as isize * 16;
+                        let sp = match regs[idx][usize::from(ix.isa.sp())] {
+                            Val::Stack(base) => base,
+                            _ => 0,
+                        };
+                        on_sp
+                            .then(|| stores.get(&(sp + slot)).copied().flatten())
+                            .flatten()
+                    })
+                })
+                .flatten();
+        separator = direct.or(inlined).or(vector);
     }
     let separator = separator
         .filter(|value| *value < 32)

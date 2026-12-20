@@ -13,6 +13,7 @@ use crate::{
     index::{Index, Isa},
     locate::{
         CodePatch,
+        autocomplete::Autocomplete,
         calls::CallButtons,
         chat::PaneCommands,
         ctrl_enter::CtrlEnter,
@@ -26,7 +27,7 @@ use crate::{
         member_header::MemberHeader,
         mention_avatars::MentionAvatars,
         mosaic::Mosaic,
-        reactions::BurstToggle,
+        reactions::{BurstPicker, BurstToggle},
         settings_page::SettingsPageFns,
         system_badge::TrayIcon,
         text_selection::TextSelection,
@@ -124,10 +125,15 @@ pub struct Targets {
     /// [`Targets::report`] like `tweaks`.
     pub gif_send: Found<usize>,
     /// The reaction picker's Super Reaction toggle (`locate::reactions::burst_toggle`), `model`
-    /// as an RVA; SuperReactionTweaks (P.45) turns it on. Kept apart from [`Targets::report`]
+    /// and a `New` picker constructor as RVAs; SuperReactionTweaks (P.45) turns it on. Kept apart from [`Targets::report`]
     /// like `tweaks`.
     #[serde(default = "burst_toggle_not_run")]
     pub burst_toggle: Found<BurstToggle>,
+    /// The chat autocomplete's emoji collect step and its match layout (`locate::autocomplete`),
+    /// `build` and `collect` as RVAs; NoServerEmojis (P.39) takes custom emoji out of the matches
+    /// before the step collects them. Kept apart from [`Targets::report`] like `tweaks`.
+    #[serde(default = "autocomplete_not_run")]
+    pub autocomplete: Found<Autocomplete>,
     /// The join functions a sidebar voice channel click reaches (`locate::voice_join`), as RVAs;
     /// VoiceChatDoubleClick (P.74) skips a single click. Kept apart from [`Targets::report`] like
     /// `tweaks`.
@@ -236,6 +242,11 @@ pub struct Targets {
     /// its alerts. Kept apart from [`Targets::report`] like `access_gate`.
     #[serde(default = "access_gate_not_run")]
     pub access_enforced: Found<usize>,
+    /// The inlined copies of `client_access::enforced` when it has no function of its own
+    /// (arm64 2.0.101652, `locate::access_enforced_inlined`), as the RVAs of the `ldrb` of the
+    /// flag in each: the loader rewrites each with [`crate::locate::flag_set`].
+    #[serde(default = "access_inlined_not_run")]
+    pub access_enforced_inlined: Found<Vec<usize>>,
     /// Discord's build-expiry state (`locate::build_expiry`), as RVAs: `state` is where `tail`'s
     /// `len` bytes ("not expiring") are written when `[phoenix] no_expiry` is on. Kept apart from
     /// [`Targets::report`] like `access_gate`.
@@ -290,7 +301,15 @@ fn burst_toggle_not_run() -> Found<BurstToggle> {
     Err("not located by this locator code".to_owned())
 }
 
+fn autocomplete_not_run() -> Found<Autocomplete> {
+    Err("not located by this locator code".to_owned())
+}
+
 fn access_gate_not_run() -> Found<usize> {
+    Err("not located by this locator code".to_owned())
+}
+
+fn access_inlined_not_run() -> Found<Vec<usize>> {
     Err("not located by this locator code".to_owned())
 }
 
@@ -300,6 +319,10 @@ fn build_expiry_not_run() -> Found<crate::locate::build_expiry::BuildExpiry> {
 
 fn settings_page_not_run() -> Found<SettingsPageFns> {
     Err("not located by this locator code".to_owned())
+}
+
+fn muted_badge_not_run() -> Found<Patch> {
+    Err("not run on this cached result".into())
 }
 
 fn stream_gates_not_run() -> Found<Vec<Patch>> {
@@ -468,6 +491,10 @@ pub struct Tweaks {
     /// six rounds of `relativeTime` and the next-change one made `floor`, then its `0.5` read at
     /// a `1.0`, in that order.
     pub round_down: Found<[Patch; 8]>,
+    /// MutedServersActivityBadge: the server activity summary made to treat a muted server as any
+    /// other (`locate::muted_media`).
+    #[serde(default = "muted_badge_not_run")]
+    pub muted_badge: Found<Patch>,
     /// StreamerModeOnStream: the client's own `set_streamer_mode(enabled, automatic, cx)`
     /// (`locate::streamer_mode`), which `Host::set_streamer_mode` calls. Not a patch.
     pub streamer_mode: Found<usize>,
@@ -549,6 +576,7 @@ pub const TWEAK_NAMES: &[&str] = &[
     "onboarding_delay",
     "status_shape",
     "round_down",
+    "muted_badge",
     "streamer_mode",
     "stream_gates",
     "stream_hd",
@@ -582,6 +610,7 @@ impl Tweaks {
             onboarding_delay: Err(why.to_owned()),
             status_shape: Err(why.to_owned()),
             round_down: Err(why.to_owned()),
+            muted_badge: Err(why.to_owned()),
             streamer_mode: Err(why.to_owned()),
             stream_gates: Err(why.to_owned()),
             stream_hd: Err(why.to_owned()),
@@ -602,8 +631,9 @@ impl Tweaks {
     /// Runs every tweak's locator on `ix`; `rva` turns an address into an RVA.
     fn locate(ix: &Index<'_>, rva: impl Fn(usize) -> usize + Copy) -> Tweaks {
         use crate::locate::{
-            animate, call_idle, color_sighted, composer, counts, forward, message_fade, onboarding,
-            profile_roles, reactions, relative_time, settings_fade, spotify, streamer_mode,
+            animate, call_idle, color_sighted, composer, counts, forward, message_fade,
+            muted_media, onboarding, profile_roles, reactions, relative_time, settings_fade,
+            spotify, streamer_mode,
         };
         Tweaks {
             spotify_auto_pause: spotify::auto_pause(ix).map(|p| Patch::of(p, rva)),
@@ -627,6 +657,7 @@ impl Tweaks {
             onboarding_delay: onboarding::delay_patches(ix).map(|p| p.map(|p| Patch::of(p, rva))),
             status_shape: color_sighted::shape_patches(ix).map(|p| p.map(|p| Patch::of(p, rva))),
             round_down: relative_time::floor_patches(ix).map(|p| p.map(|p| Patch::of(p, rva))),
+            muted_badge: muted_media::muted_patch(ix).map(|p| Patch::of(p, rva)),
             streamer_mode: streamer_mode::set_streamer_mode(ix).map(rva),
             stream_gates: crate::locate::stream::requirement_gates(ix)
                 .map(|all| all.into_iter().map(|p| Patch::of(p, rva)).collect()),
@@ -739,6 +770,7 @@ impl Tweaks {
                     })
                     .map_err(Clone::clone),
             ),
+            ("muted_badge", patch(&self.muted_badge)),
             (
                 "streamer_mode",
                 self.streamer_mode
@@ -864,6 +896,7 @@ impl Targets {
             sound_play: Err(not_x86()),
             gif_send: Err(not_x86()),
             burst_toggle: Err(not_x86()),
+            autocomplete: Err(not_x86()),
             voice_join: Err(not_x86()),
             ctrl_enter: Err(not_x86()),
             text_selection: Err(not_x86()),
@@ -888,6 +921,7 @@ impl Targets {
             settings_page: Err(not_x86()),
             access_gate: Err(not_x86()),
             access_enforced: Err(not_x86()),
+            access_enforced_inlined: Err(not_x86()),
             build_expiry: Err(not_x86()),
             element_ids: Err(not_x86()),
             element_rules: Err(not_x86()),
@@ -988,7 +1022,16 @@ impl Targets {
             gif_send: crate::locate::gif_send::send(ix).map(rva),
             burst_toggle: crate::locate::reactions::burst_toggle(ix).map(|t| BurstToggle {
                 model: rva(t.model),
+                picker: match t.picker {
+                    BurstPicker::New(new) => BurstPicker::New(rva(new)),
+                    id @ BurstPicker::Id(_) => id,
+                },
                 ..t
+            }),
+            autocomplete: crate::locate::autocomplete::autocomplete(ix).map(|a| Autocomplete {
+                build: rva(a.build),
+                collect: rva(a.collect),
+                ..a
             }),
             voice_join: crate::locate::voice_join::voice_join(ix).map(|v| VoiceJoin {
                 joins: v.joins.into_iter().map(rva).collect(),
@@ -1113,6 +1156,8 @@ impl Targets {
                 .map(|f| rva(f.start))
                 .or_else(|_| crate::locate::access_gate_compare(ix).map(rva)),
             access_enforced: crate::locate::access_enforced(ix).map(|f| rva(f.start)),
+            access_enforced_inlined: crate::locate::access_enforced_inlined(ix)
+                .map(|sites| sites.into_iter().map(&rva).collect()),
             build_expiry: crate::locate::build_expiry::state(ix).map(|e| {
                 crate::locate::build_expiry::BuildExpiry {
                     state: rva(e.state),
@@ -1195,6 +1240,13 @@ impl Targets {
                 self.burst_toggle
                     .as_ref()
                     .map(|t| format!("{t:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "autocomplete",
+                self.autocomplete
+                    .as_ref()
+                    .map(|a| format!("{a:x?}"))
                     .map_err(Clone::clone),
             ),
             (
@@ -1425,8 +1477,11 @@ impl Targets {
                     .as_ref()
                     .map(|w| {
                         format!(
-                            "set_dirty {:#010x}, invalidator +{:#x}, refreshing +{:#x}",
-                            w.set_dirty, w.invalidator, w.refreshing
+                            "set_dirty {:#010x}{}, invalidator +{:#x}, refreshing +{:#x}",
+                            w.set_dirty,
+                            if w.by_ref { " (by reference)" } else { "" },
+                            w.invalidator,
+                            w.refreshing
                         )
                     })
                     .map_err(Clone::clone),
@@ -1604,6 +1659,13 @@ fn view_renders(ix: &Index<'_>, rva: impl Fn(usize) -> usize) -> Vec<(String, Fo
             let found = match found {
                 Err(_) if name == "app_render" && ix.isa == crate::index::Isa::Aarch64 => {
                     crate::locate::app::app_render(ix).map(&rva)
+                }
+                // 2.0.101652+: the video player is a component, no view; its own render has the
+                // shape of a view's (#1154).
+                Err(view) if name == "video_player_render" => {
+                    crate::locate::video_player::video_player_render(ix)
+                        .map(&rva)
+                        .map_err(|element| format!("{view}; as a component: {element}"))
                 }
                 found => found,
             };

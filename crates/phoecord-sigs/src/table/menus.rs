@@ -165,7 +165,7 @@ pub fn target_names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String
         .and_then(|menu| target_menu_sites(ix, menu.layout.size));
     // Where the builders inline `Vec<MenuItem>::push` (2.0.101652), the user and channel menus
     // have no push helper and no anchor push: their push is the grow the message menu decoded,
-    // and PhoeCord's entries go in at their rows step ([`rows_steps`]).
+    // and Lunacord Phoenix's entries go in at their rows step ([`rows_steps`]).
     let grows = menu.as_ref().ok().filter(|m| m.push_grows);
     let mut names = Vec::new();
     for (menu, pick) in [
@@ -183,7 +183,7 @@ pub fn target_names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String
                 names.push((
                     format!("{menu}_menu_after_anchor"),
                     Err(format!(
-                        "the builder inlines Vec<MenuItem>::push: no anchor push, PhoeCord's \
+                        "the builder inlines Vec<MenuItem>::push: no anchor push, Lunacord Phoenix's \
                          entries go in at {menu}_menu_rows"
                     )),
                 ));
@@ -219,6 +219,19 @@ pub fn target_names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String
             rows.as_ref().map_err(Clone::clone).and_then(pick).map(rva),
         ));
     }
+    let dm = menu
+        .as_ref()
+        .map_err(Clone::clone)
+        .and_then(|m| dm_menu_builder(ix, m.vec_push));
+    let inline = match (&dm, &menu) {
+        (Ok(builder), _) => Err(format!(
+            "the DM row menu has a builder of its own ({builder:#x})"
+        )),
+        (Err(_), Ok(m)) => dm_menu_inline(ix, m.vec_push),
+        (Err(_), Err(e)) => Err(e.clone()),
+    };
+    names.push(("dm_menu_builder".to_owned(), dm.map(rva)));
+    names.push(("dm_menu_inline".to_owned(), inline.map(rva)));
     // Taken from the server builder alone: on a build whose message menu inlines its push
     // (Canary 2.0.101441) the menus' push sites miss, but the server menu is hooked without one.
     let parts = server_parts(ix);
@@ -237,6 +250,64 @@ pub fn target_names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String
     }
     names
 }
+
+/// The builder of a DM row's menu in the DM list (Stable 2.0.101989, #1136): its rows are those of
+/// the user menu plus Close DM, Pin and Favorites, built by a builder of its own beside the user
+/// menu's. The user builder's caller runs one or the other: the DM builder for a DM channel and no
+/// server, `fn(out, user, channel, flag, ..)` (the user's id in `rdx` and the channel's in `r8`,
+/// by value), the user builder otherwise. Found as the one callee of the user builder's callers,
+/// other than the user builder, that pushes `MenuItem`s itself: it calls `push` (the message menu's
+/// `vec_push`, the grow where the builders inline their push) at least [`DM_PUSHES`] times. Builds
+/// whose DM rows use the user builder (2.0.101652 and before) have none.
+pub fn dm_menu_builder(ix: &Index<'_>, push: usize) -> Found<usize> {
+    let user = locate::menu::user_menu_builder(ix)?;
+    let mut found = Vec::new();
+    for caller in ix.func(user)?.callers().iter() {
+        let mut callees = caller.calls();
+        callees.sort_unstable();
+        callees.dedup();
+        for callee in callees {
+            if callee == user || found.contains(&callee) {
+                continue;
+            }
+            let Ok(func) = ix.func(callee) else { continue };
+            let pushes = func.calls().into_iter().filter(|&c| c == push).count();
+            if pushes >= DM_PUSHES && locate::hookable(ix, callee).is_ok() {
+                found.push(callee);
+            }
+        }
+    }
+    crate::one("the DM row menu builder", &found).map_err(|e| format!("{e} {found:x?}"))
+}
+
+/// Where Canary 2.0.102037 builds a DM row's menu: inlined into the user builder's one caller,
+/// which pushes the DM rows itself when it is given no server and a DM channel, and calls the user
+/// builder otherwise; both hand their Vec to the user menu's rows pass. It is
+/// `fn(out, user, guild, _, channel: &_, ..)`: the user's id in `rdx`, the server's in `r8` (0 for
+/// a DM row) and the DM channel's id at `+8` of what the fifth argument (the first on the stack)
+/// points to, whose first byte is set for a DM. Found as that caller where it pushes at least
+/// [`DM_PUSHES`] `MenuItem`s itself, and no other function builds them ([`dm_menu_builder`]).
+pub fn dm_menu_inline(ix: &Index<'_>, push: usize) -> Found<usize> {
+    let user = locate::menu::user_menu_builder(ix)?;
+    let caller = ix
+        .func(user)?
+        .callers()
+        .one("the user menu builder's caller")?;
+    let pushes = caller.calls().into_iter().filter(|&c| c == push).count();
+    if pushes < DM_PUSHES {
+        return Err(format!(
+            "the user menu builder's caller {:#x} pushes {pushes} menu entries itself, no DM row \
+             menu",
+            caller.start
+        ));
+    }
+    locate::hookable(ix, caller.start)?;
+    Ok(caller.start)
+}
+
+/// The fewest `MenuItem` pushes taken for a menu builder ([`dm_menu_builder`]; 2.0.101989's DM
+/// builder has 13).
+const DM_PUSHES: usize = 4;
 
 /// The user and channel menus' rows passes and the channel menu's anchor, which the loader hooks
 /// where the builders inline `Vec<MenuItem>::push` (2.0.101652): Lunacord Phoenix's records go into the
@@ -288,14 +359,28 @@ fn rows_step(ix: &Index<'_>, builder: usize, item_size: usize) -> Found<usize> {
     if !found.is_empty() {
         return crate::one("the menu's rows step", &found).map_err(|e| format!("{e} {found:x?}"));
     }
-    let wrapper = ix
+    /// How many calls after the builder's the pass may be, where its caller is no short wrapper:
+    /// Canary 2.0.102037 inlines the wrapper into the menu's 0x2695-byte caller, which calls the
+    /// builder, the step collecting its records and then the pass.
+    const AFTER: usize = 3;
+    let caller = ix
         .func(builder)?
         .callers()
         .one("the menu builder's caller")
-        .ok()
-        .filter(|wrapper| wrapper.size() <= WRAPPER_MAX);
-    let found = match wrapper {
-        Some(wrapper) => rows_steps_called(ix, wrapper.start, item_size)?,
+        .ok();
+    let found = match caller {
+        Some(wrapper) if wrapper.size() <= WRAPPER_MAX => {
+            rows_steps_called(ix, wrapper.start, item_size)?
+        }
+        Some(caller) => {
+            let calls = caller.calls_at();
+            let after = calls
+                .iter()
+                .position(|&(_, callee)| callee == builder)
+                .map_or(&[][..], |at| &calls[at + 1..]);
+            let near = after.iter().take(AFTER).map(|&(_, callee)| callee);
+            rows_steps_among(ix, near.collect(), item_size)
+        }
         None => Vec::new(),
     };
     crate::one("the menu's rows step", &found).map_err(|e| format!("{e} {found:x?}"))
@@ -303,12 +388,26 @@ fn rows_step(ix: &Index<'_>, builder: usize, item_size: usize) -> Found<usize> {
 
 /// The rows steps `func` calls (see [`rows_steps`]), each once.
 fn rows_steps_called(ix: &Index<'_>, builder: usize, item_size: usize) -> Found<Vec<usize>> {
+    /// The most calls of the step in one builder (2.0.x's user builder has two exits).
+    const CALLED: usize = 2;
+    let mut counts = std::collections::HashMap::<usize, usize>::new();
+    for callee in ix.func(builder)?.calls() {
+        *counts.entry(callee).or_default() += 1;
+    }
+    let callees = counts
+        .into_iter()
+        .filter(|&(_, n)| n <= CALLED)
+        .map(|(callee, _)| callee)
+        .collect();
+    Ok(rows_steps_among(ix, callees, item_size))
+}
+
+/// The rows steps among `callees` (see [`rows_steps`]).
+fn rows_steps_among(ix: &Index<'_>, callees: Vec<usize>, item_size: usize) -> Vec<usize> {
     /// Bytes decoded from a callee's entry.
     const HEAD: usize = 0xc0;
     /// Instructions in which the step reads the Vec's length.
     const READS_LEN: usize = 24;
-    /// The most calls of the step in one builder (2.0.x's user builder has two exits).
-    const CALLED: usize = 2;
     let decode = |at: usize| {
         let code = ix.image.read(at, HEAD).unwrap_or_default();
         let mut decoder =
@@ -324,14 +423,9 @@ fn rows_steps_called(ix: &Index<'_>, builder: usize, item_size: usize) -> Found<
     } else {
         iced_x86::Register::RDX
     };
-    let mut counts = std::collections::HashMap::<usize, usize>::new();
-    for callee in ix.func(builder)?.calls() {
-        *counts.entry(callee).or_default() += 1;
-    }
-    let candidates = counts
+    let candidates = callees
         .into_iter()
-        .filter(|&(_, n)| n <= CALLED)
-        .filter_map(|(callee, _)| {
+        .filter_map(|callee| {
             let head = decode(callee);
             // A `jmp rel32` thunk: the step is its target.
             let step = match head.first() {
@@ -393,11 +487,11 @@ fn rows_steps_called(ix: &Index<'_>, builder: usize, item_size: usize) -> Found<
         found
     };
     let strict = pick(false);
-    Ok(if strict.is_empty() || strict.len() > 1 {
+    if strict.is_empty() || strict.len() > 1 {
         pick(true)
     } else {
         strict
-    })
+    }
 }
 
 /// Whether `at` holds a closure's `dyn Fn` vtable: its drop glue, its size and alignment, then its

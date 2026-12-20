@@ -84,6 +84,8 @@ impl abi::Memory for ProcessMemory {
 /// `ClientAccessGate`'s reader override (task 2.4.26); see its module doc for status.
 pub mod access_gate;
 pub mod account;
+/// AccountPanelServerProfile's press area over the account panel (P.69).
+pub mod account_profile;
 /// ViewIcons' click on a profile picture, on `Avatar`'s render closure (task 2.4.16).
 pub mod ask;
 /// FixImagesQuality's default mode on Phoenix (task 2.3.9).
@@ -249,8 +251,12 @@ pub mod name_icons;
 /// Marks after a name in a GPUI row (2.0.x): the DM list's, shareable with the voice list's.
 #[cfg(feature = "dll")]
 pub mod name_marks;
+/// NoMaskedUrlPaste (P.37): a link pasted over selected text in the message box goes in plain.
+pub mod no_masked_url_paste;
 /// NoMosaic: a message's media one under another instead of the grid (task 2.4.15).
 pub mod no_mosaic;
+/// NoServerEmojis (P.39): server emoji are left out of the composer's `:` autocomplete.
+pub mod no_server_emojis;
 /// NoSystemBadge (P.64): no unread badge on the taskbar button or in the tray.
 pub mod no_system_badge;
 /// The server that is open, read off the server list for the member list's marks.
@@ -258,6 +264,8 @@ pub mod open_server;
 /// The overlay over the whole client, on the view-render wrap (task 2.3.21).
 pub mod overlay;
 pub mod owner_crown;
+/// Buttons of the plugins on the account panel, beside mute and deafen (#1159).
+pub mod panel_buttons;
 /// What stands at a function's entry beside a mod that patched it (task 2.3.24).
 pub mod patched_entry;
 /// MessageLogger keeps your own deleted message in place: Phoenix's pending delete.

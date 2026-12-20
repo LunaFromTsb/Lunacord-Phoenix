@@ -71,7 +71,7 @@ pub enum Pan {
 /// The view wraps' layout; never `Err` itself, each field says why it missed.
 pub fn view_layout(ix: &Index<'_>) -> Found<ViewLayoutFound> {
     let member = if ix.text(MEMBER_ROW).is_empty() {
-        "MemberRowView is not in this build (2.0.x renders members without it)"
+        "MemberRowView is not in this build (2.0.x: dom_list rows, drawn on through `member nodes`)"
     } else {
         "not decoded: MemberRowView's render copies the view whole"
     };
@@ -615,7 +615,7 @@ fn fifth_arg_read(ix: &Index<'_>, func: usize) -> Found<usize> {
     Err("no read through the fifth argument in the voice user row's head".to_owned())
 }
 
-/// What PhoeCord's message header decorations need on a build whose headers are UI nodes
+/// What Lunacord Phoenix's message header decorations need on a build whose headers are UI nodes
 /// (Discord 2.0.x, the reference mod `headers`): the `call rel32`s adding the author's name to a header
 /// row (`child_node(row, name) -> row`), the node functions that add text after it
 /// ([`locate::header::node_text`]), and the name producers taking the name's colour

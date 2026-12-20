@@ -65,9 +65,9 @@ pub struct Page {
     pub active_label: String,
     pub entries: Vec<themes::Entry>,
     pub empty: Option<String>,
-    /// Under the list: PhoeCord themes need Discord's Dark or Light.
+    /// Under the list: Lunacord Phoenix themes need Discord's Dark or Light.
     pub note: String,
-    /// Discord's colour theme paints over the active PhoeCord theme ([`super::theme_hint`]).
+    /// Discord's colour theme paints over the active Lunacord Phoenix theme ([`super::theme_hint`]).
     pub conflict: Option<String>,
 }
 
@@ -268,8 +268,8 @@ mod tests {
     }
 
     #[test]
-    fn every_string_of_the_page_is_in_english_russian_and_polish() {
-        for lang in ["en", "ru", "pl"] {
+    fn every_string_of_the_page_is_in_every_language() {
+        for lang in ["en", "ru", "pl", "es"] {
             let tr = phoecord_i18n::Localizer::new(lang);
             for key in KEYS {
                 assert!(tr.try_t(key).is_some(), "{lang}: {key} missing");

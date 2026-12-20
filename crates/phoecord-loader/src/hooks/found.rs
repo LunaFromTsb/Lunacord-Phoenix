@@ -194,6 +194,11 @@ pub const SIDEBAR_CLONE_WEAK: &str = "settings_sidebar_clone_weak";
 pub const ELEMENT_LAYOUT: &str = "element_layout";
 pub const ELEMENT_CLICK: &str = "element_click";
 pub const ELEMENT_ID: &str = "element_id";
+pub const PROFILE_POPOUT_OPEN: &str = "profile_popout_open";
+pub const PROFILE_POPOUT_WORKSPACE_TYPE: &str = "profile_popout_workspace_type";
+pub const PRESS_HITBOX_IS_HOVERED: &str = "press_hitbox_is_hovered";
+pub const PRESS_MOUSE_DOWN_LISTENERS: &str = "press_mouse_down_listeners";
+pub const PRESS_PROPAGATE_EVENT: &str = "press_propagate_event";
 pub const DISMISS_BUILD: &str = "dismiss_build";
 pub const DISMISS_REGISTER: &str = "dismiss_register";
 pub const ELEMENT_INPUT_NEW: &str = "element_input_new";
@@ -614,7 +619,9 @@ pub enum View {
     /// in the chat (P.16; media probe v11 on Development 2.0.100825). Found structurally only.
     VoiceMessage,
     /// `discord_desktop_features_ui::features_ui::discord_video_player::DiscordVideoPlayer`, the
-    /// player of a video in the chat (P.83; media probe v11). Found structurally only.
+    /// player of a video in the chat (P.83; media probe v11). Found structurally only: a view's
+    /// render up to 2.0.100825, the component's own render `(out, player, window, cx)` from
+    /// 2.0.101652 on (#1154, `phoecord_sigs::locate::video_player`).
     VideoPlayer,
     /// `discord_desktop_quests::nav::quest_bar::QuestBar`, the quest card above the account panel
     /// (HideNitroClutter). Found structurally only.
@@ -758,7 +765,7 @@ pub struct SettingsSidebar {
     /// Whether the build's render copies and counts a pushed item itself (2.0.101652).
     pub push_grows: bool,
     /// The copies of a row's click: its context and its weak handle. No context clone where the
-    /// render makes that copy itself (2.0.101652): PhoeCord then makes it too
+    /// render makes that copy itself (2.0.101652): Lunacord Phoenix then makes it too
     /// (`hooks::settings_sidebar::clone_counted`).
     pub clone_context_rva: Option<u32>,
     pub clone_weak_rva: u32,
@@ -879,6 +886,17 @@ pub struct MessageMenu {
     pub after_anchor_rva: Option<u32>,
     /// The `call` of the build function (E8 rel32) in its live caller.
     pub build_call_rva: u32,
+}
+
+/// What [`Scan::profile_press`] finds: `open` and `hitbox_is_hovered` are functions,
+/// `workspace_type` the address of 16 bytes of data, and the last two are offsets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProfilePress {
+    pub open: u32,
+    pub workspace_type: u32,
+    pub hitbox_is_hovered: u32,
+    pub mouse_down_listeners: u32,
+    pub propagate_event: u32,
 }
 
 /// What a locator scans: the signatures of the selected build and the client's `.text`, and what
@@ -1431,6 +1449,17 @@ impl Scan<'_> {
                 }
             }
         }
+    }
+
+    /// The client's profile popout opener and what a press listener needs (P.69), all or none.
+    pub fn profile_press(&self) -> Result<ProfilePress, LocatorError> {
+        Ok(ProfilePress {
+            open: self.rva(PROFILE_POPOUT_OPEN)?,
+            workspace_type: self.rva(PROFILE_POPOUT_WORKSPACE_TYPE)?,
+            hitbox_is_hovered: self.rva(PRESS_HITBOX_IS_HOVERED)?,
+            mouse_down_listeners: self.rva(PRESS_MOUSE_DOWN_LISTENERS)?,
+            propagate_event: self.rva(PRESS_PROPAGATE_EVENT)?,
+        })
     }
 
     /// The builder of a dismiss stack entry, and the registrar.

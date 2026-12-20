@@ -5,6 +5,7 @@
 //! Settings without a fixed default (an offset taken from the system, rule tables) are left out:
 //! they are still read, only not drawn yet.
 
+use crate::account_panel_server_profile;
 use phoecord_core::{SettingKind, SettingSpec, Val};
 
 /// The plugins [`specs`] describes.
@@ -39,8 +40,10 @@ pub const KNOWN: &[&str] = &[
     "sticker_paste",
     "gif_names",
     "server_list_indicators",
+    "no_server_emojis",
     "implicit_relationships",
     "message_latency",
+    "timezone_db",
     "message_link_embeds",
     "message_logger",
     "music_rich_presence",
@@ -65,6 +68,7 @@ pub const KNOWN: &[&str] = &[
     "volume_booster",
     "unlocked_avatar_zoom",
     "image_zoom",
+    "account_panel_server_profile",
     "picture_in_picture",
     "voice_download",
     "call_timer",
@@ -483,6 +487,16 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             Val::Bool(true),
             "setting-gif-names-replace",
         )],
+        "no_server_emojis" => vec![SettingSpec::choice(
+            crate::no_server_emojis::SHOWN,
+            vec![
+                Val::Str("onlyUnicode".into()),
+                Val::Str("currentServer".into()),
+                Val::Str("all".into()),
+            ],
+            Val::Str("onlyUnicode".into()),
+            "setting-no-server-emojis-shown",
+        )],
         "server_list_indicators" => vec![SettingSpec::choice(
             "mode",
             vec![
@@ -554,6 +568,26 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 SettingKind::Bool,
                 Val::Bool(true),
                 "setting-show-in-messages",
+            ),
+        ],
+        "timezone_db" => vec![
+            SettingSpec::new(
+                "showInMessages",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-show-in-messages",
+            ),
+            SettingSpec::new(
+                "use24Hour",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-use-24-hour",
+            ),
+            SettingSpec::new(
+                "lookUp",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-look-up",
             ),
         ],
         "message_latency" => vec![
@@ -948,6 +982,13 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
         ],
         // Read by the loader's viewer hook (2.3.18, `ui::image_zoom`); Vencord's names and
         // defaults.
+        // Read by the loader's press hook (P.69); Vencord's name and default.
+        "account_panel_server_profile" => vec![SettingSpec::new(
+            account_panel_server_profile::PRIORITIZE,
+            SettingKind::Bool,
+            Val::Bool(false),
+            "setting-prioritize-server-profile",
+        )],
         "image_zoom" => vec![
             SettingSpec::new(
                 "saveZoomValues",
