@@ -2,6 +2,10 @@
 
 All notable changes to the project ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [SemVer](https://semver.org/)). Every PR adds its line under "Unreleased"; a release moves those lines under its version and date.
 
+## Unreleased
+
+- Reviewed upstream 1.4.3 (`52be143c`). Its Windows compatibility and TimezoneDB implementation are already included in Lunacord Phoenix 1.4.13. Only upstream release metadata and website team credits changed since the previous sync; the fork's version, branding, website credits, MessageLogger, Midnight, Midnight v2 and StartupSplash defaults are retained.
+
 ## [1.4.13] - 2026-12-20
 
 - Synced upstream Windows and shared compatibility fixes and new plugins through `8e7e15a0`, retaining Lunacord Phoenix branding and the custom MessageLogger.
