@@ -4,6 +4,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.4.15] - 2026-12-21
+
 - Restore every deleted own message in a consecutive group when the client has already removed it, preserving its original ID and timestamp.
 - Keep a red cover over deleted image-bearing rows in both red background and red text modes, using the existing safe row compositor.
 - Bound Images-filter pages to 12 entries and preview checks to four concurrent requests; avoid rescanning inline image payloads and exclude video posters from Images results.
