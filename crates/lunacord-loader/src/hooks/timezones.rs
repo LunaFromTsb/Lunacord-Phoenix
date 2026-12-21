@@ -98,3 +98,41 @@ pub fn start() {
         }
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn proxy_wire_updates_put_and_remove_visible_old_message_clocks() {
+        let model = Zones::default();
+        let entry = WireTimezone {
+            id: 42,
+            names: vec!["Zonder_Zolat".into()],
+            zone: "America/Argentina/Buenos_Aires".into(),
+            h24: true,
+        };
+        let bytes = ipc::encode_line(&Msg::TimezonePush {
+            reset: true,
+            entries: vec![entry],
+            remove: vec![],
+        })
+        .unwrap();
+        assert_eq!(
+            read_pushes(&mut std::io::Cursor::new(bytes), &model),
+            "closed"
+        );
+        let header = model.of_message(42).unwrap();
+        assert_eq!(header.names, ["Zonder_Zolat"]);
+        assert!(header.mark.text.starts_with("\u{25F7} "));
+        assert!(take_dirty().contains(&42));
+        let bytes = ipc::encode_line(&Msg::TimezonePush {
+            reset: false,
+            entries: vec![],
+            remove: vec![42],
+        })
+        .unwrap();
+        read_pushes(&mut std::io::Cursor::new(bytes), &model);
+        assert!(model.of_message(42).is_none());
+        assert!(take_dirty().contains(&42));
+    }
+}
