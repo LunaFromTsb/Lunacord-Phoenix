@@ -1074,16 +1074,9 @@ unsafe fn archive_scrim(
                 &format!("Load older {} ↓", snapshot.page_size),
             ));
         }
-        if snapshot.start_at_bottom {
-            messages.reverse();
-        }
         let scrolling = Block {
             style: Style {
-                flex: Some(if snapshot.start_at_bottom {
-                    Direction::ColumnReverse
-                } else {
-                    Direction::Column
-                }),
+                flex: Some(Direction::Column),
                 grow: Some(1.0),
                 height: Some(Length::Fraction(1.0)),
                 min_height: Some(Length::Px(0.0)),
@@ -1096,7 +1089,19 @@ unsafe fn archive_scrim(
             children: &messages,
             ..Block::default()
         };
-        parts.push(builders.block(&scrolling).ok()?.element);
+        parts.push(
+            builders
+                .block_with(&scrolling, |div| {
+                    crate::hooks::archive_scroll::attach(
+                        builders,
+                        div,
+                        (0, snapshot.scroll_epoch),
+                        snapshot.start_at_bottom,
+                    );
+                })
+                .ok()?
+                .element,
+        );
         let label = [Child::Text(intern(snapshot.sort_label)?)];
         parts.extend(block(
             builders,

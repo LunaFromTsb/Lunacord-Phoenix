@@ -1525,7 +1525,7 @@ fn archive_records_include_profile_and_media_metadata() {
         "attachments":[{"id":"1580000000000000004", "filename":"image.png", "url":"https://example.com/image.png", "width":640, "height":480}]
     }));
     let saved: serde_json::Value =
-        serde_json::from_str(&serde_json_line("deleted", &msg, None)).unwrap();
+        serde_json::from_str(&serde_json_line("deleted", &msg, None, false)).unwrap();
     assert_eq!(saved["author_id"], "1580000000000000003");
     assert_eq!(saved["message"]["author"]["username"], "archive_user");
     assert_eq!(saved["message"]["author"]["avatar"], "avatar_hash");
@@ -1589,4 +1589,27 @@ fn saved_image_bytes_never_enter_live_message_state() {
             .is_none()
     );
     assert_eq!(live.str_at(&["content"]), Some("hello"));
+}
+
+#[test]
+fn ghost_ping_flag_is_written_only_after_deleting_a_message_that_pinged_me() {
+    let (p, _) = in_rows();
+    let mut h = host();
+    h.settings.insert("write_log".into(), Val::Bool(true));
+    dispatch(
+        &p,
+        &mut h,
+        r#"{"op":0,"t":"MESSAGE_CREATE","d":{"id":"991","channel_id":"9","author":{"id":"2"},"content":"hey <@1>","mentions":[{"id":"1"}]}}"#,
+    );
+    assert!(h.lines.is_empty());
+    delete(&p, &mut h, 991, 9);
+    let row: serde_json::Value = serde_json::from_str(h.lines.last().unwrap()).unwrap();
+    assert_eq!(row["ghost_pinged"], true);
+    create(&p, &mut h, 992, 9, 2, "not a ping");
+    delete(&p, &mut h, 992, 9);
+    let row: serde_json::Value = serde_json::from_str(h.lines.last().unwrap()).unwrap();
+    assert_eq!(row["ghost_pinged"], false);
+    let edited: serde_json::Value =
+        serde_json::from_str(&serde_json_line("edited", &Val::Null, None, true)).unwrap();
+    assert_eq!(edited["ghost_pinged"], false);
 }

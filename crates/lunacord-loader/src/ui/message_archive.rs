@@ -701,6 +701,7 @@ pub fn consume(event: &Outgoing) -> bool {
             }
             if matches!(action.as_str(), "deleted" | "edited" | "ghost" | "sort") {
                 archive.page = 0;
+                archive.start_at_bottom = false;
             }
             true
         }
@@ -874,6 +875,7 @@ pub fn snapshot(filter: &str, username: &str) -> Snapshot {
         .is_some_and(|cached| cached.4 != filter)
     {
         archive.page = 0;
+        archive.start_at_bottom = false;
         archive.scroll_epoch = archive.scroll_epoch.wrapping_add(1);
     }
     let visible_len = archive.visible_len();
@@ -952,7 +954,7 @@ fn count_matches(rows: &[Value], tab: usize, filter: &str) -> usize {
             let selected = match tab {
                 0 => row["kind"] == "deleted",
                 1 => row["kind"] == "edited",
-                _ => row["ghost_pinged"].as_bool() == Some(true),
+                _ => row["kind"] == "deleted" && row["ghost_pinged"].as_bool() == Some(true),
             };
             selected && (filter.is_empty() || matches_filter(row, filter))
         })
@@ -975,7 +977,7 @@ fn select(rows: &[Value], tab: usize, oldest: bool, filter: &str, page: usize) -
         let selected = match tab {
             0 => row["kind"] == "deleted",
             1 => row["kind"] == "edited",
-            _ => row["ghost_pinged"].as_bool() == Some(true),
+            _ => row["kind"] == "deleted" && row["ghost_pinged"].as_bool() == Some(true),
         };
         selected && (filter.is_empty() || matches_filter(row, &filter))
     })
@@ -1216,6 +1218,17 @@ fn avatar_for_author(user: &Value, size: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ghost_tab_needs_both_a_deletion_and_a_recorded_ping() {
+        let rows = vec![
+            serde_json::json!({"kind":"deleted","ghost_pinged":true,"content":"ping"}),
+            serde_json::json!({"kind":"edited","ghost_pinged":true,"content":"edit"}),
+            serde_json::json!({"kind":"deleted","ghost_pinged":false,"content":"ordinary"}),
+        ];
+        assert_eq!(super::count_matches(&rows, 2, ""), 1);
+        assert_eq!(super::select(&rows, 2, false, "", 0), [rows[0].clone()]);
+    }
+
     #[test]
     fn image_pages_bound_render_work_without_losing_matches() {
         let rows: Vec<_> = (0..35)

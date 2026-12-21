@@ -303,3 +303,5 @@ StartupSplash now belongs to `config::DEFAULT_ON`: fresh and sparse configuratio
 MessageLogger: deleted image-bearing rows receive a red cover in either red display mode. The custom viewer shows 12 entries per Images page to bound rendering work; the saved archive remains complete. Collapse deleted messages folds content into a Deleted/time line with Show/Hide controls and does not delete archive records.
 
 TimezoneDB: clocks also work over the proxy transport and on messages loaded from history. Saved user overrides apply to known older messages; service lookups for unknown history authors are queued through host timers.
+
+MessageLogger Ghost Pinged: deleted messages with recorded mentions of this account, including eligible @everyone/@here and role pings. Broadcast text without Discord mention metadata is excluded; server suppression is respected. Existing archives without recorded ping eligibility are not retroactively classified. Newer archive pages use normal layout and native bottom anchoring rather than a reversed scroll axis.
