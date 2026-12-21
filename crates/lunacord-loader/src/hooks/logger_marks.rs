@@ -35,6 +35,7 @@ pub fn mark_of(wire: &WireMark) -> Mark {
         .collect();
     Mark {
         deleted: wire.deleted,
+        has_images: wire.has_images,
         deleted_at: wire.deleted_at,
         channel_id: wire.channel,
         posted_at: wire.posted_at.clone(),
@@ -75,6 +76,7 @@ fn needs_repaint(old: Option<&Mark>, new: &Mark) -> bool {
         None => new.deleted || !new.changes.is_empty(),
         Some(old) => {
             (new.deleted && !old.deleted)
+                || new.has_images != old.has_images
                 || new.changes.len() != old.changes.len()
                 || new.current.content != old.current.content
         }
@@ -220,6 +222,7 @@ mod tests {
         WireMark {
             id,
             deleted,
+            has_images: false,
             deleted_at: deleted.then_some(1_796_207_460_000),
             channel: 9,
             posted_at: None,
@@ -231,6 +234,17 @@ mod tests {
             current: Some("hello".into()),
             names: vec!["nanda".into()],
         }
+    }
+
+    #[test]
+    fn arriving_image_metadata_repaints_a_deleted_row() {
+        let old = mark_of(&wire(21, true));
+        let mut image = wire(21, true);
+        image.has_images = true;
+        let new = mark_of(&image);
+        assert!(new.has_images);
+        assert!(needs_repaint(Some(&old), &new));
+        assert!(!needs_repaint(Some(&new), &new));
     }
 
     #[test]
