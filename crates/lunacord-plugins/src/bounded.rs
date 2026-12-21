@@ -20,6 +20,10 @@ impl<K: Hash + Eq + Clone, V> Bounded<K, V> {
         }
     }
 
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.map.iter()
+    }
+
     pub(crate) fn get(&self, key: &K) -> Option<&V> {
         self.map.get(key)
     }

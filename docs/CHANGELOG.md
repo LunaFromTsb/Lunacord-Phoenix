@@ -4,6 +4,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+- Fix TimezoneDB clocks missing on proxy launches and show clocks on loaded older messages. Queue public timezone lookups after history responses to keep history loading responsive.
+
 ## [1.4.15] - 2026-12-21
 
 - Restore every deleted own message in a consecutive group when the client has already removed it, preserving its original ID and timestamp.

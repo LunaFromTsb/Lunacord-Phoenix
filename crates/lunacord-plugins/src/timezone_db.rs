@@ -12,7 +12,8 @@
 //! `{"userId": "1", "timezoneId": "Europe/Berlin", "timezone": "+1"}`, 404 for a user who set none), the answer is kept for an hour and a failure pauses the lookups
 //! for five minutes. The header clock is the author's local time, `◷ 14:05`, placed after the
 //! author's name by the loader's row hook (`lunacord_loader::hooks::row_ui`, from
-//! [`shared_zones`]), in-process transport only, like MessageLatency's clock.
+//! [`shared_zones`]); proxy launches synchronize author zones over `timezone.sub`.
+//! REST history records old message authors; public lookups run later through host timers.
 //!
 //! needs: the profile popout line and the user context menu entry; the service's sign-in (to
 //! set your own zone) stays on its web page.
@@ -37,6 +38,7 @@ const PAUSE: Duration = Duration::from_secs(300);
 /// Authors whose zone is kept, and messages whose author is remembered.
 const ZONES: usize = 2048;
 const MESSAGES: usize = 4096;
+const HISTORY_LOOKUP: &str = "timezone_history_lookup";
 const GREY: u32 = 0x949BA4;
 
 /// The clock text of `zone` (an IANA name) at `now`: `14:05`, or `2:05 PM` when `h24` is off.
@@ -111,6 +113,8 @@ struct State {
     mine: Vec<(u64, String)>,
     paused_until: Option<Instant>,
     h24: bool,
+    remote: Bounded<u64, HeaderZone>,
+    pending: std::collections::VecDeque<u64>,
 }
 
 impl Default for State {
@@ -121,6 +125,8 @@ impl Default for State {
             mine: Vec::new(),
             paused_until: None,
             h24: true,
+            remote: Bounded::new(MESSAGES),
+            pending: std::collections::VecDeque::new(),
         }
     }
 }
@@ -156,11 +162,65 @@ fn write_mine(host: &mut dyn Host, mine: &[(u64, String)]) {
     host.kv_set(KV_OVERRIDES, Val::Map(map));
 }
 
+/// A known message's timezone, synchronized to proxy-mode renderers. The renderer
+/// computes the current time locally, so the clock does not freeze at synchronization.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeaderZone {
+    pub id: u64,
+    pub names: Vec<String>,
+    pub zone: String,
+    pub h24: bool,
+}
+
 /// The header clocks of the built-in plugin, which the loader's row hook reads.
 #[derive(Clone, Default)]
 pub struct Zones(Shared<State>);
 
 impl Zones {
+    /// Known history and live messages with an available author timezone.
+    pub fn all(&self) -> Vec<HeaderZone> {
+        let st = self.0.lock();
+        let mut rows: Vec<_> = st
+            .authors
+            .iter()
+            .filter_map(|(&id, (author, names))| {
+                Some(HeaderZone {
+                    id,
+                    names: names.clone(),
+                    zone: st.zone_of(*author)?,
+                    h24: st.h24,
+                })
+            })
+            .collect();
+        rows.sort_by_key(|row| row.id);
+        rows
+    }
+
+    /// Apply proxy updates and return only IDs whose headers changed.
+    pub fn apply_remote(&self, reset: bool, rows: &[HeaderZone], remove: &[u64]) -> Vec<u64> {
+        let mut st = self.0.lock();
+        let mut dirty = Vec::new();
+        if reset {
+            dirty.extend(st.remote.iter().map(|(&id, _)| id));
+            st.remote = Bounded::new(MESSAGES);
+        }
+        for row in rows {
+            if valid_zone(&row.zone).is_some() && st.remote.get(&row.id) != Some(row) {
+                dirty.push(row.id);
+                let (_, evicted) = st.remote.put(row.id, row.clone());
+                dirty.extend(evicted.into_iter().map(|(id, _)| id));
+            }
+        }
+        for id in remove {
+            if st.remote.get(id).is_some() {
+                dirty.push(*id);
+            }
+            st.remote.remove(id);
+        }
+        dirty.sort_unstable();
+        dirty.dedup();
+        dirty
+    }
     /// What message `id`'s header gets: its author's local time now.
     pub fn of_message(&self, id: u64) -> Option<HeaderMark> {
         self.of_message_at(id, jiff::Timestamp::now())
@@ -168,6 +228,15 @@ impl Zones {
 
     fn of_message_at(&self, id: u64, now: jiff::Timestamp) -> Option<HeaderMark> {
         let st = self.0.lock();
+        if let Some(remote) = st.remote.get(&id) {
+            return Some(HeaderMark {
+                names: remote.names.clone(),
+                mark: Mark {
+                    text: format!("\u{25F7} {}", clock_text(&remote.zone, now, remote.h24)?),
+                    color: GREY,
+                },
+            });
+        }
         let (author, names) = st.authors.get(&id)?;
         let text = clock_text(&st.zone_of(*author)?, now, st.h24)?;
         Some(HeaderMark {
@@ -356,18 +425,25 @@ impl Default for TimezoneDb {
     }
 }
 
+fn is_history(method: &str, route: &str) -> bool {
+    let path = route.split('?').next().unwrap_or_default();
+    let parts: Vec<_> = path.trim_matches('/').split('/').collect();
+    method == "GET" && matches!(parts.as_slice(), ["channels", _, "messages"])
+}
+
 impl Plugin for TimezoneDb {
     fn manifest(&self) -> &Manifest {
         &self.manifest
     }
 
     fn wants(&self, event: &EventKind) -> bool {
-        matches!(
-            event,
-            EventKind::Dispatch {
-                name: "MESSAGE_CREATE"
+        match event {
+            EventKind::Dispatch { name } => {
+                matches!(*name, "MESSAGE_CREATE" | lunacord_core::plugin::TIMER_EVENT)
             }
-        )
+            EventKind::RestResponse { method, route } => is_history(method, route),
+            _ => false,
+        }
     }
 
     fn wants_gateway(&self) -> bool {
@@ -375,6 +451,70 @@ impl Plugin for TimezoneDb {
     }
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
+        if let Event::RestResponse {
+            method,
+            route,
+            status: 200,
+            body,
+        } = &event
+            && is_history(method, route)
+        {
+            let opts = Opts::read(host);
+            if !opts.in_messages {
+                return Verdict::Pass;
+            }
+            let mine = read_mine(host);
+            let schedule = {
+                let mut st = self.state.lock();
+                st.mine = mine;
+                st.h24 = opts.h24;
+                let was_empty = st.pending.is_empty();
+                for message in body.as_list() {
+                    let (Some(id), Some(author)) =
+                        (message.id_at(&["id"]), message.id_at(&["author", "id"]))
+                    else {
+                        continue;
+                    };
+                    if message.at(&["author", "bot"]).and_then(Val::as_bool) == Some(true) {
+                        continue;
+                    }
+                    st.authors.put(id, (author, author_names(message)));
+                    if opts.look_up
+                        && st.zone_of(author).is_none()
+                        && !st.pending.contains(&author)
+                        && st.pending.len() < ZONES
+                    {
+                        st.pending.push_back(author);
+                    }
+                }
+                was_empty && !st.pending.is_empty()
+            };
+            if schedule {
+                let _ = host.schedule(1, HISTORY_LOOKUP);
+            }
+            return Verdict::Pass;
+        }
+        if let Event::Dispatch {
+            name: lunacord_core::plugin::TIMER_EVENT,
+            payload,
+            ..
+        } = &event
+            && payload.str_at(&["d", "tag"]) == Some(HISTORY_LOOKUP)
+        {
+            let opts = Opts::read(host);
+            if !opts.in_messages || !opts.look_up {
+                self.state.lock().pending.clear();
+                return Verdict::Pass;
+            }
+            let author = self.state.lock().pending.pop_front();
+            if let Some(author) = author {
+                self.look_up(host, author);
+            }
+            if !self.state.lock().pending.is_empty() {
+                let _ = host.schedule(100, HISTORY_LOOKUP);
+            }
+            return Verdict::Pass;
+        }
         let Event::Dispatch {
             name: "MESSAGE_CREATE",
             payload,
