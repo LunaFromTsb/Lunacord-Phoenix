@@ -10,6 +10,6 @@
 - **ValidUser:** long mention lists in bot embeds no longer stay "@unknown-user".
 - **Fixed:** blank taskbar icon; the server menu's Lunacord Phoenix submenu on Canary.
 - **CharacterCounter** is off for now (it could crash Discord); it'll be back when it's safe.
-**Download:** https://phoecord.dev/download · https://github.com/Nanda070/phoecord/releases/tag/v1.0.0
+**Download:** https://lunafromtsb.github.io/Lunacord-Phoenix/download · https://github.com/LunaFromTsb/Lunacord-Phoenix/releases/tag/v1.0.0
 Installed copies update themselves.
 ```

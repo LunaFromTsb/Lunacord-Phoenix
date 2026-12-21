@@ -30,7 +30,7 @@ A large document starts with a line `Checked against code: <sha>, <date>.` Whoev
 
 ## How to work
 
-- Branch from a fresh `origin/main` with a prefix: `feat/`, `fix/`, `refactor/`, `chore/`, `docs/`. Commits follow Conventional Commits, scope = crate name without `phoecord-`.
+- Branch from a fresh `origin/main` with a prefix: `feat/`, `fix/`, `refactor/`, `chore/`, `docs/`. Commits follow Conventional Commits, scope = crate name without `lunacord-`.
 - **Commit as you go, not once at the end** (owner's ruling, 2026-12-07). A task is many small commits on its branch, made through the middle of the work and pushed as you go: each finished step (a locator, a hook, a plugin, its tests, its strings, the docs) is its own commit, so the branch shows the work as it moves and nothing is lost if a session stops. Wrong: one task, one commit at the end. Right: one task, ~15 commits (middle, middle, …, end). Each commit is still one logical change in Conventional Commits, and builds where it can (they all land in `main`: rebase-merge keeps every commit).
 - One task per PR, and the whole task: a part of a task gets its own PR only when it unblocks another task (Phase 2 ruling, 2026-12-01). The PR template's checklist is part of the work, not decoration.
 - A new plan copies the shape of [`docs/phase-1/`](phase-1/): `README.md` (with the task table), `AGENTS.md`, `ai/spec.md`, `ai/plan.md`, `ai/ledger.md`.
@@ -41,9 +41,9 @@ A large document starts with a line `Checked against code: <sha>, <date>.` Whoev
 
 - Commit Discord tokens, `ca.key`, `ca.pem`, traffic dumps, `.env` files, Discord client binaries or disassembly of them.
 - Remove or edit [`LICENSE`](../LICENSE), [`NOTICE`](../NOTICE) or the notices in [`LICENSES/`](../LICENSES/).
-- Use `unsafe` outside `crates/phoecord-loader`, or without a `// SAFETY:` comment.
+- Use `unsafe` outside `crates/lunacord-loader`, or without a `// SAFETY:` comment.
 - Write tests that touch the network or need a Discord token.
-- Change `crates/phoecord-core/src/plugin.rs` without a task that says so and the owner's review.
+- Change `crates/lunacord-core/src/plugin.rs` without a task that says so and the owner's review.
 - Adapt code from Vencord or a userplugin without the attribution header, or from code whose license is not GPL-3.0-compatible; see [`docs/PORTING_PLUGINS.md`](PORTING_PLUGINS.md) §0.
 - Make a plugin open sockets or files directly instead of going through `Host`.
 - Merge into `main` yourself. Only the owners merge.

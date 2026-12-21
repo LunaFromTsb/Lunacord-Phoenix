@@ -9,7 +9,7 @@ taken whatever its length looks like.
 
     python scripts/gen_experiment_names.py path/to/Discord.exe tests/fixtures/*/READY.json
 
-Rewrites crates/phoecord-plugins/src/experiment_names.txt, keeping the names already there.
+Rewrites crates/lunacord-plugins/src/experiment_names.txt, keeping the names already there.
 """
 
 import bisect
@@ -20,7 +20,7 @@ import re
 import struct
 import sys
 
-OUT = pathlib.Path(__file__).resolve().parents[1] / "crates/phoecord-plugins/src/experiment_names.txt"
+OUT = pathlib.Path(__file__).resolve().parents[1] / "crates/lunacord-plugins/src/experiment_names.txt"
 START = re.compile(rb"20(?:1[89]|2[0-9])-(?:0[1-9]|1[0-2])[-_](?=[a-z0-9])")
 RUN = re.compile(rb"[a-z0-9_\-]{1,100}")
 NAME = re.compile(rb"[a-z0-9_\-]*[a-z0-9]")

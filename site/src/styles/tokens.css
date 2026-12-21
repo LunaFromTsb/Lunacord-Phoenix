@@ -3,7 +3,7 @@
  * Generated, never edited here (Base.astro inlines them from src/lib/tokens.ts):
  *   --flame-1, --flame-2, --flame-3, --flame   from assets/logo.svg (src/lib/brand.ts)
  *   --bg, --surface, --raised, --raised-hover, --line, --rim, --text, --muted, --ok, --warn, --danger
- *                                              from crates/phoecord-installer-gui/src/theme.rs (src/lib/palette.ts)
+ *                                              from crates/lunacord-installer-gui/src/theme.rs (src/lib/palette.ts)
  */
 :root {
   /* The site's own. */

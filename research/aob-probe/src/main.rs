@@ -5,10 +5,10 @@
 //!   aob-probe sig     <exe> <needle> [pre] [post]  draft + verify AOB signatures around each xref
 //!   aob-probe check   <exe> "<pattern>"         count matches of a pattern in .text
 //!
-//! Uses `phoecord_loader::aob::Pattern` for all matching, so a signature that passes here
+//! Uses `lunacord_loader::aob::Pattern` for all matching, so a signature that passes here
 //! behaves the same in the loader. Reads only the file given; never touches a running process.
 
-use phoecord_loader::aob::Pattern;
+use lunacord_loader::aob::Pattern;
 
 struct Section {
     name: String,

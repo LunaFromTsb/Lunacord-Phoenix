@@ -10,7 +10,7 @@
 - **Updates:** Lunacord Phoenix now updates itself when you open Discord with its shortcut, and tells you in Discord when it did. No need to open the Lunacord Phoenix app.
 - **Fixed:** the Lunacord Phoenix shortcut sometimes opened the ordinary Discord stuck on "reconnecting"; Lunacord Phoenix's notifications didn't show on Phoenix at all.
 - **Removed:** QuickDelete.
-**Download:** https://phoecord.dev/download · https://github.com/Nanda070/phoecord/releases/tag/v0.10.3
+**Download:** https://lunafromtsb.github.io/Lunacord-Phoenix/download · https://github.com/LunaFromTsb/Lunacord-Phoenix/releases/tag/v0.10.3
 Installed copies update themselves.
 ```
 

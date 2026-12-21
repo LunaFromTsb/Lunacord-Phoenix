@@ -30,7 +30,7 @@ Closed 26.11.2026; the tasks still open then moved to Phase 2 (2.1.10, 2.2.11, 2
 
 ### 1.1 Core refactor: the proxy on the new API · `0.2`
 
-- Move `proxy.rs`, `rest.rs`, `gateway.rs` into `phoecord-proxy`, replace `App::on_*` with `Chain`
+- Move `proxy.rs`, `rest.rs`, `gateway.rs` into `lunacord-proxy`, replace `App::on_*` with `Chain`
 - A proxy `Host`: settings from `config.toml`, KV in the data folder, `self_id` from READY, rate-limited `notify`
 - `config.toml`: free-form `[plugins.<id>]` sections instead of a field per plugin; keep live reload
 - Move `state.rs` (account knowledge) behind `Host`, drop the global `Mutex` held for the whole chain
@@ -51,24 +51,24 @@ Closed 26.11.2026; the tasks still open then moved to Phase 2 (2.1.10, 2.2.11, 2
 - `fake_nitro` (emoji; stickers and stream quality separately)
 - `message_logger` (cache, deleted and edited, `lunacord-phoenix log`)
 - New: `clear_urls`, strip tracking parameters from outgoing messages
-- New: Lunacord Phoenix slash commands (`/lunacord plugins`, `/lunacord toggle`), a local reply to `POST /interactions`
+- New: Lunacord Phoenix slash commands (`/lunacord-phoenix plugins`, `/lunacord-phoenix toggle`), a local reply to `POST /interactions`
 - `lunacord-phoenix import-vencord` via the `vencord` field in manifests
 - Vencord parity, network parts: every 🌐 plugin and the data part of every 🌐 + 🎨 plugin in [`docs/PLUGINS.md`](PLUGINS.md), including the owner's userplugins (tasks 1.2.10–1.2.19)
 
 ### 1.3 Dynamic plugin engine (WASM) · `0.4`
 
-- `wit/phoecord.wit`: the `plugin` world (exports `on-event`, `wants`, `manifest`) and the `host` interface
-- A `wasmtime` backend in `phoecord-plugin-runtime` behind the same `Chain`
+- `wit/lunacord.wit`: the `plugin` world (exports `on-event`, `wants`, `manifest`) and the `host` interface
+- A `wasmtime` backend in `lunacord-plugin-runtime` behind the same `Chain`
 - Limits: per-event epoch timeout, memory limit, disabling a plugin on panic
 - Package format: `plugin.toml` + `plugin.wasm`, a `plugins/` folder in Lunacord Phoenix's data, hot loading
 - Rights from the manifest (`events`, `notify`, `kv`): the host never passes a plugin what it did not subscribe to
-- `phoecord-plugin-sdk`: bindings + the `#[phoecord::plugin]` macro, example `examples/hello-plugin`
+- `lunacord-plugin-sdk`: bindings + the `#[lunacord::plugin]` macro, example `examples/hello-plugin`
 - A TypeScript plugin template via `componentize-js`
 - `clear_urls` built as a WASM plugin: proof that an external plugin works without rebuilding Lunacord Phoenix
 
 ### 1.4 GUI installer prototype · `0.5`
 
-- `phoecord-installer`: find Stable / PTB / Canary on Windows, macOS, Linux (Flatpak, Snap)
+- `lunacord-installer`: find Stable / PTB / Canary on Windows, macOS, Linux (Flatpak, Snap)
 - Install and remove the CA, autostart the proxy (service / LaunchAgent / systemd user unit)
 - GUI on egui, as easy as the BetterDiscord and Vencord installers and better-looking: dark red theme, tabs, motion animations; a client list and "Install", "Uninstall", "Repair" buttons
 - Terms of use that must be accepted before anything is installed
@@ -78,7 +78,7 @@ Closed 26.11.2026; the tasks still open then moved to Phase 2 (2.1.10, 2.2.11, 2
 
 ### 1.5 DLL sideloading prototype · `0.6`
 
-- `phoecord-loader` as `version.dll`: forward every export to `System32\version.dll` by full path
+- `lunacord-loader` as `version.dll`: forward every export to `System32\version.dll` by full path
 - `DllMain` with no work under the loader lock, a worker thread, logging to a file
 - Client version detection (exe resources + `.text` hash), the `signatures/*.toml` format
 - Inline detours + hook removal on unload
@@ -96,7 +96,7 @@ Closed 26.11.2026; the tasks still open then moved to Phase 2 (2.1.10, 2.2.11, 2
 
 ### 1.7 Localization: English and Russian · `0.6`
 
-- `phoecord-i18n` helper on Fluent: per-crate `i18n/{en,ru}/main.ftl`, fallback to English
+- `lunacord-i18n` helper on Fluent: per-crate `i18n/{en,ru}/main.ftl`, fallback to English
 - `language` in `config.toml`, defaulting to the OS language
 - CLI, notifications and installer strings moved into `.ftl`; Russian translation complete
 - `Host::t()` and per-plugin `.ftl` files (Plugin API minor bump)
@@ -150,8 +150,8 @@ The goal is full Vencord parity on Phoenix, visual plugins and panels included: 
 | 4 | ClearURLs | Network | ✅ native (1.2.7); WASM build is 1.3.8 |
 | 5 | SilentTyping | Network | ✅ |
 | 6 | ShowHiddenChannels | Network + UI | ⛔ removed (owner's ruling, 2026-11-26) |
-| 7 | Translate | Network + UI | ✅ network (`/lunacord translate`, auto-translate; Phoenix in-process 2.4.1), ✅ UI data, ✅ translation, "Dismiss" and hover button on the row (2.4.9, not checked live), ✅ chat bar button (2.4.11) and window (2.4.10, in 0.9.0) |
-| 8 | PlatformIndicators | Network + UI | ✅ data (`/lunacord platforms`; Phoenix in-process 2.4.1; for the UI, 2.4.9), ✅ pills on the profile and member list (2.4.9, not checked live) |
+| 7 | Translate | Network + UI | ✅ network (`/lunacord-phoenix translate`, auto-translate; Phoenix in-process 2.4.1), ✅ UI data, ✅ translation, "Dismiss" and hover button on the row (2.4.9, not checked live), ✅ chat bar button (2.4.11) and window (2.4.10, in 0.9.0) |
+| 8 | PlatformIndicators | Network + UI | ✅ data (`/lunacord-phoenix platforms`; Phoenix in-process 2.4.1; for the UI, 2.4.9), ✅ pills on the profile and member list (2.4.9, not checked live) |
 | 9 | PermissionsViewer | UI | ✅ data, ✅ chips on the profile (2.4.9, not checked live), ✅ popout and modal (2.4.10, in 0.9.0); the button beside the roles was 2.4.16, now P.1 of [`docs/phase-2-plugins/`](phase-2-plugins/README.md) (ken) |
 | 10 | ViewIcons | UI | ✅ data, ✅ picture buttons on the profile (2.4.9, not checked live), ✅ image window (2.4.10, in 0.9.0); ✅ a click on the client's own avatar (2.4.16); the banner and group DM icons are P.1 of [`docs/phase-2-plugins/`](phase-2-plugins/README.md) (ken; the banner click in PR #505) |
 
@@ -174,7 +174,7 @@ Planned for after the v1.0 release (owner's ruling, 2026-12-04); the themes tab 
 
 Owners (owner's ruling, 2026-12-04): **ken**, the UI and the RE (the egui editors and live preview, and his own RE in his own Ghidra for whatever Phoenix needs to draw a theme) and saving as a Lunacord Phoenix theme with the mapping onto the 2.3.1 tokens (3.1.3); **Nanda**, everything else (the CSS generator, presets, randomizer and `.pds.json` projects in Rust, the credits and licence notices, the UI sounds' licence).
 
-**PDSTheme in the setup** (owner's words relayed by ken, 2026-11-28: "После релиза: интеграция полного функционала этой программы: https://github.com/PrikolProvider/PDSTheme в наш setup, с указанием в credits в программе и на сайте" (translated: "after the release: integrate the full functionality of this program into our setup, credited in the program and on the site")): [PDSTheme](https://github.com/PrikolProvider/PDSTheme) (MIT, PrikolProvider) is a visual theme studio for Vencord / Vesktop: six editors (general, typography, colours, background, shapes, effects), a live Discord preview, 8 presets, a palette randomizer, `.pds.json` projects, a background image embedded in the CSS, custom CSS on top, CSS export. It is Python + PySide6 / QML; the setup is Rust + egui, so "integrate" means a port into a themes tab of `phoecord-installer-gui` (the CSS generator `pds/cssgen.py`, ~1,500 lines, the presets and the randomizer to Rust; the editors and preview to egui), not bundling Python and Qt. The result is saved as a Lunacord Phoenix theme: on Electron clients the CSS works as is (the `lunacord-phoenix theme` path); on Phoenix there is no CSS, so the theme's values map onto the 2.3.1 token palette, and what has no token there (blur, background image, custom CSS) is Electron only until the theme engine can draw it. Credits: PDSTheme with its MIT notice in `NOTICE` and `LICENSES/`, a line in the setup's Credits section (today the repository link alone, per the owner's PR #66 review) and a `THANKS` entry on the site's credits page (`site/src/lib/credits.ts`, en + ru). Open: the licence of PDSTheme's UI sounds (none stated) before any are shipped; its JetBrains Mono Nerd Font is OFL-1.1, the setup already has its own font.
+**PDSTheme in the setup** (owner's words relayed by ken, 2026-11-28: "После релиза: интеграция полного функционала этой программы: https://github.com/PrikolProvider/PDSTheme в наш setup, с указанием в credits в программе и на сайте" (translated: "after the release: integrate the full functionality of this program into our setup, credited in the program and on the site")): [PDSTheme](https://github.com/PrikolProvider/PDSTheme) (MIT, PrikolProvider) is a visual theme studio for Vencord / Vesktop: six editors (general, typography, colours, background, shapes, effects), a live Discord preview, 8 presets, a palette randomizer, `.pds.json` projects, a background image embedded in the CSS, custom CSS on top, CSS export. It is Python + PySide6 / QML; the setup is Rust + egui, so "integrate" means a port into a themes tab of `lunacord-installer-gui` (the CSS generator `pds/cssgen.py`, ~1,500 lines, the presets and the randomizer to Rust; the editors and preview to egui), not bundling Python and Qt. The result is saved as a Lunacord Phoenix theme: on Electron clients the CSS works as is (the `lunacord-phoenix theme` path); on Phoenix there is no CSS, so the theme's values map onto the 2.3.1 token palette, and what has no token there (blur, background image, custom CSS) is Electron only until the theme engine can draw it. Credits: PDSTheme with its MIT notice in `NOTICE` and `LICENSES/`, a line in the setup's Credits section (today the repository link alone, per the owner's PR #66 review) and a `THANKS` entry on the site's credits page (`site/src/lib/credits.ts`, en + ru). Open: the licence of PDSTheme's UI sounds (none stated) before any are shipped; its JetBrains Mono Nerd Font is OFL-1.1, the setup already has its own font.
 
 ---
 

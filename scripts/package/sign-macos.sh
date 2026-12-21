@@ -16,8 +16,8 @@ app="Lunacord Phoenix.app"
 codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 
-art="$OLDPWD/crates/phoecord-installer-gui/assets/installer"
-[ -d "$art" ] || art="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../crates/phoecord-installer-gui/assets/installer" && pwd)"
+art="$OLDPWD/crates/lunacord-installer-gui/assets/installer"
+[ -d "$art" ] || art="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../crates/lunacord-installer-gui/assets/installer" && pwd)"
 
 shopt -s nullglob
 for dmg in *.dmg; do

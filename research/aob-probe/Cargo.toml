@@ -6,6 +6,6 @@ edition = "2024"
 publish = false
 
 [dependencies]
-phoecord-loader = { path = "../../crates/phoecord-loader" }
+lunacord-loader = { path = "../../crates/lunacord-loader" }
 
 [workspace]

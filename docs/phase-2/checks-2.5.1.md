@@ -18,7 +18,7 @@ Found: `gateway_registry` (0x0b96b900, masked AOB confirmed by a reference to it
 Typed locators follow the "unique or off" rule (`hooks/found.rs`); the registry is reported `found`, so exactly one place matched, and the seed-blob reference confirmed it. Only 2498 was run; 2208 is not installed, so the 2.2.6 claim for 2208 was not repeated.
 
 ### 5. `discover` finds a renamed `DiscordDevelopment.exe` (2.4.22 b) — FAIL
-Did: a throwaway test (not committed) built a temp folder `DiscordPhoenix\app` holding `DiscordDevelopment.exe` and a `discord-packaging.json` with `"runtime_executable": "DiscordDevelopment.exe"`, then called `phoecord_installer::discover::clients_at(app)`. The real install was not touched.
+Did: a throwaway test (not committed) built a temp folder `DiscordPhoenix\app` holding `DiscordDevelopment.exe` and a `discord-packaging.json` with `"runtime_executable": "DiscordDevelopment.exe"`, then called `lunacord_installer::discover::clients_at(app)`. The real install was not touched.
 Expected: 1 client. Saw: 0. Control, same folder with the file named `Discord.exe`: 1.
 Cause (not fixed): `discover.rs` `phoenix_at` only looks for the constant `PHOENIX_EXE = "Discord.exe"`. `discord_build.rs` knows the second name (`CLIENTS`, `packaged`), but `discover` does not use it, so a package that renames the executable is invisible to `discover`, to `lunacord-phoenix launch --channel phoenix` and to the installer's client tiles.
 
@@ -55,7 +55,7 @@ Replaced `theme.toml` with `themes\high-contrast.toml`: `theme: "High Contrast" 
 
 | Plugin | State | Seen |
 |---|---|---|
-| Commands (`/phoecord`) | server channels PASS; DMs fixed, live check pending | In a server the picker lists the subcommands and `/lunacord plugins` answers. In a DM the client asks only `/users/@me/application-command-index`, which was not patched; patched now, with `contexts` and `integration_types`. |
+| Commands (`/lunacord-phoenix`) | server channels PASS; DMs fixed, live check pending | In a server the picker lists the subcommands and `/lunacord-phoenix plugins` answers. In a DM the client asks only `/users/@me/application-command-index`, which was not patched; patched now, with `contexts` and `integration_types`. |
 | ShowHiddenThings | PASS | "Show hidden things" in a channel's menu posted that server's flags as a message only you see. No timed-out member was there to list. |
 | FakeDeafen | fixed, live check pending | The channel menu entries show. A button pinned over the account panel reported success and drew nothing, so it moved to the chat bar. A voice call was not joined: the owner's account was in one on another client. Retest of the PR: the chat bar button clicks register but its notification showed a raw string key, and the menu had two entries; both fixed (own strings, one entry labelled by state), to be checked again. Voice, on d9d1eb3c: joined muted, `voice state updated to fake deafen` then the normal one; the client did not deafen itself (PASS). An icon pinned over the account panel (73c7a683) covered the microphone and got no clicks (FAIL); it is now an icon in the chat bar, to be checked. |
 
@@ -97,7 +97,7 @@ Lunacord Phoenix 0.9.7 built from `main` at `79fbb912`, the fresh loader copied 
 
 ## Member-list clicks on 0.1.0.2498 (2026-12-09) — the client's own
 
-A left or right click on a member-list row does nothing; clicks on message authors and DM rows work. Same with ForceOwnerCrown off, with `PHOECORD_SKIP` naming every part, and with `--gate-only` (the access gate is the only hook), so it is not Lunacord Phoenix's. Known issue in RUNBOOK 2a. Phoenix without the loader cannot be tried: the access screen blocks it.
+A left or right click on a member-list row does nothing; clicks on message authors and DM rows work. Same with ForceOwnerCrown off, with `LUNACORD_SKIP` naming every part, and with `--gate-only` (the access gate is the only hook), so it is not Lunacord Phoenix's. Known issue in RUNBOOK 2a. Phoenix without the loader cannot be tried: the access screen blocks it.
 
 ## Found in batch 2
 5. `lunacord-phoenix setup --channel phoenix --loader` reports `no app-x.y.z build` for Phoenix's flat layout, although Phoenix gets its loader injected by `lunacord-phoenix launch` (#434).
@@ -166,5 +166,5 @@ The owner found these broken in a live test.
 This supersedes the "live check pending" state of the rows above for the items listed; rows not named here keep theirs.
 
 - Settings: a modal closes by X, Escape or a click outside; the Vencord filters; the Restart card; Manage plugin UI elements; Experiments and Sessions as settings pages; one round Read All button.
-- Plugins: ForceOwnerCrown, CallTimer (panel and hover), PinDMs, BetterFolders, PermissionsViewer (member menu included), VoiceChatUtilities, CopyEmojiMarkdown, rmcord, ShowConnections (card), ServerInfo, ViewIcons, FakeDeafen (icon), SilentMessageToggle (icon), `/phoecord` in DMs, BlurNSFW pictures (P.15), MutualGroupDMs (P.2).
+- Plugins: ForceOwnerCrown, CallTimer (panel and hover), PinDMs, BetterFolders, PermissionsViewer (member menu included), VoiceChatUtilities, CopyEmojiMarkdown, rmcord, ShowConnections (card), ServerInfo, ViewIcons, FakeDeafen (icon), SilentMessageToggle (icon), `/lunacord-phoenix` in DMs, BlurNSFW pictures (P.15), MutualGroupDMs (P.2).
 - Still open: DisableCallIdle (4 minutes alone in a DM call, `disable_call_idle: the dmCall timer ran` in `loader.log`); member-list rows are dead on 0.1.0.2498 itself (RUNBOOK 2a).

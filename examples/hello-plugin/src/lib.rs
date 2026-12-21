@@ -1,19 +1,19 @@
 //! Hello: logs every `MESSAGE_CREATE`. It logs ids and a running count, never the text.
 
-use phoecord::{Event, Manifest, Outcome, Plugin, host};
+use lunacord::{Event, Manifest, Outcome, Plugin, host};
 
 struct Hello {
     seen: u64,
 }
 
-#[phoecord::plugin]
+#[lunacord::plugin]
 impl Plugin for Hello {
     fn new() -> Self {
         Hello { seen: 0 }
     }
 
     fn manifest(&mut self) -> Manifest {
-        let mut m = phoecord::manifest(
+        let mut m = lunacord::manifest(
             "hello_plugin",
             "Hello (SDK example)",
             "Logs the ids of every new message",

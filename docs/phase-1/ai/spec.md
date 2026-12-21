@@ -13,7 +13,7 @@ At the end of Phase 1, on today's Discord (Stable, PTB, Canary) on Windows, macO
 3. A third-party **WASM plugin** dropped into `plugins/` runs without rebuilding Lunacord Phoenix, limited to its manifest's events and rights; `clear_urls` ships as one.
 4. Gateway frame latency through the chain is **≤ 1 ms p99** on a 5 MB READY, native and WASM.
 5. The app is available in **English and Russian**; every English key has a Russian translation.
-6. `phoecord-loader` as `version.dll` starts and unloads cleanly in the current Electron client on **3 consecutive client versions**, finds signatures from `signatures/*.toml`, and talks to the proxy over IPC.
+6. `lunacord-loader` as `version.dll` starts and unloads cleanly in the current Electron client on **3 consecutive client versions**, finds signatures from `signatures/*.toml`, and talks to the proxy over IPC.
 7. `docs/research/gpui.md` names concrete hook candidates (palette, settings tabs, message render) with how to find each in a release binary.
 8. Uninstall removes the CA, the loader, autostart and all folders.
 
@@ -23,14 +23,14 @@ At the end of Phase 1, on today's Discord (Stable, PTB, Canary) on Windows, macO
 
 | What | Where | State |
 |:---|:---|:---|
-| Plugin API v1 | `crates/phoecord-core/src/plugin.rs:16` (`API_VERSION`), `:47` (`Event`), `:82` (`Verdict`), `:94` (`Host`), `:108` (`Plugin`) | designed, used by one plugin |
-| Plugin chain | `crates/phoecord-plugin-runtime/src/lib.rs:45` (`run`), `:78` (`rest_request`), `:98` (`dispatch`), `:120` (`NullHost`) | works, tested; no `RestResponse` / `Send` helpers yet |
-| Gateway codecs | `crates/phoecord-proxy/src/codec.rs:32` (`Codec::from_query`), `:72` (`Inflater`), `:139` (`Deflater`) | ported, tested |
-| Local CA | `crates/phoecord-proxy/src/ca.rs:18` (`CONSTRAINED_TO`), `:19` (`CA_NAME`), `:61` (`load_or_create`), `:113` (`server_config`) | ported, name-constraint tests pass |
-| Trust stores | `crates/phoecord-proxy/src/trust.rs:44` (`install`), `:96` (`uninstall`) | ported; Windows/macOS import fixed |
-| Built-in plugins | `crates/phoecord-plugins/src/lib.rs:13` (`builtin`) | `no_track` only |
-| AOB scanner | `crates/phoecord-loader/src/aob.rs:24` (`parse`), `:64` (`find_unique`) | works, tested |
-| CLI | `crates/phoecord-cli/src/main.rs` | scaffold, prints status |
+| Plugin API v1 | `crates/lunacord-core/src/plugin.rs:16` (`API_VERSION`), `:47` (`Event`), `:82` (`Verdict`), `:94` (`Host`), `:108` (`Plugin`) | designed, used by one plugin |
+| Plugin chain | `crates/lunacord-plugin-runtime/src/lib.rs:45` (`run`), `:78` (`rest_request`), `:98` (`dispatch`), `:120` (`NullHost`) | works, tested; no `RestResponse` / `Send` helpers yet |
+| Gateway codecs | `crates/lunacord-proxy/src/codec.rs:32` (`Codec::from_query`), `:72` (`Inflater`), `:139` (`Deflater`) | ported, tested |
+| Local CA | `crates/lunacord-proxy/src/ca.rs:18` (`CONSTRAINED_TO`), `:19` (`CA_NAME`), `:61` (`load_or_create`), `:113` (`server_config`) | ported, name-constraint tests pass |
+| Trust stores | `crates/lunacord-proxy/src/trust.rs:44` (`install`), `:96` (`uninstall`) | ported; Windows/macOS import fixed |
+| Built-in plugins | `crates/lunacord-plugins/src/lib.rs:13` (`builtin`) | `no_track` only |
+| AOB scanner | `crates/lunacord-loader/src/aob.rs:24` (`parse`), `:64` (`find_unique`) | works, tested |
+| CLI | `crates/lunacord-cli/src/main.rs` | scaffold, prints status |
 | Tests | 17 across the workspace | green on 3 OSes in CI |
 
 ### 2.2 The v0 codebase (outside this repository)
@@ -41,28 +41,28 @@ The v0 proxy is a single crate of ~4,200 lines (tokio, hyper 1, rustls 0.23 with
 
 | v0 module | Lines | Goes to | How | Task |
 |:---|---:|:---|:---|:---|
-| `val.rs`, `etf.rs` | 567 | `phoecord-core` | as is | ✅ |
-| `codec.rs`, `ca.rs`, `trust.rs` | 582 | `phoecord-proxy` | as is, CA renamed | ✅ |
-| `plugins/mod.rs` (routes) | 216 | `phoecord-core::route` | route helpers only | ✅ |
+| `val.rs`, `etf.rs` | 567 | `lunacord-core` | as is | ✅ |
+| `codec.rs`, `ca.rs`, `trust.rs` | 582 | `lunacord-proxy` | as is, CA renamed | ✅ |
+| `plugins/mod.rs` (routes) | 216 | `lunacord-core::route` | route helpers only | ✅ |
 | `plugins/mod.rs` (trait, `Cx`, `all()`) | | replaced by Plugin API v1 + `Chain` | rewrite | ✅ |
-| `proxy.rs` | 115 | `phoecord-proxy::server` | as is, `App` → `Arc<Proxy>` | 1.1.4 |
-| `rest.rs` | 206 | `phoecord-proxy::rest` | `App::on_request/on_response` → `Chain::rest_request` / `rest_response` | 1.1.5 |
-| `gateway.rs` | 250 | `phoecord-proxy::gateway` | `App::on_dispatch/on_send` → `Chain::dispatch` / `send` | 1.1.6 |
-| `app.rs` | 200 | `phoecord-proxy::Proxy` + `ProxyHost` | config reload kept; plugin loop moves to `Chain`; account lock per event | 1.1.1, 1.1.3 |
-| `config.rs` | 289 | `phoecord-proxy::config` | one typed field per plugin → free `[plugins.<id>]` tables | 1.1.2 |
-| `state.rs` | 244 | `phoecord-proxy::account` | behind `Host` (`self_id`, names for notifications) | 1.1.3 |
-| `notify.rs` | 19 | `ProxyHost::notify` | + rate limit, `PHOECORD_NO_NOTIFY` | 1.1.1 |
-| `launch.rs` | 88 | `phoecord-installer::launch` | as is | 1.1.7 |
-| `main.rs` | 262 | `phoecord-cli` | thin commands over library calls | 1.1.7 |
-| `selftest.rs` | 160 | `phoecord-cli::selftest` | as is | 1.1.8 |
-| `vencord.rs` | 101 | `phoecord-installer::vencord` | mapping from `Manifest::vencord` instead of a hard-coded table | 1.2.9 |
-| `plugins/no_track.rs` | 41 | `phoecord-plugins` | Plugin API v1 | ✅ |
-| `plugins/silent_typing.rs` | 42 | `phoecord-plugins` | Plugin API v1 | 1.2.1 |
-| `plugins/unindent.rs` | 98 | `phoecord-plugins` | Plugin API v1 | 1.2.2 |
-| `plugins/game_activity.rs` | 61 | `phoecord-plugins` | Plugin API v1; re-send status needs `Host` "inject send" (§3.1) | 1.2.3 |
-| `plugins/relationship_notifier.rs` | 131 | `phoecord-plugins` | Plugin API v1, `Host::notify` | 1.2.4 |
-| `plugins/fake_nitro.rs` | 157 | `phoecord-plugins` | Plugin API v1; needs guild emoji from `Account` via `Host` | 1.2.5 |
-| `plugins/message_logger.rs` | 358 | `phoecord-plugins` | Plugin API v1; cache in plugin state, log via `Host::kv_*` or a log file right | 1.2.6 |
+| `proxy.rs` | 115 | `lunacord-proxy::server` | as is, `App` → `Arc<Proxy>` | 1.1.4 |
+| `rest.rs` | 206 | `lunacord-proxy::rest` | `App::on_request/on_response` → `Chain::rest_request` / `rest_response` | 1.1.5 |
+| `gateway.rs` | 250 | `lunacord-proxy::gateway` | `App::on_dispatch/on_send` → `Chain::dispatch` / `send` | 1.1.6 |
+| `app.rs` | 200 | `lunacord-proxy::Proxy` + `ProxyHost` | config reload kept; plugin loop moves to `Chain`; account lock per event | 1.1.1, 1.1.3 |
+| `config.rs` | 289 | `lunacord-proxy::config` | one typed field per plugin → free `[plugins.<id>]` tables | 1.1.2 |
+| `state.rs` | 244 | `lunacord-proxy::account` | behind `Host` (`self_id`, names for notifications) | 1.1.3 |
+| `notify.rs` | 19 | `ProxyHost::notify` | + rate limit, `LUNACORD_NO_NOTIFY` | 1.1.1 |
+| `launch.rs` | 88 | `lunacord-installer::launch` | as is | 1.1.7 |
+| `main.rs` | 262 | `lunacord-cli` | thin commands over library calls | 1.1.7 |
+| `selftest.rs` | 160 | `lunacord-cli::selftest` | as is | 1.1.8 |
+| `vencord.rs` | 101 | `lunacord-installer::vencord` | mapping from `Manifest::vencord` instead of a hard-coded table | 1.2.9 |
+| `plugins/no_track.rs` | 41 | `lunacord-plugins` | Plugin API v1 | ✅ |
+| `plugins/silent_typing.rs` | 42 | `lunacord-plugins` | Plugin API v1 | 1.2.1 |
+| `plugins/unindent.rs` | 98 | `lunacord-plugins` | Plugin API v1 | 1.2.2 |
+| `plugins/game_activity.rs` | 61 | `lunacord-plugins` | Plugin API v1; re-send status needs `Host` "inject send" (§3.1) | 1.2.3 |
+| `plugins/relationship_notifier.rs` | 131 | `lunacord-plugins` | Plugin API v1, `Host::notify` | 1.2.4 |
+| `plugins/fake_nitro.rs` | 157 | `lunacord-plugins` | Plugin API v1; needs guild emoji from `Account` via `Host` | 1.2.5 |
+| `plugins/message_logger.rs` | 358 | `lunacord-plugins` | Plugin API v1; cache in plugin state, log via `Host::kv_*` or a log file right | 1.2.6 |
 
 Known v0 defects fixed while porting: an unused `PathBuf` import broke `-D warnings` on Windows/macOS (fixed); no MSRV declared while using let-chains (now `rust-version = "1.88"` + MSRV CI job).
 
@@ -77,10 +77,10 @@ Known v0 defects fixed while porting: an unused `PathBuf` import broke `-D warni
 - `Host::fetch_with(method, url, headers, body)`: `fetch` with the plugin's own headers (credential and hop-by-hop names refused); `fetch` entries may be `*.example.com` (one extra label) (needed by QuestMaster's `*.discordsays.com` activity proxy).
 - `Host::fetch(request) -> Response`: HTTPS to an external service, only to hosts listed in the plugin's manifest (`fetch = ["api.dearrow.ajay.app"]`), with a timeout and size cap (needed by Dearrow, GifProviderSwitcher, MusicRichPresence, USRBG, Decor, Translate, ReviewDB).
 - `Host::rest(method, route, body) -> Response`: a Discord API call on the user's behalf through the proxy's own upstream, with a shared rate limiter (at most 5 requests per 5 s per plugin, 5/s overall, Discord's own `429` respected; a refusal says `retry in X s`) (needed by ValidUser, ValidReply, NewGuildSettings, FriendInvites, VoiceChatUtilities, rmcord). Plugins using it show a warning that heavy automation can get an account flagged.
-- `Host::schedule(after_ms, tag)` / `Host::cancel_schedule(tag)`: a `PHOECORD_TIMER` dispatch (`d.tag`) to the scheduling plugin only, while it is on and wants it; 50 ms minimum, 24 h maximum, 64 pending per plugin, memory only (needed by rmcord, VoiceChatUtilities, SilentDelete, QuestMaster). Sends a plugin queues from a timer or a REST event go to the live gateway at once; every plugin-queued send passes the Send chain once.
+- `Host::schedule(after_ms, tag)` / `Host::cancel_schedule(tag)`: a `LUNACORD_TIMER` dispatch (`d.tag`) to the scheduling plugin only, while it is on and wants it; 50 ms minimum, 24 h maximum, 64 pending per plugin, memory only (needed by rmcord, VoiceChatUtilities, SilentDelete, QuestMaster). Sends a plugin queues from a timer or a REST event go to the live gateway at once; every plugin-queued send passes the Send chain once.
 - Every addition: an `api` PR by Nanda, a CHANGELOG line, the WIT file updated in the same PR once it exists.
 
-### 3.2 Proxy (`phoecord-proxy`)
+### 3.2 Proxy (`lunacord-proxy`)
 
 - `Proxy { config: RwLock<Arc<Config>>, account: Mutex<Account>, chain: Chain, ca, server_tls, upstream_tls, reloads }`.
 - `ProxyHost<'a>` implements `Host`, borrowing the config section of the current plugin, the account (locked per event, not per chain) and the plugin's KV directory `data/plugins/<id>/kv.json`.
@@ -90,30 +90,30 @@ Known v0 defects fixed while porting: an unused `PathBuf` import broke `-D warni
 - Gateway: decode only if any plugin wants any `Dispatch` / `Send`; once a frame changes, compress the rest with our own context (v0 behaviour); `extra` payloads are emitted after the frame with increasing `s` left untouched.
 - Errors in one plugin never break the connection: a plugin that panics is disabled for the session and logged.
 
-### 3.3 Runtime (`phoecord-plugin-runtime`)
+### 3.3 Runtime (`lunacord-plugin-runtime`)
 
-- `wit/phoecord.wit` mirrors `plugin.rs`: records for `manifest`, variants for `event` / `verdict`, `host` interface; `Val` crosses as a WIT variant tree.
+- `wit/lunacord.wit` mirrors `plugin.rs`: records for `manifest`, variants for `event` / `verdict`, `host` interface; `Val` crosses as a WIT variant tree.
 - `WasmPlugin` implements `Plugin`, so `Chain` stays unchanged. One `Store` per plugin, epoch interruption with a 5 ms deadline per event, `StoreLimits` at 32 MB, no WASI filesystem or sockets.
 - Packages: `data/plugins/<id>/{plugin.toml, plugin.wasm, i18n/*.ftl}`; the manifest's `events` globs become the plugin's `wants`; `rights` gate `Host` methods (a denied call returns an error to the guest, logged once).
 - Hot loading: a watcher on `data/plugins/`; a changed package is reloaded between events.
 
-### 3.4 Installer (`phoecord-installer`)
+### 3.4 Installer (`lunacord-installer`)
 
 - `discover() -> Vec<Client>`: Windows `%LOCALAPPDATA%\Discord*\app-*`, macOS `/Applications/Discord*.app`, Linux PATH, Flatpak, Snap.
 - `install(client)`, `repair(client)`, `uninstall_all()`; every step idempotent and logged to `data/install.log` so uninstall can undo exactly what install did.
 - Autostart: Windows per-user Run key or scheduled task, macOS LaunchAgent, Linux systemd user unit.
-- GUI over the same functions, on egui (`eframe`), in its own crate `phoecord-installer-gui`.
+- GUI over the same functions, on egui (`eframe`), in its own crate `lunacord-installer-gui`.
 
-### 3.5 Loader (`phoecord-loader`)
+### 3.5 Loader (`lunacord-loader`)
 
 - `version.dll` exports generated from the system DLL's export table at build time (`build.rs`), each forwarding to the real DLL loaded from `GetSystemDirectoryW() + "\version.dll"`.
 - `DllMain`: only `DisableThreadLibraryCalls` and spawning the worker thread.
-- Worker: read the client version (file version resource) and hash `.text`; find the matching `[build."x.y.z"]` in `signatures/*.toml`; resolve each signature with `Pattern::find_unique` (+ `rip` offset for RIP-relative operands); install hooks; open the named pipe `\\.\pipe\phoecord-<user-sid>`.
+- Worker: read the client version (file version resource) and hash `.text`; find the matching `[build."x.y.z"]` in `signatures/*.toml`; resolve each signature with `Pattern::find_unique` (+ `rip` offset for RIP-relative operands); install hooks; open the named pipe `\\.\pipe\lunacord-<user-sid>`.
 - Unknown build or any missing signature → that feature is off, the rest runs; never crash the client.
 
 ### 3.6 Localization (stage 1.7)
 
-- Crate `phoecord-i18n`: wraps `fluent-bundle`; `Localizer::new(lang)` loads `en` + the requested language from `include_str!` bundles; `t(key, args)`; missing key → English → the key itself, logged once.
+- Crate `lunacord-i18n`: wraps `fluent-bundle`; `Localizer::new(lang)` loads `en` + the requested language from `include_str!` bundles; `t(key, args)`; missing key → English → the key itself, logged once.
 - Language: `config.language` if set, else the OS language (`sys-locale`), else `en`.
 - Files: `crates/<crate>/i18n/en/main.ftl`, `crates/<crate>/i18n/ru/main.ftl`; plugin packages ship `i18n/<lang>.ftl`.
 - Scope: CLI output, notifications, installer GUI, slash command descriptions. Not translated: logs, error chains for bug reports, docs.

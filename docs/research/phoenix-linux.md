@@ -6,7 +6,7 @@ Checked against: the Linux build of **Stable 2.0.101321** (the same version Luna
 
 ## Download
 
-Discord's manifest serves the Linux build without signing in, through the same endpoint Lunacord Phoenix already reads for Windows (`crates/phoecord-installer/src/discord_build.rs`: `latest_url`, `latest`, `stage`), with `platform=linux`:
+Discord's manifest serves the Linux build without signing in, through the same endpoint Lunacord Phoenix already reads for Windows (`crates/lunacord-installer/src/discord_build.rs`: `latest_url`, `latest`, `stage`), with `platform=linux`:
 
 ```
 https://discord.com/api/updates/distributions/phoenix/manifests/latest?channel=<channel>&platform=linux&arch=x64

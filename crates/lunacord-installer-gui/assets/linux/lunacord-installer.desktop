@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Lunacord Phoenix
+Comment=Install, repair and remove Lunacord Phoenix and its plugins
+Comment[ru]=Установка, починка и удаление Lunacord Phoenix и его плагинов
+Exec=lunacord-phoenix-installer
+Icon=lunacord-installer
+Terminal=false
+Categories=Utility;
+StartupWMClass=dev.lunacord.installer

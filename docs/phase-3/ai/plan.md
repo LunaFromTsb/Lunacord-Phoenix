@@ -9,17 +9,17 @@ Tasks are grouped by stage. Each has files, steps and "done when". Statuses and 
 
 | Area | Owner | Files |
 |:---|:---|:---|
-| UI: the themes tab, editors, preview | **ken** | `crates/phoecord-installer-gui/src/tabs/` |
-| RE: Phoenix drawing what has no token | **ken** | `crates/phoecord-loader/src/hooks/`, `crates/phoecord-loader/src/locators/`, `signatures/` |
-| Theme core | **ken** | `crates/phoecord-installer-gui/src/pds/` (theme core module) |
-| Saving as a Lunacord Phoenix theme, token mapping | **ken** | `crates/phoecord-loader/src/theme/` |
-| Credits and licences | **Nanda** | `NOTICE`, `LICENSES/`, `crates/phoecord-installer-gui/src/tabs/settings.rs`, `site/src/lib/credits.ts` |
+| UI: the themes tab, editors, preview | **ken** | `crates/lunacord-installer-gui/src/tabs/` |
+| RE: Phoenix drawing what has no token | **ken** | `crates/lunacord-loader/src/hooks/`, `crates/lunacord-loader/src/locators/`, `signatures/` |
+| Theme core | **ken** | `crates/lunacord-installer-gui/src/pds/` (theme core module) |
+| Saving as a Lunacord Phoenix theme, token mapping | **ken** | `crates/lunacord-loader/src/theme/` |
+| Credits and licences | **Nanda** | `NOTICE`, `LICENSES/`, `crates/lunacord-installer-gui/src/tabs/settings.rs`, `site/src/lib/credits.ts` |
 
 ## Stage 3.1. PDSTheme in the setup
 
 ### 3.1.1. Theme core in Rust (ken)
 
-**Files:** a new theme core module in `crates/phoecord-installer-gui/src/` (a crate of its own if the CLI needs it)
+**Files:** a new theme core module in `crates/lunacord-installer-gui/src/` (a crate of its own if the CLI needs it)
 
 - A project model matching PDSTheme's `.pds.json`; read and write it, unknown fields kept.
 - Port `pds/cssgen.py` to Rust: the same CSS for the same project.
@@ -32,7 +32,7 @@ Tasks are grouped by stage. Each has files, steps and "done when". Statuses and 
 
 ### 3.1.2. The setup's themes tab (ken)
 
-**Files:** `crates/phoecord-installer-gui/src/tabs/` (a new themes tab), `.ftl` files
+**Files:** `crates/lunacord-installer-gui/src/tabs/` (a new themes tab), `.ftl` files
 
 - A themes tab with the six editors: general, typography, colours, background, shapes, effects.
 - A live Discord preview redrawn from the project model of 3.1.1.
@@ -44,7 +44,7 @@ Tasks are grouped by stage. Each has files, steps and "done when". Statuses and 
 
 ### 3.1.3. Saving as a Lunacord Phoenix theme (ken)
 
-**Files:** the theme core of 3.1.1, `crates/phoecord-loader/src/theme/`
+**Files:** the theme core of 3.1.1, `crates/lunacord-loader/src/theme/`
 
 - Save the project as a Lunacord Phoenix theme: the CSS for Electron clients (the `lunacord-phoenix theme` path) and a `theme.toml` of 2.3.1 tokens for Phoenix.
 - A mapping from PDSTheme's values to tokens; values with no token listed as Electron only, shown in the tab.
@@ -54,7 +54,7 @@ Tasks are grouped by stage. Each has files, steps and "done when". Statuses and 
 
 ### 3.1.4. Phoenix RE for what has no token (ken)
 
-**Files:** `crates/phoecord-loader/src/hooks/`, `crates/phoecord-loader/src/locators/`, `signatures/`
+**Files:** `crates/lunacord-loader/src/hooks/`, `crates/lunacord-loader/src/locators/`, `signatures/`
 
 - ken's own RE in his own Ghidra: how Phoenix could draw a background blur, a background image and colours outside the token palette.
 - For each item: a hook and its signatures, or a written "cannot" with the reason (in the ledger).
@@ -64,12 +64,12 @@ Tasks are grouped by stage. Each has files, steps and "done when". Statuses and 
 
 ### 3.1.5. Credits and licences (Nanda)
 
-**Files:** `NOTICE`, `LICENSES/`, `crates/phoecord-installer-gui/src/tabs/settings.rs`, `site/src/lib/credits.ts`
+**Files:** `NOTICE`, `LICENSES/`, `crates/lunacord-installer-gui/src/tabs/settings.rs`, `site/src/lib/credits.ts`
 
 - PDSTheme's MIT notice in `NOTICE` and its licence text in `LICENSES/`.
 - A PDSTheme line in the setup's Credits section, next to the repository link.
 - A `THANKS` entry on the site's credits page, English and Russian.
-- PDSTheme's UI sounds: ask its author for their licence; ship them only with a known licence, otherwise leave them out. Settled 2026-12-04: they come under PDSTheme's MIT licence (its README carves out only the font), in `crates/phoecord-installer-gui/assets/sounds/pdstheme/`.
+- PDSTheme's UI sounds: ask its author for their licence; ship them only with a known licence, otherwise leave them out. Settled 2026-12-04: they come under PDSTheme's MIT licence (its README carves out only the font), in `crates/lunacord-installer-gui/assets/sounds/pdstheme/`.
 
 **Done when:** the notice, the Credits line and the site entry are in, and the UI sounds are either licensed and shipped or left out with the reason in the ledger.
 
@@ -143,7 +143,7 @@ New task (ruling, 2026-12-06), after v1.0. Both plugins were left out of v1.0 (r
 
 **Plugins:** USRBG (community profile banners without Nitro) and Decor (community avatar decorations). Port each from Vencord's source: its settings and behaviour, names and keys as in Vencord, with the attribution header (`docs/PORTING_PLUGINS.md` §0).
 
-**Where:** `crates/phoecord-plugins/src/` (a module per plugin). The pictures reach the client through 2.3.8's picture URL hook: the plugin fills `picture_overrides` (user banner, avatar decoration) and the hook swaps the CDN URL the client builds; anything else keeps the client's URL. Their databases are fetched through `Host` (`Host::fetch`), never a socket of the plugin's own, and cached. No reverse engineering and no `phoecord-recon` access are needed: no new signature, locator or hook.
+**Where:** `crates/lunacord-plugins/src/` (a module per plugin). The pictures reach the client through 2.3.8's picture URL hook: the plugin fills `picture_overrides` (user banner, avatar decoration) and the hook swaps the CDN URL the client builds; anything else keeps the client's URL. Their databases are fetched through `Host` (`Host::fetch`), never a socket of the plugin's own, and cached. No reverse engineering and no `lunacord-recon` access are needed: no new signature, locator or hook.
 
 **Done when:** both plugins are in, off by default, with their settings, strings in English and Russian, tests on stand-ins (no network in tests), their rows in `docs/PLUGINS.md` updated, and the CHANGELOG line; the live run on Phoenix is 2.5.1.
 
@@ -159,7 +159,7 @@ New task (ruling, 2026-12-06), after v1.0. The site already has the catalogue (`
 - Filters by release and by type next to the status filter; they combine with each other and with the search, and the choice survives a reload (in the URL).
 - English and Russian, like the rest of the site; nothing written by hand that `docs/PLUGINS.md` already holds.
 
-**Done when:** every plugin in `docs/PLUGINS.md` has its page in both languages, the catalogue filters by status, release and type together, `npm test` covers the parsing of the new fields and `npm run build` passes; no reverse engineering and no `phoecord-recon` access are needed.
+**Done when:** every plugin in `docs/PLUGINS.md` has its page in both languages, the catalogue filters by status, release and type together, `npm test` covers the parsing of the new fields and `npm run build` passes; no reverse engineering and no `lunacord-recon` access are needed.
 
 ### 3.3.2. The site's full redesign (owner: ctyzc)
 
@@ -188,7 +188,7 @@ New stage (ruling, 2026-12-11), after v1.0. What is known is in the README's sta
 
 **Done when:** `docs/research/phoenix-linux.md` says where each channel installs, how Discord's launcher starts it, how to download a build from Discord's manifest for Linux, whether the client takes `HTTPS_PROXY` and the system CA store (so the proxy works), and X11/Wayland behaviour; a build is downloadable by `lunacord-phoenix phoenix install` on Linux.
 
-### 3.4.2. ELF in `phoecord-sigs` (owner: not assigned)
+### 3.4.2. ELF in `lunacord-sigs` (owner: not assigned)
 
 **Done when:** `lunacord-phoenix sigs` on `bin/discord-phoenix` of Stable 2.0.101321 reports the same core targets it finds on Windows (http transport, gateway, settings layouts, builders), with tests on stand-ins; the Windows results unchanged.
 

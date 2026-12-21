@@ -1,4 +1,4 @@
-// Reads the installer's palette from crates/phoecord-installer-gui/src/theme.rs at build time,
+// Reads the installer's palette from crates/lunacord-installer-gui/src/theme.rs at build time,
 // so the site and the app share one set of surface, text and state colours (3.3.2, ken's review).
 // Nobody edits these colours on the site: change theme.rs and the site follows.
 import { readFileSync } from "node:fs";
@@ -45,7 +45,7 @@ export function siteTokens(theme: Map<string, string>): Record<string, string> {
   return out;
 }
 
-export const THEME_RS = resolve(process.cwd(), "../crates/phoecord-installer-gui/src/theme.rs");
+export const THEME_RS = resolve(process.cwd(), "../crates/lunacord-installer-gui/src/theme.rs");
 
 /** The tokens read from the repository's theme.rs. */
 export function loadPalette(): Record<string, string> {

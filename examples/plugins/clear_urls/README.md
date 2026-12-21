@@ -8,8 +8,8 @@ Lunacord Phoenix**, and Lunacord Phoenix picks it up **without a restart**.
 | File | What it is |
 |:---|:---|
 | `plugin.toml` | The package manifest: id `clear_urls_wasm`, the two message routes it listens to, no rights |
-| `src/lib.rs` | The plugin. Matching logic copied from `crates/phoecord-plugins/src/clear_urls.rs` (by matvee) |
-| `../../../wit/phoecord.wit` | The Plugin API the plugin is built against (MIT) |
+| `src/lib.rs` | The plugin. Matching logic copied from `crates/lunacord-plugins/src/clear_urls.rs` (by matvee) |
+| `../../../wit/lunacord.wit` | The Plugin API the plugin is built against (MIT) |
 
 The id is `clear_urls_wasm` so it does not collide with the built-in `clear_urls` (a built-in always
 wins over a package with the same id).
@@ -49,13 +49,13 @@ plugin between two events.
 Send `https://example.com/a?utm_source=x&id=5` in a channel: the message goes out as
 `https://example.com/a?id=5`.
 
-The test `crates/phoecord-plugin-runtime/tests/clear_urls_wasm.rs` builds this example, installs it
+The test `crates/lunacord-plugin-runtime/tests/clear_urls_wasm.rs` builds this example, installs it
 into a temporary `plugins/` folder and checks it against a `Chain`, including loading it into a
-chain that is already running. Run it with `cargo test -p phoecord-plugin-runtime --test clear_urls_wasm`.
+chain that is already running. Run it with `cargo test -p lunacord-plugin-runtime --test clear_urls_wasm`.
 
 ## Write your own
 
 Copy this folder, change `id`, `name` and `events` in `plugin.toml`, and edit `src/lib.rs`: it
-implements the three exports of `wit/phoecord.wit` (`manifest`, `wants`, `on-event`). A call to a
+implements the three exports of `wit/lunacord.wit` (`manifest`, `wants`, `on-event`). A call to a
 `Host` method needs the matching entry in `rights` (the table is at the top of
-`crates/phoecord-plugin-runtime/src/package.rs`); `setting`, `self-id` and `log` need none.
+`crates/lunacord-plugin-runtime/src/package.rs`); `setting`, `self-id` and `log` need none.

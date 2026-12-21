@@ -3,7 +3,7 @@
 #
 # Usage: powershell -File scripts/new-update-key.ps1 [-SecretKey <path>]
 #
-# Writes the public key to crates/phoecord-installer/update-key.pub (commit it) and the secret key,
+# Writes the public key to crates/lunacord-installer/update-key.pub (commit it) and the secret key,
 # encrypted with the password minisign asks for, to -SecretKey (default
 # %USERPROFILE%\.minisign\lunacord-phoenix-update.key). Back the secret key and its password up offline: a
 # lost key means installed copies cannot be updated automatically until they are reinstalled by hand.
@@ -27,7 +27,7 @@ $minisign = Find-Minisign
 if (Test-Path $SecretKey) {
     throw "$SecretKey already exists; refusing to replace a release key"
 }
-$pub = 'crates/phoecord-installer/update-key.pub'
+$pub = 'crates/lunacord-installer/update-key.pub'
 if ((Get-Content $pub | Where-Object { $_.Trim() }).Count -gt 1 -and -not $Rotate) {
     throw "$pub already holds a key; replacing it cuts every installed copy off automatic updates"
 }

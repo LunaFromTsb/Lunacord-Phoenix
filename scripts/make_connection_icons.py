@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Makes crates/phoecord-plugins/assets/connections/<slug>.png (task 2.4.17).
+"""Makes crates/lunacord-plugins/assets/connections/<slug>.png (task 2.4.17).
 
 ShowConnections draws one icon per linked account. The icons are the marks of Simple Icons
 (https://github.com/simple-icons/simple-icons, CC0-1.0), pinned to TAG below, drawn in white on a
@@ -10,7 +10,7 @@ network, and only when the icons are made again.
     python -m pip install resvg-py
     python scripts/make_connection_icons.py
 
-The slugs come from SERVICES in crates/phoecord-plugins/src/show_connections.rs. A slug Simple
+The slugs come from SERVICES in crates/lunacord-plugins/src/show_connections.rs. A slug Simple
 Icons no longer has is reported and left out (the profile leaves such an account out).
 
 A linked domain has no brand: its icon is a globe this script draws itself (`globe`).
@@ -26,8 +26,8 @@ from pathlib import Path
 TAG = "16.40.0"
 SIZE = 128
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = ROOT / "crates/phoecord-plugins/src/show_connections.rs"
-OUT = ROOT / "crates/phoecord-plugins/assets/connections"
+SOURCE = ROOT / "crates/lunacord-plugins/src/show_connections.rs"
+OUT = ROOT / "crates/lunacord-plugins/assets/connections"
 # The globe, our own drawing and no mark of anyone's: a circle, its middle meridian and two
 # parallels, in a 24 x 24 box with STROKE wide lines. Drawn here with the standard library only.
 RADIUS, MERIDIAN, PARALLELS, STROKE = 10.5, 4.8, (8.4, 15.6), 1.8

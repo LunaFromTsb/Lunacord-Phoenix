@@ -32,7 +32,7 @@ desktop_main
            └─ cx.spawn background tasks
 ```
 
-## 2. Injection points for phoecord (architecture, no addresses)
+## 2. Injection points for lunacord (architecture, no addresses)
 
 1. **`App` / global store initialization**: hook the exit of the Discord `Application` builder (a ready `Application` / `Rc<AppCell>` on the main UI thread before the window opens), or inside `on_finish_launching` after the stores are registered.
 2. **Render pipeline and UI overlays**: the `AnyView` trampoline for `gpui_base::root::Root` gives access to rendering the root tree every frame.
@@ -61,7 +61,7 @@ Named views in the root chain: `discord_desktop::app::DiscordApp` (app root view
 - A one-shot transition from `Splash` to `DiscordApp` once ready.
 - A function that mounts the active router page / `Workspace` inside `DiscordApp::render`.
 
-## 4. UI hook architecture for phoecord
+## 4. UI hook architecture for lunacord
 
 1. **Global UI injection (toasts, overlays, loader settings):** hook the exit of `DiscordApp::render`. Once the root `Div` is built, call `Div::child` to add a custom `AnyElement` / `FnView` on top of the app tree.
 2. **Embedding in the interface (settings tabs, sidebar, panels):** analyse the router-mounting function and `discord_desktop::workspace::Region` to inject custom sections and tabs.

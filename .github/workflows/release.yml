@@ -52,7 +52,7 @@ jobs:
       - name: Compare the tag with the workspace version
         shell: bash
         run: |
-          # Installer file names and `phoecord --version` come from Cargo.toml, so a tag that does not
+          # Installer file names and `lunacord --version` come from Cargo.toml, so a tag that does not
           # match would publish files with the wrong version. Bump [workspace.package] version first.
           version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)
           echo "Cargo.toml version: $version"
@@ -66,13 +66,13 @@ jobs:
         run: |
           # Installed copies refuse updates signed with no key, and a build without the key
           # (update-key.pub holding only its comment line) could never be updated automatically.
-          lines=$(grep -c '[^[:space:]]' crates/phoecord-installer/update-key.pub || true)
+          lines=$(grep -c '[^[:space:]]' crates/lunacord-installer/update-key.pub || true)
           if [ "$lines" -lt 2 ]; then
             if [ "$GITHUB_REF_TYPE" = tag ]; then
-              echo "::error::crates/phoecord-installer/update-key.pub has no key: run scripts/new-update-key.ps1 and commit the public key before tagging"
+              echo "::error::crates/lunacord-installer/update-key.pub has no key: run scripts/new-update-key.ps1 and commit the public key before tagging"
               exit 1
             fi
-            echo "::warning::crates/phoecord-installer/update-key.pub has no key yet"
+            echo "::warning::crates/lunacord-installer/update-key.pub has no key yet"
           fi
 
   binaries:
@@ -97,10 +97,10 @@ jobs:
       - name: Build the CLI and loader (version.dll)
         # The CLI's loader dependency disables default features. Build both packages in one Cargo
         # invocation so feature unification enables the Windows DLL UI used by download::save_as.
-        run: cargo build --release --locked -p phoecord-cli -p phoecord-loader
+        run: cargo build --release --locked -p lunacord-cli -p lunacord-loader
       - name: Build the settings window (lunacord-phoenix-installer.exe, in the portable zip)
         if: matrix.windows
-        run: cargo build --release --locked -p phoecord-installer-gui
+        run: cargo build --release --locked -p lunacord-installer-gui
       - name: Archive
         shell: bash
         env:
@@ -197,7 +197,7 @@ jobs:
 
           ## Before you install
 
-          The Windows installer has no publisher certificate. Check it against `SHA256SUMS` before you run it. `SHA256SUMS` itself is signed with the owner's minisign key: with [minisign](https://jedisct1.github.io/minisign/) installed, `minisign -Vm SHA256SUMS -p update-key.pub` (the key is `crates/phoecord-installer/update-key.pub` in the repository) must print "Signature and comment signature verified".
+          The Windows installer has no publisher certificate. Check it against `SHA256SUMS` before you run it. `SHA256SUMS` itself is signed with the owner's minisign key: with [minisign](https://jedisct1.github.io/minisign/) installed, `minisign -Vm SHA256SUMS -p update-key.pub` (the key is `crates/lunacord-installer/update-key.pub` in the repository) must print "Signature and comment signature verified".
 
           - **Windows:** SmartScreen shows "Windows protected your PC". Click **More info**, then **Run anyway**. Verify a file with `Get-FileHash .\<file> -Algorithm SHA256` and compare it with the line in `SHA256SUMS`.
           NOTE

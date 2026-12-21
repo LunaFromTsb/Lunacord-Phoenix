@@ -45,7 +45,7 @@ jobs:
         run: cargo install cargo-packager --locked --version "$PACKAGER_VERSION"
       - name: Build the installers
         shell: bash
-        working-directory: crates/phoecord-installer-gui
+        working-directory: crates/lunacord-installer-gui
         run: |
           args=()
           for f in ${{ matrix.formats }}; do args+=(-f "$f"); done

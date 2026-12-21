@@ -38,8 +38,8 @@ license = "MIT"
 crate-type = ["cdylib"]
 
 [dependencies]
-# The SDK must be named `phoecord`: `#[phoecord::plugin]` expands to paths under that name.
-phoecord = { package = "phoecord-plugin-sdk", git = "https://github.com/Nanda070/phoecord" }
+# The SDK must be named `lunacord`: `#[lunacord::plugin]` expands to paths under that name.
+lunacord = { package = "lunacord-plugin-sdk", git = "https://github.com/LunaFromTsb/Lunacord-Phoenix" }
 
 [profile.release]
 opt-level = "s"
@@ -48,27 +48,27 @@ strip = true
 codegen-units = 1
 ```
 
-The SDK is not on crates.io (`publish = false`), so you depend on it by `git`. For a reproducible build add `rev = "<commit>"` to the dependency; from the v1.0 release on, a `tag` works too. Inside a clone of the Lunacord Phoenix repository you can use `path = "../../crates/phoecord-plugin-sdk"` instead, as [`examples/hello-plugin/Cargo.toml`](../../examples/hello-plugin/Cargo.toml) does.
+The SDK is not on crates.io (`publish = false`), so you depend on it by `git`. For a reproducible build add `rev = "<commit>"` to the dependency; from the v1.0 release on, a `tag` works too. Inside a clone of the Lunacord Phoenix repository you can use `path = "../../crates/lunacord-plugin-sdk"` instead, as [`examples/hello-plugin/Cargo.toml`](../../examples/hello-plugin/Cargo.toml) does.
 
 ### 2. Write the plugin
 
 `src/lib.rs` is [`examples/hello-plugin/src/lib.rs`](../../examples/hello-plugin/src/lib.rs) with your own id:
 
 ```rust
-use phoecord::{Event, Manifest, Outcome, Plugin, host};
+use lunacord::{Event, Manifest, Outcome, Plugin, host};
 
 struct Hello {
     seen: u64,
 }
 
-#[phoecord::plugin]
+#[lunacord::plugin]
 impl Plugin for Hello {
     fn new() -> Self {
         Hello { seen: 0 }
     }
 
     fn manifest(&mut self) -> Manifest {
-        let mut m = phoecord::manifest(
+        let mut m = lunacord::manifest(
             "my_plugin",
             "My plugin",
             "Logs the ids of every new message",
@@ -96,12 +96,12 @@ impl Plugin for Hello {
 }
 ```
 
-What the SDK gives you (all in [`crates/phoecord-plugin-sdk/src/lib.rs`](../../crates/phoecord-plugin-sdk/src/lib.rs)):
+What the SDK gives you (all in [`crates/lunacord-plugin-sdk/src/lib.rs`](../../crates/lunacord-plugin-sdk/src/lib.rs)):
 
 - `trait Plugin` with `new()`, `manifest()`, `on_event(event)` and an optional `wants(kind)` (default: yes). One instance lives as long as the package is loaded, so fields keep state between events.
 - `Event`, `Outcome` (`Outcome::pass()`, `changed(tree)`, `swallow()`, `reply(status, body)`), `Tree` with `at`, `str_at` and `id_at` to read payloads by path.
-- `phoecord::host::*`: the host calls (`log`, `setting`, `kv_get`, `notify`, `fetch`, `rest`, `t`, `schedule`, …), snake_case. See [Rights](rights.md).
-- `phoecord::manifest(id, name, description)`: a network plugin's manifest for API v1.
+- `lunacord::host::*`: the host calls (`log`, `setting`, `kv_get`, `notify`, `fetch`, `rest`, `t`, `schedule`, …), snake_case. See [Rights](rights.md).
+- `lunacord::manifest(id, name, description)`: a network plugin's manifest for API v1.
 
 The `id` you return from `manifest()` must be `snake_case` and equal the folder name in `plugins/`. Lunacord Phoenix takes the rest of the manifest (name, version, events, rights) from `plugin.toml`, which wins over what the guest returns.
 
@@ -178,17 +178,17 @@ lunacord-phoenix dev watch .
 
 ## TypeScript
 
-The template is [`examples/hello-plugin-ts`](../../examples/hello-plugin-ts). It builds a component with [componentize-js](https://github.com/bytecodealliance/ComponentizeJS) against `wit/phoecord.wit`.
+The template is [`examples/hello-plugin-ts`](../../examples/hello-plugin-ts). It builds a component with [componentize-js](https://github.com/bytecodealliance/ComponentizeJS) against `wit/lunacord.wit`.
 
 ### 1. Get the template and the WIT
 
 ```sh
-git clone https://github.com/Nanda070/phoecord
+git clone https://github.com/LunaFromTsb/Lunacord-Phoenix
 mkdir my-plugin-ts
-cp phoecord/examples/hello-plugin-ts/{package.json,package-lock.json,build.mjs,tsconfig.json,plugin.toml} my-plugin-ts/
-cp -r phoecord/examples/hello-plugin-ts/src my-plugin-ts/
+cp lunacord/examples/hello-plugin-ts/{package.json,package-lock.json,build.mjs,tsconfig.json,plugin.toml} my-plugin-ts/
+cp -r lunacord/examples/hello-plugin-ts/src my-plugin-ts/
 mkdir my-plugin-ts/wit
-cp phoecord/wit/phoecord.wit my-plugin-ts/wit/
+cp lunacord/wit/lunacord.wit my-plugin-ts/wit/
 cd my-plugin-ts
 ```
 
@@ -207,8 +207,8 @@ Then set your own id in `plugin.toml` (`id = "my_plugin_ts"`) and in `src/plugin
 [`src/plugin.ts`](../../examples/hello-plugin-ts/src/plugin.ts) exports the three functions of the world (WIT names in camelCase):
 
 ```ts
-import { log } from "phoecord:plugin/host@1.0.0";
-import type { ManifestInfo, Kind, PluginEvent, PluginOutcome } from "phoecord:plugin/plugin@1.0.0";
+import { log } from "lunacord:plugin/host@1.0.0";
+import type { ManifestInfo, Kind, PluginEvent, PluginOutcome } from "lunacord:plugin/plugin@1.0.0";
 import { idAt } from "./tree";
 
 let seen = 0;
@@ -244,7 +244,7 @@ export function onEvent(event: PluginEvent): PluginOutcome {
 
 Rules specific to the TypeScript build (they come from [`build.mjs`](../../examples/hello-plugin-ts/build.mjs) and the [template README](../../examples/hello-plugin-ts/README.md)):
 
-- Host calls are imports from `phoecord:plugin/host@1.0.0`. A call that can fail returns its value or throws.
+- Host calls are imports from `lunacord:plugin/host@1.0.0`. A call that can fail returns its value or throws.
 - Payloads are WIT `tree`s (an arena of nodes, root at `nodes[0]`); [`src/tree.ts`](../../examples/hello-plugin-ts/src/tree.ts) reads (`at`, `text`, `idAt`) and converts (`toJs`, `fromJs`). 64-bit integers are `bigint`.
 - **No WASI.** `build.mjs` turns off `random`, `clocks`, `stdio`, `http` and `fetch-event`, so there is no `Math.random`, `Date.now`, `console.log` or `fetch()`. Use the host's `log`, `fetch` and `schedule`.
 - The component embeds the JavaScript engine: about 12 MB, and about 17 s to compile each time Lunacord Phoenix loads it (release build, desktop PC). Hot reload is slower than for Rust.
@@ -269,7 +269,7 @@ lunacord-phoenix dev console --plugin my_plugin_ts
 
 Then press Ctrl+R in Discord and send a message, as in the Rust steps 5 and 6. `lunacord-phoenix dev watch` is for Rust crates only (it runs `cargo`); with TypeScript, rebuild and copy `plugin.toml` and `plugin.wasm` into `plugins/<id>/` yourself, or run `lunacord-phoenix install package --yes` again (an update keeps the plugin's data and whether it was on).
 
-The repository checks the template with `cargo test --release -p phoecord-plugin-runtime --test hello_plugin_ts_wasm -- --ignored --nocapture`, which builds it, loads it as a package and checks the log lines (release, because loading the 12 MB component in a debug build takes minutes).
+The repository checks the template with `cargo test --release -p lunacord-plugin-runtime --test hello_plugin_ts_wasm -- --ignored --nocapture`, which builds it, loads it as a package and checks the log lines (release, because loading the 12 MB component in a debug build takes minutes).
 
 ---
 
@@ -277,7 +277,7 @@ The repository checks the template with `cargo test --release -p phoecord-plugin
 
 - **Live:** `lunacord-phoenix dev console --plugin <id>`. Commands (type `help`): `plugins`, `toggle <plugin>`, `reload <plugin>`, `settings <plugin>`, `kv <plugin>`, `events` (the last event of each kind the proxy saw), `replay <event> <plugin>` (the last such event into your plugin, a dry run: what it queues is not delivered), `filter <text>`, `plugin <id>`. The console attaches to a running proxy.
 - **Logic:** keep matching and parsing in plain functions that take and return strings, and test them with `cargo test` on your own machine; the SDK builds for the host target, only the `host::*` calls cannot run there. [`examples/plugins/clear_urls`](../../examples/plugins/clear_urls) shows how much can live in such functions.
-- **In the repository's tests:** [`crates/phoecord-plugin-runtime/tests/hello_plugin_wasm.rs`](../../crates/phoecord-plugin-runtime/tests/hello_plugin_wasm.rs) builds the Rust example, loads it as a package and feeds it a message; copy its shape if you contribute a plugin to this repository.
+- **In the repository's tests:** [`crates/lunacord-plugin-runtime/tests/hello_plugin_wasm.rs`](../../crates/lunacord-plugin-runtime/tests/hello_plugin_wasm.rs) builds the Rust example, loads it as a package and feeds it a message; copy its shape if you contribute a plugin to this repository.
 - **No network, no token:** tests must never touch the network or need a Discord token.
 
 ## When it does not load
@@ -287,7 +287,7 @@ The repository checks the template with `cargo test --release -p phoecord-plugin
 | `plugin.toml: unknown field …` | the manifest has a field Lunacord Phoenix does not know (see the field table in [Publishing](publishing.md); `[settings]` and `[i18n]` tables are not part of it) |
 | `plugin.toml: the plugin targets Plugin API v…, this host speaks v1` | wrong `api` |
 | `plugin.toml: id … must equal the folder name` | `plugins/<folder>/` is named differently from `id` |
-| `the plugin was not built against Plugin API v1 (wit/phoecord.wit); rebuild it with the current phoecord-plugin-sdk` | the component was built for Lunacord Phoenix 0.5 or earlier, or against a different WIT: rebuild it |
+| `the plugin was not built against Plugin API v1 (wit/lunacord.wit); rebuild it with the current lunacord-plugin-sdk` | the component was built for Lunacord Phoenix 0.5 or earlier, or against a different WIT: rebuild it |
 | `unknown right "…" (known: …)` | a typo in `rights` |
 | it loads, but nothing arrives | `events` does not list what you expect (see the filter syntax in [Events](events.md)), the plugin is not enabled, or the gateway connection predates it: Ctrl+R in Discord |
 | the log says `this plugin has no `x` right` | add `x` to `rights` |

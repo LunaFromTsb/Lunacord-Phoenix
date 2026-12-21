@@ -4,12 +4,12 @@ One-off report. Goal: the chain adds at most 1 ms p99 per gateway frame.
 
 ## What is measured
 
-`cargo bench -p phoecord-proxy --bench chain` (source: `crates/phoecord-proxy/benches/chain.rs`).
+`cargo bench -p lunacord-proxy --bench chain` (source: `crates/lunacord-proxy/benches/chain.rs`).
 
 Per frame: JSON decode (`Codec`) → `Proxy::on_dispatch` (account tracking, then `Chain::dispatch` through every enabled plugin) → JSON encode. The encode is always run, which is the worst case: the proxy re-encodes only when a plugin changed the frame, otherwise it forwards the original bytes.
 
 - **defaults**: only the default-on plugin (`no_track`).
-- **all_on**: every plugin `phoecord_plugins::builtin()` registers (34 plugins plus `commands`, including the 20 data parts from PR #68) switched on, each with its default settings.
+- **all_on**: every plugin `lunacord_plugins::builtin()` registers (34 plugins plus `commands`, including the 20 data parts from PR #68) switched on, each with its default settings.
 - **READY ~5 MB**: generated, 5 MB of guilds (40 channels, 12 roles, 10 emojis, 25 members each), DMs and relationships. Run once before the other cases so account state is filled.
 - **MESSAGE_CREATE**: 200 distinct generated frames (author, member, mention, link in the text, attachment), run in a burst; each frame is timed on its own for p50/p99 (20 000 samples).
 - **REST**: one `GET /channels/{id}/messages` response with 50 messages through `Proxy::on_response`.

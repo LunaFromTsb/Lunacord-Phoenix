@@ -1,10 +1,10 @@
-# Website (phoecord.dev) and README refresh: design
+# Website (lunacord.dev) and README refresh: design
 
 Approved by the owner on 2026-11-26.
 
 ## Intent
 
-Lunacord Phoenix needs a public face: a site at `phoecord.dev` where people learn what it is, download it and browse its plugins, and a README that matches it. Both point to the community server, `discord.gg/shMmM2uS86`.
+Lunacord Phoenix needs a public face: a site at `lunacord.dev` where people learn what it is, download it and browse its plugins, and a README that matches it. Both point to the community server, `discord.gg/shMmM2uS86`.
 
 ## Goals
 
@@ -22,7 +22,7 @@ Lunacord Phoenix needs a public face: a site at `phoecord.dev` where people lear
 ## Approach (owner's choices)
 
 - **Astro** in `site/` (its own `package.json`), static output.
-- **GitHub Pages** via `.github/workflows/pages.yml` (`actions/deploy-pages`), on pushes to `main` touching `site/`, `docs/PLUGINS.md` or `catalog/`, on a published release, and by hand. `site/public/CNAME` = `phoecord.dev`.
+- **GitHub Pages** via `.github/workflows/pages.yml` (`actions/deploy-pages`), on pushes to `main` touching `site/`, `docs/PLUGINS.md` or `catalog/`, on a published release, and by hand. `site/public/CNAME` = `lunacord.dev`.
 - **DNS** is done (name.com, 2026-11-26): four `A` and four `AAAA` records to GitHub Pages, `www` CNAME to `nanda070.github.io`. The owner sets Pages source to "GitHub Actions", the custom domain and "Enforce HTTPS".
 
 Alternatives considered: plain HTML (no build step, but a hand-kept plugin list) and Cloudflare Pages (another account for no gain). Astro won on the owner's call.

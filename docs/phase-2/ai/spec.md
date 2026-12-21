@@ -23,19 +23,19 @@ At the end of Phase 2, Lunacord Phoenix v1.0 ships on Desktop Phoenix (Windows f
 
 | What | Where | State |
 |:---|:---|:---|
-| Plugin API v1 | `crates/phoecord-core/src/plugin.rs` | stable; `Host` has 18 methods including `rest`, `fetch`, `schedule`, `t` |
-| Plugin chain + WASM runtime | `crates/phoecord-plugin-runtime/` | native + WASM segments, hot reload every 2 s, rights, time limits |
-| Transport boundary (`Engine`) | `crates/phoecord-transport/` | four entry points, `Effects`, timers; proxy implements it |
-| Proxy transport | `crates/phoecord-proxy/` | REST and Gateway through the chain, CA, trust, codecs (JSON/zlib, ETF/zstd), upstream proxy |
-| 50+ built-in plugins | `crates/phoecord-plugins/` | network parts of all Vencord 🌐 plugins + owner's userplugins |
-| Loader (`version.dll`) | `crates/phoecord-loader/` | export forwarding, AOB scanner, inline detours, IPC with proxy; tested on Electron Canary |
-| Installer + GUI | `crates/phoecord-installer/`, `crates/phoecord-installer-gui/` | discovery, CA, autostart, loader placement, GUI with terms and plugins tab |
-| CLI | `crates/phoecord-cli/` | `run`, `launch`, `setup`, `trust`, `untrust`, `plugins`, `enable`, `disable`, `paths` |
-| Plugin SDK | `crates/phoecord-plugin-sdk/`, `crates/phoecord-plugin-sdk-macros/` | `Plugin` trait, `#[phoecord::plugin]` macro, `examples/hello-plugin` |
-| Localization | `crates/phoecord-i18n/`, `crates/*/i18n/` | Fluent, en + ru, `Host::t`, CI check |
+| Plugin API v1 | `crates/lunacord-core/src/plugin.rs` | stable; `Host` has 18 methods including `rest`, `fetch`, `schedule`, `t` |
+| Plugin chain + WASM runtime | `crates/lunacord-plugin-runtime/` | native + WASM segments, hot reload every 2 s, rights, time limits |
+| Transport boundary (`Engine`) | `crates/lunacord-transport/` | four entry points, `Effects`, timers; proxy implements it |
+| Proxy transport | `crates/lunacord-proxy/` | REST and Gateway through the chain, CA, trust, codecs (JSON/zlib, ETF/zstd), upstream proxy |
+| 50+ built-in plugins | `crates/lunacord-plugins/` | network parts of all Vencord 🌐 plugins + owner's userplugins |
+| Loader (`version.dll`) | `crates/lunacord-loader/` | export forwarding, AOB scanner, inline detours, IPC with proxy; tested on Electron Canary |
+| Installer + GUI | `crates/lunacord-installer/`, `crates/lunacord-installer-gui/` | discovery, CA, autostart, loader placement, GUI with terms and plugins tab |
+| CLI | `crates/lunacord-cli/` | `run`, `launch`, `setup`, `trust`, `untrust`, `plugins`, `enable`, `disable`, `paths` |
+| Plugin SDK | `crates/lunacord-plugin-sdk/`, `crates/lunacord-plugin-sdk-macros/` | `Plugin` trait, `#[lunacord::plugin]` macro, `examples/hello-plugin` |
+| Localization | `crates/lunacord-i18n/`, `crates/*/i18n/` | Fluent, en + ru, `Host::t`, CI check |
 | GPUI research | `docs/research/gpui.md` | palette global, settings tab list, message row, reference build |
 | Phoenix research | `docs/research/phoenix-desktop.md` | sunbird study: loading model, HTTP transport, gateway registry, Mana UI, locators |
-| IPC | `crates/phoecord-loader/src/ipc.rs`, `pipe.rs` | named pipe, JSON lines, `hello`/`status`/`settings`/`ui.event` |
+| IPC | `crates/lunacord-loader/src/ipc.rs`, `pipe.rs` | named pipe, JSON lines, `hello`/`status`/`settings`/`ui.event` |
 
 ### Phase 1 tasks carried into Phase 2
 
@@ -55,7 +55,7 @@ The design is in [`ARCHITECTURE.md`](../../ARCHITECTURE.md), "Two transports". T
 
 ### 3.2 Signatures and locators
 
-Phase 1's `signatures/*.toml` (AOB masks with optional `rip`, keyed by version + `.text` hash) is **kept** for simple entry points and hot-fixes. Phase 2 adds **typed code locators** in `phoecord-loader` for structures that need decoding: struct sizes, field offsets, allocator functions, handler ABI. Each locator returns a typed `Found<T>` (unique match or failure). Both follow the existing "unique or off" rule.
+Phase 1's `signatures/*.toml` (AOB masks with optional `rip`, keyed by version + `.text` hash) is **kept** for simple entry points and hot-fixes. Phase 2 adds **typed code locators** in `lunacord-loader` for structures that need decoding: struct sizes, field offsets, allocator functions, handler ABI. Each locator returns a typed `Found<T>` (unique match or failure). Both follow the existing "unique or off" rule.
 
 A `lunacord-phoenix check <exe>` command runs every locator against a given binary and exits non-zero on a miss. CI runs it on `.text` dumps kept outside the repository.
 

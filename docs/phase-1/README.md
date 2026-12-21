@@ -17,7 +17,7 @@ The work plan until Phoenix Canary ships, written 23.11.2026 at Nanda's request.
 ## Decisions
 
 - Remove every mention of the original upstream project from the repository; the copyright lines and the MIT text in `LICENSE` stay because the license requires them (Nanda 23.11.2026: "remove all mentions of [the upstream project]", translated).
-- The repository is public, `nanda070/phoecord` (Nanda 23.11.2026: "Public", translated).
+- The repository is public, `nanda070/lunacord-phoenix` (Nanda 23.11.2026: "Public", translated).
 - The copyright holder is LunaRBX (Nanda 23.11.2026: "Copyright in LICENSE", translated).
 - The in-client UI (Lunacord Phoenix settings tab, UI plugins, themes) is built only for Phoenix; on today's Electron client Lunacord Phoenix stays network-only and is controlled from the CLI and the installer (Nanda 23.11.2026: "UI only for Phoenix", translated).
 - Hybrid architecture: the network is the base, the UI layer is targeted; dynamic plugins through an external runtime (Nanda 23.11.2026, project brief).
@@ -43,7 +43,7 @@ none
 | Area | core, Plugin API, proxy, CA and trust, loader, installer, runtime, releases, review and merging | plugins, SDK examples, tests and fixtures, translations, docs, research |
 | Tasks | 1.0.1, 1.0.2, 1.1.1, 1.1.2, 1.1.3, 1.1.4, 1.1.5, 1.1.6, 1.1.7, 1.1.8, 1.1.10, 1.1.12, 1.1.13, 1.2.3, 1.2.4, 1.2.5, 1.2.6, 1.2.8, 1.2.10, 1.2.11, 1.3.1, 1.3.2, 1.3.3, 1.3.4, 1.3.5, 1.3.8, 1.4.1, 1.4.2, 1.4.4, 1.4.6, 1.4.7, 1.4.8, 1.4.9, 1.5.1, 1.5.2, 1.5.3, 1.5.4, 1.5.5, 1.5.7, 1.5.8, 1.6.1, 1.6.2, 1.6.3, 1.6.4, 1.6.5, 1.7.1, 1.7.2, 1.7.3, 1.7.4, 1.7.5, 1.3.9, 1.3.10, 1.3.11 | 1.2.1, 1.2.2, 1.2.7, 1.2.12, 1.2.13, 1.2.17, 1.3.7, 1.1.9 (matvee; open: 1.1.9); 1.1.11, 1.2.9, 1.2.15, 1.3.6, 1.2.14 (buslan07; open: 1.2.15, 1.2.14); 1.2.16, 1.2.18, 1.2.19, 1.4.3, 1.4.5, 1.5.6, 1.4.10, 1.4.11, 1.5.9 (Kennurken) |
 
-Plugin API changes (`phoecord-core::plugin`) are made by Nanda only: contributor plugins are written against an API that is already merged.
+Plugin API changes (`lunacord-core::plugin`) are made by Nanda only: contributor plugins are written against an API that is already merged.
 
 ## Tasks
 
@@ -64,7 +64,7 @@ Details, files and "done when" in [`ai/plan.md`](ai/plan.md). **This table is th
 | **1.1.9** 🟡 | Gateway fixtures without personal data | matvee | ➡ moved to Phase 2 as 2.1.10 |
 | **1.1.10** 🟡 | Chain benchmark: ≤ 1 ms p99 | Nanda | ✅ 25.11, PR #74 (MESSAGE_CREATE p99 < 0.1 ms; a 5 MB READY takes 130–300 ms, mostly the JSON codec: plan in `docs/chain-bench.md`) |
 | **1.1.11** 🟡 | Upstream proxy (SOCKS5 / HTTP) for outgoing connections, for VPN and zapret users | buslan07 | ✅ 24.11, PR #54 |
-| **1.1.12** 🟡 | Transport boundary: the proxy as one backend of the plugin chain, ready for an in-process backend | Nanda | ✅ 25.11, PR #85 (`phoecord-transport` with one `Engine` entry for REST request and response, dispatch, send and timers; the proxy goes through it, no behaviour change, bench unchanged) |
+| **1.1.12** 🟡 | Transport boundary: the proxy as one backend of the plugin chain, ready for an in-process backend | Nanda | ✅ 25.11, PR #85 (`lunacord-transport` with one `Engine` entry for REST request and response, dispatch, send and timers; the proxy goes through it, no behaviour change, bench unchanged) |
 | **1.1.13** 🔴 | `Host::rest` (Discord API calls as the user's own client session) and `Host::fetch` (listed outside HTTPS hosts) | Nanda | ✅ 24.11, PR #59 |
 | **1.2.1** 🔴 | `silent_typing` | matvee | ✅ 23.11, PR #19 |
 | **1.2.2** 🟡 | `unindent` | matvee | ✅ 25.11, PR #81 (sent and edited messages; messages with files through their `payload_json` via the proxy, up to 64 MiB, not yet in-process) |
@@ -73,11 +73,11 @@ Details, files and "done when" in [`ai/plan.md`](ai/plan.md). **This table is th
 | **1.2.5** 🔴 | `fake_nitro` (emoji) | Nanda | ✅ 23.11, PR #21 |
 | **1.2.6** 🔴 | `message_logger` and `lunacord-phoenix log` | Nanda | ✅ 23.11, PR #22 |
 | **1.2.7** 🔴 | `clear_urls` (new) | matvee | ✅ 23.11, PR #42 |
-| **1.2.8** 🟡 | `/phoecord` slash commands (new) | Nanda | ✅ 23.11, PR #22 |
+| **1.2.8** 🟡 | `/lunacord-phoenix` slash commands (new) | Nanda | ✅ 23.11, PR #22 |
 | **1.2.9** 🟢 | `lunacord-phoenix import-vencord` | buslan07 | ✅ 24.11, PR #54 (plugin names only, settings not copied) |
 | **1.2.10** 🟡 | Message filters: iLoveSpam, NoBlockedMessages, NoReplyMention (ImageLink and NoPendingCount are UI-only, moved to Phase 2) | Nanda | ✅ 23.11, PR #45 |
-| **1.2.11** 🟡 | Outgoing text: TextReplace, SendTimestamps, AnonymiseFileNames, SilentMessageToggle (`/lunacord silent`); BetterGifAltText is UI-only, moved to Phase 2 | Nanda | ✅ 23.11, PR #49 |
-| **1.2.12** 🟡 | Commands: CustomCommands, FriendInvites, petpet, SpotifyShareCommands, ServerInfo (removed 2026-12-12), ViewRaw, UnsuppressEmbeds | matvee | ✅ 25.11, PR #89 (all seven as `/phoecord` subcommands, off by default; ServerInfo, ViewRaw and UnsuppressEmbeds are data parts, their menus are Phase 2; synthetic payloads only, the invite body and the Spotify activity fields are unverified live) |
+| **1.2.11** 🟡 | Outgoing text: TextReplace, SendTimestamps, AnonymiseFileNames, SilentMessageToggle (`/lunacord-phoenix silent`); BetterGifAltText is UI-only, moved to Phase 2 | Nanda | ✅ 23.11, PR #49 |
+| **1.2.12** 🟡 | Commands: CustomCommands, FriendInvites, petpet, SpotifyShareCommands, ServerInfo (removed 2026-12-12), ViewRaw, UnsuppressEmbeds | matvee | ✅ 25.11, PR #89 (all seven as `/lunacord-phoenix` subcommands, off by default; ServerInfo, ViewRaw and UnsuppressEmbeds are data parts, their menus are Phase 2; synthetic payloads only, the invite body and the Spotify activity fields are unverified live) |
 | **1.2.13** 🟡 | Presence: CustomRPC (archived 2026-12-13), MusicRichPresence, IgnoreActivities, AutoDNDWhilePlaying, CustomIdle (the last three removed 2026-12-13) | matvee | ✅ 25.11, PR #92 (all five on the presence the client sends, off by default; synthetic frames only: the auto-idle presence shape and the Rich Presence asset routes are unverified live) |
 | **1.2.14** 🟡 | Profiles: NoProfileThemes, FakeProfileThemes, USRBG, Decor (data part) | buslan07 | ✅ NoProfileThemes and FakeProfileThemes merged, PR #95 (off by default, synthetic tests only); ➡ USRBG and Decor moved to Phase 2 as part of 2.3.8 |
 | **1.2.15** 🟡 | External services: Dearrow, GifProviderSwitcher, FixImagesQuality | buslan07 | ✅ Dearrow, FixImagesQuality (`originalImagesInChat`) and GifProviderSwitcher done (PR #94, PR #115; all off by default, synthetic tests only); ➡ FixImagesQuality's default mode moved to Phase 2 as 2.3.9 |
@@ -85,15 +85,15 @@ Details, files and "done when" in [`ai/plan.md`](ai/plan.md). **This table is th
 | **1.2.17** 🟡 | Translate, ReviewDB, VoiceMessages (data part), XSOverlay | matvee | ✅ PR #100 (Translate via Google, ReviewDB read only, VoiceMessages data part; off by default). XSOverlay dropped; DeepL, Kagi and ReviewDB writes stay out: `fetch_with` keeps refusing credential headers (owner's rulings, 2026-11-26) |
 | **1.2.18** 🟢 | ShowHiddenChannels, ShowHiddenThings, Experiments (data part) | Kennurken | ✅ 25.11, PR #68 (3 data parts, off by default; READY rewrites behind their own settings, also off; synthetic tests only) |
 | **1.2.19** 🟡 | Owner's userplugins: SilentDelete, FakeDeafen, FakeDeafenDetector (removed 2026-11-30), localDevBadges (removed 2026-12-12), FollowUser, VoiceChatUtilities, rmcord, AntiRickroll, QuestMaster (network parts) | Kennurken | ✅ 25.11, PR #79 (9 network parts, all off by default, plugin timers `Host::schedule`, `fetch_with`; synthetic payloads only: FakeDeafenDetector waits for a SPEAKING feed, QuestMaster's heartbeats are unverified on a live account) |
-| **1.3.1** 🔴 | `wit/phoecord.wit` | Nanda | ✅ 23.11, PR #24 |
+| **1.3.1** 🔴 | `wit/lunacord.wit` | Nanda | ✅ 23.11, PR #24 |
 | **1.3.2** 🔴 | WASM backend for `Chain` on wasmtime | Nanda | ✅ 23.11, PR #24 |
 | **1.3.3** 🔴 | Limits: time, memory, disable on panic | Nanda | ✅ 23.11, PR #24 |
 | **1.3.4** 🔴 | Packages `plugin.toml` + `plugin.wasm`, hot loading | Nanda | ✅ 23.11, PRs #24 and #28 (new packages load on the next 2 s scan, removed ones unload) |
 | **1.3.5** 🔴 | Rights from the manifest | Nanda | ✅ 23.11, PR #24 |
-| **1.3.6** 🟡 | SDK: bindings, macro, `examples/hello-plugin` | buslan07 | ✅ 25.11, PR #96 (SDK with `Plugin` trait, `#[phoecord::plugin]` in `phoecord-plugin-sdk-macros`, `examples/hello-plugin` built in CI; not run against a live client) |
+| **1.3.6** 🟡 | SDK: bindings, macro, `examples/hello-plugin` | buslan07 | ✅ 25.11, PR #96 (SDK with `Plugin` trait, `#[lunacord::plugin]` in `lunacord-plugin-sdk-macros`, `examples/hello-plugin` built in CI; not run against a live client) |
 | **1.3.7** 🟡 | TypeScript plugin template | matvee | ✅ merged, PR #101 (`examples/hello-plugin-ts` loads and logs like the Rust example in an ignored runtime test, run by a new CI job; a JS component is ~12 MB and compiles on every load) |
 | **1.3.8** 🔴 | `clear_urls` as a WASM plugin | Nanda | ✅ 23.11, PR #48 (`examples/plugins/clear_urls`, 79 KB, loads without a restart) |
-| **1.3.9** 🟡 | Plugin dev console: live plugin logs, events and verdicts, toggle, reload, replay (`lunacord-phoenix dev console`) | Nanda | ✅ 25.11, PR #99 merged straight into main with review fixes, `47679c6` (endpoint under `/__phoecord/dev` on the proxy listener, loopback + per-start token `dev-token`; `lunacord-phoenix dev console` with filter, toggle, reload, settings, KV, replay as a dry run. Tested against a real listener; not tried with a live Discord client, the token file's owner-only ACL on Windows is the profile folder's default and not checked, replay needs the event to have been seen while attached) |
+| **1.3.9** 🟡 | Plugin dev console: live plugin logs, events and verdicts, toggle, reload, replay (`lunacord-phoenix dev console`) | Nanda | ✅ 25.11, PR #99 merged straight into main with review fixes, `47679c6` (endpoint under `/__lunacord/dev` on the proxy listener, loopback + per-start token `dev-token`; `lunacord-phoenix dev console` with filter, toggle, reload, settings, KV, replay as a dry run. Tested against a real listener; not tried with a live Discord client, the token file's owner-only ACL on Windows is the profile folder's default and not checked, replay needs the event to have been seen while attached) |
 | **1.3.10** 🟡 | Fast hot reload: file notifications instead of the 2 s scan, `lunacord-phoenix dev watch` builds and reloads a plugin | Nanda | ✅ 25.11, PR #98 merged straight into main with review fixes, `47679c6` (`notify` + 50 ms debounce, a 30 s scan stays as fallback; `plugin.wasm` replaced → new version live in 117–154 ms on Windows in release, clear_urls, 15 runs; `dev watch` smoke-tested on Windows only; not run against a live client, macOS/Linux notification backends untested) |
 | **1.3.11** 🟡 | Plugin catalog: an index of community plugins with hashes, install and update from the CLI and the installer window | Nanda | ✅ 25.11, PR #97 merged straight into main with review fixes, `47679c6` (index ships empty; install, update, tampered download and rights tested against a local HTTP fixture; not run against GitHub, nor clicked through in the window, nor with a real WASM community plugin) |
 | **1.4.1** 🔴 | Client discovery on 3 OSes | Nanda | ✅ 23.11, PR #23 (library; real machines not checked) |
@@ -121,10 +121,10 @@ Details, files and "done when" in [`ai/plan.md`](ai/plan.md). **This table is th
 | **1.6.3** 🟡 | What of GPUI is visible in a release binary | Nanda | ✅ 23.11, PR #12 |
 | **1.6.4** 🟡 | Themes in Zed and what to expect from Phoenix | Nanda | ✅ 23.11, PR #12 |
 | **1.6.5** 🔴 | Report `docs/research/gpui.md` | Nanda | ✅ 23.11, PR #12 |
-| **1.7.1** 🔴 | `phoecord-i18n` on Fluent, fallback to English | Nanda | ✅ 23.11, PR #9 |
+| **1.7.1** 🔴 | `lunacord-i18n` on Fluent, fallback to English | Nanda | ✅ 23.11, PR #9 |
 | **1.7.2** 🔴 | `language` setting, OS default | Nanda | ✅ 23.11, PR #34 |
 | **1.7.3** 🔴 | Russian translation of CLI, notifications, installer | Nanda | ✅ 23.11, PR #39 (CLI and installer messages; plugin notifications are 1.7.4) |
-| **1.7.4** 🟡 | `Host::t()` and per-plugin `.ftl` | Nanda | ✅ 25.11, PR #75 (`Host::t`, WIT `host.t`, built-in and package bundles, kept by the installer window; four plugins translated, the other plugins' `/phoecord` answers still English) |
+| **1.7.4** 🟡 | `Host::t()` and per-plugin `.ftl` | Nanda | ✅ 25.11, PR #75 (`Host::t`, WIT `host.t`, built-in and package bundles, kept by the installer window; four plugins translated, the other plugins' `/lunacord-phoenix` answers still English) |
 | **1.7.5** 🟡 | CI check: every `en` key exists in `ru` | Nanda | ✅ 23.11, PR #9 |
 
 Order: 1.0 → 1.1 → (1.2 and 1.3 in parallel) → 1.4. Stages 1.5 and 1.6 do not depend on the network and run in parallel with 1.2–1.4. Stage 1.7 starts after 1.1.7 (once there are CLI strings to translate) and must land before 1.4.3.
@@ -134,7 +134,7 @@ Order: 1.0 → 1.1 → (1.2 and 1.3 in parallel) → 1.4. Stages 1.5 and 1.6 do 
 - **Phoenix Canary ships before the phase ends.** Drop 1.4.3 and 1.2.9, bring 1.5 and 1.6 to a minimum, and start Phase 2 (2.1 reconnaissance) in parallel.
 - **Phoenix ignores the proxy or pins certificates.** The network layer then depends on the loader (ARCHITECTURE.md, "Phoenix and the proxy", option 3); 1.5 becomes required for every plugin, not just UI ones.
 - **Antivirus flags `version.dll` as malware.** Open source, reproducible builds with `SHA256SUMS`, submitting samples to Microsoft and major vendors before release.
-- **Discord changes the Gateway protocol.** Caught by `selftest` (1.1.8) and fixtures; the fix goes into `phoecord-proxy::codec`, plugins stay untouched.
+- **Discord changes the Gateway protocol.** Caught by `selftest` (1.1.8) and fixtures; the fix goes into `lunacord-proxy::codec`, plugins stay untouched.
 - **WASM is slow on the hot path.** Run the 1.1.10 benchmark on a WASM chain too; if p99 > 1 ms, `message_logger` and `fake_nitro` stay native.
 - **Account bans.** Client modification breaks Discord's Terms, and heavy automation (bulk requests) is the easiest thing for Discord to spot; bulk plugins go through the `Host::rest` rate limiter.
 - **Russian translation drifts behind English.** The 1.7.5 CI check fails on missing keys; a string without a translation falls back to English rather than showing a key.
@@ -156,14 +156,14 @@ Read [`AGENTS.md`](AGENTS.md), then [`ai/spec.md`](ai/spec.md) and your task in 
 
 | What | Where |
 |:--|:--|
-| Plugin API | `crates/phoecord-core/src/plugin.rs` |
-| Plugin chain | `crates/phoecord-plugin-runtime/src/lib.rs` |
-| Gateway codecs | `crates/phoecord-proxy/src/codec.rs` |
-| Local CA | `crates/phoecord-proxy/src/ca.rs` |
-| Certificate trust | `crates/phoecord-proxy/src/trust.rs` |
-| Built-in plugins | `crates/phoecord-plugins/src/` |
+| Plugin API | `crates/lunacord-core/src/plugin.rs` |
+| Plugin chain | `crates/lunacord-plugin-runtime/src/lib.rs` |
+| Gateway codecs | `crates/lunacord-proxy/src/codec.rs` |
+| Local CA | `crates/lunacord-proxy/src/ca.rs` |
+| Certificate trust | `crates/lunacord-proxy/src/trust.rs` |
+| Built-in plugins | `crates/lunacord-plugins/src/` |
 | Plugin template | `docs/_template/code/plugin.rs`, `docs/_template/code/plugin.toml` |
-| AOB scanner | `crates/phoecord-loader/src/aob.rs` |
-| Installer | `crates/phoecord-installer/src/` (`discover`, `install`, `uninstall`, `system`) |
-| WASM runtime | `crates/phoecord-plugin-runtime/src/wasm.rs`, `package.rs`, `wit/phoecord.wit` |
-| CLI | `crates/phoecord-cli/src/main.rs` |
+| AOB scanner | `crates/lunacord-loader/src/aob.rs` |
+| Installer | `crates/lunacord-installer/src/` (`discover`, `install`, `uninstall`, `system`) |
+| WASM runtime | `crates/lunacord-plugin-runtime/src/wasm.rs`, `package.rs`, `wit/lunacord.wit` |
+| CLI | `crates/lunacord-cli/src/main.rs` |

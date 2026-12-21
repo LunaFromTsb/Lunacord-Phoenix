@@ -9,7 +9,7 @@ lunacord-phoenix update [id]          # newer versions of what you installed fro
 lunacord-phoenix remove <id>
 ```
 
-The installer window's Plugins tab has the same list under "Catalog". Lunacord Phoenix reads the file from the `main` branch of this repository at run time, so a merged entry is live at once; `PHOECORD_CATALOG_URL` points a copy of Lunacord Phoenix at a mirror.
+The installer window's Plugins tab has the same list under "Catalog". Lunacord Phoenix reads the file from the `main` branch of this repository at run time, so a merged entry is live at once; `LUNACORD_CATALOG_URL` points a copy of Lunacord Phoenix at a mirror.
 
 ## What the index guarantees
 
@@ -39,7 +39,7 @@ The index does **not** make a plugin safe by itself: it makes it the plugin that
 }
 ```
 
-`rights` are the names from `plugin.toml` (`kv`, `notify`, `emit_send`, `emit_dispatch`, `guilds`, `fetch`, `rest`, `plugins`, `data`). [`plugins.schema.json`](plugins.schema.json) describes the file for editors; the real check is the `catalog_plugins_json_is_valid` test in `crates/phoecord-catalog` (it runs with `cargo test --workspace` in CI) which also checks sorting, unique ids, versions, `https://` links and known rights.
+`rights` are the names from `plugin.toml` (`kv`, `notify`, `emit_send`, `emit_dispatch`, `guilds`, `fetch`, `rest`, `plugins`, `data`). [`plugins.schema.json`](plugins.schema.json) describes the file for editors; the real check is the `catalog_plugins_json_is_valid` test in `crates/lunacord-catalog` (it runs with `cargo test --workspace` in CI) which also checks sorting, unique ids, versions, `https://` links and known rights.
 
 ## Removing an entry
 

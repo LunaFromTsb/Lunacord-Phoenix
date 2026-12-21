@@ -2,7 +2,7 @@
 #
 # Black surfaces, white text, saturated status colours; every text colour is at least 7:1 on every
 # surface below (WCAG AAA; white on #1a1a1a is 17:1, #d0d0d0 on #1a1a1a 11:1).
-# The keys are Phoenix's own palette tokens (`crates/phoecord-loader/src/theme/tokens_data.txt`), so
+# The keys are Phoenix's own palette tokens (`crates/lunacord-loader/src/theme/tokens_data.txt`), so
 # they are read by the real client.
 #
 # Checked on Phoenix Stable 2.0.101321 (a screenshot of this theme's first version): the chat and

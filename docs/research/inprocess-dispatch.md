@@ -23,7 +23,7 @@ So the client needs a **new** frame at a moment of the plugin's choosing, not a 
 event that is already on its way.
 
 Through the proxy this is simple: a local payload is written to the client's WebSocket as one
-more message (`phoecord-proxy/src/gateway.rs`, the `locals.recv()` arm). Locals carry `"s": null`,
+more message (`lunacord-proxy/src/gateway.rs`, the `locals.recv()` arm). Locals carry `"s": null`,
 and Phoenix handles them (seen live with 2.3.5's menu answers through the proxy).
 
 ## What the in-process hook has
@@ -32,7 +32,7 @@ The incoming hook (`hooks/gateway_recv.rs`) is a detour on the frame inflater. T
 called once per WebSocket message, takes the decompressor's output buffer and returns it to its
 caller as one `Vec<u8>` holding one JSON frame; the caller then parses that frame and dispatches
 it. The detour runs after the original returns and before the caller parses, and all it can do
-is rewrite that one buffer in place (a changed event, or `PHOECORD_DROPPED` with the same `s`).
+is rewrite that one buffer in place (a changed event, or `LUNACORD_DROPPED` with the same `s`).
 
 It cannot add a frame: there is no second call to answer, and nothing in the buffer format holds
 more than one frame. `InProcessTransport::dispatch` already sorts the queue into `before` (queued

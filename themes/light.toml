@@ -1,7 +1,7 @@
 # Built-in light theme (task 2.3.2, on real tokens since 2.3.1).
 #
 # Discord's published light surface colours.
-# The keys are Phoenix's own palette tokens (`crates/phoecord-loader/src/theme/tokens_data.txt`), so
+# The keys are Phoenix's own palette tokens (`crates/lunacord-loader/src/theme/tokens_data.txt`), so
 # they are read by the real client. On Phoenix Stable 2.0.101321 `background-base-lower` paints the
 # chat and the member list, and `background-base-lowest` the server rail, the channel list, the
 # title bar and the chat header (confirmed from a screenshot of the high-contrast theme); the chat

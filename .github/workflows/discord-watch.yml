@@ -54,9 +54,9 @@ jobs:
         if: steps.new.outputs.count != '0'
       - uses: Swatinem/rust-cache@v2
         if: steps.new.outputs.count != '0'
-      - name: Build phoecord
+      - name: Build lunacord
         if: steps.new.outputs.count != '0'
-        run: cargo build --release -p phoecord-cli
+        run: cargo build --release -p lunacord-cli
 
       - name: Check each new build
         if: steps.new.outputs.count != '0'

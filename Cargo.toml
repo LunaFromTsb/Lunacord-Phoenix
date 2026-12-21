@@ -2,10 +2,10 @@
 resolver = "3"
 members = ["crates/*"]
 exclude = ["research", "examples"]
-default-members = ["crates/phoecord-cli"]
+default-members = ["crates/lunacord-cli"]
 
 [workspace.package]
-version = "1.4.7"
+version = "1.4.14"
 edition = "2024"
 rust-version = "1.88"
 license = "GPL-3.0-or-later"
@@ -14,11 +14,11 @@ authors = ["LunaRBX"]
 
 [workspace.dependencies]
 # Internal crates
-phoecord-core = { path = "crates/phoecord-core" }
-phoecord-proxy = { path = "crates/phoecord-proxy" }
-phoecord-transport = { path = "crates/phoecord-transport" }
-phoecord-plugin-runtime = { path = "crates/phoecord-plugin-runtime" }
-phoecord-plugins = { path = "crates/phoecord-plugins" }
+lunacord-core = { path = "crates/lunacord-core" }
+lunacord-proxy = { path = "crates/lunacord-proxy" }
+lunacord-transport = { path = "crates/lunacord-transport" }
+lunacord-plugin-runtime = { path = "crates/lunacord-plugin-runtime" }
+lunacord-plugins = { path = "crates/lunacord-plugins" }
 
 # External dependencies
 anyhow = "1"

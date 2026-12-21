@@ -1,0 +1,57 @@
+[package]
+name = "lunacord-cli"
+description = "Lunacord command line: lunacord-phoenix run / launch / setup / plugins"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[build-dependencies]
+winresource.workspace = true
+
+[dependencies]
+lunacord-catalog = { path = "../lunacord-catalog" }
+lunacord-core.workspace = true
+lunacord-i18n = { path = "../lunacord-i18n" }
+lunacord-proxy.workspace = true
+lunacord-transport.workspace = true
+lunacord-plugin-runtime.workspace = true
+lunacord-plugins.workspace = true
+serde_json.workspace = true
+lunacord-installer = { path = "../lunacord-installer" }
+# The launcher-injection module (2.1.7) and what menu entries do outside the client; without the DLL
+# itself.
+lunacord-loader = { path = "../lunacord-loader", default-features = false, features = ["player"] }
+# The structural locators, reading exes from disk (`lunacord-phoenix sigs`, 2.4.22).
+lunacord-sigs = { path = "../lunacord-sigs", features = ["file"] }
+anyhow.workspace = true
+dirs.workspace = true
+clap = { version = "4", features = ["derive"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+http-body-util = "0.1"
+# PE parsing for `lunacord-phoenix dev inspect-pe`; already in the tree through wasmtime.
+object = { version = "0.41", default-features = false, features = ["read_core", "pe"] }
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+rustls.workspace = true
+tokio = { version = "1", features = ["full"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "lunacord-phoenix"
+path = "src/main.rs"

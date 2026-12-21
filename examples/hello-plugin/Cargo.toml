@@ -11,8 +11,8 @@ license = "MIT"
 crate-type = ["cdylib"]
 
 [dependencies]
-# The SDK must be named `phoecord`: `#[phoecord::plugin]` expands to paths under that name.
-phoecord = { package = "phoecord-plugin-sdk", path = "../../crates/phoecord-plugin-sdk" }
+# The SDK must be named `lunacord`: `#[lunacord::plugin]` expands to paths under that name.
+lunacord = { package = "lunacord-plugin-sdk", path = "../../crates/lunacord-plugin-sdk" }
 
 [workspace]
 

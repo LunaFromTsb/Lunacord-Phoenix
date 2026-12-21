@@ -31,9 +31,9 @@ newer Canary 2.0.101349 (66/111) was parked for this task.
 
 ## Tools (scratchpad of that session, recreate as needed)
 
-- A `phoecord-sigs` example that runs `check::desktop` on several exes and prints every miss and the
+- A `lunacord-sigs` example that runs `check::desktop` on several exes and prints every miss and the
   table names that missed (`run4.sh`: 2.0.101349, 2.0.101321, 2.0.101329, 0.1.0.2498).
-- A `phoecord-loader` example that compares each name of the 0.1.0.2498 table with its structural
+- A `lunacord-loader` example that compares each name of the 0.1.0.2498 table with its structural
   value (`cover`): every new table locator was checked to give the table's RVA on 2498.
 - `dis.py` (capstone), `fn.py` (containing function and callers by `.pdata`), `dstr.py` (disassembly
   with the strings its rip loads point at).

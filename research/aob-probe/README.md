@@ -1,6 +1,6 @@
 # aob-probe
 
-Throwaway tool for stage 1.6.3. Reads a PE file (never a process), finds strings, `core::panic::Location` structs and `rip`-relative references to them in `.text`, drafts AOB signatures around each reference and verifies them with `phoecord_loader::aob::Pattern`, so a signature that passes here behaves the same in the loader. Only point it at your own builds (such as `../gpui-reference`).
+Throwaway tool for stage 1.6.3. Reads a PE file (never a process), finds strings, `core::panic::Location` structs and `rip`-relative references to them in `.text`, drafts AOB signatures around each reference and verifies them with `lunacord_loader::aob::Pattern`, so a signature that passes here behaves the same in the loader. Only point it at your own builds (such as `../gpui-reference`).
 
 ```powershell
 cd research/aob-probe

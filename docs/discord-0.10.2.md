@@ -10,7 +10,7 @@ Draft: early-access Phoenix opens through the "Discord Phoenix (Lunacord Phoenix
 Discord now lets people try Phoenix right from the normal app: **Settings → Phoenix → Switch to Phoenix**. Lunacord Phoenix 0.10.2 works with it.
 
 **How to get going**
-1. Update Lunacord Phoenix (installed copies update themselves, or grab it from https://phoecord.dev/download).
+1. Update Lunacord Phoenix (installed copies update themselves, or grab it from https://lunafromtsb.github.io/Lunacord-Phoenix/download).
 2. In Discord: **Settings → Phoenix → Switch to Phoenix**. Discord restarts into Phoenix.
 3. Open Discord with the **Discord Phoenix (Lunacord Phoenix)** shortcut. Lunacord Phoenix's section is at the bottom of Settings.
 No **Phoenix** page in your settings? You don't have early access yet: install Phoenix from the Lunacord Phoenix app (**Install → Install Discord Phoenix**).
@@ -19,7 +19,7 @@ No **Phoenix** page in your settings? You don't have early access yet: install P
 - **Use the Lunacord Phoenix shortcut.** Discord's own shortcut opens Phoenix without plugins. After Discord updates Phoenix, the Lunacord Phoenix shortcut just starts the new version; a version Lunacord Phoenix doesn't support yet opens without plugins until a Lunacord Phoenix update.
 - **Installed Phoenix with Lunacord Phoenix before?** It keeps working and shows as "Phoenix installed somewhere else". To move to the early-access one, switch in Discord's settings; you'll sign in once there, it has its own data.
 - **Canary 2.0.101368 and newer** still start without plugins. We're on it.
-- **Intel Mac:** no release build any more; build from source (https://phoecord.dev/wiki#build).
+- **Intel Mac:** no release build any more; build from source (https://lunafromtsb.github.io/Lunacord-Phoenix/wiki#build).
 
 Thanks to <@779870625938276394> for the bug report and finding a workaround 🩷
 
@@ -39,7 +39,7 @@ Something off? Tell us in <#1575717648891781302>.
   - dropdowns in plugin settings show readable names.
 - **New:** ImageZoom's lens: hold the left button on a picture to magnify it.
 - Intel Macs: build from source.
-**Download:** https://phoecord.dev/download · https://github.com/Nanda070/phoecord/releases/tag/v0.10.2
+**Download:** https://lunafromtsb.github.io/Lunacord-Phoenix/download · https://github.com/LunaFromTsb/Lunacord-Phoenix/releases/tag/v0.10.2
 Installed copies update themselves.
 ```
 

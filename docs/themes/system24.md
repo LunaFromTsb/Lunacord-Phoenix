@@ -1,16 +1,16 @@
 # system24: what ships and what differs
 
-PhoeCord's built-in system24 (`themes/system24.toml`) is refact0r's system24 (MIT, `LICENSES/MIT-system24.txt`), from the Discord Phoenix version he wrote of it: `phoenix/system24.theme.css` at commit `54299535` (2026-12-17), kept as published in `crates/phoecord-loader/src/theme/system24/`. PhoeCord's element rules read that Phoenix CSS dialect, so the port is that file with its settings written in and the places where Windows differs from the macOS build it was written on changed; each change is marked `PhoeCord:` in the theme's comments.
+Lunacord Phoenix's built-in system24 (`themes/system24.toml`) is refact0r's system24 (MIT, `LICENSES/MIT-system24.txt`), from the Discord Phoenix version he wrote of it: `phoenix/system24.theme.css` at commit `54299535` (2026-12-17), kept as published in `crates/lunacord-loader/src/theme/system24/`. Lunacord Phoenix's element rules read that Phoenix CSS dialect, so the port is that file with its settings written in and the places where Windows differs from the macOS build it was written on changed; each change is marked `Lunacord Phoenix:` in the theme's comments.
 
-- `[colors]` is what `phoecord theme import system24.theme.css` makes of the file (307 tokens): the import now reads the file's `@param` settings with their defaults. A test checks the shipped table against the import (`PHOECORD_REGEN_SYSTEM24=1 cargo test` rewrites it).
-- `[elements]` are the file's element rules. A test (`crates/phoecord-loader/src/theme/system24_elements.rs`) holds every selector to the element paths of a recording made on Windows, Stable 2.0.101652 (`theme/system24/element-paths.txt`); the rules for views that recording did not visit are listed in the test.
+- `[colors]` is what `lunacord theme import system24.theme.css` makes of the file (307 tokens): the import now reads the file's `@param` settings with their defaults. A test checks the shipped table against the import (`LUNACORD_REGEN_SYSTEM24=1 cargo test` rewrites it).
+- `[elements]` are the file's element rules. A test (`crates/lunacord-loader/src/theme/system24_elements.rs`) holds every selector to the element paths of a recording made on Windows, Stable 2.0.101652 (`theme/system24/element-paths.txt`); the rules for views that recording did not visit are listed in the test.
 
 ## What ships
 
 | system24 | Here |
 |:---|:---|
 | Palette (dark greys, `#c598e7` purple accent, the status colours) | `[colors]`; the element rules' own colours are the `--system24-*` variables at the top of `[elements]` |
-| DM Mono for all text and code | `@font-face`: DM Mono (`fonts/DMMono-Regular.ttf`, `-Medium.ttf`, SIL OFL 1.1, `LICENSES/OFL-dm-mono.txt`) stands for "gg sans" and "gg sans mono"; PhoeCord writes the files into its themes folder |
+| DM Mono for all text and code | `@font-face`: DM Mono (`fonts/DMMono-Regular.ttf`, `-Medium.ttf`, SIL OFL 1.1, `LICENSES/OFL-dm-mono.txt`) stands for "gg sans" and "gg sans mono"; Lunacord Phoenix writes the files into its themes folder |
 | Every region a square box with a 2px border, the gaps between them the panels' colour | server list, channel list, user panel, channel header, chat, input, member list, DM profile, Friends header, list and Active Now, forum, thread |
 | Square corners everywhere ("unrounding") | `#root::box { border-radius: 0; }`: buttons, inputs, rows, badges, status dots |
 | Panel labels in the top borders | nav (server list), channels, user, channel, chat, input, members, friends, list, activity, forum, thread, in DM Mono on a patch that cuts the line |
@@ -22,12 +22,12 @@ PhoeCord's built-in system24 (`themes/system24.toml`) is refact0r's system24 (MI
 
 | system24 | Here | Why |
 |:---|:---|:---|
-| Settings on the theme's card (colours, panel labels on or off) | fixed defaults | PhoeCord's themes have no settings: edit `[colors]` and the `--system24-*` variables; `opacity: 0` in the "Panel labels" rule hides the labels |
+| Settings on the theme's card (colours, panel labels on or off) | fixed defaults | Lunacord Phoenix's themes have no settings: edit `[colors]` and the `--system24-*` variables; `opacity: 0` in the "Panel labels" rule hides the labels |
 | Flavours (Catppuccin, Nord, Rosé Pine, Tokyo Night, Everforest, light, ...) | the default flavour only | the Phoenix file ships one; a flavour is a palette edit |
 | The server list without a label (the macOS window buttons sit on its corner) | labelled "nav", as on the web version | Windows has no window buttons there |
 | Hover border on the channel list, the message panel, the user panel | none | as in the Phoenix file: the channel list's panel is drawn in two halves a rule cannot reach together, and `:hover` goes on a container with an ID (the others have none) |
 | ASCII art, the Spotify bar, transitions (web version) | none | not in the Phoenix file; rules have no transitions |
-| Discord's Light appearance | the dark sheet | the file is `@mode dark`, and PhoeCord applies the dark sheet only |
+| Discord's Light appearance | the dark sheet | the file is `@mode dark`, and Lunacord Phoenix applies the dark sheet only |
 
 Changed from the Phoenix file for Windows (Stable 2.0.101652, from the recording):
 
@@ -47,5 +47,5 @@ Nothing here was tried live. To check, on Windows, Stable 2.0.101652, Discord's 
 - The views the recording did not visit: a forum, a thread beside the chat, an open server folder, the typing row, APP / OFFICIAL tags, the pending-member notice, the new-messages bar's button, the user panel's quest card and voice block, the Friends header.
 - Dropping the top border of every layer at the channel list's header (`#sidebar-nav > div > div:not([id])`) may also take a line from the banner's layers.
 - Phoenix's own fill of the input box is not hidden (the file does not hide it either): the input may be a shade lighter than the panels.
-- PhoeCord's title bar buttons and toolbox stay where they are; they were not checked against the transparent title bar.
-- macOS and Linux: `::before`, `::after` and `@font-face` need element builders PhoeCord does not locate there yet, so the labels, the channel list's and user panel's panels and DM Mono do nothing; the rest applies.
+- Lunacord Phoenix's title bar buttons and toolbox stay where they are; they were not checked against the transparent title bar.
+- macOS and Linux: `::before`, `::after` and `@font-face` need element builders Lunacord Phoenix does not locate there yet, so the labels, the channel list's and user panel's panels and DM Mono do nothing; the rest applies.

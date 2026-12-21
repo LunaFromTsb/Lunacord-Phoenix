@@ -2,7 +2,7 @@ name: Website
 
 # Builds the Astro site in site/ and deploys it to the repository's GitHub Pages URL.
 # The plugin list comes from docs/PLUGINS.md and catalog/plugins.json, the plugin pages' settings
-# from crates/phoecord-plugins (settings.rs and the .ftl labels), and the download buttons from
+# from crates/lunacord-plugins (settings.rs and the .ftl labels), and the download buttons from
 # the latest release, so the site rebuilds when any of them changes and once a day for new releases.
 # Pull requests touching the site only build and test it.
 
@@ -13,8 +13,8 @@ on:
       - "site/**"
       - "docs/PLUGINS.md"
       - "catalog/plugins.json"
-      - "crates/phoecord-plugins/src/settings.rs"
-      - "crates/phoecord-plugins/i18n/**"
+      - "crates/lunacord-plugins/src/settings.rs"
+      - "crates/lunacord-plugins/i18n/**"
       - ".github/workflows/pages.yml"
       - "scripts/deploy-pages*"
   pull_request:
@@ -22,8 +22,8 @@ on:
       - "site/**"
       - "docs/PLUGINS.md"
       - "catalog/plugins.json"
-      - "crates/phoecord-plugins/src/settings.rs"
-      - "crates/phoecord-plugins/i18n/**"
+      - "crates/lunacord-plugins/src/settings.rs"
+      - "crates/lunacord-plugins/i18n/**"
       - ".github/workflows/pages.yml"
       - "scripts/deploy-pages*"
   # Daily, so the download buttons pick up a newly published release. (A `release` trigger

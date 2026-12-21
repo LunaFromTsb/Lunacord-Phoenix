@@ -2,7 +2,7 @@
 
 We use GitHub Flow: every change is its own branch and Pull Request. The rules (branch prefixes, commits, who merges, checks, living docs) live in [`docs/AGENTS.md`](docs/AGENTS.md), the single source of truth; this page only lists the steps for a human. Which document to read for which task: [`docs/README.md`](docs/README.md).
 
-Branch prefixes: `feat/`, `fix/`, `refactor/`, `chore/`, `docs/` (example: `feat/proxy-gateway`). Commits follow [Conventional Commits](https://www.conventionalcommits.org/); the scope is the crate name without `phoecord-`: `feat(proxy): wire gateway into plugin chain`, `fix(loader): reject ambiguous AOB matches`.
+Branch prefixes: `feat/`, `fix/`, `refactor/`, `chore/`, `docs/` (example: `feat/proxy-gateway`). Commits follow [Conventional Commits](https://www.conventionalcommits.org/); the scope is the crate name without `lunacord-`: `feat(proxy): wire gateway into plugin chain`, `fix(loader): reject ambiguous AOB matches`.
 
 ## Task cycle
 
@@ -52,12 +52,12 @@ It runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, and check
 
 ## Code rules
 
-- **Crate boundaries.** `phoecord-core` depends on none of our crates and does no I/O. Plugins never open sockets or files, only through `Host`. The loader (`phoecord-loader`) is not needed by network plugins and must never become their dependency.
+- **Crate boundaries.** `lunacord-core` depends on none of our crates and does no I/O. Plugins never open sockets or files, only through `Host`. The loader (`lunacord-loader`) is not needed by network plugins and must never become their dependency.
 - **Plugin API.** A change to `Event`, `Verdict`, `Host` or `Manifest` is its own PR, labelled `api`, with an entry in [`docs/CHANGELOG.md`](docs/CHANGELOG.md). A new variant of a `#[non_exhaustive]` Rust enum is a minor change, but the WIT is stricter (a new case or field breaks built `.wasm` files; only new host functions, UI event names and dispatch names are minor, see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) "Plugin API v1"); changing an existing item bumps `API_VERSION`.
-- **`unsafe`.** Allowed only in `phoecord-loader`, with a `// SAFETY:` comment above every block.
+- **`unsafe`.** Allowed only in `lunacord-loader`, with a `// SAFETY:` comment above every block.
 - **Tests without network.** Tests never call Discord and never need a token. Gateway tests use recorded payloads with personal data removed.
 - **Plugins.** Port or write them by [`docs/PORTING_PLUGINS.md`](docs/PORTING_PLUGINS.md); adapted Vencord code is fine with its attribution header. Every plugin has a unique `snake_case` id, tests next to its code, and a row in [`docs/PLUGINS.md`](docs/PLUGINS.md).
-- **User-facing text.** Every string a user sees goes through the localization layer (`phoecord-i18n`, Fluent: `crates/phoecord-i18n/i18n/{en,ru}` for the app, `crates/phoecord-plugins/i18n/{en,ru}` for plugins; `scripts/check_i18n.py` fails when a key has no Russian translation). English is the source language, Russian the first translation.
+- **User-facing text.** Every string a user sees goes through the localization layer (`lunacord-i18n`, Fluent: `crates/lunacord-i18n/i18n/{en,ru}` for the app, `crates/lunacord-plugins/i18n/{en,ru}` for plugins; `scripts/check_i18n.py` fails when a key has no Russian translation). English is the source language, Russian the first translation.
 - **Plugin catalog.** A community WASM plugin is listed in [`catalog/plugins.json`](catalog/plugins.json) by pull request, with the SHA-256 of its release file; how, and what the review looks at: [`catalog/README.md`](catalog/README.md).
 - **License.** Lunacord Phoenix is GPL-3.0-or-later ([`LICENSE`](LICENSE), [`NOTICE`](NOTICE)); by contributing you license your work under it. The plugin SDK and templates are MIT. Never remove the notices in [`LICENSES/`](LICENSES/).
 

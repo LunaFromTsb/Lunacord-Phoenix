@@ -6,14 +6,14 @@
 # Usage: scripts/package/windows-zip.sh <tag> <out-dir> [<release-dir>]
 #   <tag>          the release tag, e.g. v1.0.3 (a dev build uses dev-<sha>)
 #   <out-dir>      where the .zip is written
-#   <release-dir>  where lunacord-phoenix.exe, lunacord-phoenix-installer.exe and phoecord_loader.dll are (default: target/release)
+#   <release-dir>  where lunacord-phoenix.exe, lunacord-phoenix-installer.exe and lunacord_loader.dll are (default: target/release)
 #
 # The zip has NO top-level folder (unpack it straight into the target folder) and the same layout
 # as an installed Lunacord Phoenix, so `lunacord-phoenix.exe` finds the loader the same way (`loader::default_source`):
 #   lunacord-phoenix.exe
 #   lunacord-phoenix-installer.exe the settings window; beside lunacord-phoenix.exe it finds it and, with a
 #                          portable.txt next to or above it, runs on the portable folders only
-#   loader\version.dll     the loader, built as phoecord_loader.dll; never beside lunacord-phoenix.exe,
+#   loader\version.dll     the loader, built as lunacord_loader.dll; never beside lunacord-phoenix.exe,
 #                          where the DLL search order would load it into Lunacord Phoenix's own programs
 #   LICENSE, NOTICE, TERMS.md, TERMS.ru.md, LICENSES\...
 set -euo pipefail
@@ -35,7 +35,7 @@ trap 'rm -rf "$stage"' EXIT
 cp "$rel/lunacord-phoenix.exe" "$stage/"
 cp "$rel/lunacord-phoenix-installer.exe" "$stage/"
 mkdir "$stage/loader"
-cp "$rel/phoecord_loader.dll" "$stage/loader/version.dll"
+cp "$rel/lunacord_loader.dll" "$stage/loader/version.dll"
 for f in LICENSE NOTICE TERMS.md TERMS.ru.md; do
   if [ -f "$f" ]; then cp "$f" "$stage/"; fi
 done

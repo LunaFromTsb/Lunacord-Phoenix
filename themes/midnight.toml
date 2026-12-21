@@ -4,18 +4,18 @@
 # fe87a21144207852cdfe382af32bdf05eda1cfb8. The licence is LICENSES/MIT-midnight-discord.txt.
 # Figtree (fonts/Figtree-*.ttf) is SIL OFL 1.1 (LICENSES/OFL-figtree.txt); the moon
 # (fonts/MidnightMoon.ttf) is from Font Awesome 5 Free, SIL OFL 1.1
-# (LICENSES/OFL-font-awesome.txt). PhoeCord writes both into its themes folder.
+# (LICENSES/OFL-font-awesome.txt). Lunacord Phoenix writes both into its themes folder.
 #
 # [colors]: every colour the module's `--colors: on` rules give to a variable that Phoenix has a
 # palette token for, with Midnight's default values (themes/midnight.theme.css, hsl and oklch
-# resolved to hex). Generated: `phoecord theme import midnight.theme.css` makes the same
-# `[colors]` before Lunacord readability overrides (a test checks those too; PHOECORD_REGEN_MIDNIGHT=1 cargo test rewrites it and keeps the
+# resolved to hex). Generated: `lunacord theme import midnight.theme.css` makes the same
+# `[colors]` before Lunacord readability overrides (a test checks those too; LUNACORD_REGEN_MIDNIGHT=1 cargo test rewrites it and keeps the
 # header and [elements]).
 # [elements]: Midnight's panels, borders, corners, top bar, window controls, moon and font, as
 # element rules, written by hand (below, with a table of every Midnight option).
 #
 # Needs Discord's Dark or Light theme (Settings > Appearance): a Nitro colour theme, such as
-# "Midnight Blurple", paints its own backgrounds over any PhoeCord palette.
+# "Midnight Blurple", paints its own backgrounds over any Lunacord Phoenix palette.
 
 name = "Midnight"
 

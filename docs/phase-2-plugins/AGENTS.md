@@ -20,8 +20,8 @@ Then find his tasks in the "Who does what" table of [`README.md`](README.md). A 
 ## Step 2: work
 
 - One task per PR, from a fresh `origin/main`; **commit as you go** (many commits per task, pushed through the middle of the work).
-- Every developer does the RE for his own tasks in his own Ghidra and writes his notes in `phoecord-recon`; nothing from the binary goes into this repository.
-- **Nobody waits on anybody** (README, ruling 2026-12-07). An additive Plugin API change your task needs (`crates/phoecord-core/src/plugin.rs`) you write yourself in your PR and list at its top; Nanda reviews it at merge. Only a breaking change goes to Nanda first. If another PR touches the same hook, build on `main` and rebase when it lands; do not wait for it.
+- Every developer does the RE for his own tasks in his own Ghidra and writes his notes in `lunacord-recon`; nothing from the binary goes into this repository.
+- **Nobody waits on anybody** (README, ruling 2026-12-07). An additive Plugin API change your task needs (`crates/lunacord-core/src/plugin.rs`) you write yourself in your PR and list at its top; Nanda reviews it at merge. Only a breaking change goes to Nanda first. If another PR touches the same hook, build on `main` and rebase when it lands; do not wait for it.
 - Checks before the PR: `bash scripts/check.sh` (Windows: `powershell -File scripts/check.ps1`).
 - In the same PR: the plugin's row in `docs/PLUGINS.md`, a line under "Unreleased" in `docs/CHANGELOG.md`, `docs/CODE_MAP.md` for new files, and the task's status in this plan's `README.md`.
 - Everything written (docs, comments, commits, PRs, ledger lines) is in English; user-facing strings in English and Russian.
