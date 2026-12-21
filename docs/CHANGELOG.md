@@ -2,7 +2,7 @@
 
 All notable changes to the project ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [SemVer](https://semver.org/)). Every PR adds its line under "Unreleased"; a release moves those lines under its version and date.
 
-## Unreleased
+## [1.4.14] - 2026-12-20
 
 - Renamed internal crates, modules, build scripts and command help to Lunacord; the command namespace is `/lunacord-phoenix` with the Lunacord Phoenix bot identity and bundled logo.
 - Fixed missing TimezoneDB and StartupSplash plugin pages and added all 599 supported timezone names, command examples and an in-app name listing.
