@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Generate the theme core's expected output (task 3.1.1) with PDSTheme's own Python.
 
-The Rust port in crates/phoecord-installer-gui/src/pds/ must give the same stylesheet and the
+The Rust port in crates/lunacord-installer-gui/src/pds/ must give the same stylesheet and the
 same saved project as PDSTheme for the same input. This script runs PDSTheme's real code on the
 inputs and writes what it produces next to them:
 
-  crates/phoecord-installer-gui/tests/pds/inputs/<case>.pds.json    hand-written inputs (read)
-  crates/phoecord-installer-gui/tests/pds/expected/<case>.css       build_css after loadProject
-  crates/phoecord-installer-gui/tests/pds/expected/<case>.saved.pds.json   saveProject's file
-  crates/phoecord-installer-gui/tests/pds/expected/preset-<key>.css  each preset over the defaults
-  crates/phoecord-installer-gui/tests/pds/expected/ui.json          the preview colours (derive)
+  crates/lunacord-installer-gui/tests/pds/inputs/<case>.pds.json    hand-written inputs (read)
+  crates/lunacord-installer-gui/tests/pds/expected/<case>.css       build_css after loadProject
+  crates/lunacord-installer-gui/tests/pds/expected/<case>.saved.pds.json   saveProject's file
+  crates/lunacord-installer-gui/tests/pds/expected/preset-<key>.css  each preset over the defaults
+  crates/lunacord-installer-gui/tests/pds/expected/ui.json          the preview colours (derive)
 
 PDSTheme's backend imports PySide6 only for its Qt object; this script puts small stand-ins for
 the few Qt names it touches into sys.modules, so only the standard library is needed and
@@ -25,7 +25,7 @@ import types
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CRATE = ROOT / "crates" / "phoecord-installer-gui"
+CRATE = ROOT / "crates" / "lunacord-installer-gui"
 FIXTURES = CRATE / "tests" / "pds"
 
 

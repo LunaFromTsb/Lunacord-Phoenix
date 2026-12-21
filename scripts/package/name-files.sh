@@ -8,8 +8,8 @@ for f in lunacord-phoenix-installer_*.dmg lunacord-phoenix-installer_*.deb; do
   mv -f -- "$f" "Lunacord_${f#lunacord-phoenix-installer_}"
   echo "Lunacord_${f#lunacord-phoenix-installer_}"
 done
-for f in phoecord-*-*.x86_64.rpm; do
-  v=${f#phoecord-}
+for f in lunacord-*-*.x86_64.rpm; do
+  v=${f#lunacord-}
   v=${v%-*.x86_64.rpm}
   mv -f -- "$f" "Lunacord_${v}_x86_64.rpm"
   echo "Lunacord_${v}_x86_64.rpm"

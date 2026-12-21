@@ -1,0 +1,157 @@
+//! No console window for `run` and `launch` (owner, 2026-12-08: "it must not be visible").
+//!
+//! `lunacord-phoenix.exe` is a console program, so Windows opens a console window for it whenever it is
+//! not started from a terminal: the "Discord Phoenix (Lunacord)" shortcut, autostart (`run`), a
+//! double click. Such a window has no other process on it. Then `run` and `launch` start
+//! themselves again with the same arguments and no window ([`ENV`] marks the copy, so it never
+//! does this twice), their output going to `<data>/lunacord-phoenix.log`, and the first copy exits at
+//! once: the window closes. Started from a terminal (another process shares the console) they
+//! stay where they are, so their output is seen as before. The installer window and Phoenix's own
+//! restart already start them without a console.
+
+use std::path::Path;
+#[cfg(any(windows, test))]
+use std::path::PathBuf;
+
+/// Set on the copy started without a window.
+#[cfg(windows)]
+pub const ENV: &str = "LUNACORD_DETACHED";
+/// Where the copy without a window writes what it would have printed.
+#[cfg(any(windows, test))]
+pub const LOG: &str = "lunacord-phoenix.log";
+#[cfg(any(windows, test))]
+const LEGACY_LOG: &str = "lunacord.log";
+
+/// Whether this process should start again without a window: it has a console that no other
+/// process uses, and it is not that copy already.
+#[cfg(any(windows, test))]
+pub fn wanted(console_processes: Option<u32>, already: bool) -> bool {
+    !already && console_processes == Some(1)
+}
+
+/// Whether the copy's mark ([`ENV`]) still counts: a mark that is set but whose process sits on
+/// a visible console was inherited (from the `lunacord launch` that started the setup that started
+/// this) and not set by [`relaunch_hidden`], whose copy has a console without a window.
+#[cfg(any(windows, test))]
+pub fn already_hidden(marked: bool, console_visible: bool) -> bool {
+    marked && !console_visible
+}
+
+/// The log file of the copy without a window.
+#[cfg(any(windows, test))]
+pub fn log_path(data: &Path) -> PathBuf {
+    data.join(LOG)
+}
+
+/// Move the previous launcher log to its product-branded name without replacing an existing log.
+#[cfg(any(windows, test))]
+fn migrate_legacy_log(data: &Path) {
+    let old = data.join(LEGACY_LOG);
+    let new = data.join(LOG);
+    if old.exists() && !new.exists() {
+        let _ = std::fs::rename(old, new);
+    }
+}
+
+/// How many processes use this process's console (`None`: it has none, or Windows cannot say).
+#[cfg(windows)]
+fn console_processes() -> Option<u32> {
+    let mut ids = [0u32; 4];
+    // SAFETY: `ids` holds 4 ids, the count passed; the call writes at most that many.
+    let n = unsafe {
+        windows_sys::Win32::System::Console::GetConsoleProcessList(
+            ids.as_mut_ptr(),
+            ids.len() as u32,
+        )
+    };
+    (n > 0).then_some(n)
+}
+
+/// Whether this process was opened by a double click: its console is its own (no other process
+/// shares it).
+#[cfg(windows)]
+pub fn opened_by_double_click() -> bool {
+    console_processes() == Some(1)
+}
+
+#[cfg(not(windows))]
+pub fn opened_by_double_click() -> bool {
+    false
+}
+
+/// Whether this process's console has a window the user can see.
+#[cfg(windows)]
+fn console_visible() -> bool {
+    use windows_sys::Win32::System::Console::GetConsoleWindow;
+    use windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+    // SAFETY: both calls take no pointers; a null window is "no console window".
+    unsafe {
+        let w = GetConsoleWindow();
+        !w.is_null() && IsWindowVisible(w) != 0
+    }
+}
+
+/// Starts this program again without a window when [`wanted`], and then returns `true`: the
+/// caller exits. Any failure leaves this process running in its window, as before.
+#[cfg(windows)]
+pub fn relaunch_hidden(data: &Path) -> bool {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
+    let already = already_hidden(std::env::var_os(ENV).is_some(), console_visible());
+    if !wanted(console_processes(), already) {
+        return false;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    migrate_legacy_log(data);
+    let file = log_path(data);
+    let Ok(out) = std::fs::create_dir_all(data).and_then(|()| std::fs::File::create(&file)) else {
+        return false;
+    };
+    let Ok(err) = out.try_clone() else {
+        return false;
+    };
+    std::process::Command::new(exe)
+        .args(std::env::args_os().skip(1))
+        .env(ENV, "1")
+        .env(crate::timing::ENV_T0, crate::timing::epoch_ms().to_string())
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::null())
+        .stdout(out)
+        .stderr(err)
+        .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
+        .spawn()
+        .is_ok()
+}
+
+#[cfg(not(windows))]
+pub fn relaunch_hidden(_: &Path) -> bool {
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_window_of_its_own_is_left() {
+        assert!(wanted(Some(1), false), "shortcut, autostart, double click");
+        assert!(!wanted(Some(2), false), "a terminal shares the console");
+        assert!(
+            !wanted(None, false),
+            "no console at all (the installer window, a restart)"
+        );
+        assert!(!wanted(Some(1), true), "the copy never starts another");
+        assert!(already_hidden(true, false), "the copy's own hidden console");
+        assert!(
+            !already_hidden(true, true),
+            "a mark inherited into a visible console"
+        );
+        assert!(!already_hidden(false, false));
+        assert_eq!(
+            log_path(Path::new("d")),
+            Path::new("d").join("lunacord-phoenix.log")
+        );
+    }
+}

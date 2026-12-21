@@ -6,4 +6,4 @@
 
 **Out of scope:** plugins ported from existing code (Phase 2, task 2.4.27); live runs on Phoenix (Phase 2, task 2.5.1); the theme plugins of 2.4.15 and the media plugins of 2.3.18 (Phase 2, assigned).
 
-**Constraints:** Phase 2's: in-process hooks with signatures or structural locators that resolve on the current Phoenix build; `unsafe` only in `phoecord-loader`; tests on stand-ins; no Discord binaries in the repository; a Plugin API change only with Nanda's review.
+**Constraints:** Phase 2's: in-process hooks with signatures or structural locators that resolve on the current Phoenix build; `unsafe` only in `lunacord-loader`; tests on stand-ins; no Discord binaries in the repository; a Plugin API change only with Nanda's review.

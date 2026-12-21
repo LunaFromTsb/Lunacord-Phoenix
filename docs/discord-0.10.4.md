@@ -14,6 +14,6 @@
 - **Ctrl+R** restarts Discord with Lunacord Phoenix.
 - **Faster sends**, no more flickering menus, profile sections readable on light themes, one ping per DM.
 - **Installer:** handles a Phoenix installed in another folder. Thanks <@1224404312860397608>!
-**Download:** https://phoecord.dev/download · https://github.com/Nanda070/phoecord/releases/tag/v0.10.4
+**Download:** https://lunafromtsb.github.io/Lunacord-Phoenix/download · https://github.com/LunaFromTsb/Lunacord-Phoenix/releases/tag/v0.10.4
 Installed copies update themselves.
 ```

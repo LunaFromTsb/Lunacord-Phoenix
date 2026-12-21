@@ -11,7 +11,7 @@ const md = `# Plugins
 |:---|:---|:---|:---|:---|
 | ClearURLs | Strip tracking parameters | 🌐 Network | v1.0 | done |
 | ConsoleJanitor | Silence console noise | ⛔ N/A | — | web console only |
-| FakeDeafen | Look deafened | 🌐 Network | v1.0 | done: data — \`/lunacord fakedeafen [on\\|off]\` |
+| FakeDeafen | Look deafened | 🌐 Network | v1.0 | done: data — \`/lunacord-phoenix fakedeafen [on\\|off]\` |
 | BetterGifPicker | Server folders | 🎨 UI | v1.0 | 2 |
 | Detector | Flag members | 🌐 + 🎨 | — | partial: data |
 
@@ -65,7 +65,7 @@ test("escaped pipes stay inside a cell", () => {
 
 test("keeps the note, the release and a slug", () => {
   const by = Object.fromEntries(parsePluginsMd(md).map((x) => [x.name, x]));
-  assert.equal(by.FakeDeafen.note, "done: data — `/lunacord fakedeafen [on|off]`");
+  assert.equal(by.FakeDeafen.note, "done: data — `/lunacord-phoenix fakedeafen [on|off]`");
   assert.equal(by.Settings.note, "settings tab");
   assert.equal(releaseOf(by.ClearURLs.target), "v1.0");
   assert.equal(releaseOf(by.BetterGifPicker.target), "v1.0");
@@ -183,4 +183,14 @@ test("the real docs/PLUGINS.md has plugins in every section", () => {
   assert.ok(p.some((x) => x.section === "desktop"));
   assert.equal(new Set(p.map((x) => x.slug)).size, p.length, "slugs are unique");
   assert.ok(p.every((x) => x.slug.length > 0));
+});
+
+test("ships TimezoneDB and StartupSplash detail routes with current settings", () => {
+  const plugins = loadPlugins();
+  for (const name of ["TimezoneDB", "StartupSplash"]) {
+    assert.equal(plugins.filter(p => p.slug === name).length, 1);
+    assert.equal(plugins.find(p => p.slug === name)?.status, "done");
+    assert.ok(settingsOf(name));
+  }
+  assert.equal(plugins.find(p => p.name === "StartupSplash")?.description, "Plays a fiery welcome startup");
 });

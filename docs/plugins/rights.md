@@ -2,9 +2,9 @@
 
 Checked against code: `24e0362`, 26.11.2026.
 
-A WASM plugin runs in a sandbox: no WASI, no files, no sockets, no clock. Its only door to the outside is the `host` interface of [`wit/phoecord.wit`](../../wit/phoecord.wit), and most of that door is locked until `plugin.toml` lists the **right** for it. This page lists every right, the `Host` methods behind it, the limits that apply, and what the user sees. Back to the [index](README.md).
+A WASM plugin runs in a sandbox: no WASI, no files, no sockets, no clock. Its only door to the outside is the `host` interface of [`wit/lunacord.wit`](../../wit/lunacord.wit), and most of that door is locked until `plugin.toml` lists the **right** for it. This page lists every right, the `Host` methods behind it, the limits that apply, and what the user sees. Back to the [index](README.md).
 
-Sources: the table at the top of [`package.rs`](../../crates/phoecord-plugin-runtime/src/package.rs), `Right` and `WasmLimits` in [`wasm.rs`](../../crates/phoecord-plugin-runtime/src/wasm.rs), `ProxyHost` in [`crates/phoecord-transport/src/host.rs`](../../crates/phoecord-transport/src/host.rs), `Net` in [`crates/phoecord-proxy/src/hostnet.rs`](../../crates/phoecord-proxy/src/hostnet.rs).
+Sources: the table at the top of [`package.rs`](../../crates/lunacord-plugin-runtime/src/package.rs), `Right` and `WasmLimits` in [`wasm.rs`](../../crates/lunacord-plugin-runtime/src/wasm.rs), `ProxyHost` in [`crates/lunacord-transport/src/host.rs`](../../crates/lunacord-transport/src/host.rs), `Net` in [`crates/lunacord-proxy/src/hostnet.rs`](../../crates/lunacord-proxy/src/hostnet.rs).
 
 ## How rights work
 
@@ -36,7 +36,7 @@ There are nine, in this order in `Right::ALL`:
 
 Always allowed, no right needed: `setting`, `self-id`, `log`, `t`, `schedule`, `cancel-schedule`, `request-query`.
 
-In Rust these are `phoecord::host::<name>` with `-` as `_` (`host::kv_get`, `host::emit_send`, `host::set_plugin_enabled` …); in TypeScript they are imports from `phoecord:plugin/host@1.0.0` in camelCase (`kvGet`, `emitSend` …).
+In Rust these are `lunacord::host::<name>` with `-` as `_` (`host::kv_get`, `host::emit_send`, `host::set_plugin_enabled` …); in TypeScript they are imports from `lunacord:plugin/host@1.0.0` in camelCase (`kvGet`, `emitSend` …).
 
 ### `kv`
 
@@ -48,12 +48,12 @@ In Rust these are `phoecord::host::<name>` with `-` as `_` (`host::kv_get`, `hos
 ### `notify`
 
 - `notify(title, body)`: a desktop notification.
-- **At most 5 per 60 s per plugin**; further ones are dropped silently (the call still returns `ok`). `PHOECORD_NO_NOTIFY` in the environment turns notifications off.
+- **At most 5 per 60 s per plugin**; further ones are dropped silently (the call still returns `ok`). `LUNACORD_NO_NOTIFY` in the environment turns notifications off.
 - The user shown: "Show notifications".
 
 ### `emit_send`
 
-- `emit-send(op: s64, payload: tree)`: queue a client → server gateway payload (a re-sent presence, a voice state). From a gateway frame it is sent right after that frame; from a REST event or a [timer](events.md#phoecord_timer) it goes to the newest live gateway connection at once.
+- `emit-send(op: s64, payload: tree)`: queue a client → server gateway payload (a re-sent presence, a voice state). From a gateway frame it is sent right after that frame; from a REST event or a [timer](events.md#lunacord_timer) it goes to the newest live gateway connection at once.
 - Every queued send passes the Send chain once, so other plugins can change or drop it; sends queued while that chain runs are not chained again.
 - It acts as the user on Discord: the catalog review looks hard at this right. The user shown: "Send live events as you, such as changing your status".
 
@@ -122,9 +122,9 @@ Defaults of `WasmLimits` in `wasm.rs`; they apply to every WASM plugin.
 | Trap, panic, bad answer | – | The plugin is disabled and the event counts as `Pass` |
 | WASI | none | Any WASI call traps: no files, sockets, clocks, randomness or stdio. The Rust standard library links, but do not use what needs the OS |
 
-A disabled plugin stays off until Lunacord Phoenix restarts or a new version of its package is loaded (a changed `plugin.wasm` gets a fresh start). Measured overhead of the WASM path: about 26 µs per event per plugin on a `MESSAGE_CREATE` payload (Windows, release, `cargo bench -p phoecord-plugin-runtime`); a Rust plugin that does little stays far below the 50 ms limit. A JavaScript plugin is slower per call and about 17 s slower to load ([Quick start](quick-start.md)).
+A disabled plugin stays off until Lunacord Phoenix restarts or a new version of its package is loaded (a changed `plugin.wasm` gets a fresh start). Measured overhead of the WASM path: about 26 µs per event per plugin on a `MESSAGE_CREATE` payload (Windows, release, `cargo bench -p lunacord-plugin-runtime`); a Rust plugin that does little stays far below the 50 ms limit. A JavaScript plugin is slower per call and about 17 s slower to load ([Quick start](quick-start.md)).
 
-Other limits worth knowing: `schedule` (50 ms minimum, 24 h maximum, 64 pending timers per plugin, [details](events.md#phoecord_timer)); payload trees are checked for bounds, depth (at most 256) and single use of every node when you return them, and a malformed tree counts as a bad answer.
+Other limits worth knowing: `schedule` (50 ms minimum, 24 h maximum, 64 pending timers per plugin, [details](events.md#lunacord_timer)); payload trees are checked for bounds, depth (at most 256) and single use of every node when you return them, and a malformed tree counts as a bad answer.
 
 ## What the user sees
 

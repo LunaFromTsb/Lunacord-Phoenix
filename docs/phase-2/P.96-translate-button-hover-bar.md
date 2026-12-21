@@ -8,7 +8,7 @@ alongside the reply/edit/more buttons.
 
 ### What is implemented
 
-**Locator** — `crates/phoecord-sigs/src/locate/hover_bar.rs` (declared in `locate.rs`,
+**Locator** — `crates/lunacord-sigs/src/locate/hover_bar.rs` (declared in `locate.rs`,
 reported as `hover_bar` in `Targets::calls_report`):
 
 Anchors on the exact `"hover-bar"` and `"hover-bar-more"` literals and reads the call graph:
@@ -23,7 +23,7 @@ Anchors on the exact `"hover-bar"` and `"hover-bar-more"` literals and reads the
 | `message_id` | `row + 0x6b0` | `u64` message id in the row state |
 | `icon` | `Language` (0x178 on 2.0.101652) | read from the build's sorted `icons/*.svg` table |
 
-**Hook** — `crates/phoecord-loader/src/hooks/hover_bar.rs`:
+**Hook** — `crates/lunacord-loader/src/hooks/hover_bar.rs`:
 
 - detours `build` to capture `(state, row, message_id)` in a thread-local;
 - detours `wrap` to append a button built with the client's own button builder before wrapping;
@@ -43,13 +43,13 @@ Anchors on the exact `"hover-bar"` and `"hover-bar-more"` literals and reads the
 
 ### Verification
 
-- Live on 2.0.101989 (release `phoecord-loader` + `phoecord-cli`): the floating Translate button
+- Live on 2.0.101989 (release `lunacord-loader` + `lunacord-cli`): the floating Translate button
   shows on hover, the translation card is drawn under the message inside the card bounds, and the
   answer is fast. The client stays up with no SIGSEGV.
-- `cargo test --offline -p phoecord-loader --lib -- hooks::hover_bar hooks::click hooks::row_ui`:
+- `cargo test --offline -p lunacord-loader --lib -- hooks::hover_bar hooks::click hooks::row_ui`:
   23 passed.
-- `cargo build --offline --release -p phoecord-loader -p phoecord-cli`: built.
-- `phoecord-sigs` locator verified against 2.0.101652 addresses; the 2.0.101989 addresses are
+- `cargo build --offline --release -p lunacord-loader -p lunacord-cli`: built.
+- `lunacord-sigs` locator verified against 2.0.101652 addresses; the 2.0.101989 addresses are
   read from the structural layout at run time.
 
 ### Default
@@ -57,7 +57,7 @@ Anchors on the exact `"hover-bar"` and `"hover-bar-more"` literals and reads the
 The native hook is OFF by default: `hover_bar::prepare` logs `hover bar: off (native hover-bar
 button disabled; using the floating button)` and returns without installing, so
 `set_native_translate(true)` is never called and the row's floating Translate button is shown.
-Set `PHOECORD_HOVER_BAR=1` to install the native `文A` button. The icon index is read from the
+Set `LUNACORD_HOVER_BAR=1` to install the native `文A` button. The icon index is read from the
 build's sorted icon-name table (`Language` = `0x178`); `LANGUAGE_ICON` is only the fallback.
 
 ### Why the native button is off on 2.0.101989
@@ -77,7 +77,7 @@ the build's own structural targets (with the old values as fallback):
 | `Interactivity` blocks hits | `+0x4ef` | `+0x4df` |
 
 The crash is still present with the corrected getter, offsets and `arg8=1` in the button builder
-call. It is unresolved; the hook stays behind `PHOECORD_HOVER_BAR=1` until the remaining
+call. It is unresolved; the hook stays behind `LUNACORD_HOVER_BAR=1` until the remaining
 difference to the native More button is found (action tag `r9b`, `Div::id`, label, or listener).
 
 ### Fixes after live tests on 2.0.101989
@@ -114,7 +114,7 @@ difference to the native More button is found (action tag `r9b`, `Div::id`, labe
 
 ### Remaining
 
-- The native hover-bar button still crashes 2.0.101989 (`PHOECORD_HOVER_BAR=1` is for testing
+- The native hover-bar button still crashes 2.0.101989 (`LUNACORD_HOVER_BAR=1` is for testing
   only). The floating button is the supported path.
 - The proxy races every resolved address when connecting, fixing the 15 s timeout when a broken
   IPv6 route was tried before IPv4 (Google Translate resolves IPv6 first).

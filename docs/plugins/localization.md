@@ -4,7 +4,7 @@ Checked against code: `24e0362`, 26.11.2026.
 
 A plugin can show text in the user's language: notification titles, answers to slash commands, labels of context menu entries. The strings live in Fluent files next to `plugin.toml`, and `Host::t` looks them up. Back to the [index](README.md).
 
-Sources: `PluginStrings` in [`crates/phoecord-i18n/src/lib.rs`](../../crates/phoecord-i18n/src/lib.rs), `Host::t` in [`crates/phoecord-core/src/plugin.rs`](../../crates/phoecord-core/src/plugin.rs), the `t` call in [`wit/phoecord.wit`](../../wit/phoecord.wit), the loading in [`package.rs`](../../crates/phoecord-plugin-runtime/src/package.rs), and [`ARCHITECTURE.md`](../ARCHITECTURE.md) "Localization".
+Sources: `PluginStrings` in [`crates/lunacord-i18n/src/lib.rs`](../../crates/lunacord-i18n/src/lib.rs), `Host::t` in [`crates/lunacord-core/src/plugin.rs`](../../crates/lunacord-core/src/plugin.rs), the `t` call in [`wit/lunacord.wit`](../../wit/lunacord.wit), the loading in [`package.rs`](../../crates/lunacord-plugin-runtime/src/package.rs), and [`ARCHITECTURE.md`](../ARCHITECTURE.md) "Localization".
 
 ## Files
 
@@ -47,10 +47,10 @@ Arguments are strings (see below), so Fluent's plural selectors cannot work from
 t(key: string, args: list<tuple<string, string>>) -> string
 ```
 
-No right is needed. In Rust it is `phoecord::host::t(key, &[(name, value), …])` with `String` pairs; in TypeScript `t(key, [[name, value], …])`.
+No right is needed. In Rust it is `lunacord::host::t(key, &[(name, value), …])` with `String` pairs; in TypeScript `t(key, [[name, value], …])`.
 
 ```rust
-use phoecord::host;
+use lunacord::host;
 
 let text = host::t("greeting", &[("name".into(), "Ada".into())]);
 let _ = host::notify("My plugin", &text); // needs the `notify` right

@@ -1,5 +1,5 @@
 # Desktop Phoenix signatures, public (owner's ruling 2026-11-27, task 2.2.10). Compiled into the
-# loader and `phoecord`; a file in %LOCALAPPDATA%\Lunacord\signatures with the same build key
+# loader and `lunacord`; a file in %LOCALAPPDATA%\Lunacord\signatures with the same build key
 # replaces this table (hot-fix, `lunacord-phoenix signatures install`). Format: signatures/README.md.
 # Context menus (2.3.5, 2.3.11), checked with `lunacord-phoenix check` on 0.1.0.2208.
 [build."0.1.0.2208"]
@@ -80,7 +80,7 @@ layer_host_render         = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 E
 # `mana_gpui::components::avatar::Avatar` (2.4.16, ViewIcons' click on a profile picture): the
 # closure GPUI's cached component path calls to render one avatar, `(out, &RefCell<Option<Avatar>>,
 # window, cx) -> out`, which takes the avatar out, renders it and writes an `AnyElement` to `out`.
-# Found with phoecord-sigs' view survey and checked with `lunacord-phoenix check` on 0.1.0.2208. The frame
+# Found with lunacord-sigs' view survey and checked with `lunacord-phoenix check` on 0.1.0.2208. The frame
 # size and the stack offsets are masked; the avatar's size (`mov r8d, 0x170`, its copy) is what
 # tells it from the other components' closures of the same shape, so it stays literal: a build
 # whose avatar is laid out otherwise (0.1.0.2498: 0x178) must miss, as the hook reads its fields.
@@ -304,7 +304,7 @@ element_input_into_any    = { aob = "56 48 81 EC 70 06 00 00 48 89 CE 48 8D 4C 2
 
 # 2.4.21, the shares of buslan and meeeooooowwwwwww (ruling 2026-12-06, DECISIONS.md). First the
 # 2208 patterns that are still unique on 2498 and whose function has the same shape there
-# (difflib over instruction shapes, phoecord-recon/tools/shapecheck.py: 0.84 to 1.0; the two
+# (difflib over instruction shapes, lunacord-recon/tools/shapecheck.py: 0.84 to 1.0; the two
 # volume ceiling sites are mid-function, `volume_user_ceiling`'s function grew, 0.66).
 composer_render           = { aob = "56 48 83 EC 30 48 89 D0 48 89 CE 80 7A 20 00 74 17 4C 89 44 24 20 48 89" }
 media_viewer_render       = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 88 09 00 00 48 8D AC 24 80 00 00 00 44 0F 29 BD F0" }
@@ -313,7 +313,7 @@ dm_row_render             = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 E
 element_image             = { aob = "55 56 57 53 48 81 EC D8 02 00 00 48 8D AC 24 80 00 00 00 48 C7 85 50 02 00 00 FE FF FF FF 48 89 D6 48 89 CB C6 85 28 02 00 00 18 4C 89 85 30 02 00 00 4C 89 8D 38 02 00 00 C6 85 20 02 00 00 02 48 89 95 48 02 00 00 48 8D 4D A0 E8 ?? ?? ?? ?? 90 0F 57 C0 0F 11 83 E8 02 00 00 0F 10 85 20 02 00 00 0F 10 8D 30 02 00 00 0F 11 83 B8 02 00 00 0F 11 8B C8 02 00 00 48 8B 85 40 02 00 00 48 89 83 D8 02 00 00 48 89 B3 E0 02 00 00 48 8D 75 A0 B9 80 02 00 00 48 89 DF F3 A4" }
 element_image_source      = { aob = "E8 ?? ?? ?? ?? 4C 8D 05 ?? ?? ?? ?? 48 8D BC 24 40 03 00 00 41 B9 0C 00 00 00 48 89 F9 48 89 C2 E8 ?? ?? ?? ??", rip = 1 }
 # #438: the image element's `into_any_element`, loading `mana_gpui::media::layout_image::ImageElement`: its frame grew
-# from 0x600 (2208) to 0x6a0 here, the 0x320-byte copy is the same; unique (`phoecord-sigs` `image element` finds the same
+# from 0x600 (2208) to 0x6a0 here, the 0x320-byte copy is the same; unique (`lunacord-sigs` `image element` finds the same
 # function structurally, and the loader takes that first).
 element_image_into_any    = { aob = "56 48 81 EC A0 06 00 00 48 89 CE 48 8D 4C 24 38 41 B8 20 03 00 00 E8 ?? ?? ?? ??" }
 volume_user_ceiling       = { aob = "48 89 0B 45 84 FF 0F 85 ?? ?? ?? ?? 0F 57 C9 0F 57 C0 F3 0F 5F C6 F3 0F 10 35" }
@@ -326,12 +326,12 @@ link_suspicious_download  = { aob = "55 41 57 41 56 41 54 56 57 53 48 81 EC 80 0
 jump_rejection            = { aob = "55 41 57 41 56 41 54 56 57 53 48 81 EC ?? ?? ?? ?? 48 8D AC 24 ?? ?? ?? ?? 48 C7 45 ?? FE FF FF FF 4C 89 C7 48 89 D3 48 89 CE 48 89 D1 4C 89 C2 E8 ?? ?? ?? ?? 84 C0 0F 84 ?? ?? ?? ?? 48 8B 87 ?? ?? ?? ?? 48 8B 48 40 F0 48 FF 01" }
 last_editable_pick        = { aob = "56 48 83 EC 20 80 7A 08 00 74 04 31 C0 EB 22 48 8B 01 48 8B 32 48 83 C6 10 48 8B 00 48 8B 10 48 89 F1 E8 ?? ?? ?? ?? 89 C1 31 C0 84 C9 48 0F 45 C6 48 83 C4 20 5E C3" }
 
-# Re-found on 2498 from its own bytes (phoecord-recon/tools/sigdiff.py, viewmap.py).
+# Re-found on 2498 from its own bytes (lunacord-recon/tools/sigdiff.py, viewmap.py).
 account_panel_render      = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 B8 18 19 00 00 E8 ?? ?? ?? ?? 48 29 C4 48 8D AC 24 ?? ?? ?? ?? 48 C7 85 ?? ?? ?? ?? FE FF FF FF 4D 89 CC 4C 89 C6 48" }
 volume_stream_slider_fill = { aob = "0F 57 C9 0F 2E C8 B9 A6 02 00 00 0F 42 C8 89 8D ?? ?? ?? ?? F3 0F 5E 05 ?? ?? ?? ??" }
 volume_engine_ceiling     = { aob = "F3 0F 10 35 ?? ?? ?? ?? EB 13 0F 57 C9 F3 0F 5F C8 F3 0F 10 35 ?? ?? ?? ?? F3 0F 5D F1 49 8D B6 68 11 00 00" }
 
-# Pass A of the 2.4.21 probe (phoecord-recon/probes/2.4.21-views/uiprobe2498.rs, 2026-12-06): the
+# Pass A of the 2.4.21 probe (lunacord-recon/probes/2.4.21-views/uiprobe2498.rs, 2026-12-06): the
 # entity-update dispatcher (0x1fa690) named each view when it first rendered; the closure vtable's
 # fn1 calls the render (tools/viewmap.py). composer, media viewer, rail folder, DM row, account
 # panel, profile and message row came out at the addresses above; these are new.
@@ -359,7 +359,7 @@ window_chrome_render      = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 E
 video_view_render         = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC ?? ?? ?? ?? 48 8D AC 24 ?? ?? ?? ?? 0F 29 BD ?? ?? ?? ?? 0F 29 B5 ?? ?? ?? ?? 48 C7 85 ?? ?? ?? ?? FE FF FF FF 48 8B BA 78 0A 00 00" }
 
 # `chat::typing::TypingIndicator`'s render (2.3.15), found on 2498 by name (the type is in the
-# `discord_desktop_chat` crate there; phoecord-recon/tools/viewmap.py: the closure of its cached view calls
+# `discord_desktop_chat` crate there; lunacord-recon/tools/viewmap.py: the closure of its cached view calls
 # it) and checked against 2208's by shape. Unique at 0x7ef3c3a; the view's flags moved to +0x3f0/+0x3f1
 # and are masked here.
 typing_render             = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC ?? ?? ?? ?? 48 8D AC 24 80 00 00 00 0F 29 BD ?? ?? ?? ?? 0F 29 B5 ?? ?? ?? ?? 48 C7 85 ?? ?? ?? ?? FE FF FF FF 4D 89 C7 49 89 D5 8A 9A ?? ?? 00 00 0A 9A ?? ?? 00 00" }
@@ -376,7 +376,7 @@ member_row_build          = { aob = "55 41 57 41 56 41 55 41 54 56 57 53 B8 ?? ?
 
 # The avatar crop window's zoom slider (UnlockedAvatarZoom, P.56): the end of its builder, up to the call of the
 # generic range constructor (`movss xmm3, [rbx]` value, `movss xmm1` min 1.0, `movss xmm2` max 2.0, `call`). Written
-# from the 48 bytes probe v6 logged before the call (buslan, 2026-12-09; phoecord-recon
+# from the 48 bytes probe v6 logged before the call (buslan, 2026-12-09; lunacord-recon
 # `re-2-3-18-viewer-2498-2026-12-08.md` §7), with the `[rbp+disp32]` and the two `rip` displacements masked. Unique
 # among the image's 34 calls of that constructor; NOT yet checked against the whole `.text` with `lunacord-phoenix check`
 # (no 2498 binary at hand): the loader refuses the patch unless the two loads read exactly 1.0 and 2.0.
@@ -384,7 +384,7 @@ avatar_crop_zoom_slider_call = { aob = "4D 68 0F 10 01 0F 10 49 10 0F 11 4D F8 0
 
 # Not in this table: `rail_items_clone`, `dm_list_ids`, `link_website_trusted` (no safe candidate) and the
 # avatar twin `avatar_render` (byte-identical copies); that hook
-# stays off on 2498 (phoecord-recon/re-2-4-21-leftovers-2026-12-06.md). The gateway and HTTP hooks come
+# stays off on 2498 (lunacord-recon/re-2-4-21-leftovers-2026-12-06.md). The gateway and HTTP hooks come
 # from the structural locators (`lunacord-phoenix check`), not from this table.
 
 # PinDMs' DM order on 2498 (found from the `dm-item` strings of `ui/sidebar/dms.rs`): the same

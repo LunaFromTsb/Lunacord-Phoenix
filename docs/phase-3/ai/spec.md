@@ -8,7 +8,7 @@ Checked against code: `866fed6a`, 04.12.2026.
 
 At the end of Phase 3, Lunacord Phoenix's setup holds PDSTheme's full functionality ([github.com/PrikolProvider/PDSTheme](https://github.com/PrikolProvider/PDSTheme), MIT), credited in the program and on the site:
 
-1. A **themes tab** in `phoecord-installer-gui` with PDSTheme's six editors (general, typography, colours, background, shapes, effects) and a live Discord preview.
+1. A **themes tab** in `lunacord-installer-gui` with PDSTheme's six editors (general, typography, colours, background, shapes, effects) and a live Discord preview.
 2. PDSTheme's **CSS generator**, its **8 presets** and its **palette randomizer**, in Rust.
 3. **`.pds.json` projects** read and written, compatible with files saved by PDSTheme.
 4. A **background image** embedded in the CSS, **custom CSS** on top, **CSS export**.
@@ -19,9 +19,9 @@ At the end of Phase 3, Lunacord Phoenix's setup holds PDSTheme's full functional
 
 | What | Where | State |
 |:---|:---|:---|
-| Setup (egui) | `crates/phoecord-installer-gui/src/` | tabs: install, plugins, catalog, settings; its own theme and font |
-| Credits section | `crates/phoecord-installer-gui/src/tabs/settings.rs` | the repository link alone (owner, PR #66 review) |
-| Theme engine (Phoenix) | `crates/phoecord-loader/src/theme/` | `theme.toml` → GPUI palette, token table, Vencord theme import where it translates |
+| Setup (egui) | `crates/lunacord-installer-gui/src/` | tabs: install, plugins, catalog, settings; its own theme and font |
+| Credits section | `crates/lunacord-installer-gui/src/tabs/settings.rs` | the repository link alone (owner, PR #66 review) |
+| Theme engine (Phoenix) | `crates/lunacord-loader/src/theme/` | `theme.toml` → GPUI palette, token table, Vencord theme import where it translates |
 | Built-in themes | `themes/` | `default`, `light`, `high-contrast` |
 | Site credits | `site/src/lib/credits.ts` | en + ru |
 | PDSTheme upstream | Python + PySide6 / QML | `pds/cssgen.py` (~1,500 lines), presets, randomizer, QML editors |

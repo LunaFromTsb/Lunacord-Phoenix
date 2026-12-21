@@ -9,12 +9,12 @@
 #
 # The background picture is ClearVision's own default, "Sapphire": art by Kuldar Leement
 # ("Stellar collision", https://www.deviantart.com/kuldarleement/art/Stellar-collision-397866757),
-# loaded from ClearVision's site as ClearVision itself does. PhoeCord does not ship the picture.
+# loaded from ClearVision's site as ClearVision itself does. Lunacord Phoenix does not ship the picture.
 # Put any https link or a picture file here (next to the theme file, or an absolute path) to use
 # your own; delete [background] for none (the panels then sit on Phoenix's window colour).
 #
 # Needs Discord's Dark appearance (Settings > Appearance): ClearVision's "Ash" shading is ported;
-# a Nitro colour theme paints its own backgrounds over any PhoeCord palette.
+# a Nitro colour theme paints its own backgrounds over any Lunacord Phoenix palette.
 
 name = "ClearVision"
 
@@ -133,7 +133,7 @@ control-critical-primary-background-active = "rgba(152, 41, 41, 0.8)"
 
 [elements]
 # ClearVision's panels, as element rules (docs/element-rules.md). Selectors name element IDs
-# recorded on Stable 2.0.101652 and 2.0.101321 (crates/phoecord-loader/src/theme/clearvision/
+# recorded on Stable 2.0.101652 and 2.0.101321 (crates/lunacord-loader/src/theme/clearvision/
 # element-paths.txt; a test holds every selector to them).
 #
 # ClearVision's shading (Ash): the whole app is --background-shading, rgba(0, 0, 0, 0.4); every

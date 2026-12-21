@@ -72,7 +72,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "How do I know a download is genuine?",
-          a: "Every release has a `SHA256SUMS` file, and `SHA256SUMS` is signed with one of Lunacord Phoenix's minisign release keys (since 1.0.0 the second one). Check the hash of your file against it, and check the signature with `minisign -Vm SHA256SUMS -p update-key-2.pub` (`update-key.pub` for 0.10.4 and older; both are in `crates/phoecord-installer/` in the repository). Only download from the [Lunacord Phoenix website](/download) or the [GitHub releases](" + REPO + "/releases).",
+          a: "Every release has a `SHA256SUMS` file, and `SHA256SUMS` is signed with one of Lunacord Phoenix's minisign release keys (since 1.0.0 the second one). Check the hash of your file against it, and check the signature with `minisign -Vm SHA256SUMS -p update-key-2.pub` (`update-key.pub` for 0.10.4 and older; both are in `crates/lunacord-installer/` in the repository). Only download from the [Lunacord Phoenix website](/download) or the [GitHub releases](" + REPO + "/releases).",
         },
         {
           q: "I found a vulnerability or a leak. What do I do?",
@@ -147,8 +147,8 @@ export const FAQ: Bi<Category[]> = {
           a: "On Phoenix: in Discord's own settings, Lunacord Phoenix's section at the end of the sidebar, page **Plugins**. Anywhere: in the Lunacord Phoenix window's Settings, or with `lunacord-phoenix enable <id>`, `lunacord-phoenix disable <id>` and `lunacord-phoenix toggle <id>`. Only `no_track` is on by default; everything else is off until you turn it on. `lunacord-phoenix plugins` lists them.",
         },
         {
-          q: "What do the `/lunacord` commands do?",
-          a: "Many plugins with a data side answer in chat through a `/lunacord ...` command (for example `/lunacord members`, `/lunacord tags`, `/lunacord sessions`). The answer is a local message that only you see.",
+          q: "What do the `/lunacord-phoenix` commands do?",
+          a: "Many plugins with a data side answer in chat through a `/lunacord-phoenix ...` command (for example `/lunacord-phoenix members`, `/lunacord-phoenix tags`, `/lunacord-phoenix sessions`). The answer is a local message that only you see.",
         },
         {
           q: "Where are my settings?",
@@ -192,7 +192,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Why is a plugin or a section gone?",
-          a: "Some were removed because Phoenix does the job itself or they no longer did anything: the QuickDelete plugin in 0.10.3 (deleting your own message by click is MessageClickActions' job), in 0.10.4 BetterActivities' \"Activities\" section in profiles (Phoenix's profile card shows the activity) and MutualGroupDMs' section in the profile popout (Phoenix's full profile has its own \"Mutual Groups\" tab), and in 1.0.3 sixteen plugins the owner chose not to keep: ServerInfo, FavoriteAnything (Discord has favorites itself), localDevBadges, NotificationVolume, VcNarrator, Questify, OpenInApp, BetterRoleContext, BetterFolders, CollapseChannels, BlurNSFW, FontChanger, GameActivityToggle, IgnoreActivities, AutoDNDWhilePlaying and CustomIdle, with their `/lunacord` commands. CustomRPC is archived: not listed and impossible to switch on, its code is kept. Translate's button in the chat bar is gone too; its entry in a message's menu stays. Settings left for them in `config.toml` are ignored.",
+          a: "Some were removed because Phoenix does the job itself or they no longer did anything: the QuickDelete plugin in 0.10.3 (deleting your own message by click is MessageClickActions' job), in 0.10.4 BetterActivities' \"Activities\" section in profiles (Phoenix's profile card shows the activity) and MutualGroupDMs' section in the profile popout (Phoenix's full profile has its own \"Mutual Groups\" tab), and in 1.0.3 sixteen plugins the owner chose not to keep: ServerInfo, FavoriteAnything (Discord has favorites itself), localDevBadges, NotificationVolume, VcNarrator, Questify, OpenInApp, BetterRoleContext, BetterFolders, CollapseChannels, BlurNSFW, FontChanger, GameActivityToggle, IgnoreActivities, AutoDNDWhilePlaying and CustomIdle, with their `/lunacord-phoenix` commands. CustomRPC is archived: not listed and impossible to switch on, its code is kept. Translate's button in the chat bar is gone too; its entry in a message's menu stays. Settings left for them in `config.toml` are ignored.",
         },
         {
           q: "Where are Experiments and Sessions?",
@@ -232,7 +232,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Is there a character counter?",
-          a: "Yes: CharacterCounter (off by default) shows a muted \"152/2000\" in the chat bar's button row (4000 with Nitro), turning yellow, orange and red as you near the limit. It works on Windows in Discord Phoenix Stable 2.0.101321. If it ever misbehaves, start Discord with the environment variable `PHOECORD_DRAFT_READER=off`.",
+          a: "Yes: CharacterCounter (off by default) shows a muted \"152/2000\" in the chat bar's button row (4000 with Nitro), turning yellow, orange and red as you near the limit. It works on Windows in Discord Phoenix Stable 2.0.101321. If it ever misbehaves, start Discord with the environment variable `LUNACORD_DRAFT_READER=off`.",
         },
         {
           q: "Is there a portable version?",
@@ -282,7 +282,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Where do I find the logs?",
-          a: "`lunacord-phoenix log` shows the recent log; `lunacord-phoenix paths` shows where the files are. For more detail run with `PHOECORD_LOG=phoecord=debug lunacord-phoenix run`. On Windows the loader writes `%LOCALAPPDATA%\\Lunacord Phoenix\\loader.log`, and `launch.log` sits in the data folder. Never post logs that contain private data without checking them first.",
+          a: "`lunacord-phoenix log` shows the recent log; `lunacord-phoenix paths` shows where the files are. For more detail run with `LUNACORD_LOG=lunacord=debug lunacord-phoenix run`. On Windows the loader writes `%LOCALAPPDATA%\\Lunacord Phoenix\\loader.log`, and `launch.log` sits in the data folder. Never post logs that contain private data without checking them first.",
         },
         {
           q: "How do I report a bug?",
@@ -382,7 +382,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Как убедиться, что файл настоящий?",
-          a: "У каждого релиза есть файл `SHA256SUMS`, и он подписан одним из ключей релизов Lunacord Phoenix (minisign; начиная с 1.0.0 вторым). Сверьте хэш файла с ним и проверьте подпись командой `minisign -Vm SHA256SUMS -p update-key-2.pub` (`update-key.pub` для 0.10.4 и старше; оба лежат в `crates/phoecord-installer/` в репозитории). Скачивайте только с [сайта Lunacord Phoenix](/ru/download) или из [релизов GitHub](" + REPO + "/releases).",
+          a: "У каждого релиза есть файл `SHA256SUMS`, и он подписан одним из ключей релизов Lunacord Phoenix (minisign; начиная с 1.0.0 вторым). Сверьте хэш файла с ним и проверьте подпись командой `minisign -Vm SHA256SUMS -p update-key-2.pub` (`update-key.pub` для 0.10.4 и старше; оба лежат в `crates/lunacord-installer/` в репозитории). Скачивайте только с [сайта Lunacord Phoenix](/ru/download) или из [релизов GitHub](" + REPO + "/releases).",
         },
         {
           q: "Нашёл уязвимость или утечку. Что делать?",
@@ -457,8 +457,8 @@ export const FAQ: Bi<Category[]> = {
           a: "В Phoenix: в настройках самого Discord, раздел Lunacord Phoenix в конце боковой панели, страница **Plugins**. Везде: в настройках окна Lunacord Phoenix или командами `lunacord-phoenix enable <id>`, `lunacord-phoenix disable <id>`, `lunacord-phoenix toggle <id>`. По умолчанию включён только `no_track`, остальное выключено, пока вы не включите. Список: `lunacord-phoenix plugins`.",
         },
         {
-          q: "Что делают команды `/lunacord`?",
-          a: "Многие плагины с «данными» отвечают в чате командой `/lunacord ...` (например, `/lunacord members`, `/lunacord tags`, `/lunacord sessions`). Ответ приходит локальным сообщением, которое видите только вы.",
+          q: "Что делают команды `/lunacord-phoenix`?",
+          a: "Многие плагины с «данными» отвечают в чате командой `/lunacord-phoenix ...` (например, `/lunacord-phoenix members`, `/lunacord-phoenix tags`, `/lunacord-phoenix sessions`). Ответ приходит локальным сообщением, которое видите только вы.",
         },
         {
           q: "Где мои настройки?",
@@ -502,7 +502,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Куда пропал плагин или раздел?",
-          a: "Некоторые убраны, потому что Phoenix делает это сам или они больше ничего не делали: плагин QuickDelete в 0.10.3 (удалять своё сообщение кликом умеет MessageClickActions), в 0.10.4 раздел «Activities» плагина BetterActivities в профиле (карточка профиля Phoenix сама показывает активность) и раздел MutualGroupDMs во всплывающем профиле (в полном профиле Phoenix есть своя вкладка «Mutual Groups»), а в 1.0.3 шестнадцать плагинов, которые владелец решил не держать: ServerInfo, FavoriteAnything (избранное есть в самом Discord), localDevBadges, NotificationVolume, VcNarrator, Questify, OpenInApp, BetterRoleContext, BetterFolders, CollapseChannels, BlurNSFW, FontChanger, GameActivityToggle, IgnoreActivities, AutoDNDWhilePlaying и CustomIdle, вместе с их командами `/lunacord`. CustomRPC в архиве: его нет в списке и включить нельзя, код сохранён. Кнопки Translate в поле ввода тоже больше нет; пункт в меню сообщения остался. Оставшиеся для них настройки в `config.toml` игнорируются.",
+          a: "Некоторые убраны, потому что Phoenix делает это сам или они больше ничего не делали: плагин QuickDelete в 0.10.3 (удалять своё сообщение кликом умеет MessageClickActions), в 0.10.4 раздел «Activities» плагина BetterActivities в профиле (карточка профиля Phoenix сама показывает активность) и раздел MutualGroupDMs во всплывающем профиле (в полном профиле Phoenix есть своя вкладка «Mutual Groups»), а в 1.0.3 шестнадцать плагинов, которые владелец решил не держать: ServerInfo, FavoriteAnything (избранное есть в самом Discord), localDevBadges, NotificationVolume, VcNarrator, Questify, OpenInApp, BetterRoleContext, BetterFolders, CollapseChannels, BlurNSFW, FontChanger, GameActivityToggle, IgnoreActivities, AutoDNDWhilePlaying и CustomIdle, вместе с их командами `/lunacord-phoenix`. CustomRPC в архиве: его нет в списке и включить нельзя, код сохранён. Кнопки Translate в поле ввода тоже больше нет; пункт в меню сообщения остался. Оставшиеся для них настройки в `config.toml` игнорируются.",
         },
         {
           q: "Где Эксперименты и Сеансы?",
@@ -542,7 +542,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Есть ли счётчик символов?",
-          a: "Да: CharacterCounter (по умолчанию выключен) показывает тусклое «152/2000» в ряду кнопок над полем ввода (4000 с Nitro), жёлтое, оранжевое и красное по мере приближения к лимиту. Работает на Windows в Discord Phoenix Stable 2.0.101321. Если он когда-нибудь глючит, запустите Discord с переменной окружения `PHOECORD_DRAFT_READER=off`.",
+          a: "Да: CharacterCounter (по умолчанию выключен) показывает тусклое «152/2000» в ряду кнопок над полем ввода (4000 с Nitro), жёлтое, оранжевое и красное по мере приближения к лимиту. Работает на Windows в Discord Phoenix Stable 2.0.101321. Если он когда-нибудь глючит, запустите Discord с переменной окружения `LUNACORD_DRAFT_READER=off`.",
         },
         {
           q: "Есть ли портативная версия?",
@@ -592,7 +592,7 @@ export const FAQ: Bi<Category[]> = {
         },
         {
           q: "Где логи?",
-          a: "`lunacord-phoenix log` показывает последние строки лога; `lunacord-phoenix paths` покажет, где лежат файлы. Подробнее: `PHOECORD_LOG=phoecord=debug lunacord-phoenix run`. В Windows загрузчик пишет `%LOCALAPPDATA%\\Lunacord Phoenix\\loader.log`, а `launch.log` лежит в папке данных. Не публикуйте логи с личными данными, не проверив их.",
+          a: "`lunacord-phoenix log` показывает последние строки лога; `lunacord-phoenix paths` покажет, где лежат файлы. Подробнее: `LUNACORD_LOG=lunacord=debug lunacord-phoenix run`. В Windows загрузчик пишет `%LOCALAPPDATA%\\Lunacord Phoenix\\loader.log`, а `launch.log` лежит в папке данных. Не публикуйте логи с личными данными, не проверив их.",
         },
         {
           q: "Как сообщить об ошибке?",

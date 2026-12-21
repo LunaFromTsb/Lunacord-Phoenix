@@ -1,10 +1,10 @@
 //! <PluginName>: <one line about what it does> (Vencord: <VencordName>, or "none").
 //!
-//! Template for a native built-in plugin. Copy to `crates/phoecord-plugins/src/<id>.rs`, add
-//! `pub mod <id>;` and an entry in `builtin()` in `crates/phoecord-plugins/src/lib.rs`, then a row
+//! Template for a native built-in plugin. Copy to `crates/lunacord-plugins/src/<id>.rs`, add
+//! `pub mod <id>;` and an entry in `builtin()` in `crates/lunacord-plugins/src/lib.rs`, then a row
 //! in `docs/PLUGINS.md`.
 
-use phoecord_core::{Event, EventKind, Host, Manifest, Plugin, Verdict};
+use lunacord_core::{Event, EventKind, Host, Manifest, Plugin, Verdict};
 
 pub struct MyPlugin {
     manifest: Manifest,
@@ -62,7 +62,7 @@ impl Plugin for MyPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use phoecord_plugin_runtime::{Chain, NullHost, Outcome};
+    use lunacord_plugin_runtime::{Chain, NullHost, Outcome};
 
     #[test]
     fn matches_only_its_routes() {

@@ -32,7 +32,7 @@ If unsure, stop and ask the human to check `docs/phase-3/README.md`.
 - Code ported from PDSTheme (MIT) carries a header naming PDSTheme, its author PrikolProvider, the source file and the MIT licence. PDSTheme's notice stays in `NOTICE` and `LICENSES/` (3.1.5).
 - No PDSTheme UI sounds ship until their licence is known (3.1.5).
 - User-facing strings through `.ftl` files (English source, Russian translation), never hard-coded.
-- `unsafe` only in `crates/phoecord-loader`, each block with a `// SAFETY:` comment.
+- `unsafe` only in `crates/lunacord-loader`, each block with a `// SAFETY:` comment.
 - Tests never touch the network and never need a Discord token.
 - In the same PR: a line under "Unreleased" in `docs/CHANGELOG.md`, `docs/CODE_MAP.md`, and the status in the task table of `docs/phase-3/README.md` (the only place progress is tracked).
 - Everything you write (docs, comments, commits, PRs, ledger lines) is in English.

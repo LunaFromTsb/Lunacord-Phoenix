@@ -4,7 +4,7 @@
 id = "my_plugin"                 # snake_case, unique; also the [plugins.<id>] config section
 name = "MyPlugin"
 version = "0.1.0"
-api = 1                          # phoecord_core::plugin::API_VERSION the plugin was built for
+api = 1                          # lunacord_core::plugin::API_VERSION the plugin was built for
 description = "What it does, in one English sentence"
 authors = ["Your Name"]
 vencord = "VencordName"          # optional: the Vencord plugin this mirrors

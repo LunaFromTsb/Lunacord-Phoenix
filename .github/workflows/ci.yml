@@ -103,7 +103,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # Release: loading the 12 MB JavaScript component compiles it with Cranelift, which is
       # minutes in a debug build.
-      - run: cargo test --release -p phoecord-plugin-runtime --test hello_plugin_ts_wasm -- --ignored --nocapture
+      - run: cargo test --release -p lunacord-plugin-runtime --test hello_plugin_ts_wasm -- --ignored --nocapture
 
   msrv:
     name: MSRV (1.88)

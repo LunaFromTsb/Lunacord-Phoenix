@@ -1,7 +1,7 @@
 //! ClearURLs as a WASM plugin (Vencord: ClearURLs).
 //!
 //! The matching logic below is copied from the built-in plugin,
-//! `crates/phoecord-plugins/src/clear_urls.rs` (by matvee, PR #42). Keep the two in step. Only the
+//! `crates/lunacord-plugins/src/clear_urls.rs` (by matvee, PR #42). Keep the two in step. Only the
 //! wiring differs: it talks to the host through the WIT bindings instead of `Plugin` and `Val`.
 
 wit_bindgen::generate!({
@@ -9,8 +9,8 @@ wit_bindgen::generate!({
     world: "plugin",
 });
 
-use phoecord::plugin::host;
-use phoecord::plugin::types::{Event, EventKind, Layer, Manifest, Node, Outcome, Tree, Verdict};
+use lunacord::plugin::host;
+use lunacord::plugin::types::{Event, EventKind, Layer, Manifest, Node, Outcome, Tree, Verdict};
 
 struct ClearUrls;
 

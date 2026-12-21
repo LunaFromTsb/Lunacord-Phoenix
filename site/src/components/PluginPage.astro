@@ -3,6 +3,7 @@ import { t, SITE_BASE, type Lang } from "../i18n";
 import { absoluteLinks, releaseOf, type Plugin } from "../lib/plugins";
 import { labelOf, settingsOf } from "../lib/settings";
 import { inline } from "../lib/richtext";
+import timezones from "../lib/timezones.json";
 import { REPO } from "../lib/release";
 
 interface Props { plugin: Plugin; lang: Lang }
@@ -58,6 +59,15 @@ const settings = own?.settings ?? [];
       <h2>{p.note}</h2>
       <div class="note" set:html={note} />
     </>
+  )}
+
+  {plugin.name === "TimezoneDB" && (
+    <section>
+      <h2>Valid timezone names</h2>
+      <p>Use an IANA timezone name, such as <code>Europe/London</code>, <code>America/New_York</code>, <code>Asia/Kolkata</code>, <code>Asia/Tokyo</code>, <code>Australia/Sydney</code>, or <code>Etc/UTC</code>. These names handle daylight saving changes automatically where applicable.</p>
+      <p><code>/lunacord-phoenix timezone user:USER_ID zone:Europe/London</code> sets a timezone. Use <code>zone:clear</code> to remove it, or <code>zones:Europe/</code> to list matching names in the app.</p>
+      <details><summary>All {timezones.length} supported names</summary><ul style="columns: 3; column-width: 16rem;">{timezones.map(zone => <li><code>{zone}</code></li>)}</ul></details>
+    </section>
   )}
 
   {own && settings.length > 0 && (

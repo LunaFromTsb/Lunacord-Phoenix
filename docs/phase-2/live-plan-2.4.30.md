@@ -7,7 +7,7 @@ Run on main + #444 + #446. Part B (side by side) is the main run; part A's T1 an
 ```text
 LIVE TEST PLAN: 2.4.30 fast path (PR #444, branch nanda/port-2-0-3-76920d)
 
-Build: main + this PR (`cargo build --release -p phoecord-loader -p phoecord-cli -p phoecord-installer-gui`); deploy lunacord-phoenix.exe, loader\version.dll and the app as usual. No config changes are needed: `[phoenix] gate_only` defaults to `auto`.
+Build: main + this PR (`cargo build --release -p lunacord-loader -p lunacord-cli -p lunacord-installer-gui`); deploy lunacord-phoenix.exe, loader\version.dll and the app as usual. No config changes are needed: `[phoenix] gate_only` defaults to `auto`.
 
 FROM THE APP WINDOW: yes, both can be tested there. The picker is the Install tab's "Discord build" card ("Other Discord builds", then "Install", then "Install now"; "Go back to 0.1.0.2498"). Gate-only is Settings › "Gate-only start" (Automatic / Always / Never) plus the app's "Open Discord", which runs `lunacord-phoenix launch --channel phoenix`, so gate-only applies to it the same way. The console line then goes to <data>\launch.log.
 
@@ -40,12 +40,12 @@ T3. Gate-only start on the new build (auto)
  - With 2.0.101081 installed: `D:\Lunacord PhoenixTest\lunacord-phoenix.exe launch --channel phoenix`, or "Open Discord" in the app.
  - PASS, console: "Discord Phoenix: build 2.0.101081 has no Lunacord Phoenix signature table yet, so it starts gate-only (the access gate's bypass, no plugins). Run with --full to try every hook anyway". No proxy is started (nothing listens on 127.0.0.1:18463).
  - PASS, client: Discord opens and the access screen ("desktop_access_gate_blocked" page) does NOT appear. You land in the app signed in.
- - PASS, loader.log: "access_gate: …" with an rva (expected 0x63b9fb0 on 2.0.101081), then "phoecord-loader <ver> gate-only: the access gate is the only hook". There's no "structural …", "settings page", "full_ready" or transport line after it.
+ - PASS, loader.log: "access_gate: …" with an rva (expected 0x63b9fb0 on 2.0.101081), then "lunacord-loader <ver> gate-only: the access gate is the only hook". There's no "structural …", "settings page", "full_ready" or transport line after it.
  - Expected: no Lunacord Phoenix settings section and no plugins in this mode.
 
 T4. Ctrl+R keeps gate-only
  - In the gate-only client from T3, press Ctrl+R.
- - PASS: Discord restarts. loader.log shows a new "phoecord-loader … started" with "restart: Phoenix's own restart goes through D:\Lunacord PhoenixTest\lunacord-phoenix.exe" (logged before the gate-only line), then the "access_gate: …" and "gate-only" lines again. The access screen does not come back.
+ - PASS: Discord restarts. loader.log shows a new "lunacord-loader … started" with "restart: Phoenix's own restart goes through D:\Lunacord PhoenixTest\lunacord-phoenix.exe" (logged before the gate-only line), then the "access_gate: …" and "gate-only" lines again. The access screen does not come back.
 
 T5. Forcing modes
  - `lunacord-phoenix launch --channel phoenix --full` on 2.0.101081: no gate-only line. A full start is tried (missing hooks stay off). Only check that it starts or degrades without a crash; features are not expected to work.
@@ -71,24 +71,24 @@ Start: 0.1.0.2498 installed in %LOCALAPPDATA%\DiscordPhoenix\app (as now). No co
 S1. Keep the newest build beside 2498 (app)
  - Install tab → "Discord build" card → "Other Discord builds" → Development 2.0.101081 → "Install".
  - PASS: progress, then no "Install now" step. A new list "Builds on this PC" shows "Installed: 0.1.0.2498" (Supported pill, "default") and "Kept beside it: 2.0.101081" (Gate-only pill) with Start / Use by default / Remove. The Development row now says "kept on this PC".
- - PASS on disk: %LOCALAPPDATA%\DiscordPhoenix\app\Discord.exe is still 0.1.0.2498, and %LOCALAPPDATA%\DiscordPhoenix\phoecord-builds\2.0.101081\DiscordDevelopment.exe exists.
+ - PASS on disk: %LOCALAPPDATA%\DiscordPhoenix\app\Discord.exe is still 0.1.0.2498, and %LOCALAPPDATA%\DiscordPhoenix\lunacord-builds\2.0.101081\DiscordDevelopment.exe exists.
 
 S2. Start 2498 from the list
  - "Start" on "Installed: 0.1.0.2498".
- - PASS: Discord 2498 opens with full Lunacord Phoenix (settings section, plugins). <data>\launch.log has the usual transport line and no "gate-only". loader.log has "phoecord-loader … started in …\DiscordPhoenix\app\Discord.exe" and no gate-only line.
+ - PASS: Discord 2498 opens with full Lunacord Phoenix (settings section, plugins). <data>\launch.log has the usual transport line and no "gate-only". loader.log has "lunacord-loader … started in …\DiscordPhoenix\app\Discord.exe" and no gate-only line.
 
 S3. Start the newest from the list (close Discord first)
  - "Start" on "Kept beside it: 2.0.101081".
- - PASS: launch.log shows "Discord Phoenix: starting build 2.0.101081, kept beside the installed one", then "… build 2.0.101081 has no Lunacord Phoenix signature table yet, so it starts gate-only …". Discord opens with no access screen. loader.log: "started in …\DiscordPhoenix\phoecord-builds\2.0.101081\DiscordDevelopment.exe", "access_gate: …" (rva 0x63b9fb0), and "gate-only: the access gate is the only hook".
+ - PASS: launch.log shows "Discord Phoenix: starting build 2.0.101081, kept beside the installed one", then "… build 2.0.101081 has no Lunacord Phoenix signature table yet, so it starts gate-only …". Discord opens with no access screen. loader.log: "started in …\DiscordPhoenix\lunacord-builds\2.0.101081\DiscordDevelopment.exe", "access_gate: …" (rva 0x63b9fb0), and "gate-only: the access gate is the only hook".
  - DATA CHECK: it opens signed in, with the same account as 2498 (shared %LOCALAPPDATA%\DiscordPhoenix).
 
 S4. Ctrl+R stays on the same build
- - In the 2.0.101081 client press Ctrl+R. PASS: it comes back as 2.0.101081 (loader.log "started in …phoecord-builds\2.0.101081\…") and is still gate-only.
+ - In the 2.0.101081 client press Ctrl+R. PASS: it comes back as 2.0.101081 (loader.log "started in …lunacord-builds\2.0.101081\…") and is still gate-only.
 
 S5. Switch back and forth
  - Close Discord. "Start" 2498: PASS as in S2, **still signed in, settings intact**. This is the shared-data check: 2498 read the data after 2.0.x ran.
  - Close, "Start" 2.0.101081 again: PASS as in S3.
- - If 2498 misbehaves after 2.0.x (signed out, settings lost, crash on start): FAIL. Add `[phoenix]` `separate_data = true` to config.toml and repeat S3 and S5. Then 2.0.x uses …\phoecord-builds\2.0.101081\data and asks for sign-in once, and 2498 must stay fine.
+ - If 2498 misbehaves after 2.0.x (signed out, settings lost, crash on start): FAIL. Add `[phoenix]` `separate_data = true` to config.toml and repeat S3 and S5. Then 2.0.x uses …\lunacord-builds\2.0.101081\data and asks for sign-in once, and 2498 must stay fine.
 
 S6. Default build
  - "Use by default" on 2.0.101081. PASS: config.toml has `[phoenix]` `build = "2.0.101081"`, and the row shows "default". The app's "Open Discord" and a plain `lunacord-phoenix launch --channel phoenix` both start 2.0.101081 (gate-only).
@@ -99,7 +99,7 @@ S7. CLI one-off
  - `--build 9.9.9` → "build 9.9.9 is not kept beside the installed one (any more); starting the installed build", and 2498 starts.
 
 S8. Remove
- - Discord closed: "Remove" on 2.0.101081. PASS: the row disappears, …\phoecord-builds\2.0.101081 is gone, and app\ (2498) is untouched. If it was the default, `build` is cleared from config.toml.
+ - Discord closed: "Remove" on 2.0.101081. PASS: the row disappears, …\lunacord-builds\2.0.101081 is gone, and app\ (2498) is untouched. If it was the default, `build` is cleared from config.toml.
  - While that build runs, Remove shows "Could not change the builds: Discord 2.0.101081 is running".
 
 Optional: S1 + S3 with PTB 2.0.101230 too (two kept builds side by side; DiscordPTB.exe, access-gate rva 0x63f1a99).

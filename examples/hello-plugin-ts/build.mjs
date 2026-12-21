@@ -1,5 +1,5 @@
 // Bundle src/plugin.ts into one ES module and turn it into a WebAssembly component against
-// ../../wit/phoecord.wit (world `plugin`). Output: plugin.wasm next to plugin.toml.
+// ../../wit/lunacord.wit (world `plugin`). Output: plugin.wasm next to plugin.toml.
 import { build } from "esbuild";
 import { componentize } from "@bytecodealliance/componentize-js";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -10,7 +10,7 @@ await build({
   bundle: true,
   format: "esm",
   // The host interface is provided by Lunacord Phoenix, not bundled.
-  external: ["phoecord:*"],
+  external: ["lunacord:*"],
   outfile: "dist/plugin.js",
 });
 

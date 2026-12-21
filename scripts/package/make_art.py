@@ -14,7 +14,7 @@ from pathlib import Path
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
-ICON_DIR = ROOT / "crates/phoecord-installer-gui/assets/icon"
+ICON_DIR = ROOT / "crates/lunacord-installer-gui/assets/icon"
 SOURCE = ICON_DIR / "lunacord-phoenix.png"
 OUTPUT = ICON_DIR / "phoenix-icon.ico"
 

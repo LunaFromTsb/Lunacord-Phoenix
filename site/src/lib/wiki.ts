@@ -179,7 +179,7 @@ export const WIKI: Record<Lang, Group[]> = {
             { ul: [
               "A **Gateway plugin** takes effect when Discord reconnects: press Ctrl+R in Discord.",
               "Plugin settings live in `config.toml` (section `[plugins.<id>]`) and in the window's Settings; the file is reloaded on change, and a mistake is reported as `config not reloaded` in the log.",
-              "Many plugins answer in chat to a `/lunacord ...` command with a local message only you see.",
+              "Many plugins answer in chat to a `/lunacord-phoenix ...` command with a local message only you see.",
               "A plugin's entry in a message's right-click menu is drawn only where it fits (Silent Delete on your own messages, image entries on messages with an image, and so on). Plugin buttons in the chat bar and under Home in the server list are icons; hover one for its name.",
               "Browse everything, with status and layer, on the [Plugins](/plugins) page.",
             ] },
@@ -217,7 +217,7 @@ export const WIKI: Record<Lang, Group[]> = {
                 rows: [
                   ["MessageLogger", "Looks like Vencord's. A deleted message stays in place under a dim red tint (setting `deleteStyle`: `overlay`, the default, or `text` for red text). Your own deleted messages stay too. Edit history sits under the name when `inlineEdits` is on (off by default); `collapseDeleted` folds deleted messages. Kept messages never ping you."],
                   ["PinDMs", "All its menu lines are in one **Pin DMs ›** submenu of a DM's menu (up to 15 categories, plus New category and Edit categories). A collapsed category leaves no gap, and opening it shows its DMs at once."],
-                  ["QuestMaster", "Has its own window: a button in the title bar, a page in Lunacord Phoenix's settings, or `/lunacord quests open`. Pick quests, set how many run at once (games up to 4, videos up to 8), press START. Quests it cannot do are skipped."],
+                  ["QuestMaster", "Has its own window: a button in the title bar, a page in Lunacord Phoenix's settings, or `/lunacord-phoenix quests open`. Pick quests, set how many run at once (games up to 4, videos up to 8), press START. Quests it cannot do are skipped."],
                   ["SpotifyControls", "A player above the voice panel: cover, title and artists, five buttons (shuffle, previous, play or pause, next, repeat) and the progress bar. It covers nothing and follows the sidebar's width."],
                   ["ReadAllNotificationsButton", "One click marks every unread server channel, thread, DM and group DM as read, and the badges clear at once."],
                   ["CallTimer", "Shows how long you have been in a call, on the \"Voice Connected\" line. Works with several accounts signed in."],
@@ -296,8 +296,8 @@ export const WIKI: Record<Lang, Group[]> = {
             { p: "**Network layer.** `lunacord-phoenix launch` starts a local proxy on `127.0.0.1` and starts Discord pointed at it (`--proxy-server`). Discord's API and Gateway connections are terminated by the proxy with a certificate from Lunacord Phoenix's local CA, handed to the plugin chain as typed events, and re-encoded. Everything else (CDN, media, voice, other sites) goes through a plain tunnel." },
             { p: "**Plugin chain.** Each plugin subscribes to events (REST requests and responses, Gateway dispatches, outgoing frames, timers, message-menu clicks) and answers with a verdict: `Pass`, `Changed`, `Drop` or `Reply` (a local answer). Plugins can also call back into Discord as your client does (`Host::rest`) with a session header kept in memory only." },
             { p: "**UI layer.** Current release builds target Windows only. On Windows `lunacord-phoenix launch` starts Phoenix and injects the loader (`version.dll` from Lunacord Phoenix's `loader` folder), which hooks Phoenix's own functions. On the 2.0.x builds every target is found structurally from the client's own code, with no signature table. The loader can run the whole chain **in-process**, with no proxy; the proxy stays as the fallback. On a build where Lunacord Phoenix cannot find its hooks, Phoenix starts gate-only, without plugins, until a Lunacord Phoenix update supports it." },
-            { p: "**Plugins as code.** Built-in plugins are Rust crates (`phoecord-plugins`); third-party plugins are WASM components against `wit/lunacord.wit`, run with wasmtime in a sandbox, and are loaded, reloaded and unloaded without a restart. A broken new version leaves the old one running." },
-            { p: "**Crates.** `phoecord-core` (config, API types), `phoecord-proxy` (TLS, codecs), `phoecord-transport`, `phoecord-plugins` (built-ins), `phoecord-plugin-runtime` (WASM), `phoecord-plugin-sdk` (+ macros), `phoecord-loader` (the in-process DLL), `phoecord-installer` and `-installer-gui`, `phoecord-catalog`, `phoecord-i18n`, `phoecord-cli`. Where every file lives: [CODE_MAP.md](" + DOCS + "/CODE_MAP.md); the design: [ARCHITECTURE.md](" + DOCS + "/ARCHITECTURE.md)." },
+            { p: "**Plugins as code.** Built-in plugins are Rust crates (`lunacord-plugins`); third-party plugins are WASM components against `wit/lunacord.wit`, run with wasmtime in a sandbox, and are loaded, reloaded and unloaded without a restart. A broken new version leaves the old one running." },
+            { p: "**Crates.** `lunacord-core` (config, API types), `lunacord-proxy` (TLS, codecs), `lunacord-transport`, `lunacord-plugins` (built-ins), `lunacord-plugin-runtime` (WASM), `lunacord-plugin-sdk` (+ macros), `lunacord-loader` (the in-process DLL), `lunacord-installer` and `-installer-gui`, `lunacord-catalog`, `lunacord-i18n`, `lunacord-cli`. Where every file lives: [CODE_MAP.md](" + DOCS + "/CODE_MAP.md); the design: [ARCHITECTURE.md](" + DOCS + "/ARCHITECTURE.md)." },
           ],
         },
         {
@@ -311,7 +311,7 @@ export const WIKI: Record<Lang, Group[]> = {
                   ["**Local CA**", "Created on your computer on first run; unique to each install; never sent anywhere; 10-year life; limited by an X.509 name constraint to `discord.com`, `discordapp.com`, `discord.gg` and subdomains. `ca.key` is readable by its owner only"],
                   ["**Proxy**", "Accepts `127.0.0.1` only. Decrypts only Discord's API and Gateway"],
                   ["**Your session**", "The `Authorization` header is held in memory only, never written, never given to plugins; dropped after 30 minutes idle or on a 401. Calls go only to the Discord API host your client uses"],
-                  ["**IPC pipe**", "The Windows named pipe `\\\\.\\pipe\\phoecord-<SID>` accepts only your user, only from this computer; it can set `[loader]` keys and report the client build, nothing else"],
+                  ["**IPC pipe**", "The Windows named pipe `\\\\.\\pipe\\lunacord-<SID>` accepts only your user, only from this computer; it can set `[loader]` keys and report the client build, nothing else"],
                   ["**WASM plugins**", "No files, no network, no process; only the `rights` in `plugin.toml` (none by default); 50 ms soft / 1 s hard time limit per event and 32 MiB of memory"],
                   ["**Updates**", "Only published releases, only when `SHA256SUMS` is signed with the owner's offline minisign key for that exact version and the installer's SHA-256 matches. CI never sees the key"],
                   ["**Telemetry**", "None"],
@@ -356,7 +356,7 @@ export const WIKI: Record<Lang, Group[]> = {
           title: "Troubleshooting",
           blocks: [
             { p: "**The first two minutes:**" },
-            { code: "lunacord-phoenix selftest     # REST + Gateway against the real Discord, no login\nlunacord-phoenix paths        # where config, CA and logs are\nlunacord-phoenix plugins      # which plugins are on\nPHOECORD_LOG=phoecord=debug lunacord-phoenix run   # more logging" },
+            { code: "lunacord-phoenix selftest     # REST + Gateway against the real Discord, no login\nlunacord-phoenix paths        # where config, CA and logs are\nlunacord-phoenix plugins      # which plugins are on\nLUNACORD_LOG=lunacord=debug lunacord-phoenix run   # more logging" },
             { p: "In the log look for `refused a connection`, `gateway:`, `config not reloaded`, `no certificate for`, TLS errors (`UnknownIssuer`, `BadCertificate`) and panics." },
             {
               table: {
@@ -397,7 +397,7 @@ export const WIKI: Record<Lang, Group[]> = {
           id: "plugin-dev",
           title: "Writing a plugin",
           blocks: [
-            { p: "A third-party plugin is one **WASM component** built against `wit/lunacord.wit` (world `plugin`, package `phoecord:plugin@1.0.0`) plus a `plugin.toml` next to it, in `plugins/<id>/` of the data folder. The Plugin API is **frozen at v1**: a plugin built today keeps loading in every later 1.x." },
+            { p: "A third-party plugin is one **WASM component** built against `wit/lunacord.wit` (world `plugin`, package `lunacord:plugin@1.0.0`) plus a `plugin.toml` next to it, in `plugins/<id>/` of the data folder. The Plugin API is **frozen at v1**: a plugin built today keeps loading in every later 1.x." },
             { code: "my_plugin/\n├── plugin.toml        # id, api = 1, events, rights, fetch hosts, [[menu]], [[setting]]\n├── plugin.wasm        # the component\n└── i18n/              # optional\n    ├── en.ftl\n    └── ru.ftl" },
             { ul: [
               "The component exports `manifest()`, `wants(kind)` and `on-event(event)`; you answer each event with `Pass`, `Changed`, `Drop` or `Reply`.",
@@ -409,7 +409,7 @@ export const WIKI: Record<Lang, Group[]> = {
               table: {
                 head: ["", "Rust", "TypeScript"],
                 rows: [
-                  ["Tooling", "`phoecord-plugin-sdk`, `#[phoecord::plugin]`, target `wasm32-wasip2`", "componentize-js with `jco`, `tsc`, esbuild"],
+                  ["Tooling", "`lunacord-plugin-sdk`, `#[lunacord::plugin]`, target `wasm32-wasip2`", "componentize-js with `jco`, `tsc`, esbuild"],
                   ["Size", "tens of kilobytes", "about 12 MB (a JavaScript engine is inside)"],
                   ["Load time", "well under a second", "about 17 s per load in a release build"],
                   ["Template", "`examples/hello-plugin`", "`examples/hello-plugin-ts`"],
@@ -425,7 +425,7 @@ export const WIKI: Record<Lang, Group[]> = {
           blocks: [
             { ul: [
               "**REST** request and response events: filter with `\"METHOD route\"` (with a space), for example `\"POST /channels/*/messages\"`.",
-              "**Gateway** dispatches (incoming) and outgoing frames, plus `PHOECORD_LOCAL_DELETE` (your own message deletes, before Discord confirms) and `PHOECORD_TIMER`.",
+              "**Gateway** dispatches (incoming) and outgoing frames, plus `LUNACORD_LOCAL_DELETE` (your own message deletes, before Discord confirms) and `LUNACORD_TIMER`.",
               "**UI events**: `ui:menu_action`, `ui:user_menu_action`, `ui:channel_menu_action`, `ui:server_menu_action` when a plugin's `[[menu]]` entry is clicked in Phoenix's context menus; `ui:modal_field`, `ui:modal_action`, `ui:modal_closed` for a modal the plugin opened with `Host::open_modal` (Phoenix, in-process).",
               "Messages sent or edited with files (`multipart/form-data`) reach plugins with `payload_json` as the body.",
             ] },
@@ -436,7 +436,7 @@ export const WIKI: Record<Lang, Group[]> = {
                   ["`Pass`", "Leave it as it is"],
                   ["`Changed`", "Replace the body or payload with yours"],
                   ["`Drop`", "Do not forward it"],
-                  ["`Reply`", "Answer locally without reaching Discord (for example a `/lunacord` command)"],
+                  ["`Reply`", "Answer locally without reaching Discord (for example a `/lunacord-phoenix` command)"],
                 ],
               },
             },
@@ -473,7 +473,7 @@ export const WIKI: Record<Lang, Group[]> = {
           id: "porting",
           title: "Porting a Vencord plugin",
           blocks: [
-            { p: "To build a plugin into Lunacord Phoenix itself as a native Rust plugin (`crates/phoecord-plugins/`), follow [PORTING_PLUGINS.md](" + DOCS + "/PORTING_PLUGINS.md). Both projects are GPL-3.0-or-later, so Vencord code may be adapted with attribution. Every plugin is mapped in [PLUGINS.md](" + DOCS + "/PLUGINS.md): name, layer (network, UI, theme), the version it targets and its status." },
+            { p: "To build a plugin into Lunacord Phoenix itself as a native Rust plugin (`crates/lunacord-plugins/`), follow [PORTING_PLUGINS.md](" + DOCS + "/PORTING_PLUGINS.md). Both projects are GPL-3.0-or-later, so Vencord code may be adapted with attribution. Every plugin is mapped in [PLUGINS.md](" + DOCS + "/PLUGINS.md): name, layer (network, UI, theme), the version it targets and its status." },
           ],
         },
         {
@@ -649,7 +649,7 @@ export const WIKI: Record<Lang, Group[]> = {
             { ul: [
               "**Плагин Gateway** вступает в силу при переподключении Discord: нажмите Ctrl+R в Discord.",
               "Настройки плагинов лежат в `config.toml` (раздел `[plugins.<id>]`) и в настройках окна; файл перечитывается при изменении, а ошибка отмечается в логе как `config not reloaded`.",
-              "Многие плагины отвечают в чате на команду `/lunacord ...` локальным сообщением, видимым только вам.",
+              "Многие плагины отвечают в чате на команду `/lunacord-phoenix ...` локальным сообщением, видимым только вам.",
               "Пункт плагина в меню сообщения рисуется только там, где он подходит (Silent Delete у ваших сообщений, пункты про картинки у сообщений с картинкой и так далее). Кнопки плагинов в поле ввода и под Home в списке серверов это иконки; наведите на неё, чтобы увидеть название.",
               "Все плагины со статусом и слоем есть на странице [Плагины](/ru/plugins).",
             ] },
@@ -687,7 +687,7 @@ export const WIKI: Record<Lang, Group[]> = {
                 rows: [
                   ["MessageLogger", "Выглядит как у Vencord. Удалённое сообщение остаётся на месте под тусклой красной заливкой (настройка `deleteStyle`: `overlay` по умолчанию или `text` для красного текста). Ваши удалённые сообщения тоже остаются. История правок под именем, если включено `inlineEdits` (по умолчанию выключено); `collapseDeleted` сворачивает удалённые. Сохранённые сообщения никогда не пингуют."],
                   ["PinDMs", "Все его пункты собраны в одно подменю **Pin DMs ›** в меню ЛС (до 15 категорий, плюс New category и Edit categories). Свёрнутая категория не оставляет пустоты, а при раскрытии её ЛС видны сразу."],
-                  ["QuestMaster", "Своё окно: кнопка в заголовке окна, страница в настройках Lunacord Phoenix или `/lunacord quests open`. Выберите квесты, задайте, сколько идёт одновременно (игры до 4, видео до 8) и нажмите START. Квесты, которые он не умеет, пропускаются."],
+                  ["QuestMaster", "Своё окно: кнопка в заголовке окна, страница в настройках Lunacord Phoenix или `/lunacord-phoenix quests open`. Выберите квесты, задайте, сколько идёт одновременно (игры до 4, видео до 8) и нажмите START. Квесты, которые он не умеет, пропускаются."],
                   ["SpotifyControls", "Плеер над голосовой панелью: обложка, название и исполнители, пять кнопок (перемешать, назад, пауза или пуск, вперёд, повтор) и полоса прогресса. Ничего не закрывает и следует за шириной боковой панели."],
                   ["ReadAllNotificationsButton", "Один клик отмечает прочитанными все непрочитанные каналы серверов, ветки, ЛС и групповые ЛС, значки пропадают сразу."],
                   ["CallTimer", "Показывает, сколько вы в звонке, на строке «Voice Connected». Работает, когда выполнен вход в несколько аккаунтов."],
@@ -766,8 +766,8 @@ export const WIKI: Record<Lang, Group[]> = {
             { p: "**Сетевой слой.** `lunacord-phoenix launch` запускает локальный прокси на `127.0.0.1` и стартует Discord, направленный на него (`--proxy-server`). API- и Gateway-соединения Discord прокси завершает сам с сертификатом локального CA Lunacord Phoenix, передаёт цепочке плагинов как типизированные события и кодирует обратно. Всё остальное (CDN, медиа, голос, другие сайты) идёт через обычный туннель." },
             { p: "**Цепочка плагинов.** Каждый плагин подписывается на события (REST-запросы и ответы, Gateway-события, исходящие кадры, таймеры, клики в меню сообщения) и отвечает вердиктом: `Pass`, `Changed`, `Drop` или `Reply` (локальный ответ). Плагины могут и сами обращаться к Discord, как ваш клиент (`Host::rest`), с заголовком сессии, который хранится только в памяти." },
             { p: "**UI-слой.** Текущие релизы предназначены только для Windows. `lunacord-phoenix launch` запускает Phoenix и внедряет загрузчик (`version.dll` из папки `loader` Lunacord Phoenix), который перехватывает функции самого Phoenix. На сборках 2.0.x каждая цель находится структурно, по коду клиента, без таблицы сигнатур. Загрузчик может выполнять всю цепочку **внутри процесса**, без прокси; прокси остаётся запасным вариантом. На сборке, где Lunacord Phoenix не находит свои хуки, Phoenix запускается только с обходом, без плагинов, пока обновление Lunacord Phoenix её не поддержит." },
-            { p: "**Плагины как код.** Встроенные плагины это крейты Rust (`phoecord-plugins`); сторонние это WASM-компоненты по `wit/lunacord.wit`, работают под wasmtime в песочнице и загружаются, перезагружаются и выгружаются без перезапуска. Сломанная новая версия оставляет работать старую." },
-            { p: "**Крейты.** `phoecord-core` (конфиг, типы API), `phoecord-proxy` (TLS, кодеки), `phoecord-transport`, `phoecord-plugins` (встроенные), `phoecord-plugin-runtime` (WASM), `phoecord-plugin-sdk` (+ макросы), `phoecord-loader` (DLL внутри процесса), `phoecord-installer` и `-installer-gui`, `phoecord-catalog`, `phoecord-i18n`, `phoecord-cli`. Где что лежит: [CODE_MAP.md](" + DOCS + "/CODE_MAP.md); устройство: [ARCHITECTURE.md](" + DOCS + "/ARCHITECTURE.md)." },
+            { p: "**Плагины как код.** Встроенные плагины это крейты Rust (`lunacord-plugins`); сторонние это WASM-компоненты по `wit/lunacord.wit`, работают под wasmtime в песочнице и загружаются, перезагружаются и выгружаются без перезапуска. Сломанная новая версия оставляет работать старую." },
+            { p: "**Крейты.** `lunacord-core` (конфиг, типы API), `lunacord-proxy` (TLS, кодеки), `lunacord-transport`, `lunacord-plugins` (встроенные), `lunacord-plugin-runtime` (WASM), `lunacord-plugin-sdk` (+ макросы), `lunacord-loader` (DLL внутри процесса), `lunacord-installer` и `-installer-gui`, `lunacord-catalog`, `lunacord-i18n`, `lunacord-cli`. Где что лежит: [CODE_MAP.md](" + DOCS + "/CODE_MAP.md); устройство: [ARCHITECTURE.md](" + DOCS + "/ARCHITECTURE.md)." },
           ],
         },
         {
@@ -781,7 +781,7 @@ export const WIKI: Record<Lang, Group[]> = {
                   ["**Локальный CA**", "Создаётся на вашем компьютере при первом запуске; уникален для каждой установки; никуда не отправляется; срок жизни 10 лет; ограничением имён X.509 привязан к `discord.com`, `discordapp.com`, `discord.gg` и поддоменам. `ca.key` читается только владельцем"],
                   ["**Прокси**", "Принимает только `127.0.0.1`. Расшифровывает только API и Gateway Discord"],
                   ["**Ваша сессия**", "Заголовок `Authorization` хранится только в памяти, не записывается и не передаётся плагинам; сбрасывается через 30 минут простоя или при 401. Вызовы идут только на хост API Discord, который использует ваш клиент"],
-                  ["**IPC-канал**", "Именованный канал Windows `\\\\.\\pipe\\phoecord-<SID>` принимает только вашего пользователя и только с этого компьютера; через него можно менять ключи `[loader]` и сообщать сборку клиента, больше ничего"],
+                  ["**IPC-канал**", "Именованный канал Windows `\\\\.\\pipe\\lunacord-<SID>` принимает только вашего пользователя и только с этого компьютера; через него можно менять ключи `[loader]` и сообщать сборку клиента, больше ничего"],
                   ["**WASM-плагины**", "Без файлов, сети и процесса; только права из `plugin.toml` (по умолчанию никаких); лимит времени на событие 50 мс мягкий / 1 с жёсткий и 32 МиБ памяти"],
                   ["**Обновления**", "Только опубликованные релизы, только если `SHA256SUMS` подписан офлайн-ключом minisign владельца для именно этой версии и SHA-256 установщика совпадает. CI ключа не видит"],
                   ["**Телеметрия**", "Нет"],
@@ -826,7 +826,7 @@ export const WIKI: Record<Lang, Group[]> = {
           title: "Решение проблем",
           blocks: [
             { p: "**Первые две минуты:**" },
-            { code: "lunacord-phoenix selftest     # REST + Gateway на настоящем Discord, без входа\nlunacord-phoenix paths        # где конфиг, CA и логи\nlunacord-phoenix plugins      # какие плагины включены\nPHOECORD_LOG=phoecord=debug lunacord-phoenix run   # подробнее в лог" },
+            { code: "lunacord-phoenix selftest     # REST + Gateway на настоящем Discord, без входа\nlunacord-phoenix paths        # где конфиг, CA и логи\nlunacord-phoenix plugins      # какие плагины включены\nLUNACORD_LOG=lunacord=debug lunacord-phoenix run   # подробнее в лог" },
             { p: "В логе ищите `refused a connection`, `gateway:`, `config not reloaded`, `no certificate for`, ошибки TLS (`UnknownIssuer`, `BadCertificate`) и паники." },
             {
               table: {
@@ -867,7 +867,7 @@ export const WIKI: Record<Lang, Group[]> = {
           id: "plugin-dev",
           title: "Пишем плагин",
           blocks: [
-            { p: "Сторонний плагин это один **WASM-компонент**, собранный по `wit/lunacord.wit` (world `plugin`, пакет `phoecord:plugin@1.0.0`), и `plugin.toml` рядом, в `plugins/<id>/` папки данных. Plugin API **заморожен на v1**: плагин, собранный сегодня, продолжит загружаться во всех следующих 1.x." },
+            { p: "Сторонний плагин это один **WASM-компонент**, собранный по `wit/lunacord.wit` (world `plugin`, пакет `lunacord:plugin@1.0.0`), и `plugin.toml` рядом, в `plugins/<id>/` папки данных. Plugin API **заморожен на v1**: плагин, собранный сегодня, продолжит загружаться во всех следующих 1.x." },
             { code: "my_plugin/\n├── plugin.toml        # id, api = 1, events, rights, fetch hosts, [[menu]], [[setting]]\n├── plugin.wasm        # компонент\n└── i18n/              # необязательно\n    ├── en.ftl\n    └── ru.ftl" },
             { ul: [
               "Компонент экспортирует `manifest()`, `wants(kind)` и `on-event(event)`; на каждое событие вы отвечаете `Pass`, `Changed`, `Drop` или `Reply`.",
@@ -879,7 +879,7 @@ export const WIKI: Record<Lang, Group[]> = {
               table: {
                 head: ["", "Rust", "TypeScript"],
                 rows: [
-                  ["Инструменты", "`phoecord-plugin-sdk`, `#[phoecord::plugin]`, цель `wasm32-wasip2`", "componentize-js с `jco`, `tsc`, esbuild"],
+                  ["Инструменты", "`lunacord-plugin-sdk`, `#[lunacord::plugin]`, цель `wasm32-wasip2`", "componentize-js с `jco`, `tsc`, esbuild"],
                   ["Размер", "десятки килобайт", "около 12 МБ (внутри движок JavaScript)"],
                   ["Время загрузки", "заметно меньше секунды", "около 17 с на загрузку в релизной сборке"],
                   ["Шаблон", "`examples/hello-plugin`", "`examples/hello-plugin-ts`"],
@@ -895,7 +895,7 @@ export const WIKI: Record<Lang, Group[]> = {
           blocks: [
             { ul: [
               "События **REST** (запрос и ответ): фильтр `\"METHOD route\"` (с пробелом), например `\"POST /channels/*/messages\"`.",
-              "События **Gateway** (входящие) и исходящие кадры, а также `PHOECORD_LOCAL_DELETE` (ваши собственные удаления сообщений, до подтверждения Discord) и `PHOECORD_TIMER`.",
+              "События **Gateway** (входящие) и исходящие кадры, а также `LUNACORD_LOCAL_DELETE` (ваши собственные удаления сообщений, до подтверждения Discord) и `LUNACORD_TIMER`.",
               "**События UI**: `ui:menu_action`, `ui:user_menu_action`, `ui:channel_menu_action`, `ui:server_menu_action` приходят, когда в контекстном меню Phoenix нажат пункт `[[menu]]` плагина; `ui:modal_field`, `ui:modal_action`, `ui:modal_closed` приходят для модального окна, которое плагин открыл через `Host::open_modal` (Phoenix, внутри процесса).",
               "Сообщения, отправленные или изменённые с файлами (`multipart/form-data`), доходят до плагинов с `payload_json` в качестве тела.",
             ] },
@@ -906,7 +906,7 @@ export const WIKI: Record<Lang, Group[]> = {
                   ["`Pass`", "Оставить как есть"],
                   ["`Changed`", "Заменить тело или данные своими"],
                   ["`Drop`", "Не пересылать"],
-                  ["`Reply`", "Ответить локально, не доходя до Discord (например, команда `/lunacord`)"],
+                  ["`Reply`", "Ответить локально, не доходя до Discord (например, команда `/lunacord-phoenix`)"],
                 ],
               },
             },
@@ -943,7 +943,7 @@ export const WIKI: Record<Lang, Group[]> = {
           id: "porting",
           title: "Порт плагина Vencord",
           blocks: [
-            { p: "Чтобы встроить плагин в сам Lunacord Phoenix как нативный на Rust (`crates/phoecord-plugins/`), следуйте [PORTING_PLUGINS.md](" + DOCS + "/PORTING_PLUGINS.md). Оба проекта под GPL-3.0-or-later, поэтому код Vencord можно адаптировать с указанием авторства. Каждый плагин сопоставлен в [PLUGINS.md](" + DOCS + "/PLUGINS.md): название, слой (сеть, UI, тема), целевая версия и статус." },
+            { p: "Чтобы встроить плагин в сам Lunacord Phoenix как нативный на Rust (`crates/lunacord-plugins/`), следуйте [PORTING_PLUGINS.md](" + DOCS + "/PORTING_PLUGINS.md). Оба проекта под GPL-3.0-or-later, поэтому код Vencord можно адаптировать с указанием авторства. Каждый плагин сопоставлен в [PLUGINS.md](" + DOCS + "/PLUGINS.md): название, слой (сеть, UI, тема), целевая версия и статус." },
           ],
         },
         {

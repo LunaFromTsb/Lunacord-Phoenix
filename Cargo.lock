@@ -3743,12 +3743,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
-name = "phoecord-catalog"
+name = "lunacord-catalog"
 version = "1.4.13"
 dependencies = [
  "anyhow",
- "phoecord-plugin-runtime",
- "phoecord-transport",
+ "lunacord-plugin-runtime",
+ "lunacord-transport",
  "semver",
  "serde",
  "serde_json",
@@ -3760,7 +3760,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoecord-cli"
+name = "lunacord-cli"
 version = "1.4.13"
 dependencies = [
  "anyhow",
@@ -3771,16 +3771,16 @@ dependencies = [
  "hyper",
  "hyper-util",
  "object 0.41.1",
- "phoecord-catalog",
- "phoecord-core",
- "phoecord-i18n",
- "phoecord-installer",
- "phoecord-loader",
- "phoecord-plugin-runtime",
- "phoecord-plugins",
- "phoecord-proxy",
- "phoecord-sigs",
- "phoecord-transport",
+ "lunacord-catalog",
+ "lunacord-core",
+ "lunacord-i18n",
+ "lunacord-installer",
+ "lunacord-loader",
+ "lunacord-plugin-runtime",
+ "lunacord-plugins",
+ "lunacord-proxy",
+ "lunacord-sigs",
+ "lunacord-transport",
  "rustls",
  "serde_json",
  "tempfile",
@@ -3794,7 +3794,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoecord-core"
+name = "lunacord-core"
 version = "1.4.13"
 dependencies = [
  "anyhow",
@@ -3803,7 +3803,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoecord-i18n"
+name = "lunacord-i18n"
 version = "1.4.13"
 dependencies = [
  "fluent-bundle",
@@ -3813,7 +3813,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoecord-installer"
+name = "lunacord-installer"
 version = "1.4.13"
 dependencies = [
  "anyhow",
@@ -3824,9 +3824,9 @@ dependencies = [
  "dirs",
  "ed25519-dalek",
  "minisign-verify",
- "phoecord-core",
- "phoecord-loader",
- "phoecord-proxy",
+ "lunacord-core",
+ "lunacord-loader",
+ "lunacord-proxy",
  "regex",
  "semver",
  "serde",
@@ -3842,7 +3842,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoecord-installer-gui"
+name = "lunacord-installer-gui"
 version = "1.4.13"
 dependencies = [
  "anyhow",
@@ -3852,14 +3852,14 @@ dependencies = [
  "egui_extras",
  "fastrand",
  "image",
- "phoecord-catalog",
- "phoecord-core",
- "phoecord-i18n",
- "phoecord-installer",
- "phoecord-loader",
- "phoecord-plugin-runtime",
- "phoecord-plugins",
- "phoecord-proxy",
+ "lunacord-catalog",
+ "lunacord-core",
+ "lunacord-i18n",
+ "lunacord-installer",
+ "lunacord-loader",
+ "lunacord-plugin-runtime",
+ "lunacord-plugins",
+ "lunacord-proxy",
  "rfd",
  "rodio",
  "serde",
@@ -3869,7 +3869,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoecord-loader"
+name = "lunacord-loader"
 version = "1.4.13"
 dependencies = [
  "base64 0.22.1",
@@ -3877,13 +3877,13 @@ dependencies = [
  "image",
  "libc",
  "memchr",
- "phoecord-catalog",
- "phoecord-core",
- "phoecord-i18n",
- "phoecord-plugin-runtime",
- "phoecord-plugins",
- "phoecord-sigs",
- "phoecord-transport",
+ "lunacord-catalog",
+ "lunacord-core",
+ "lunacord-i18n",
+ "lunacord-plugin-runtime",
+ "lunacord-plugins",
+ "lunacord-sigs",
+ "lunacord-transport",
  "retour",
  "serde",
  "serde_json",
@@ -3895,47 +3895,47 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoecord-plugin-runtime"
+name = "lunacord-plugin-runtime"
 version = "1.4.13"
 dependencies = [
  "notify",
- "phoecord-core",
- "phoecord-i18n",
- "phoecord-plugin-sdk",
+ "lunacord-core",
+ "lunacord-i18n",
+ "lunacord-plugin-sdk",
  "serde",
  "toml",
  "wasmtime",
 ]
 
 [[package]]
-name = "phoecord-plugin-sdk"
+name = "lunacord-plugin-sdk"
 version = "1.4.13"
 dependencies = [
- "phoecord-plugin-sdk-macros",
+ "lunacord-plugin-sdk-macros",
  "wit-bindgen 0.64.0",
 ]
 
 [[package]]
-name = "phoecord-plugin-sdk-macros"
+name = "lunacord-plugin-sdk-macros"
 version = "1.4.13"
 
 [[package]]
-name = "phoecord-plugins"
+name = "lunacord-plugins"
 version = "1.4.13"
 dependencies = [
  "image",
  "jiff",
  "opus-pure",
- "phoecord-core",
- "phoecord-i18n",
- "phoecord-plugin-runtime",
+ "lunacord-core",
+ "lunacord-i18n",
+ "lunacord-plugin-runtime",
  "regex",
  "serde_json",
  "time",
 ]
 
 [[package]]
-name = "phoecord-proxy"
+name = "lunacord-proxy"
 version = "1.4.13"
 dependencies = [
  "anyhow",
@@ -3948,12 +3948,12 @@ dependencies = [
  "hyper",
  "hyper-util",
  "notify-rust",
- "phoecord-core",
- "phoecord-i18n",
- "phoecord-loader",
- "phoecord-plugin-runtime",
- "phoecord-plugins",
- "phoecord-transport",
+ "lunacord-core",
+ "lunacord-i18n",
+ "lunacord-loader",
+ "lunacord-plugin-runtime",
+ "lunacord-plugins",
+ "lunacord-transport",
  "rcgen",
  "ring",
  "rustls",
@@ -3970,7 +3970,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoecord-sigs"
+name = "lunacord-sigs"
 version = "1.4.13"
 dependencies = [
  "iced-x86",
@@ -3980,17 +3980,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoecord-transport"
+name = "lunacord-transport"
 version = "1.4.13"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
  "dirs",
  "notify-rust",
- "phoecord-core",
- "phoecord-i18n",
- "phoecord-plugin-runtime",
- "phoecord-plugins",
+ "lunacord-core",
+ "lunacord-i18n",
+ "lunacord-plugin-runtime",
+ "lunacord-plugins",
  "rusqlite",
  "serde",
  "serde_json",

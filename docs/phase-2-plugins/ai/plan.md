@@ -60,7 +60,7 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 ### P.14. VoiceMessages (owner: meeeooooowwwwwww; v1.0)
 
-**Left:** recording in the client (`/lunacord voicemessage` is done). **Where:** chat input. **From:** PLUGINS.md.
+**Left:** recording in the client (`/lunacord-phoenix voicemessage` is done). **Where:** chat input. **From:** PLUGINS.md.
 
 ### P.15. BlurNSFW (owner: jinjer; v1.0)
 
@@ -78,11 +78,11 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 ### P.18. FollowUser (owner: ctyzc; v1.0)
 
-**Left:** the user menu entry and the header icon (the data and `/lunacord follow` are done). **Where:** menu, header. **From:** PLUGINS.md.
+**Left:** the user menu entry and the header icon (the data and `/lunacord-phoenix follow` are done). **Where:** menu, header. **From:** PLUGINS.md.
 
 ### P.19. PauseInvitesForever (owner: ctyzc; v1.0)
 
-**Left:** the link in the invite dialog (the data and `/lunacord pauseinvites` are done). **Where:** invite dialog. **From:** PLUGINS.md.
+**Left:** the link in the invite dialog (the data and `/lunacord-phoenix pauseinvites` are done). **Where:** invite dialog. **From:** PLUGINS.md.
 
 ### P.20. BetterRoleContext (owner: ctyzc; v1.0)
 
@@ -94,7 +94,7 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 **Archived (owner's ruling, 2026-12-13); nothing is left to do.** What follows is the old text.
 
-**Left:** the settings page and the preview (the RPC and `/lunacord rpc` are done). **Where:** settings. **From:** PLUGINS.md.
+**Left:** the settings page and the preview (the RPC and `/lunacord-phoenix rpc` are done). **Where:** settings. **From:** PLUGINS.md.
 
 ### P.22. Experiments (owner: ctyzc; v1.0)
 
@@ -102,7 +102,7 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 ### P.23. BetterSessions (owner: ctyzc; v1.0)
 
-**Left:** the names, badge and icons in the sessions list (alerts and `/lunacord sessions` are done). **Where:** settings. **From:** PLUGINS.md.
+**Left:** the names, badge and icons in the sessions list (alerts and `/lunacord-phoenix sessions` are done). **Where:** settings. **From:** PLUGINS.md.
 
 ### P.24. VcNarrator (owner: buslan; v1.0)
 
@@ -156,11 +156,11 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 ### P.36. MentionAvatars (owner: not assigned; 1.x)
 
-**Left:** the live check (2.5.1): with the plugin on, select a word in the message box, copy `https://example.com` and press Ctrl+V, then Shift+Insert: the word is replaced by the plain link; with the plugin off Phoenix should make `[word](https://example.com)` (if it does not, the plugin has nothing to do on Phoenix and is closed as such); a plain text paste over a selection and a link paste with nothing selected are unchanged; `loader.log` has `no_masked_url_paste: ... Backspace sent, selection deleted`. **Where:** chat input. **From:** 3.2.1. **Done:** `phoecord_plugins::no_masked_url_paste` (the switch), `hooks::no_masked_url_paste` (paste keys, link test), `line_select::Live::unmask` (Backspace through the client's key dispatch before the paste), `ui::clipboard::read_text`; no new locator: CtrlEnterSend's four hooks and the `text_selection` offsets.
+**Left:** the live check (2.5.1): with the plugin on, select a word in the message box, copy `https://example.com` and press Ctrl+V, then Shift+Insert: the word is replaced by the plain link; with the plugin off Phoenix should make `[word](https://example.com)` (if it does not, the plugin has nothing to do on Phoenix and is closed as such); a plain text paste over a selection and a link paste with nothing selected are unchanged; `loader.log` has `no_masked_url_paste: ... Backspace sent, selection deleted`. **Where:** chat input. **From:** 3.2.1. **Done:** `lunacord_plugins::no_masked_url_paste` (the switch), `hooks::no_masked_url_paste` (paste keys, link test), `line_select::Live::unmask` (Backspace through the client's key dispatch before the paste), `ui::clipboard::read_text`; no new locator: CtrlEnterSend's four hooks and the `text_selection` offsets.
 
 ### P.37. NoMaskedUrlPaste (owner: not assigned; 1.x)
 
-**Left:** the live check (2.5.1) on Linux x86-64, on X11 and on Wayland: select a word somewhere, middle-click the message box: nothing is pasted with the plugin on (`pasteScope = "always"`); with `"focus"`, a middle click into the box that already has the focus pastes and one into a box without it does not; the plugin off pastes as before; `loader.log` has `no_middle_click_paste: App::read_from_primary: read patched to "None"` or `no_middle_click_paste: a middle click pastes only into a field that already had the focus (...)`. Also: whether a bare gpui-base field (`field_primary`) is left with `"focus"` as expected, and whether the locators hold on 2.0.101652 and Canary (not checked: only Stable 2.0.101989 was read). **Where:** chat input, message rows, reactions, pickers. **From:** 3.2.1. **Done:** `phoecord_plugins::no_middle_click_paste` (the switch, `pasteScope`, `blocks`), `phoecord_sigs::locate::middle_paste` (`read_from_primary`, `middle_press`, `X86_NO_PRIMARY`), `hooks::middle_paste` (`plan`, `had_focus`, `disarms`, the System V press entry), `linux::entry::middle_paste`.
+**Left:** the live check (2.5.1) on Linux x86-64, on X11 and on Wayland: select a word somewhere, middle-click the message box: nothing is pasted with the plugin on (`pasteScope = "always"`); with `"focus"`, a middle click into the box that already has the focus pastes and one into a box without it does not; the plugin off pastes as before; `loader.log` has `no_middle_click_paste: App::read_from_primary: read patched to "None"` or `no_middle_click_paste: a middle click pastes only into a field that already had the focus (...)`. Also: whether a bare gpui-base field (`field_primary`) is left with `"focus"` as expected, and whether the locators hold on 2.0.101652 and Canary (not checked: only Stable 2.0.101989 was read). **Where:** chat input, message rows, reactions, pickers. **From:** 3.2.1. **Done:** `lunacord_plugins::no_middle_click_paste` (the switch, `pasteScope`, `blocks`), `lunacord_sigs::locate::middle_paste` (`read_from_primary`, `middle_press`, `X86_NO_PRIMARY`), `hooks::middle_paste` (`plan`, `had_focus`, `disarms`, the System V press entry), `linux::entry::middle_paste`.
 
 ### P.38. NoMiddleClickPaste (owner: not assigned; 1.x)
 
@@ -168,7 +168,7 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 ### P.39. NoServerEmojis (owner: not assigned; 1.x)
 
-**Left:** the live check (typing `:` in a server shows no server emoji, Unicode ones and `@` mentions stay, the section headers and the selection follow the shorter list); `currentServer`, which needs each emoji match's server: a match carries only a section label, and the composer's channel is likely the builder's third argument, which it hands to every search. `phoecord sigs` finds "autocomplete builder" on Windows Stable 2.0.101989 (offline, 2026-12-20). **Where:** chat input, message rows, reactions, pickers. **From:** 3.2.1.
+**Left:** the live check (typing `:` in a server shows no server emoji, Unicode ones and `@` mentions stay, the section headers and the selection follow the shorter list); `currentServer`, which needs each emoji match's server: a match carries only a section label, and the composer's channel is likely the builder's third argument, which it hands to every search. `lunacord sigs` finds "autocomplete builder" on Windows Stable 2.0.101989 (offline, 2026-12-20). **Where:** chat input, message rows, reactions, pickers. **From:** 3.2.1.
 
 ### P.40. NoTypingAnimation (owner: meeeooooowwwwwww (ruling 2026-12-12); 1.x)
 
@@ -294,7 +294,7 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 **Done:** `plain_folder_icon`: sigs' `folder_icon::checked` (the folder grid ported from Sunbird, checked for Win64's ten or twelve arguments) is `Targets.folder_grid`, with `BlobMask::layer`, `ImageSource::from(&str)` and the client's drop of a layer's `ImageSource` (`drop_source`, read from `layer`'s unwind funclets on Windows x64). The grid returns a finished element, not the `BlobMask` it builds inside (it hands the mask to the element builders, with the badge), so the first version, which called the grid with a server count of 0 and pushed a layer onto its return slot, wrote into memory that was no mask and crashed Discord 2.0.101321 at start (0xC0000409, #727). `hooks::plain_folder_icon` now detours the grid only to mark its thread as inside it, and `BlobMask::layer`: inside the grid the first server's layer is dropped and one image layer of `icons/Folder.svg`, 24 px in the middle of the 48 px folder, is pushed in its place; the other servers' layers are dropped and not pushed. Found on 0.1.0.2498 and Stable 2.0.101321 (`real_builds`), not on 0.1.0.2208. The 2.0.x off guard is removed. Stand-in tests.
 
-**Update 2026-12-16:** the picture was almost black on a dark theme (an image layer has no tint), so a closed folder is now drawn with the folder renderer's own glyph builder (`FolderGrid::glyph`, found structurally on 0.1.0.2498, 2.0.101321 and 2.0.101652), in the folder's colour; the grid is entered through a stub that keeps the renderer's frame, which is checked, and a panic trips the breaker for good. The picture swap (with the icon resolver hooked, as servers without an icon never push a layer) stays as the fallback, and `PHOECORD_PLAIN_FOLDER_PICTURE` forces it for diagnosis. **Checked live on 2.0.101652 (2026-12-16):** a closed folder of two servers shows the open folder's blue glyph, opening and closing it twice does not crash.
+**Update 2026-12-16:** the picture was almost black on a dark theme (an image layer has no tint), so a closed folder is now drawn with the folder renderer's own glyph builder (`FolderGrid::glyph`, found structurally on 0.1.0.2498, 2.0.101321 and 2.0.101652), in the folder's colour; the grid is entered through a stub that keeps the renderer's frame, which is checked, and a panic trips the breaker for good. The picture swap (with the icon resolver hooked, as servers without an icon never push a layer) stays as the fallback, and `LUNACORD_PLAIN_FOLDER_PICTURE` forces it for diagnosis. **Checked live on 2.0.101652 (2026-12-16):** a closed folder of two servers shows the open folder's blue glyph, opening and closing it twice does not crash.
 
 **Left:** nothing known. **Where:** rail, channel and member lists, roles, friends. **From:** 3.2.3.
 
@@ -360,7 +360,7 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 ### P.80. TypingIndicator (owner: buslan; v1.0)
 
-**Left:** the icon or dots in the channel list while someone types (the data and `/lunacord typing` are done); needs a GPUI decoration on the channel row. **Where:** channel list. **From:** 2.4.27 (its source code needs a GPUI layer Lunacord Phoenix does not have, so it is written here).
+**Left:** the icon or dots in the channel list while someone types (the data and `/lunacord-phoenix typing` are done); needs a GPUI decoration on the channel row. **Where:** channel list. **From:** 2.4.27 (its source code needs a GPUI layer Lunacord Phoenix does not have, so it is written here).
 
 ### P.81. MemberCount (owner: Nanda, Claude session, port from Sunbird; v1.0)
 
@@ -372,4 +372,4 @@ Each task is one plugin (or the named rest of one). One task per PR; commit as y
 
 ### P.83. PictureInPicture (owner: jinjer; 1.x)
 
-**Left:** the button on the client's own video and the hand-over of its playback (`VideoPlayer`'s pause and seek); moved from 2.3.18 so it does not hold v1.0 (ruling 2026-12-11). Its RE needs buslan's probes on Stable 2.0.101321 (jinjer has only macOS): the viewer offsets and probe v9 (`phoecord-recon` #14). **Where:** media viewer, video. **From:** 2.3.18.
+**Left:** the button on the client's own video and the hand-over of its playback (`VideoPlayer`'s pause and seek); moved from 2.3.18 so it does not hold v1.0 (ruling 2026-12-11). Its RE needs buslan's probes on Stable 2.0.101321 (jinjer has only macOS): the viewer offsets and probe v9 (`lunacord-recon` #14). **Where:** media viewer, video. **From:** 2.3.18.

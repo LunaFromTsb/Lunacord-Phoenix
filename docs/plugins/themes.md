@@ -28,7 +28,7 @@ background-brand = "#8c9eff"
 - `[remap]` and `[background]`: see below (task 3.1.4).
 - `[colors]`: Phoenix palette token → colour. The keys are Phoenix's own 749 design-token names
   (`background-brand`, `text-default`, `border-subtle`, …; the full list is
-  [`tokens_data.txt`](../../crates/phoecord-loader/src/theme/tokens_data.txt)). A key that is not
+  [`tokens_data.txt`](../../crates/lunacord-loader/src/theme/tokens_data.txt)). A key that is not
   one of them is skipped and reported in the loader log; the rest of the file still applies.
 - Colours: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()` / `rgba()`, `hsl()` / `hsla()`.
 - A bad entry (unknown shape, a colour that does not parse) is skipped and reported; the rest of

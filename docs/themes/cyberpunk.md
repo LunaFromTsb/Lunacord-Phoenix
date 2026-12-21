@@ -39,7 +39,7 @@ Needs Discord's Dark appearance (Settings > Appearance).
 
 ## Not checked on a running client
 
-Nothing here was tried live. The selectors use element IDs recorded for the earlier ports (Midnight on Stable 2.0.101321, system24 and ClearVision on 2.0.101652, Windows); a test holds every selector to those paths (`crates/phoecord-loader/src/theme/cyberpunk_elements.rs`, `theme/cyberpunk/element-paths.txt`).
+Nothing here was tried live. The selectors use element IDs recorded for the earlier ports (Midnight on Stable 2.0.101321, system24 and ClearVision on 2.0.101652, Windows); a test holds every selector to those paths (`crates/lunacord-loader/src/theme/cyberpunk_elements.rs`, `theme/cyberpunk/element-paths.txt`).
 
 Live check, Windows, Stable, Discord Dark appearance, at 100% and 125% zoom, per area:
 

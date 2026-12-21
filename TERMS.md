@@ -33,7 +33,7 @@ Installing a third-party plugin is your choice and your responsibility. WASM plu
 
 ## 6. Unsigned releases
 
-Releases are not code-signed (the binaries have no publisher certificate), so your system may warn you when you run them. Check the file against `SHA256SUMS` from the release page, and `SHA256SUMS` itself with `minisign -Vm SHA256SUMS -p update-key.pub` (the owner's public key, `crates/phoecord-installer/update-key.pub`).
+Releases are not code-signed (the binaries have no publisher certificate), so your system may warn you when you run them. Check the file against `SHA256SUMS` from the release page, and `SHA256SUMS` itself with `minisign -Vm SHA256SUMS -p update-key.pub` (the owner's public key, `crates/lunacord-installer/update-key.pub`).
 
 ## 7. Where to report
 

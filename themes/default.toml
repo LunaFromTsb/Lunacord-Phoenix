@@ -6,7 +6,7 @@
 # real default. Until then this theme sets nothing, so loading it leaves the client's own colours,
 # instead of overwriting them with colours that are only a guess.
 #
-# The keys of `[colors]` are Phoenix's own palette tokens (`crates/phoecord-loader/src/theme/
+# The keys of `[colors]` are Phoenix's own palette tokens (`crates/lunacord-loader/src/theme/
 # tokens_data.txt`, 749 of them); a key that is not one is skipped and reported.
 
 name = "Discord (default)"

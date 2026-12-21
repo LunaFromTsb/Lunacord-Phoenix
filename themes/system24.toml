@@ -2,20 +2,20 @@
 #
 # system24 by refact0r (MIT), https://github.com/refact0r/system24: its Discord Phoenix version,
 # phoenix/system24.theme.css at commit 54299535200bead4842a66a4b95efb23b96780bf (the file as
-# published is crates/phoecord-loader/src/theme/system24/system24.theme.css). The licence is
+# published is crates/lunacord-loader/src/theme/system24/system24.theme.css). The licence is
 # LICENSES/MIT-system24.txt. DM Mono (fonts/DMMono-*.ttf) is SIL OFL 1.1
-# (LICENSES/OFL-dm-mono.txt); PhoeCord writes it into its themes folder.
+# (LICENSES/OFL-dm-mono.txt); Lunacord Phoenix writes it into its themes folder.
 #
 # [colors]: the file's palette with its default settings (`@param`), generated:
-# `phoecord theme import system24.theme.css` makes the same `[colors]` (a test checks it;
-# PHOECORD_REGEN_SYSTEM24=1 cargo test rewrites it and keeps the header and [elements]).
+# `lunacord theme import system24.theme.css` makes the same `[colors]` (a test checks it;
+# LUNACORD_REGEN_SYSTEM24=1 cargo test rewrites it and keeps the header and [elements]).
 # [elements]: the file's element rules, its settings written in: the panel labels are on (to hide
 # them, set `opacity: 0` in the rule that styles them, "Panel labels" below); the colours are the
 # `--system24-*` variables at the top. What differs from the file and why is in
 # docs/themes/system24.md.
 #
 # Needs Discord's Dark or Light theme (Settings > Appearance): a Nitro colour theme paints its own
-# backgrounds over any PhoeCord palette.
+# backgrounds over any Lunacord Phoenix palette.
 
 name = "system24"
 
@@ -420,19 +420,19 @@ css = '''
 #rail-nav { padding-top: 7px; padding-bottom: 34.25px; }
 #rail-nav > #rail { padding-top: 12px; }
 
-/* Its icons stand 12px off the panel's sides, as on the web. (PhoeCord: Phoenix's rail and its rows are logical pixels at any zoom, so these widths are `dpx`; a theme's `px` follow Discord's zoom.) Discord lays every row out 72px wide from the inside of the panel's left border, so the rows are 64px (the icon's 40 and 12 twice) and the panel is those and its borders. `max-width` leaves the short divider alone. Discord starts an open folder's servers 12px left of its 48px box; here they start 8px left of it. */
+/* Its icons stand 12px off the panel's sides, as on the web. (Lunacord Phoenix: Phoenix's rail and its rows are logical pixels at any zoom, so these widths are `dpx`; a theme's `px` follow Discord's zoom.) Discord lays every row out 72px wide from the inside of the panel's left border, so the rows are 64px (the icon's 40 and 12 twice) and the panel is those and its borders. `max-width` leaves the short divider alone. Discord starts an open folder's servers 12px left of its 48px box; here they start 8px left of it. */
 #rail-nav { width: 68dpx; }
 #rail-list > div, #rail-list > div > div:not([id]) { max-width: 64dpx; }
 #home, #guild, #folder, #rail-add, #rail-discover { width: 64dpx; }
 #folder-items { left: 4px; }
 
-/* The fade Discord draws at the bottom of the rail. (PhoeCord: on Windows, Stable 2.0.101652, the fade is a component's container with no place, painted by its own surface fill; the fourth child is a full-size layer, so it is left alone.) */
+/* The fade Discord draws at the bottom of the rail. (Lunacord Phoenix: on Windows, Stable 2.0.101652, the fade is a component's container with no place, painted by its own surface fill; the fourth child is a full-size layer, so it is left alone.) */
 #rail-nav > div:not([id]) > SurfaceFill > div { display: none; }
-/* The layer the rail's scrollbar is drawn on runs the height of #rail-nav, past the panel drawn on #rail; this keeps it inside the panel and clear of its corners. (PhoeCord: on Windows it is the third child, a 6.4px strip at the right edge.) */
+/* The layer the rail's scrollbar is drawn on runs the height of #rail-nav, past the panel drawn on #rail; this keeps it inside the panel and clear of its corners. (Lunacord Phoenix: on Windows it is the third child, a 6.4px strip at the right edge.) */
 #rail-nav > div:nth-child(3) { top: 11px; bottom: 40px; right: 4px; }
-/* PhoeCord: the fourth child, a full-size layer painted over the panel (the file hides it as the fade on macOS), covered the panel's top border by the "nav" label on Windows (Stable 2.0.101989). It is kept, inside the panel's borders: 7px down and 2px for the line, its sides and the bottom border off. */
+/* Lunacord Phoenix: the fourth child, a full-size layer painted over the panel (the file hides it as the fade on macOS), covered the panel's top border by the "nav" label on Windows (Stable 2.0.101989). It is kept, inside the panel's borders: 7px down and 2px for the line, its sides and the bottom border off. */
 #rail-nav > div:nth-child(4) { top: 9px; bottom: 36.25px; left: 2px; right: 2px; }
-/* PhoeCord: the rail's, the channel list's and the user panel's own surface fills, and the frame's around the content: Phoenix's backgrounds and frame lines, which on Windows showed as lines in the gaps between Midnight's islands (its port, Stable 2.0.101321 and 2.0.101652). The panels here are drawn by the rules. */
+/* Lunacord Phoenix: the rail's, the channel list's and the user panel's own surface fills, and the frame's around the content: Phoenix's backgrounds and frame lines, which on Windows showed as lines in the gaps between Midnight's islands (its port, Stable 2.0.101321 and 2.0.101652). The panels here are drawn by the rules. */
 #rail-nav > SurfaceFill > div,
 #sidebar-nav > SurfaceFill > div,
 #user-panels > SurfaceFill > div,
@@ -447,7 +447,7 @@ css = '''
 /* The panel is drawn in two halves, since the sidebar runs on below the list. The top half is an added box over the sidebar's upper half, behind the header, the banner and the top of the list; the bottom half is the list's own box, which covers the top half's open end and ends with the list. The sidebar keeps a transparent border, so the halves line up with its edges. The label sits on the top half's line, since that is a sibling painted before it; both start 10px into the sidebar (see the banner below). There is no hover outline: a rule cannot reach both halves. */
 #sidebar-nav { background: transparent; border: 2px solid transparent; border-radius: 0; }
 #sidebar-nav::before { content: ""; position: absolute; top: 8px; left: -2px; right: -2px; height: 50%; background: var(--system24-bg-4); border: 2px solid var(--system24-border); border-bottom-width: 0; }
-/* PhoeCord: on Windows (Stable 2.0.101989) the header's layers, painted after the top half, covered its top border by the "channels" label. The line is the header wrapper's own top border instead, which GPUI paints after everything the wrapper holds, in the same place (2px up, where the wrapper's content does not move); the top half keeps the corners, under its side borders, and draws no line of its own (twice drawn, the line would show lighter). */
+/* Lunacord Phoenix: on Windows (Stable 2.0.101989) the header's layers, painted after the top half, covered its top border by the "channels" label. The line is the header wrapper's own top border instead, which GPUI paints after everything the wrapper holds, in the same place (2px up, where the wrapper's content does not move); the top half keeps the corners, under its side borders, and draws no line of its own (twice drawn, the line would show lighter). */
 #sidebar-nav::before { border-top-width: 0; }
 #sidebar-nav > div:not([id]) { margin-top: -2px; border-width: 2px 0 0 0; border-color: var(--system24-border); }
 #sidebar-nav > #channels { margin-left: -2px; margin-right: -2px; }
@@ -462,10 +462,10 @@ css = '''
 #channel-list-drop { background: transparent; border-color: transparent; }
 #channel-list-drop::before { content: ""; position: absolute; top: 50%; bottom: -2px; left: -2px; right: -2px; background: var(--system24-bg-4); border: 2px solid var(--system24-border); border-top-width: 0; }
 
-/* At the top of the list the header row is the fourth layer; this removes Discord's own light line along its top. (PhoeCord: on Windows, Stable 2.0.101652, the header row's container has no recorded place, so every layer there loses its top border.) */
+/* At the top of the list the header row is the fourth layer; this removes Discord's own light line along its top. (Lunacord Phoenix: on Windows, Stable 2.0.101652, the header row's container has no recorded place, so every layer there loses its top border.) */
 #sidebar-nav > div > div:not([id]) { border-top-width: 0; }
 
-/* User panel: under the rail and the channel list, placed by Discord 8px inside the body's padding, which `left` and `bottom` take back (PhoeCord: Phoenix's 8 logical pixels, `dpx`). Discord sizes it from the channel list too, but ends it 16px short of the list's slot, which is 12px wider than the list. So the panel is drawn by an added first child, which reaches 4px further and follows the list when it is resized, in place of the frame Discord outlines it with (the quest banner's wrapper, or on older builds an unnamed child); what it holds widens the same 4px, the quest banner's card too. The panel keeps a border of its own, unseen: Discord sizes the rail's slot from it. `:hover` goes on a container with an ID, so this frame has no hover border. */
+/* User panel: under the rail and the channel list, placed by Discord 8px inside the body's padding, which `left` and `bottom` take back (Lunacord Phoenix: Phoenix's 8 logical pixels, `dpx`). Discord sizes it from the channel list too, but ends it 16px short of the list's slot, which is 12px wider than the list. So the panel is drawn by an added first child, which reaches 4px further and follows the list when it is resized, in place of the frame Discord outlines it with (the quest banner's wrapper, or on older builds an unnamed child); what it holds widens the same 4px, the quest banner's card too. The panel keeps a border of its own, unseen: Discord sizes the rail's slot from it. `:hover` goes on a container with an ID, so this frame has no hover border. */
 #user-panels { left: -8dpx; bottom: -8dpx; background: transparent; border: 2px solid transparent; }
 #user-panels::before { content: ""; position: absolute; inset: -2px -6px -2px -2px; background: var(--system24-bg-4); border: 2px solid var(--system24-border); border-radius: 0; }
 #user-panels > div:not(#account-row) { border-width: 0; }
@@ -495,10 +495,10 @@ css = '''
 /* The message list ends 40px above its bottom to clear the overlapping input and the typing row; with the input outside, the typing row (24px) and a little air are enough. (A Mana layout node, not a container.) */
 #chat-rows > node { padding-bottom: 28px; }
 #composer-area { padding: 0; }
-/* The input's box is rendered by a component, which gives it no position: it is the container without an ID that is not the third child, the empty slot for the typing row. (PhoeCord: inside it, the field's container is the third child on Windows, Stable 2.0.101652, the second on the macOS build this was written on; it is the box's one direct child without an ID either way.) */
+/* The input's box is rendered by a component, which gives it no position: it is the container without an ID that is not the third child, the empty slot for the typing row. (Lunacord Phoenix: inside it, the field's container is the third child on Windows, Stable 2.0.101652, the second on the macOS build this was written on; it is the box's one direct child without an ID either way.) */
 #composer-area > div:not([id]):not(:nth-child(3)) { background: var(--system24-bg-4); border: 2px solid var(--system24-border); border-radius: 0; }
 #composer-area > div:not([id]):not(:nth-child(3)) > div:not([id]) { background: var(--system24-bg-4); border-radius: 0; }
-/* Discord's own 1px outline just inside the panel's, which doubled up into a lighter line along its inner edge. (PhoeCord: on Windows the colour layer is inside the input's box.) */
+/* Discord's own 1px outline just inside the panel's, which doubled up into a lighter line along its inner edge. (Lunacord Phoenix: on Windows the colour layer is inside the input's box.) */
 #composer-area ColorLayer::box { border-width: 0; }
 
 /* "… is typing" sits on the input's top edge; it is moved up into the bottom of the message panel (12px gap, 2px border). Discord paints it from an overlay of its own (root-typing-cover), not from the empty slot it keeps for it in composer-area. */
@@ -510,7 +510,7 @@ css = '''
 #friends-header { height: 49px; margin-top: -7px; margin-bottom: 12px; }
 #friends-active-now { margin-left: 12px; }
 
-/* Panel labels: system24's names on the panels' top borders, each on a patch of the background that cuts the line. A label is the last child of a container with an ID and stands 8px above and 8px right of the panel's corner: `left` counts from inside the side border, where the panel has one. They are a setting (`@param`). The server rail has none: the window's traffic lights sit on that corner. (PhoeCord: the labels are on; `opacity: 0` here hides them. Windows has no traffic lights there, so the rail gets system24's web label, "nav", on its top border: #rail-nav has no border and its panel's starts 7px down.) */
+/* Panel labels: system24's names on the panels' top borders, each on a patch of the background that cuts the line. A label is the last child of a container with an ID and stands 8px above and 8px right of the panel's corner: `left` counts from inside the side border, where the panel has one. They are a setting (`@param`). The server rail has none: the window's traffic lights sit on that corner. (Lunacord Phoenix: the labels are on; `opacity: 0` here hides them. Windows has no traffic lights there, so the rail gets system24's web label, "nav", on its top border: #rail-nav has no border and its panel's starts 7px down.) */
 #rail-nav::after,
 #sidebar-nav::after,
 #user-panels::after,

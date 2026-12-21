@@ -1,0 +1,18 @@
+[package]
+name = "lunacord-plugin-sdk"
+description = "Lunacord plugin SDK: what third-party plugin authors depend on"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"  # SDK exception, see NOTICE
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+lunacord-plugin-sdk-macros = { path = "../lunacord-plugin-sdk-macros" }
+wit-bindgen = "0.64"
+
+
+[lints]
+workspace = true

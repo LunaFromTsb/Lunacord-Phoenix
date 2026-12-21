@@ -8,8 +8,8 @@
 #
 # [colors]: every colour the module's `--colors: on` rules give to a variable that Phoenix has a
 # palette token for, with Midnight's default values (themes/midnight.theme.css, hsl and oklch
-# resolved to hex). Generated: `phoecord theme import midnight.theme.css` makes the same
-# `[colors]` (a test checks it; PHOECORD_REGEN_MIDNIGHT=1 cargo test rewrites it and keeps the
+# resolved to hex). Generated: `lunacord theme import midnight.theme.css` makes the same
+# `[colors]` (a test checks it; LUNACORD_REGEN_MIDNIGHT=1 cargo test rewrites it and keeps the
 # header and [elements]).
 # [elements]: Midnight's panels, borders, corners, top bar, window controls, moon and font, as
 # element rules, written by hand (below, with a table of every Midnight option).
@@ -298,7 +298,7 @@ white = "hsla(220, 15%, 10%, 1)"
 # Midnight's layout, as element rules (docs/element-rules.md), from build/midnight.css of the same
 # commit. Written by hand: the importer regenerates only the part above. What is 1:1 and what
 # differs is docs/themes/midnight.md. Selectors name the element IDs recorded on Stable
-# 2.0.101321 (crates/phoecord-loader/src/theme/midnight/element-paths.txt, a test holds every
+# 2.0.101321 (crates/lunacord-loader/src/theme/midnight/element-paths.txt, a test holds every
 # selector to them); values Midnight computes with calc() are written out.
 #
 # Every option of Midnight's midnight.theme.css (its default), and what this table does with it:

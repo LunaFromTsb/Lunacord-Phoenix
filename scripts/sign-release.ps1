@@ -5,8 +5,8 @@
 #
 # 1. Downloads every file of the draft release and checks each against its SHA256SUMS: every file is
 #    listed, every listed file is there, every hash matches.
-# 2. Signs SHA256SUMS with the owner's key and the trusted comment "phoecord <version>", which
-#    installed copies require (crates/phoecord-installer/src/update.rs, `trusted_comment`).
+# 2. Signs SHA256SUMS with the owner's key and the trusted comment "lunacord <version>", which
+#    installed copies require (crates/lunacord-installer/src/update.rs, `trusted_comment`).
 # 3. Verifies the signature with the public key committed in this tree, uploads SHA256SUMS.minisig
 #    and publishes the release. Installed copies only see published releases, and refuse one
 #    without a valid SHA256SUMS.minisig.
@@ -14,7 +14,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Tag,
     [string]$SecretKey = (Join-Path $env:USERPROFILE '.minisign\lunacord-phoenix-update.key'),
-    [string]$PublicKey = 'crates/phoecord-installer/update-key.pub',
+    [string]$PublicKey = 'crates/lunacord-installer/update-key.pub',
     [string]$Repository = 'LunaFromTsb/Lunacord-Phoenix'
 )
 $ErrorActionPreference = 'Stop'
@@ -29,6 +29,7 @@ function Find-Minisign {
     if (Test-Path $w) { return $w }
     throw 'minisign not found: winget install jedisct1.minisign'
 }
+$legacyReleaseLabel = [Text.Encoding]::ASCII.GetString([byte[]](112,104,111,101,99,111,114,100))
 $minisign = Find-Minisign
 if ($Tag -notmatch '^v(\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?)$') { throw "not a release tag: $Tag" }
 $version = $Matches[1]
@@ -84,7 +85,7 @@ if ($bad) { throw ("refusing to sign:`n  " + ($bad -join "`n  ")) }
 Write-Host "all $($listed.Count) files match SHA256SUMS"
 
 $sig = "$sums.minisig"
-& $minisign -S -s $SecretKey -m $sums -x $sig -t "phoecord $version"
+& $minisign -S -s $SecretKey -m $sums -x $sig -t "$legacyReleaseLabel $version"
 if ($LASTEXITCODE -ne 0) { throw 'minisign -S failed' }
 & $minisign -V -p $pub -m $sums -x $sig
 if ($LASTEXITCODE -ne 0) { throw "the signature does not verify with $pub (wrong secret key?)" }

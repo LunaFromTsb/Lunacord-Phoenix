@@ -6,11 +6,11 @@ Nothing was written to the Discord account: no message, reaction or settings cha
 
 ## 1. Install from the release `.dmg` (2.4.5, 2.4.8) — PASS
 
-Download: `Lunacord Phoenix_0.9.1_aarch64.dmg` from the v0.9.1 release; `shasum -a 256 -c SHA256SUMS --ignore-missing` → `OK`; `minisign -Vm SHA256SUMS -p crates/phoecord-installer/update-key.pub` → `Signature and comment signature verified`, `Trusted comment: phoecord 0.9.1`. The file was fetched with `gh`, so the `.dmg` was given the `com.apple.quarantine` flag by hand to match a browser download; the volume then mounted with the `quarantine` option and Finder's copy of the app carried the flag.
+Download: `Lunacord Phoenix_0.9.1_aarch64.dmg` from the v0.9.1 release; `shasum -a 256 -c SHA256SUMS --ignore-missing` → `OK`; `minisign -Vm SHA256SUMS -p crates/lunacord-installer/update-key.pub` → `Signature and comment signature verified`, `Trusted comment: lunacord 0.9.1`. The file was fetched with `gh`, so the `.dmg` was given the `com.apple.quarantine` flag by hand to match a browser download; the volume then mounted with the `quarantine` option and Finder's copy of the app carried the flag.
 
-The bundle: `codesign -dv` → `Signature=adhoc`, `flags=0x2(adhoc)`, `TeamIdentifier=not set`, identifier `dev.phoecord.installer`; `codesign --verify --deep --strict` passes; `spctl -a -vv` → `rejected` (expected without a Developer ID).
+The bundle: `codesign -dv` → `Signature=adhoc`, `flags=0x2(adhoc)`, `TeamIdentifier=not set`, identifier `dev.lunacord.installer`; `codesign --verify --deep --strict` passes; `spctl -a -vv` → `rejected` (expected without a Developer ID).
 
-Saw, after dragging `Lunacord Phoenix.app` to Applications in Finder and double-clicking it: a dialog **"Lunacord Phoenix" Not Opened — Apple could not verify "Lunacord Phoenix" is free of malware that may harm your Mac or compromise your privacy.** with **Done** / **Move to Bin**. After **Done**, System Settings → Privacy & Security → **Open Anyway** (password) opened the Lunacord Phoenix window ("Welcome to Lunacord Phoenix", step 1 of 4), running from `/Applications/Lunacord Phoenix.app/Contents/MacOS/phoecord-installer`.
+Saw, after dragging `Lunacord Phoenix.app` to Applications in Finder and double-clicking it: a dialog **"Lunacord Phoenix" Not Opened — Apple could not verify "Lunacord Phoenix" is free of malware that may harm your Mac or compromise your privacy.** with **Done** / **Move to Bin**. After **Done**, System Settings → Privacy & Security → **Open Anyway** (password) opened the Lunacord Phoenix window ("Welcome to Lunacord Phoenix", step 1 of 4), running from `/Applications/Lunacord Phoenix.app/Contents/MacOS/lunacord-installer`.
 
 0.5.1 fixes: no "Lunacord Phoenix is damaged and can't be opened" at any point. No "Operation not permitted", `installer.db` or "Installation paused" during check 3: Discord opened through Lunacord Phoenix in 3–5 s and loaded normally, and `launch.log` has no error line (Discord's own log folder could not be read from the shell, because macOS denies access to `~/Library/Application Support/discord` to other apps, so that part rests on what was seen on screen).
 
@@ -23,21 +23,21 @@ Notes:
 Done in the window: Get started → Discord (Stable) → terms accepted → install; macOS asked for the password to trust the certificate. The window then showed "Lunacord Phoenix is ready", "Lunacord Phoenix is running", "Version 0.9.1". `install.log`:
 
 ```
-{"step":"file","path":".../phoecord/terms-accepted"}
-{"step":"file","path":".../phoecord/ca.pem"}
-{"step":"file","path":".../phoecord/ca.key"}
-{"step":"ca_trusted","ca_pem":".../phoecord/ca.pem","fingerprint":"a602796d…5ee5ea8cb"}
-{"step":"file","path":"/Users/…/Library/LaunchAgents/dev.phoecord.proxy.plist"}
-{"step":"launch_agent","label":"dev.phoecord.proxy","plist":".../dev.phoecord.proxy.plist"}
+{"step":"file","path":".../lunacord/terms-accepted"}
+{"step":"file","path":".../lunacord/ca.pem"}
+{"step":"file","path":".../lunacord/ca.key"}
+{"step":"ca_trusted","ca_pem":".../lunacord/ca.pem","fingerprint":"a602796d…5ee5ea8cb"}
+{"step":"file","path":"/Users/…/Library/LaunchAgents/dev.lunacord.proxy.plist"}
+{"step":"launch_agent","label":"dev.lunacord.proxy","plist":".../dev.lunacord.proxy.plist"}
 ```
 
 Certificate: `security find-certificate -c Lunacord Phoenix` finds "Lunacord Phoenix local CA (this computer only)" in the login keychain with the same SHA-256 as `install.log`; `security verify-cert -c ca.pem` → `certificate verification successful`; `security dump-trust-settings` lists it with an empty trust-settings list (trusted as a root for all uses). Apple's `/usr/bin/curl`, which uses the system trust store, reached `https://discord.com` through the proxy **without** `--cacert` (check 3), so the CA is trusted system-wide.
 
-Proxy at login: `~/Library/LaunchAgents/dev.phoecord.proxy.plist` runs `/Applications/Lunacord Phoenix.app/Contents/MacOS/lunacord-phoenix run` with `RunAtLoad` and `KeepAlive`. `launchctl print gui/<uid>/dev.phoecord.proxy` → `state = running`, parent pid 1, listening on `127.0.0.1:18463`. To stand in for a login, the agent was unloaded and loaded again (`launchctl bootout` then `launchctl bootstrap gui/<uid> …plist`, which is what launchd does with the folder at login): the proxy came back by itself (new pid) and listened on 18463 again. A real log-out and log-in was not done (see "Not run").
+Proxy at login: `~/Library/LaunchAgents/dev.lunacord.proxy.plist` runs `/Applications/Lunacord Phoenix.app/Contents/MacOS/lunacord-phoenix run` with `RunAtLoad` and `KeepAlive`. `launchctl print gui/<uid>/dev.lunacord.proxy` → `state = running`, parent pid 1, listening on `127.0.0.1:18463`. To stand in for a login, the agent was unloaded and loaded again (`launchctl bootout` then `launchctl bootstrap gui/<uid> …plist`, which is what launchd does with the folder at login): the proxy came back by itself (new pid) and listened on 18463 again. A real log-out and log-in was not done (see "Not run").
 
 ## 3. Today's Discord (Electron) through Lunacord Phoenix — PASS
 
-Discord was quit by hand, then started with **Open Discord** in the Lunacord Phoenix window. `launch.log` (`~/Library/Application Support/phoecord/launch.log`), whole file:
+Discord was quit by hand, then started with **Open Discord** in the Lunacord Phoenix window. `launch.log` (`~/Library/Application Support/lunacord/launch.log`), whole file:
 
 ```
 A Lunacord Phoenix proxy (version 0.9.1) already runs on 127.0.0.1:18463; starting Discord through it.
@@ -66,11 +66,11 @@ With NoTrack off, Discord itself answers: `/science` with 401 (no token sent), `
 
 ## 4. The CLI on macOS — PASS for `plugins`, `enable`, `disable`; PARTIAL for `check`
 
-The CLI used is the one inside the app: `/Applications/Lunacord Phoenix.app/Contents/MacOS/phoecord` (setup does not put `phoecord` on `PATH`; see bug 3).
+The CLI used is the one inside the app: `/Applications/Lunacord Phoenix.app/Contents/MacOS/lunacord-phoenix` (setup does not put `lunacord` on `PATH`; see bug 3).
 
 - `lunacord-phoenix plugins`: the list prints, `on   no_track …` first, everything else `off`.
 - `lunacord-phoenix disable no_track` → `no_track: off`; 2 s later `/science` through the proxy gives 401 (check 3) with the same proxy pid. `lunacord-phoenix enable no_track` → `no_track: on`; 2 s later 204 again. Applies without a restart. `config.toml` afterwards is identical to the one before.
-- `lunacord-phoenix paths`: config, CA and plugins under `~/Library/Application Support/phoecord/`, language `en (OS language)`.
+- `lunacord-phoenix paths`: config, CA and plugins under `~/Library/Application Support/lunacord/`, language `en (OS language)`.
 - `lunacord-phoenix check <exe>`: runs, but there is nothing on macOS it can check. `lunacord-phoenix check "/Applications/Discord.app/Contents/MacOS/Discord"` (and the `app-0.0.425` binary, and `--no-addresses`) → `error: cannot check … against signatures: invalid PE: no MZ header`, exit 1. Signatures exist only for Windows Phoenix (PE), and there is no macOS Phoenix support to check (check 5). `lunacord-phoenix check` with no argument prints clap's usage error.
 
 ## 5. Desktop Phoenix on macOS — NOT RUN (Discord has a macOS build; Lunacord Phoenix 0.9.1 has no macOS path)
@@ -96,5 +96,5 @@ So a macOS build exists (development channel, same date as the Windows 0.1.0.249
 ## Bugs found (not fixed)
 1. RUNBOOK §3d says macOS Gatekeeper "blocks the first start (right-click, **Open**)". On recent macOS the dialog is "Apple could not verify…" with only **Done** / **Move to Bin**, and Apple removed the right-click → Open bypass in macOS 15 (not tried here); the way through is **Open Anyway** in Privacy & Security (as §3b says). Doc only.
 2. The proxy started by the LaunchAgent logs nowhere: the plist has no `StandardOutPath` / `StandardErrorPath`, and `launch.log` holds one line per launch. On macOS the only way to see what the running proxy does is `lunacord-phoenix dev console`.
-3. `phoecord` is not on `PATH` after installing the `.dmg` and running setup; the CLI is `/Applications/Lunacord Phoenix.app/Contents/MacOS/phoecord`, which RUNBOOK §0 does not mention.
+3. `lunacord` is not on `PATH` after installing the `.dmg` and running setup; the CLI is `/Applications/Lunacord Phoenix.app/Contents/MacOS/lunacord-phoenix`, which RUNBOOK §0 does not mention.
 4. `lunacord-phoenix check` on macOS can only refuse (`invalid PE: no MZ header`): fine while Phoenix is Windows-only, but nothing tells a macOS user that, and Discord now ships macOS Phoenix packages (check 5).

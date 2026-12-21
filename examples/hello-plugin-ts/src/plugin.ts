@@ -1,8 +1,8 @@
 // Hello (TypeScript): logs every `MESSAGE_CREATE`. It logs ids and a running count, never the
 // text. The same plugin as the Rust example `examples/hello-plugin`.
 
-import { log } from "phoecord:plugin/host@1.0.0";
-import type { ManifestInfo, Kind, PluginEvent, PluginOutcome } from "phoecord:plugin/plugin@1.0.0";
+import { log } from "lunacord:plugin/host@1.0.0";
+import type { ManifestInfo, Kind, PluginEvent, PluginOutcome } from "lunacord:plugin/plugin@1.0.0";
 import { idAt } from "./tree";
 
 let seen = 0;

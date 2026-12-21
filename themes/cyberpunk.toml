@@ -254,7 +254,7 @@ scrollbar-thin-track = "#00000000"
 
 [elements]
 # The look's lines and shapes, as element rules (docs/element-rules.md). Selectors name element
-# IDs recorded for the earlier ports (crates/phoecord-loader/src/theme/cyberpunk/
+# IDs recorded for the earlier ports (crates/lunacord-loader/src/theme/cyberpunk/
 # element-paths.txt holds the recorded paths they match; a test holds every selector to them).
 css = '''
 :root {

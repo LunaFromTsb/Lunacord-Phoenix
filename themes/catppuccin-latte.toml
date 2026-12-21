@@ -14,7 +14,7 @@
 # list, title bar and chat header (mantle), `app-frame-background` is crust. Not checked live.
 #
 # Needs Discord's Light theme (Settings > Appearance): a Nitro colour theme paints its own
-# backgrounds over any PhoeCord palette.
+# backgrounds over any Lunacord Phoenix palette.
 
 name = "Catppuccin Latte"
 

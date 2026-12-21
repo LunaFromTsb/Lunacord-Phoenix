@@ -1,5 +1,5 @@
 // Reads the built-in plugins' settings at build time from the same places the setup's settings
-// tab does: the specs in crates/phoecord-plugins/src/settings.rs and their labels in the
+// tab does: the specs in crates/lunacord-plugins/src/settings.rs and their labels in the
 // plugins' own i18n/<lang>/<id>.ftl. Nothing about a setting is written twice.
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -113,12 +113,16 @@ export function idKey(nameOrId: string): string {
   return nameOrId.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
-const CRATE = resolve(process.cwd(), "../crates/phoecord-plugins");
+const CRATE = resolve(process.cwd(), "../crates/lunacord-plugins");
 let cache: Map<string, Setting[]> | null = null;
 const ftlCache = new Map<string, Map<string, string>>();
 
 /** The settings of the plugin called `name` in docs/PLUGINS.md, or an empty list. */
 export function settingsOf(name: string): { id: string; settings: Setting[] } | null {
+  if (name === "StartupSplash") return { id: "startup_splash", settings: [
+    { key: "title", kind: "text", default: "LUNACORD PHOENIX", options: [], label: "startup-splash-title" },
+    { key: "logo_path", kind: "text", default: "", options: [], label: "startup-splash-logo" },
+  ] };
   cache ??= parseSettingsRs(readFileSync(resolve(CRATE, "src/settings.rs"), "utf8"));
   for (const [id, settings] of cache) if (idKey(id) === idKey(name)) return { id, settings };
   return null;

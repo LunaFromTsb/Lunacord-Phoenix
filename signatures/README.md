@@ -10,7 +10,7 @@ AOB (array-of-bytes) signatures that let the Lunacord Phoenix loader find functi
 
 ## Where the loader looks
 
-First the tables compiled in from this folder (`phoecord_loader::signatures::BUILTIN`), then `%LOCALAPPDATA%\Lunacord Phoenix\signatures\*.toml` on top: files are read in name order and a table there replaces a compiled-in or earlier table with the same build key. A missing folder is fine (the compiled-in tables alone). A file that does not parse is skipped and logged; the rest still load.
+First the tables compiled in from this folder (`lunacord_loader::signatures::BUILTIN`), then `%LOCALAPPDATA%\Lunacord Phoenix\signatures\*.toml` on top: files are read in name order and a table there replaces a compiled-in or earlier table with the same build key. A missing folder is fine (the compiled-in tables alone). A file that does not parse is skipped and logged; the rest still load.
 
 ## Hot-fix: a new client build
 
@@ -56,8 +56,8 @@ Resolved addresses are RVAs (relative to the exe's module base). The loader adds
 
 ## Builds without a table (Discord 2.0.x Stable and Canary)
 
-A build no table names still gets every target the structural locators find (`crates/phoecord-sigs`, `lunacord-phoenix sigs <exe>`): the in-process transport's, the view renders (`locate::views`), and the table names of `phoecord_sigs::table` (GPUI element builders, the text input, the dismiss stack, the settings layer, header, title and sidebar, the member row builder, the message menu's push, anchor and build call, and more as they are added). Each of those was checked on 0.1.0.2498 to give the same RVA as this table. The struct layouts the hooks read (switch row, settings page byte, text input size, menu record size, sidebar row closure) are decoded from the code too (`table::Layouts`), so the hooks' per-build tables fall back to them on such a build.
+A build no table names still gets every target the structural locators find (`crates/lunacord-sigs`, `lunacord-phoenix sigs <exe>`): the in-process transport's, the view renders (`locate::views`), and the table names of `lunacord_sigs::table` (GPUI element builders, the text input, the dismiss stack, the settings layer, header, title and sidebar, the member row builder, the message menu's push, anchor and build call, and more as they are added). Each of those was checked on 0.1.0.2498 to give the same RVA as this table. The struct layouts the hooks read (switch row, settings page byte, text input size, menu record size, sidebar row closure) are decoded from the code too (`table::Layouts`), so the hooks' per-build tables fall back to them on such a build.
 
-`lunacord-phoenix sigs` prints the layouts and the table names after the locators ("Struct layouts the hooks read", "Signature-table names found structurally: N of M"); the daily build watch posts the same output. With `[phoenix] gate_only = "auto"` a build without a table starts with every hook when the transport and the settings layouts are found (`phoecord_loader::check::structurally_ready`), and gate-only otherwise.
+`lunacord-phoenix sigs` prints the layouts and the table names after the locators ("Struct layouts the hooks read", "Signature-table names found structurally: N of M"); the daily build watch posts the same output. With `[phoenix] gate_only = "auto"` a build without a table starts with every hook when the transport and the settings layouts are found (`lunacord_loader::check::structurally_ready`), and gate-only otherwise.
 
 Per-build results are in [`builds.md`](builds.md).

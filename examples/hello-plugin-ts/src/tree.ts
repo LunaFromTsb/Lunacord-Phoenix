@@ -1,8 +1,8 @@
-// Values cross the WASM boundary as a `tree` (see `wit/phoecord.wit`): an arena where
+// Values cross the WASM boundary as a `tree` (see `wit/lunacord.wit`): an arena where
 // `nodes[0]` is the root and a list, tuple or map refers to its children by index.
 // These helpers read a tree and build one from plain JavaScript values.
 
-import type { Node, Tree } from "phoecord:plugin/types@1.0.0";
+import type { Node, Tree } from "lunacord:plugin/types@1.0.0";
 
 /** The node at `path` (map keys), or `undefined`. `at(tree, ["d", "id"])`. */
 export function at(tree: Tree, path: string[]): Node | undefined {
