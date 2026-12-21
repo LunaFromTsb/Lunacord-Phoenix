@@ -322,6 +322,10 @@ pub enum Msg {
         reset: bool,
         entries: Vec<WireTimezone>,
         remove: Vec<u64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        users: Vec<WireUserZone>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remove_users: Vec<u64>,
     },
     /// Subscribe to the banners USRBG gives (#978): on a proxy launch the plugin runs in the
     /// proxy, and the picture URL hook's banner detour reads the loader's own overrides. `banner`:
@@ -437,6 +441,14 @@ impl WireCommand {
 pub struct WireTimezone {
     pub id: u64,
     pub names: Vec<String>,
+    pub zone: String,
+    pub h24: bool,
+}
+
+/// Author zones let headers render clocks without a proxy-observed message ID.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireUserZone {
+    pub user: u64,
     pub zone: String,
     pub h24: bool,
 }

@@ -114,6 +114,7 @@ struct State {
     paused_until: Option<Instant>,
     h24: bool,
     remote: Bounded<u64, HeaderZone>,
+    remote_users: Bounded<u64, UserZone>,
     pending: std::collections::VecDeque<u64>,
     mine_loaded: bool,
     mine_stored: bool,
@@ -130,6 +131,7 @@ impl Default for State {
             paused_until: None,
             h24: true,
             remote: Bounded::new(MESSAGES),
+            remote_users: Bounded::new(ZONES),
             pending: std::collections::VecDeque::new(),
             mine_loaded: false,
             mine_stored: false,
@@ -180,11 +182,76 @@ pub struct HeaderZone {
     pub h24: bool,
 }
 
+/// One author's timezone, also usable for native messages loaded entirely from local cache.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UserZone {
+    pub user: u64,
+    pub zone: String,
+    pub h24: bool,
+}
+
 /// The header clocks of the built-in plugin, which the loader's row hook reads.
 #[derive(Clone, Default)]
 pub struct Zones(Shared<State>);
 
 impl Zones {
+    pub fn users(&self) -> Vec<UserZone> {
+        let st = self.0.lock();
+        let mut known: std::collections::BTreeMap<_, _> = st
+            .found
+            .iter()
+            .filter_map(|(&user, found)| Some((user, found.zone.clone()?)))
+            .collect();
+        for (user, zone) in st
+            .legacy
+            .as_ref()
+            .filter(|_| !st.mine_stored)
+            .unwrap_or(&st.mine)
+        {
+            known.insert(*user, zone.clone());
+        }
+        known
+            .into_iter()
+            .map(|(user, zone)| UserZone {
+                user,
+                zone,
+                h24: st.h24,
+            })
+            .collect()
+    }
+    pub fn of_author(&self, user: u64) -> Option<HeaderMark> {
+        let st = self.0.lock();
+        let remote = st.remote_users.get(&user);
+        let zone = remote
+            .map(|row| row.zone.clone())
+            .or_else(|| st.zone_of(user))?;
+        let h24 = remote.map_or(st.h24, |row| row.h24);
+        Some(HeaderMark {
+            names: vec![],
+            mark: Mark {
+                text: format!(
+                    "\u{25F7} {}",
+                    clock_text(&zone, jiff::Timestamp::now(), h24)?
+                ),
+                color: GREY,
+            },
+        })
+    }
+    pub fn apply_users(&self, reset: bool, users: &[UserZone], remove: &[u64]) {
+        let mut st = self.0.lock();
+        if reset {
+            st.remote_users = Bounded::new(ZONES);
+        }
+        for row in users {
+            if row.user != 0 && valid_zone(&row.zone).is_some() {
+                st.remote_users.put(row.user, row.clone());
+            }
+        }
+        for user in remove {
+            st.remote_users.remove(user);
+        }
+    }
+
     /// Known history and live messages with an available author timezone.
     pub fn all(&self) -> Vec<HeaderZone> {
         let st = self.0.lock();
@@ -508,8 +575,14 @@ fn recover_legacy_for(state: &Shared<State>, host: &dyn Host) {
 
 /// Import v1.4.16 and earlier overrides from the Commands-owned store once, without
 /// granting TimezoneDB access to another plugin's storage or changing the Host API.
-pub(crate) fn recover_legacy_command_store(host: &dyn Host) {
+pub fn recover_legacy_command_store(host: &dyn Host) {
     recover_legacy_for(&shared_zones().0, host);
+}
+
+/// Hydrate saved overrides in the owning host scope before the proxy publishes author zones.
+/// This also works when every visible message came from the client's local cache.
+pub fn hydrate_overrides(host: &mut dyn Host) {
+    TimezoneDb::builtin().sync_mine(host);
 }
 
 impl Default for TimezoneDb {
@@ -532,7 +605,10 @@ impl Plugin for TimezoneDb {
     fn wants(&self, event: &EventKind) -> bool {
         match event {
             EventKind::Dispatch { name } => {
-                matches!(*name, "MESSAGE_CREATE" | lunacord_core::plugin::TIMER_EVENT)
+                matches!(
+                    *name,
+                    "READY" | "RESUMED" | "MESSAGE_CREATE" | lunacord_core::plugin::TIMER_EVENT
+                )
             }
             EventKind::RestRequest { method, route } => commands::is_interaction(method, route),
             EventKind::RestResponse { method, route } => is_history(method, route),
@@ -1066,5 +1142,37 @@ mod tests {
             Zones(restarted.state.clone()).all().is_empty(),
             "cleared canonical storage wins over an old legacy copy"
         );
+    }
+    #[test]
+    fn configured_author_clocks_do_not_require_any_observed_message() {
+        let p = TimezoneDb::new();
+        let mut owner = Rec::default();
+        let mut framework = Rec::default();
+        owned_command(
+            &p,
+            &mut owner,
+            &mut framework,
+            &[("user", "77"), ("zone", "America/Argentina/Buenos_Aires")],
+        );
+        let local = Zones(p.state.clone());
+        assert!(
+            local.all().is_empty(),
+            "no message IDs have crossed the proxy"
+        );
+        let users = local.users();
+        assert_eq!(users.len(), 1);
+        let renderer = Zones::default();
+        renderer.apply_users(true, &users, &[]);
+        assert!(
+            renderer
+                .of_author(77)
+                .unwrap()
+                .mark
+                .text
+                .starts_with("\u{25F7} ")
+        );
+        assert!(renderer.of_message(999).is_none());
+        renderer.apply_users(false, &[], &[77]);
+        assert!(renderer.of_author(77).is_none());
     }
 }

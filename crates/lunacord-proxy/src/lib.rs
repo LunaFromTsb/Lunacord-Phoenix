@@ -32,10 +32,10 @@ pub use lunacord_transport::{account, config, host, queued_frame};
 use anyhow::Result;
 use ca::Authority;
 use config::{Config, Paths};
-use host::Shared;
+use host::{ProxyHost, Shared};
 use hostnet::Net;
 use live::LiveGateways;
-use lunacord_core::Val;
+use lunacord_core::{ChainHost, Val};
 use lunacord_plugin_runtime::Chain;
 use lunacord_plugin_runtime::package::PackageSet;
 use lunacord_plugin_runtime::watch::{DebouncedWatcher, is_package_file};
@@ -566,6 +566,19 @@ impl ipc::UiHost for Proxy {
 
     fn guild_data(&self, guild: u64) -> Option<Val> {
         self.complete_guild(guild)
+    }
+
+    fn timezone_users(&self) -> Vec<lunacord_plugins::timezone_db::UserZone> {
+        let cfg = self.cfg();
+        if !cfg.is_enabled("timezone_db") || self.engine.chain.is_crashed("timezone_db") {
+            return vec![];
+        }
+        let mut host = ProxyHost::new(&self.shared, &cfg);
+        host.begin_plugin("commands");
+        lunacord_plugins::timezone_db::recover_legacy_command_store(&host);
+        host.begin_plugin("timezone_db");
+        lunacord_plugins::timezone_db::hydrate_overrides(&mut host);
+        lunacord_plugins::timezone_db::shared_zones().users()
     }
 
     fn reactions(&self, message: u64) -> Option<(Vec<lunacord_plugins::who_reacted::Shown>, bool)> {
