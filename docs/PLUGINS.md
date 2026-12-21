@@ -305,3 +305,5 @@ MessageLogger: deleted image-bearing rows receive a red cover in either red disp
 TimezoneDB: clocks also work over the proxy transport and on messages loaded from history. Saved user overrides apply to known older messages; service lookups for unknown history authors are queued through host timers.
 
 MessageLogger Ghost Pinged: deleted messages with recorded mentions of this account, including eligible @everyone/@here and role pings. Broadcast text without Discord mention metadata is excluded; server suppression is respected. Existing archives without recorded ping eligibility are not retroactively classified. Newer archive pages use normal layout and native bottom anchoring rather than a reversed scroll axis.
+
+TimezoneDB timezone commands execute as TimezoneDB, including storage, settings and network rights. Overrides written in the old Commands scope migrate automatically; a canonical cleared map prevents stale legacy entries from returning.

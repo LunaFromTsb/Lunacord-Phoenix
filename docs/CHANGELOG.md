@@ -4,6 +4,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+- Run timezone commands through TimezoneDB’s owning plugin, fixing overrides lost on the next message and using the correct settings/fetch scope. Migrate overrides saved under Commands and cache the canonical store instead of rereading it on every message.
+
 ## [1.4.16] - 2026-12-21
 
 - Fix archive pagination across all tabs and file filters: use normal flow with a native scroll handle for bottom anchoring on newer pages, avoiding unreachable content and blank space.
