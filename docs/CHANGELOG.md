@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.4.17] - 2026-12-21
+
+- Synchronize author timezone records independently of message IDs, so native cached messages and newly arrived headers can show clocks without waiting for the proxy to observe those messages. Hydrate overrides directly in their owning host scope on subscription.
+
 - Run timezone commands through TimezoneDB’s owning plugin, fixing overrides lost on the next message and using the correct settings/fetch scope. Migrate overrides saved under Commands and cache the canonical store instead of rereading it on every message.
 
 ## [1.4.16] - 2026-12-21
