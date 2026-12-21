@@ -752,6 +752,9 @@ impl Plugin for Commands {
 
     fn wants(&self, event: &EventKind) -> bool {
         match event {
+            EventKind::Dispatch {
+                name: "READY" | "RESUMED",
+            } => true,
             EventKind::RestRequest { method, route } => is_interaction(method, route),
             EventKind::RestResponse { method, route } => is_command_list(method, route),
             _ => false,
@@ -764,6 +767,7 @@ impl Plugin for Commands {
     }
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
+        crate::timezone_db::recover_legacy_command_store(host);
         match event {
             Event::RestResponse {
                 method,
