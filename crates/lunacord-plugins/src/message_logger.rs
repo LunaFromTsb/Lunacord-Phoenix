@@ -155,6 +155,8 @@ pub struct Attachment {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Mark {
     pub deleted: bool,
+    /// Image-bearing messages need a red media cover in both deletion styles.
+    pub has_images: bool,
     /// When the deletion arrived, Unix milliseconds.
     pub deleted_at: Option<u64>,
     pub channel_id: u64,
@@ -1192,6 +1194,9 @@ impl MessageLogger {
             .or_else(|| e.msg.str_at(&["timestamp"]));
         Some(Mark {
             deleted: e.deleted_at.is_some(),
+            has_images: lunacord_core::message_facts::facts_of(&e.msg, None)
+                & lunacord_core::message_facts::bit::IMAGES
+                != 0,
             deleted_at: e.deleted_at,
             channel_id: e.channel(),
             posted_at: e.msg.str_at(&["timestamp"]).map(str::to_string),
@@ -2034,28 +2039,17 @@ impl MessageLogger {
                     "message_logger: your message {id} was taken off by the client although it keeps deletions (a delete that skipped its pending record, such as Shift+click on the trash button): brought back"
                 ));
             }
-            // The client removed the message itself: an update of a message it no longer has
-            // shows nothing, so it comes back as a new one. Only the
-            // channel's newest message comes back live (an older one would move the read state
-            // and look new; it comes back with the history), with its own flags.
-            let channel = shown.id_at(&["channel_id"]).unwrap_or(0);
-            let newest = st.newest.get(&channel).copied().unwrap_or(0);
-            if id >= newest {
-                inert(&mut shown);
-                // The flags, the timestamp and the author stay as they were: an "@silent" flag
-                // would show the client's bell and a field Discord's own messages lack would
-                // start a new group with its own header. The local echo's nonce goes.
-                shown.remove("nonce");
-                // Drawn by a row as a new message, before the rows may have its mark.
-                if self.marks.in_rows() {
-                    self.redraw_soon(host, st, &shown);
-                }
-                rewrite(payload, "MESSAGE_CREATE", shown);
-                return Verdict::Changed;
+            // A pending-delete path can remove any own message, including an older member
+            // of a consecutive group. An update cannot restore a missing record. Reinsert
+            // the saved message with its original ID, timestamp, author and flags, never a
+            // new identity or nonce; the existing message order remains chronological.
+            inert(&mut shown);
+            shown.remove("nonce");
+            if self.marks.in_rows() {
+                self.redraw_soon(host, st, &shown);
             }
-            host.log(&format!(
-                "message_logger: message {id} is not the newest of channel {channel}: kept for its history, not added back live"
-            ));
+            rewrite(payload, "MESSAGE_CREATE", shown);
+            return Verdict::Changed;
         }
         let place = match (channel, shown.id_at(&["guild_id"])) {
             (Some(c), Some(g)) => format!("channel {c} of server {g}"),

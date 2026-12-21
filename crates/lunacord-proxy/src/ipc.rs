@@ -660,6 +660,7 @@ fn wire_mark(id: u64, mark: &lunacord_plugins::message_logger::Mark) -> ipc::Wir
     ipc::WireMark {
         id,
         deleted: mark.deleted,
+        has_images: mark.has_images,
         deleted_at: mark.deleted_at,
         channel: mark.channel_id,
         posted_at: mark.posted_at.clone(),

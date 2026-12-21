@@ -2,6 +2,12 @@
 
 All notable changes to the project ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [SemVer](https://semver.org/)). Every PR adds its line under "Unreleased"; a release moves those lines under its version and date.
 
+## [Unreleased]
+
+- Restore every deleted own message in a consecutive group when the client has already removed it, preserving its original ID and timestamp.
+- Keep a red cover over deleted image-bearing rows in both red background and red text modes, using the existing safe row compositor.
+- Bound Images-filter pages to 12 entries and preview checks to four concurrent requests; avoid rescanning inline image payloads and exclude video posters from Images results.
+
 ## [1.4.14] - 2026-12-20
 
 - Renamed internal crates, modules, build scripts and command help to Lunacord; the command namespace is `/lunacord-phoenix` with the Lunacord Phoenix bot identity and bundled logo.

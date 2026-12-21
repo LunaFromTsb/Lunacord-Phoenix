@@ -1010,13 +1010,14 @@ fn around_style(around: row_ui::Around) -> Option<Style> {
 /// (no picture is wrapped where the client keeps it, [`super::media_tint`]).
 const COVER_ALPHA: f32 = 0.25;
 
-/// The layer over a deleted row's content ([`Composed::cover`]): only in the overlay style
-/// (`deleteStyle = "overlay"`, the plan's [`row_ui::Around`] has a wash). In the text style the
-/// row gets no red layer, only its text in red: a cover there drew the overlay all the same
-/// (1.2.0 to 1.3.6, a user on Stable with "Text (red text)" picked).
-fn cover(plan: &row_ui::RowPlan) -> Option<Hsla> {
+/// A deleted image-bearing message needs a cover in either red style. Keep this
+/// in the loader-owned root, where GPUI lays out/prepaints the overlay normally;
+/// never replace opaque client image slots. Text-only messages in text mode stay
+/// without a background wash.
+fn cover(plan: &row_ui::RowPlan, has_images: bool) -> Option<Hsla> {
     let overlay = plan.around.is_some_and(|a| a.wash.is_some());
-    (plan.deleted && !plan.hide && overlay).then(|| Hsla::rgb(super::media_tint::RED, COVER_ALPHA))
+    (plan.deleted && !plan.hide && (overlay || has_images))
+        .then(|| Hsla::rgb(super::media_tint::RED, COVER_ALPHA))
 }
 
 /// The tint painted over the row for [`row_ui::Around`]'s wash ([`Composed::tint`]).
@@ -1229,7 +1230,7 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
         let composed = Composed {
             around: plan.around.and_then(around_style),
             tint: plan.around.and_then(tint),
-            cover: cover(&plan),
+            cover: cover(&plan, mark.as_ref().is_some_and(|mark| mark.has_images)),
             indent: plan.indent,
             hide: plan.hide,
             group: (!pinned.is_empty() || plan.reveals).then_some(ROW_GROUP),
@@ -1598,7 +1599,12 @@ mod tests {
             text: Some(row_ui::DELETED_RED),
             wash: None,
         });
-        assert!(cover(&text).is_none(), "no cover in the text style");
+        assert!(cover(&text, false).is_none(), "no cover in the text style");
+        assert_eq!(
+            cover(&text, true).map(|c| c.a),
+            Some(COVER_ALPHA),
+            "images keep their cover in red-text mode"
+        );
         assert!(
             text.around.and_then(tint).is_none(),
             "no tint in the text style"
@@ -1607,12 +1613,17 @@ mod tests {
             text: None,
             wash: Some((row_ui::DELETED_RED, row_ui::WASH)),
         });
-        assert_eq!(cover(&overlay).map(|c| c.a), Some(COVER_ALPHA));
+        assert_eq!(cover(&overlay, false).map(|c| c.a), Some(COVER_ALPHA));
         let folded = row_ui::RowPlan {
             hide: true,
             ..overlay
         };
-        assert!(cover(&folded).is_none(), "a folded row is not covered");
+        assert!(
+            cover(&folded, false).is_none(),
+            "a folded row is not covered"
+        );
+        assert!(cover(&folded, true).is_none());
+        assert!(cover(&row_ui::RowPlan::default(), true).is_none());
     }
 
     #[test]
