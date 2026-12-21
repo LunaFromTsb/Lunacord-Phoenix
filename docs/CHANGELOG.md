@@ -4,6 +4,9 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+- Fix archive pagination across all tabs and file filters: use normal flow with a native scroll handle for bottom anchoring on newer pages, avoiding unreachable content and blank space.
+- Record ghost pings on deleted messages that mentioned the current account, including eligible broadcast and role pings. Respect broadcast/role suppression and active-session requirements for @here; edited-only records stay out of Ghost Pinged.
+
 - Fix TimezoneDB clocks missing on proxy launches and show clocks on loaded older messages. Queue public timezone lookups after history responses to keep history loading responsive.
 
 ## [1.4.15] - 2026-12-21
