@@ -5012,6 +5012,15 @@ fn install_view_wraps(
                     {
                         crate::hooks::translations::start();
                     }
+                    if crate::worker::in_process().is_none()
+                        && crate::hooks::message_row::rows_known()
+                        && lunacord_transport::config::Config::load(
+                            &lunacord_transport::config::Paths::resolve().config,
+                        )
+                        .is_ok_and(|cfg| cfg.is_enabled("timezone_db"))
+                    {
+                        crate::hooks::timezones::start();
+                    }
                     lunacord_plugins::message_logger::shared_marks().show_in_rows();
                     // In this process the plugin learns here that the client keeps your own
                     // deleted messages (on the proxy transport, with the marks' subscription).

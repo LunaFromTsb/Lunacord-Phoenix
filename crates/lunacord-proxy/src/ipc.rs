@@ -429,6 +429,7 @@ pub fn serve_connection<R: BufRead, W: Write>(
                 );
                 break end;
             }
+            Msg::TimezoneSub => break serve_timezones(&mut writer, settings),
             Msg::AvatarsSub => break serve_avatars(&mut writer, GATE_TICK),
             Msg::PicturesSub { banner } => {
                 break serve_pictures(
@@ -465,6 +466,7 @@ pub fn serve_connection<R: BufRead, W: Write>(
             | Msg::ReactionsValue { .. }
             | Msg::MenuShowValue { .. }
             | Msg::MenuGatePush { .. }
+            | Msg::TimezonePush { .. }
             | Msg::LoggerPush { .. }
             | Msg::AvatarsPush { .. }
             | Msg::PicturesPush { .. }
@@ -750,6 +752,102 @@ fn serve_logger<W: Write>(writer: &mut W, marks: &dyn Fn() -> MarkList, tick: Du
         if menu_gate::wait_changed(seen, tick) != seen {
             std::thread::sleep(GATE_DEBOUNCE);
         }
+    }
+}
+
+/// Send changes only, using bounded individual entry lines.
+#[derive(Default)]
+struct TimezonePusher {
+    sent: Option<HashMap<u64, ipc::WireTimezone>>,
+}
+impl TimezonePusher {
+    fn next(&mut self, rows: Vec<ipc::WireTimezone>) -> Vec<Msg> {
+        let now: HashMap<_, _> = rows.into_iter().map(|row| (row.id, row)).collect();
+        let mut lines = Vec::new();
+        if self.sent.is_none() {
+            lines.push(Msg::TimezonePush {
+                reset: true,
+                entries: vec![],
+                remove: vec![],
+            });
+        }
+        for row in now.values() {
+            if self.sent.as_ref().and_then(|sent| sent.get(&row.id)) != Some(row) {
+                let line = Msg::TimezonePush {
+                    reset: false,
+                    entries: vec![row.clone()],
+                    remove: vec![],
+                };
+                if ipc::encode_line(&line).is_ok() {
+                    lines.push(line);
+                }
+            }
+        }
+        if let Some(sent) = &self.sent {
+            let gone: Vec<_> = sent
+                .keys()
+                .filter(|id| !now.contains_key(id))
+                .copied()
+                .collect();
+            for chunk in gone.chunks(256) {
+                lines.push(Msg::TimezonePush {
+                    reset: false,
+                    entries: vec![],
+                    remove: chunk.to_vec(),
+                });
+            }
+        }
+        self.sent = Some(now);
+        lines
+    }
+}
+
+fn serve_timezones(writer: &mut impl Write, settings: &ConfigSettings) -> String {
+    let mut pusher = TimezonePusher::default();
+    loop {
+        let seen = menu_gate::generation();
+        let config = Config::load(&settings.path).ok();
+        let enabled = config.as_ref().is_some_and(|cfg| {
+            cfg.is_enabled("timezone_db")
+                && cfg
+                    .plugins
+                    .get("timezone_db")
+                    .and_then(|t| t.get("showInMessages"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true)
+        });
+        let h24 = config
+            .as_ref()
+            .and_then(|cfg| cfg.plugins.get("timezone_db"))
+            .and_then(|t| t.get("use24Hour"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        let rows = if enabled {
+            lunacord_plugins::timezone_db::shared_zones()
+                .all()
+                .into_iter()
+                .map(|row| ipc::WireTimezone {
+                    id: row.id,
+                    names: row.names,
+                    zone: row.zone,
+                    h24,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut lines = pusher.next(rows);
+        if lines.is_empty() {
+            lines.push(Msg::TimezonePush {
+                reset: false,
+                entries: vec![],
+                remove: vec![],
+            });
+        }
+        if let Err(e) = lines.iter().try_for_each(|line| reply_to(writer, line)) {
+            return format!("timezone push: write failed: {e}");
+        }
+        menu_gate::wait_changed(seen, Duration::from_secs(1));
     }
 }
 

@@ -314,6 +314,15 @@ pub enum Msg {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         remove: Vec<u64>,
     },
+    /// TimezoneDB headers on proxy launches, independent of MessageLogger.
+    #[serde(rename = "timezone.sub")]
+    TimezoneSub,
+    #[serde(rename = "timezone.push")]
+    TimezonePush {
+        reset: bool,
+        entries: Vec<WireTimezone>,
+        remove: Vec<u64>,
+    },
     /// Subscribe to the banners USRBG gives (#978): on a proxy launch the plugin runs in the
     /// proxy, and the picture URL hook's banner detour reads the loader's own overrides. `banner`:
     /// that detour is in, so the proxy's plugin may edit profiles while this connection stays
@@ -421,6 +430,15 @@ impl WireCommand {
             _ => None,
         }
     }
+}
+
+/// A known message's author timezone. Clocks are formatted in the renderer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireTimezone {
+    pub id: u64,
+    pub names: Vec<String>,
+    pub zone: String,
+    pub h24: bool,
 }
 
 /// One MessageLogger mark on the pipe (`lunacord_plugins::message_logger::Mark`, what the row

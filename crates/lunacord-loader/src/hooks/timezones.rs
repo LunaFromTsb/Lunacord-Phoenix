@@ -1,0 +1,100 @@
+//! TimezoneDB proxy headers; no network work runs on the renderer UI thread.
+use crate::ipc::{self, Msg, WireTimezone};
+use lunacord_plugins::timezone_db::{HeaderZone, Zones};
+use std::io::BufRead;
+#[cfg(native_hooks)]
+use std::sync::OnceLock;
+#[cfg(native_hooks)]
+use std::time::{Duration, Instant};
+#[cfg(native_hooks)]
+const RECONNECT: Duration = Duration::from_secs(2);
+#[cfg(native_hooks)]
+const RECONNECT_MAX: Duration = Duration::from_secs(30);
+static DIRTY: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+pub fn take_dirty() -> Vec<u64> {
+    std::mem::take(&mut *DIRTY.lock().unwrap_or_else(|e| e.into_inner()))
+}
+fn apply(model: &Zones, reset: bool, entries: &[WireTimezone], remove: &[u64]) {
+    let rows: Vec<_> = entries
+        .iter()
+        .map(|row| HeaderZone {
+            id: row.id,
+            names: row.names.clone(),
+            zone: row.zone.clone(),
+            h24: row.h24,
+        })
+        .collect();
+    let dirty = model.apply_remote(reset, &rows, remove);
+    let mut queue = DIRTY.lock().unwrap_or_else(|e| e.into_inner());
+    queue.extend(dirty);
+    let over = queue.len().saturating_sub(256);
+    queue.drain(..over);
+}
+fn read_pushes(reader: &mut impl BufRead, model: &Zones) -> String {
+    loop {
+        match ipc::read_line(reader) {
+            Ok(Ok(ipc::Read1::Eof)) => return "closed".into(),
+            Ok(Ok(ipc::Read1::Line(line))) => match ipc::decode_line(&line) {
+                Ok(Msg::TimezonePush {
+                    reset,
+                    entries,
+                    remove,
+                }) => apply(model, reset, &entries, &remove),
+                Ok(_) => return "not a timezone.push".into(),
+                Err(e) => return format!("bad line: {e}"),
+            },
+            Err(e) => return format!("read failed: {e}"),
+            Ok(Err(e)) => return format!("bad line: {e}"),
+        }
+    }
+}
+
+#[cfg(native_hooks)]
+fn subscribe_forever() {
+    use std::io::{BufReader, Write};
+    let model = lunacord_plugins::timezone_db::shared_zones();
+    let mut pause = RECONNECT;
+    let mut said = false;
+    loop {
+        let began = Instant::now();
+        let Ok(name) = crate::pipe::current_pipe_name() else {
+            return;
+        };
+        #[cfg(all(native_hooks, feature = "dll"))]
+        if crate::worker::in_process().is_some() {
+            return;
+        }
+        if let Ok(mut f) = crate::pipe::connect_waiting(&name)
+            && let Ok(line) = ipc::encode_line(&Msg::TimezoneSub)
+            && f.write_all(&line).and_then(|()| f.flush()).is_ok()
+        {
+            let why = read_pushes(&mut BufReader::new(f), &model);
+            if !said || began.elapsed() > RECONNECT_MAX {
+                crate::log::Logger::from_env()
+                    .log(&format!("timezone: proxy subscription ended ({why})"));
+                said = true;
+            }
+            apply(&model, true, &[], &[]);
+            if began.elapsed() > RECONNECT_MAX {
+                pause = RECONNECT;
+            }
+        }
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(RECONNECT_MAX);
+    }
+}
+
+/// Starts the background subscription to the proxy's timezone model, once per process.
+#[cfg(native_hooks)]
+pub fn start() {
+    static STARTED: OnceLock<()> = OnceLock::new();
+    STARTED.get_or_init(|| {
+        if let Err(e) = std::thread::Builder::new()
+            .name("lunacord-timezone-sub".into())
+            .spawn(subscribe_forever)
+        {
+            crate::log::Logger::from_env()
+                .log(&format!("timezone: proxy subscription not started ({e})"));
+        }
+    });
+}

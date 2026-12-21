@@ -301,3 +301,5 @@ A new Vencord plugin appears? Add a row here in the same PR that adds it to a pl
 StartupSplash now belongs to `config::DEFAULT_ON`: fresh and sparse configurations play the welcome; explicitly setting `enabled = false` disables it. The sync also adds GameActivityToggle, MutedServersActivityBadge, AccountPanelServerProfile, TimezoneDB, NoMaskedUrlPaste and NoServerEmojis.
 
 MessageLogger: deleted image-bearing rows receive a red cover in either red display mode. The custom viewer shows 12 entries per Images page to bound rendering work; the saved archive remains complete. Collapse deleted messages folds content into a Deleted/time line with Show/Hide controls and does not delete archive records.
+
+TimezoneDB: clocks also work over the proxy transport and on messages loaded from history. Saved user overrides apply to known older messages; service lookups for unknown history authors are queued through host timers.

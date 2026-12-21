@@ -510,6 +510,7 @@ pub unsafe fn wake_row(app: usize, message: u64) -> bool {
 pub unsafe fn repaint_marked(app: usize) -> usize {
     let mut ids = super::logger_marks::take_dirty();
     ids.extend(super::translations::take_dirty());
+    ids.extend(super::timezones::take_dirty());
     let Some(shared) = LIVE.get() else {
         return 0;
     };
