@@ -468,7 +468,6 @@ impl Plugin for TimezoneDb {
                 let mut st = self.state.lock();
                 st.mine = mine;
                 st.h24 = opts.h24;
-                let was_empty = st.pending.is_empty();
                 for message in body.as_list() {
                     let (Some(id), Some(author)) =
                         (message.id_at(&["id"]), message.id_at(&["author", "id"]))
@@ -487,10 +486,13 @@ impl Plugin for TimezoneDb {
                         st.pending.push_back(author);
                     }
                 }
-                was_empty && !st.pending.is_empty()
+                !st.pending.is_empty()
             };
             if schedule {
-                let _ = host.schedule(1, HISTORY_LOOKUP);
+                host.cancel_schedule(HISTORY_LOOKUP);
+                if host.schedule(1, HISTORY_LOOKUP).is_err() {
+                    self.state.lock().pending.clear();
+                }
             }
             return Verdict::Pass;
         }
@@ -720,5 +722,126 @@ mod tests {
         assert!(run(&p, &mut off, &[("user", "5")]).contains("No timezone known"));
         assert!(off.fetch_calls.is_empty());
         assert_eq!(p.manifest().fetch, [API_HOST]);
+    }
+    fn history(p: &TimezoneDb, h: &mut Rec, text: &str) {
+        let mut body = j(text);
+        assert_eq!(
+            p.on_event(
+                h,
+                Event::RestResponse {
+                    method: "GET",
+                    route: "/channels/5/messages",
+                    status: 200,
+                    body: &mut body,
+                }
+            ),
+            Verdict::Pass
+        );
+    }
+
+    #[test]
+    fn old_messages_and_later_overrides_reach_proxy_snapshots() {
+        let p = TimezoneDb::new();
+        let mut h = Rec::default().with("lookUp", Val::Bool(false));
+        history(
+            &p,
+            &mut h,
+            r#"[{"id":"801","author":{"id":"77","username":"ann"}},{"id":"802","author":{"id":"77","global_name":"Ann"}}]"#,
+        );
+        let zones = Zones(p.state.clone());
+        assert!(zones.all().is_empty());
+        run(
+            &p,
+            &mut h,
+            &[("user", "77"), ("zone", "America/Argentina/Buenos_Aires")],
+        );
+        let rows = zones.all();
+        assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), [801, 802]);
+        assert_eq!(rows[0].names, ["ann"]);
+        let renderer = Zones::default();
+        assert_eq!(renderer.apply_remote(true, &rows, &[]), [801, 802]);
+        assert_eq!(
+            renderer.of_message_at(801, at(NOW)).unwrap().mark.text,
+            "\u{25F7} 10:05"
+        );
+        assert_eq!(
+            renderer
+                .of_message_at(801, at("2026-12-20T13:06:00Z"))
+                .unwrap()
+                .mark
+                .text,
+            "\u{25F7} 10:06"
+        );
+        assert!(renderer.apply_remote(false, &rows, &[]).is_empty());
+        assert_eq!(renderer.apply_remote(false, &[], &[801]), [801]);
+        assert!(renderer.of_message(801).is_none());
+        assert_eq!(renderer.apply_remote(true, &[], &[]), [802]);
+        assert!(h.fetch_calls.is_empty());
+    }
+
+    #[test]
+    fn history_lookups_are_deferred_and_deduplicated() {
+        let p = TimezoneDb::new();
+        let mut h = Rec::default().answer_fetch(
+            "GET",
+            &format!("https://{API_HOST}/api/user/77"),
+            200,
+            r#"{"timezoneId":"Asia/Tokyo"}"#,
+        );
+        history(
+            &p,
+            &mut h,
+            r#"[{"id":"901","author":{"id":"77","username":"ann"}},{"id":"902","author":{"id":"77","username":"ann"}}]"#,
+        );
+        assert!(
+            h.fetch_calls.is_empty(),
+            "history response never waits on the service"
+        );
+        assert_eq!(h.scheduled, [(1, HISTORY_LOOKUP.to_string())]);
+        assert_eq!(p.state.lock().pending.len(), 1);
+        let mut frame = Rec::timer_frame(HISTORY_LOOKUP);
+        p.on_event(
+            &mut h,
+            Event::Dispatch {
+                name: lunacord_core::plugin::TIMER_EVENT,
+                payload: &mut frame,
+                extra: &mut vec![],
+            },
+        );
+        assert_eq!(h.fetch_calls.len(), 1);
+        assert_eq!(Zones(p.state.clone()).all().len(), 2);
+        assert!(p.state.lock().pending.is_empty());
+    }
+
+    #[test]
+    fn malformed_zones_and_disabled_history_do_not_create_clocks() {
+        let renderer = Zones::default();
+        assert!(
+            renderer
+                .apply_remote(
+                    false,
+                    &[HeaderZone {
+                        id: 1,
+                        names: vec![],
+                        zone: "Mars/Base".into(),
+                        h24: true
+                    }],
+                    &[]
+                )
+                .is_empty()
+        );
+        let p = TimezoneDb::new();
+        let mut h = Rec::default().with("showInMessages", Val::Bool(false));
+        history(&p, &mut h, r#"[{"id":"801","author":{"id":"77"}}]"#);
+        assert_eq!(p.state.lock().authors.len(), 0);
+        assert!(h.scheduled.is_empty());
+        assert!(p.wants(&EventKind::RestResponse {
+            method: "GET",
+            route: "/channels/5/messages?before=9"
+        }));
+        assert!(!p.wants(&EventKind::RestResponse {
+            method: "GET",
+            route: "/channels/5/messages/7"
+        }));
     }
 }

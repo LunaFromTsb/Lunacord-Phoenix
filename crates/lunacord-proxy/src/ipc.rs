@@ -1150,6 +1150,27 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn timezone_updates_are_deltas_and_disabling_removes_old_headers() {
+        let row = ipc::WireTimezone {
+            id: 42,
+            names: vec!["Ann".into()],
+            zone: "Asia/Tokyo".into(),
+            h24: true,
+        };
+        let mut pusher = TimezonePusher::default();
+        let first = pusher.next(vec![row.clone()]);
+        assert_eq!(first.len(), 2);
+        assert!(matches!(first[0], Msg::TimezonePush { reset: true, .. }));
+        assert!(first.iter().all(|line| ipc::encode_line(line).is_ok()));
+        assert!(pusher.next(vec![row.clone()]).is_empty());
+        let mut changed = row;
+        changed.h24 = false;
+        assert_eq!(pusher.next(vec![changed]).len(), 1);
+        let removed = pusher.next(vec![]);
+        assert!(matches!(&removed[0], Msg::TimezonePush { remove, .. } if remove == &[42]));
+    }
+
     fn run(input: Vec<u8>, settings: &ConfigSettings) -> (String, Vec<String>, Vec<Msg>) {
         let logged = Arc::new(Mutex::new(Vec::new()));
         let l2 = logged.clone();
