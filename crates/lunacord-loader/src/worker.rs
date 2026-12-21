@@ -2971,6 +2971,7 @@ pub fn modal_surface(
 ) {
     use crate::hooks::{click, element, frames, modal};
     crate::hooks::selectable_text::install(base);
+    crate::hooks::archive_scroll::install(base);
     let abs = |rva: u32| base + rva as usize;
     let found = (|| {
         let builders = scan.element_builders().map_err(|e| e.to_string())?;

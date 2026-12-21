@@ -2,6 +2,27 @@
 
 All notable changes to the project ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [SemVer](https://semver.org/)). Every PR adds its line under "Unreleased"; a release moves those lines under its version and date.
 
+## [Unreleased]
+
+## [1.4.17] - 2026-12-21
+
+- Synchronize author timezone records independently of message IDs, so native cached messages and newly arrived headers can show clocks without waiting for the proxy to observe those messages. Hydrate overrides directly in their owning host scope on subscription.
+
+- Run timezone commands through TimezoneDB’s owning plugin, fixing overrides lost on the next message and using the correct settings/fetch scope. Migrate overrides saved under Commands and cache the canonical store instead of rereading it on every message.
+
+## [1.4.16] - 2026-12-21
+
+- Fix archive pagination across all tabs and file filters: use normal flow with a native scroll handle for bottom anchoring on newer pages, avoiding unreachable content and blank space.
+- Record ghost pings on deleted messages that mentioned the current account, including eligible broadcast and role pings. Respect broadcast/role suppression and active-session requirements for @here; edited-only records stay out of Ghost Pinged.
+
+- Fix TimezoneDB clocks missing on proxy launches and show clocks on loaded older messages. Queue public timezone lookups after history responses to keep history loading responsive.
+
+## [1.4.15] - 2026-12-21
+
+- Restore every deleted own message in a consecutive group when the client has already removed it, preserving its original ID and timestamp.
+- Keep a red cover over deleted image-bearing rows in both red background and red text modes, using the existing safe row compositor.
+- Bound Images-filter pages to 12 entries and preview checks to four concurrent requests; avoid rescanning inline image payloads and exclude video posters from Images results.
+
 ## [1.4.14] - 2026-12-20
 
 - Renamed internal crates, modules, build scripts and command help to Lunacord; the command namespace is `/lunacord-phoenix` with the Lunacord Phoenix bot identity and bundled logo.

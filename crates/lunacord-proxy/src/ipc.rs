@@ -56,6 +56,10 @@ pub trait UiHost: Send + Sync {
         Err("no plugin chain here".into())
     }
     /// A visible row can ask the enabled WhoReacted plugin about an already known message.
+    /// Author clocks, initialized from the owning plugin store even without gateway messages.
+    fn timezone_users(&self) -> Vec<lunacord_plugins::timezone_db::UserZone> {
+        Vec::new()
+    }
     fn reactions(
         &self,
         _message: u64,
@@ -429,6 +433,7 @@ pub fn serve_connection<R: BufRead, W: Write>(
                 );
                 break end;
             }
+            Msg::TimezoneSub => break serve_timezones(&mut writer, settings),
             Msg::AvatarsSub => break serve_avatars(&mut writer, GATE_TICK),
             Msg::PicturesSub { banner } => {
                 break serve_pictures(
@@ -465,6 +470,7 @@ pub fn serve_connection<R: BufRead, W: Write>(
             | Msg::ReactionsValue { .. }
             | Msg::MenuShowValue { .. }
             | Msg::MenuGatePush { .. }
+            | Msg::TimezonePush { .. }
             | Msg::LoggerPush { .. }
             | Msg::AvatarsPush { .. }
             | Msg::PicturesPush { .. }
@@ -660,6 +666,7 @@ fn wire_mark(id: u64, mark: &lunacord_plugins::message_logger::Mark) -> ipc::Wir
     ipc::WireMark {
         id,
         deleted: mark.deleted,
+        has_images: mark.has_images,
         deleted_at: mark.deleted_at,
         channel: mark.channel_id,
         posted_at: mark.posted_at.clone(),
@@ -749,6 +756,157 @@ fn serve_logger<W: Write>(writer: &mut W, marks: &dyn Fn() -> MarkList, tick: Du
         if menu_gate::wait_changed(seen, tick) != seen {
             std::thread::sleep(GATE_DEBOUNCE);
         }
+    }
+}
+
+/// Send changes only, using bounded individual entry lines.
+#[derive(Default)]
+struct TimezonePusher {
+    sent: Option<HashMap<u64, ipc::WireTimezone>>,
+    sent_users: HashMap<u64, ipc::WireUserZone>,
+}
+impl TimezonePusher {
+    fn next(&mut self, rows: Vec<ipc::WireTimezone>, users: Vec<ipc::WireUserZone>) -> Vec<Msg> {
+        let now: HashMap<_, _> = rows.into_iter().map(|row| (row.id, row)).collect();
+        let mut lines = Vec::new();
+        if self.sent.is_none() {
+            lines.push(Msg::TimezonePush {
+                reset: true,
+                entries: vec![],
+                remove: vec![],
+                users: vec![],
+                remove_users: vec![],
+            });
+        }
+        for row in now.values() {
+            if self.sent.as_ref().and_then(|sent| sent.get(&row.id)) != Some(row) {
+                let line = Msg::TimezonePush {
+                    reset: false,
+                    entries: vec![row.clone()],
+                    remove: vec![],
+                    users: vec![],
+                    remove_users: vec![],
+                };
+                if ipc::encode_line(&line).is_ok() {
+                    lines.push(line);
+                }
+            }
+        }
+        if let Some(sent) = &self.sent {
+            let gone: Vec<_> = sent
+                .keys()
+                .filter(|id| !now.contains_key(id))
+                .copied()
+                .collect();
+            for chunk in gone.chunks(256) {
+                lines.push(Msg::TimezonePush {
+                    reset: false,
+                    entries: vec![],
+                    remove: chunk.to_vec(),
+                    users: vec![],
+                    remove_users: vec![],
+                });
+            }
+        }
+        let now_users: HashMap<_, _> = users
+            .into_iter()
+            .filter(|u| u.user != 0)
+            .map(|u| (u.user, u))
+            .collect();
+        for row in now_users.values() {
+            if self.sent_users.get(&row.user) != Some(row) {
+                lines.push(Msg::TimezonePush {
+                    reset: false,
+                    entries: vec![],
+                    remove: vec![],
+                    users: vec![row.clone()],
+                    remove_users: vec![],
+                });
+            }
+        }
+        let gone: Vec<_> = self
+            .sent_users
+            .keys()
+            .filter(|user| !now_users.contains_key(user))
+            .copied()
+            .collect();
+        for chunk in gone.chunks(256) {
+            lines.push(Msg::TimezonePush {
+                reset: false,
+                entries: vec![],
+                remove: vec![],
+                users: vec![],
+                remove_users: chunk.to_vec(),
+            });
+        }
+        self.sent_users = now_users;
+        self.sent = Some(now);
+        lines
+    }
+}
+
+fn serve_timezones(writer: &mut impl Write, settings: &ConfigSettings) -> String {
+    let mut pusher = TimezonePusher::default();
+    loop {
+        let seen = menu_gate::generation();
+        let config = Config::load(&settings.path).ok();
+        let enabled = config.as_ref().is_some_and(|cfg| {
+            cfg.is_enabled("timezone_db")
+                && cfg
+                    .plugins
+                    .get("timezone_db")
+                    .and_then(|t| t.get("showInMessages"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true)
+        });
+        let h24 = config
+            .as_ref()
+            .and_then(|cfg| cfg.plugins.get("timezone_db"))
+            .and_then(|t| t.get("use24Hour"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        let rows = if enabled {
+            lunacord_plugins::timezone_db::shared_zones()
+                .all()
+                .into_iter()
+                .map(|row| ipc::WireTimezone {
+                    id: row.id,
+                    names: row.names,
+                    zone: row.zone,
+                    h24,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let users = if enabled {
+            UI.get()
+                .map(|ui| ui.timezone_users())
+                .unwrap_or_default()
+                .into_iter()
+                .map(|row| ipc::WireUserZone {
+                    user: row.user,
+                    zone: row.zone,
+                    h24,
+                })
+                .collect()
+        } else {
+            vec![]
+        };
+        let mut lines = pusher.next(rows, users);
+        if lines.is_empty() {
+            lines.push(Msg::TimezonePush {
+                reset: false,
+                entries: vec![],
+                remove: vec![],
+                users: vec![],
+                remove_users: vec![],
+            });
+        }
+        if let Err(e) = lines.iter().try_for_each(|line| reply_to(writer, line)) {
+            return format!("timezone push: write failed: {e}");
+        }
+        menu_gate::wait_changed(seen, Duration::from_secs(1));
     }
 }
 
@@ -1049,6 +1207,48 @@ mod tests {
         msgs.iter()
             .flat_map(|m| ipc::encode_line(m).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn timezone_updates_are_deltas_and_disabling_removes_old_headers() {
+        let row = ipc::WireTimezone {
+            id: 42,
+            names: vec!["Ann".into()],
+            zone: "Asia/Tokyo".into(),
+            h24: true,
+        };
+        let mut pusher = TimezonePusher::default();
+        let first = pusher.next(vec![row.clone()], vec![]);
+        assert_eq!(first.len(), 2);
+        assert!(matches!(first[0], Msg::TimezonePush { reset: true, .. }));
+        assert!(first.iter().all(|line| ipc::encode_line(line).is_ok()));
+        assert!(pusher.next(vec![row.clone()], vec![]).is_empty());
+        let mut changed = row;
+        changed.h24 = false;
+        assert_eq!(pusher.next(vec![changed], vec![]).len(), 1);
+        let removed = pusher.next(vec![], vec![]);
+        assert!(matches!(&removed[0], Msg::TimezonePush { remove, .. } if remove == &[42]));
+    }
+
+    #[test]
+    fn timezone_author_updates_cover_locally_cached_messages_and_clear() {
+        let mut pusher = TimezonePusher::default();
+        let user = ipc::WireUserZone {
+            user: 77,
+            zone: "America/Argentina/Buenos_Aires".into(),
+            h24: true,
+        };
+        let rows = pusher.next(vec![], vec![user.clone()]);
+        assert!(
+            rows.iter().any(
+                |row| matches!(row, Msg::TimezonePush { users, .. } if users == std::slice::from_ref(&user))
+            )
+        );
+        assert!(pusher.next(vec![], vec![user]).is_empty());
+        let removed = pusher.next(vec![], vec![]);
+        assert!(removed.iter().any(
+            |row| matches!(row, Msg::TimezonePush { remove_users, .. } if remove_users == &[77])
+        ));
     }
 
     fn run(input: Vec<u8>, settings: &ConfigSettings) -> (String, Vec<String>, Vec<Msg>) {

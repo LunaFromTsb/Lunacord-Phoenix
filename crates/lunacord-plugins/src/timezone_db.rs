@@ -12,7 +12,8 @@
 //! `{"userId": "1", "timezoneId": "Europe/Berlin", "timezone": "+1"}`, 404 for a user who set none), the answer is kept for an hour and a failure pauses the lookups
 //! for five minutes. The header clock is the author's local time, `◷ 14:05`, placed after the
 //! author's name by the loader's row hook (`lunacord_loader::hooks::row_ui`, from
-//! [`shared_zones`]), in-process transport only, like MessageLatency's clock.
+//! [`shared_zones`]); proxy launches synchronize author zones over `timezone.sub`.
+//! REST history records old message authors; public lookups run later through host timers.
 //!
 //! needs: the profile popout line and the user context menu entry; the service's sign-in (to
 //! set your own zone) stays on its web page.
@@ -21,7 +22,7 @@
 //! `use24Hour` (true), `lookUp` (true; off keeps to your own list and never calls the service).
 
 use crate::bounded::Bounded;
-use crate::commands::{FnCmd, Subcommand};
+use crate::commands::{self, Args, Kept, Subcommand};
 use crate::header_marks::{HeaderMark, Mark, author_names};
 use crate::state::Shared;
 use lunacord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
@@ -37,6 +38,7 @@ const PAUSE: Duration = Duration::from_secs(300);
 /// Authors whose zone is kept, and messages whose author is remembered.
 const ZONES: usize = 2048;
 const MESSAGES: usize = 4096;
+const HISTORY_LOOKUP: &str = "timezone_history_lookup";
 const GREY: u32 = 0x949BA4;
 
 /// The clock text of `zone` (an IANA name) at `now`: `14:05`, or `2:05 PM` when `h24` is off.
@@ -111,6 +113,13 @@ struct State {
     mine: Vec<(u64, String)>,
     paused_until: Option<Instant>,
     h24: bool,
+    remote: Bounded<u64, HeaderZone>,
+    remote_users: Bounded<u64, UserZone>,
+    pending: std::collections::VecDeque<u64>,
+    mine_loaded: bool,
+    mine_stored: bool,
+    legacy_checked: bool,
+    legacy: Option<Vec<(u64, String)>>,
 }
 
 impl Default for State {
@@ -121,6 +130,13 @@ impl Default for State {
             mine: Vec::new(),
             paused_until: None,
             h24: true,
+            remote: Bounded::new(MESSAGES),
+            remote_users: Bounded::new(ZONES),
+            pending: std::collections::VecDeque::new(),
+            mine_loaded: false,
+            mine_stored: false,
+            legacy_checked: false,
+            legacy: None,
         }
     }
 }
@@ -136,13 +152,13 @@ impl State {
     }
 }
 
-fn read_mine(host: &dyn Host) -> Vec<(u64, String)> {
-    let Some(Val::Map(fields)) = host.kv_get(KV_OVERRIDES) else {
+fn decode_mine(value: Val) -> Vec<(u64, String)> {
+    let Val::Map(fields) = value else {
         return Vec::new();
     };
     let mut out: Vec<(u64, String)> = fields
         .iter()
-        .filter_map(|(k, v)| Some((k.as_str()?.parse().ok()?, v.as_str()?.to_string())))
+        .filter_map(|(k, v)| Some((k.as_str()?.parse().ok()?, valid_zone(v.as_str()?)?)))
         .collect();
     out.sort();
     out
@@ -156,11 +172,130 @@ fn write_mine(host: &mut dyn Host, mine: &[(u64, String)]) {
     host.kv_set(KV_OVERRIDES, Val::Map(map));
 }
 
+/// A known message's timezone, synchronized to proxy-mode renderers. The renderer
+/// computes the current time locally, so the clock does not freeze at synchronization.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeaderZone {
+    pub id: u64,
+    pub names: Vec<String>,
+    pub zone: String,
+    pub h24: bool,
+}
+
+/// One author's timezone, also usable for native messages loaded entirely from local cache.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UserZone {
+    pub user: u64,
+    pub zone: String,
+    pub h24: bool,
+}
+
 /// The header clocks of the built-in plugin, which the loader's row hook reads.
 #[derive(Clone, Default)]
 pub struct Zones(Shared<State>);
 
 impl Zones {
+    pub fn users(&self) -> Vec<UserZone> {
+        let st = self.0.lock();
+        let mut known: std::collections::BTreeMap<_, _> = st
+            .found
+            .iter()
+            .filter_map(|(&user, found)| Some((user, found.zone.clone()?)))
+            .collect();
+        for (user, zone) in st
+            .legacy
+            .as_ref()
+            .filter(|_| !st.mine_stored)
+            .unwrap_or(&st.mine)
+        {
+            known.insert(*user, zone.clone());
+        }
+        known
+            .into_iter()
+            .map(|(user, zone)| UserZone {
+                user,
+                zone,
+                h24: st.h24,
+            })
+            .collect()
+    }
+    pub fn of_author(&self, user: u64) -> Option<HeaderMark> {
+        let st = self.0.lock();
+        let remote = st.remote_users.get(&user);
+        let zone = remote
+            .map(|row| row.zone.clone())
+            .or_else(|| st.zone_of(user))?;
+        let h24 = remote.map_or(st.h24, |row| row.h24);
+        Some(HeaderMark {
+            names: vec![],
+            mark: Mark {
+                text: format!(
+                    "\u{25F7} {}",
+                    clock_text(&zone, jiff::Timestamp::now(), h24)?
+                ),
+                color: GREY,
+            },
+        })
+    }
+    pub fn apply_users(&self, reset: bool, users: &[UserZone], remove: &[u64]) {
+        let mut st = self.0.lock();
+        if reset {
+            st.remote_users = Bounded::new(ZONES);
+        }
+        for row in users {
+            if row.user != 0 && valid_zone(&row.zone).is_some() {
+                st.remote_users.put(row.user, row.clone());
+            }
+        }
+        for user in remove {
+            st.remote_users.remove(user);
+        }
+    }
+
+    /// Known history and live messages with an available author timezone.
+    pub fn all(&self) -> Vec<HeaderZone> {
+        let st = self.0.lock();
+        let mut rows: Vec<_> = st
+            .authors
+            .iter()
+            .filter_map(|(&id, (author, names))| {
+                Some(HeaderZone {
+                    id,
+                    names: names.clone(),
+                    zone: st.zone_of(*author)?,
+                    h24: st.h24,
+                })
+            })
+            .collect();
+        rows.sort_by_key(|row| row.id);
+        rows
+    }
+
+    /// Apply proxy updates and return only IDs whose headers changed.
+    pub fn apply_remote(&self, reset: bool, rows: &[HeaderZone], remove: &[u64]) -> Vec<u64> {
+        let mut st = self.0.lock();
+        let mut dirty = Vec::new();
+        if reset {
+            dirty.extend(st.remote.iter().map(|(&id, _)| id));
+            st.remote = Bounded::new(MESSAGES);
+        }
+        for row in rows {
+            if valid_zone(&row.zone).is_some() && st.remote.get(&row.id) != Some(row) {
+                dirty.push(row.id);
+                let (_, evicted) = st.remote.put(row.id, row.clone());
+                dirty.extend(evicted.into_iter().map(|(id, _)| id));
+            }
+        }
+        for id in remove {
+            if st.remote.get(id).is_some() {
+                dirty.push(*id);
+            }
+            st.remote.remove(id);
+        }
+        dirty.sort_unstable();
+        dirty.dedup();
+        dirty
+    }
     /// What message `id`'s header gets: its author's local time now.
     pub fn of_message(&self, id: u64) -> Option<HeaderMark> {
         self.of_message_at(id, jiff::Timestamp::now())
@@ -168,6 +303,15 @@ impl Zones {
 
     fn of_message_at(&self, id: u64, now: jiff::Timestamp) -> Option<HeaderMark> {
         let st = self.0.lock();
+        if let Some(remote) = st.remote.get(&id) {
+            return Some(HeaderMark {
+                names: remote.names.clone(),
+                mark: Mark {
+                    text: format!("\u{25F7} {}", clock_text(&remote.zone, now, remote.h24)?),
+                    color: GREY,
+                },
+            });
+        }
         let (author, names) = st.authors.get(&id)?;
         let text = clock_text(&st.zone_of(*author)?, now, st.h24)?;
         Some(HeaderMark {
@@ -186,6 +330,7 @@ pub fn shared_zones() -> Zones {
 }
 
 pub struct TimezoneDb {
+    prepared: Kept,
     manifest: Manifest,
     state: Shared<State>,
 }
@@ -202,6 +347,7 @@ impl TimezoneDb {
 
     fn with_state(state: Shared<State>) -> TimezoneDb {
         TimezoneDb {
+            prepared: Shared::default(),
             manifest: {
                 let mut m = Manifest::new(
                     PLUGIN_ID,
@@ -263,91 +409,180 @@ impl TimezoneDb {
 
     /// The `/lunacord-phoenix timezone` command. Register it with `Commands::with`.
     pub fn command(&self) -> Box<dyn Subcommand> {
-        let plugin = TimezoneDb {
-            manifest: self.manifest.clone(),
-            state: self.state.clone(),
-        };
-        FnCmd::new(
+        commands::kept_answer(
             PLUGIN_ID,
             "timezone",
             "Show or set the timezone of a user (your own list wins over TimezoneDB)",
-            move |host, args| {
-                if let Some(filter) = args.get("zones") {
-                    let filter = if filter.eq_ignore_ascii_case("all") { "" } else { filter };
-                    let names: Vec<_> = jiff::tz::db().available()
-                        .filter(|name| name.to_string().to_ascii_lowercase().contains(&filter.to_ascii_lowercase()))
-                        .collect();
-                    let shown = names.iter().take(30).map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ");
-                    return format!("Valid IANA timezone names ({} matches): {shown}\nUse `zones:Europe/` or another region to filter. Full list: https://lunafromtsb.github.io/Lunacord-Phoenix/plugins/TimezoneDB/", names.len());
-                }
-                let mine = read_mine(host);
-                plugin.state.lock().mine = mine.clone();
-                let Some(typed) = args.get("user") else {
-                    if mine.is_empty() {
-                        return "No timezones of your own yet. `/lunacord-phoenix timezone user:<id> \
+            &self.prepared,
+        )
+        .option(
+            "zones",
+            "List valid timezone names: all or a region such as Europe/",
+            false,
+        )
+        .option("user", "User id or mention", false)
+        .option("zone", "Timezone name, like Europe/Berlin, or clear", false)
+        .boxed()
+    }
+    /// Read and write only under TimezoneDB's host scope, never the commands scope.
+    fn sync_mine(&self, host: &mut dyn Host) {
+        let load = !self.state.lock().mine_loaded;
+        let saved = if load {
+            host.kv_get(KV_OVERRIDES)
+        } else {
+            None
+        };
+        let write = {
+            let mut state = self.state.lock();
+            if load {
+                state.mine_stored = matches!(saved, Some(Val::Map(_)));
+                state.mine = saved.map(decode_mine).unwrap_or_default();
+                state.mine_loaded = true;
+            }
+            if state.mine_stored {
+                state.legacy = None;
+                None
+            } else if let Some(legacy) = state.legacy.take() {
+                state.mine = legacy;
+                state.mine_stored = true;
+                Some(state.mine.clone())
+            } else {
+                None
+            }
+        };
+        if let Some(mine) = write {
+            write_mine(host, &mine);
+        }
+    }
+
+    fn answer(&self, host: &mut dyn Host, args: &Args) -> String {
+        if let Some(filter) = args.get("zones") {
+            let filter = if filter.eq_ignore_ascii_case("all") {
+                ""
+            } else {
+                filter
+            };
+            let names: Vec<_> = jiff::tz::db()
+                .available()
+                .filter(|name| {
+                    name.to_string()
+                        .to_ascii_lowercase()
+                        .contains(&filter.to_ascii_lowercase())
+                })
+                .collect();
+            let shown = names
+                .iter()
+                .take(30)
+                .map(|n| format!("`{n}`"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return format!(
+                "Valid IANA timezone names ({} matches): {shown}\nUse `zones:Europe/` or another region to filter. Full list: https://lunafromtsb.github.io/Lunacord-Phoenix/plugins/TimezoneDB/",
+                names.len()
+            );
+        }
+        self.sync_mine(host);
+        let mine = self.state.lock().mine.clone();
+        let Some(typed) = args.get("user") else {
+            if mine.is_empty() {
+                return "No timezones of your own yet. `/lunacord-phoenix timezone user:<id> \
                                 zone:Europe/Berlin` sets one, `zone:clear` removes it. \
                                 Valid names include `Europe/London`, `America/New_York`, `Asia/Kolkata`, \
                                 `Asia/Tokyo`, `Australia/Sydney`, `Etc/UTC`. Use `zones:all` to list names."
                             .into();
-                    }
-                    let now = jiff::Timestamp::now();
-                    let h24 = Opts::read(host).h24;
-                    let mut out = format!("**{} timezones of your own**", mine.len());
-                    for (id, zone) in &mine {
-                        let time = clock_text(zone, now, h24).unwrap_or_default();
-                        out.push_str(&format!("\n- <@{id}> {zone} ({time})"));
-                    }
-                    return out;
-                };
-                let Some(user) = user_id(typed) else {
-                    return "`user` must be a user id or a mention.".into();
-                };
-                if let Some(zone) = args.get("zone") {
-                    let mut mine = mine;
-                    if zone.trim().eq_ignore_ascii_case("clear") {
-                        mine.retain(|(id, _)| *id != user);
-                        write_mine(host, &mine);
-                        plugin.state.lock().mine = mine;
-                        return format!("Removed the timezone of <@{user}>.");
-                    }
-                    let Some(zone) = valid_zone(zone) else {
-                        return format!(
-                            "`{}` is not a timezone name. Use one like `Europe/Berlin` or `America/New_York`.",
-                            zone.trim()
-                        );
-                    };
-                    mine.retain(|(id, _)| *id != user);
-                    mine.push((user, zone.clone()));
-                    mine.sort();
-                    write_mine(host, &mine);
-                    plugin.state.lock().mine = mine;
-                    return format!("<@{user}> is now in {zone}.");
+            }
+            let now = jiff::Timestamp::now();
+            let h24 = Opts::read(host).h24;
+            let mut out = format!("**{} timezones of your own**", mine.len());
+            for (id, zone) in &mine {
+                let time = clock_text(zone, now, h24).unwrap_or_default();
+                out.push_str(&format!("\n- <@{id}> {zone} ({time})"));
+            }
+            return out;
+        };
+        let Some(user) = user_id(typed) else {
+            return "`user` must be a user id or a mention.".into();
+        };
+        if let Some(zone) = args.get("zone") {
+            let mut mine = mine;
+            if zone.trim().eq_ignore_ascii_case("clear") {
+                mine.retain(|(id, _)| *id != user);
+                write_mine(host, &mine);
+                {
+                    let mut state = self.state.lock();
+                    state.mine = mine;
+                    state.mine_stored = true;
+                    state.mine_loaded = true;
                 }
-                let opts = Opts::read(host);
-                let own = mine.iter().find(|(id, _)| *id == user).map(|(_, z)| z.clone());
-                let (zone, from) = match own {
-                    Some(z) => (Some(z), "your list"),
-                    None if opts.look_up => (plugin.look_up(host, user), "TimezoneDB"),
-                    None => (None, "your list"),
-                };
-                match zone {
-                    Some(z) => format!(
-                        "<@{user}>: {z}, {} now (from {from}).",
-                        clock_text(&z, jiff::Timestamp::now(), opts.h24).unwrap_or_default()
-                    ),
-                    None => format!("No timezone known for <@{user}>."),
-                }
-            },
-        )
-        .option("zones", "List valid timezone names: all or a region such as Europe/", false)
-        .option("user", "User id or mention", false)
-        .option(
-            "zone",
-            "Timezone name, like Europe/Berlin, or clear",
-            false,
-        )
-        .boxed()
+                return format!("Removed the timezone of <@{user}>.");
+            }
+            let Some(zone) = valid_zone(zone) else {
+                return format!(
+                    "`{}` is not a timezone name. Use one like `Europe/Berlin` or `America/New_York`.",
+                    zone.trim()
+                );
+            };
+            mine.retain(|(id, _)| *id != user);
+            mine.push((user, zone.clone()));
+            mine.sort();
+            write_mine(host, &mine);
+            {
+                let mut state = self.state.lock();
+                state.mine = mine;
+                state.mine_stored = true;
+                state.mine_loaded = true;
+            }
+            return format!("<@{user}> is now in {zone}.");
+        }
+        let opts = Opts::read(host);
+        let own = mine
+            .iter()
+            .find(|(id, _)| *id == user)
+            .map(|(_, z)| z.clone());
+        let (zone, from) = match own {
+            Some(z) => (Some(z), "your list"),
+            None if opts.look_up => (self.look_up(host, user), "TimezoneDB"),
+            None => (None, "your list"),
+        };
+        match zone {
+            Some(z) => format!(
+                "<@{user}>: {z}, {} now (from {from}).",
+                clock_text(&z, jiff::Timestamp::now(), opts.h24).unwrap_or_default()
+            ),
+            None => format!("No timezone known for <@{user}>."),
+        }
     }
+}
+
+fn recover_legacy_for(state: &Shared<State>, host: &dyn Host) {
+    if host.plugin_enabled(PLUGIN_ID) == Some(false) {
+        return;
+    }
+    {
+        let mut state = state.lock();
+        if state.mine_stored || state.legacy_checked {
+            return;
+        }
+        state.legacy_checked = true;
+    }
+    if let Some(value) = host.kv_get(KV_OVERRIDES) {
+        let mine = decode_mine(value);
+        if !mine.is_empty() {
+            state.lock().legacy = Some(mine);
+        }
+    }
+}
+
+/// Import v1.4.16 and earlier overrides from the Commands-owned store once, without
+/// granting TimezoneDB access to another plugin's storage or changing the Host API.
+pub fn recover_legacy_command_store(host: &dyn Host) {
+    recover_legacy_for(&shared_zones().0, host);
+}
+
+/// Hydrate saved overrides in the owning host scope before the proxy publishes author zones.
+/// This also works when every visible message came from the client's local cache.
+pub fn hydrate_overrides(host: &mut dyn Host) {
+    TimezoneDb::builtin().sync_mine(host);
 }
 
 impl Default for TimezoneDb {
@@ -356,18 +591,29 @@ impl Default for TimezoneDb {
     }
 }
 
+fn is_history(method: &str, route: &str) -> bool {
+    let path = route.split('?').next().unwrap_or_default();
+    let parts: Vec<_> = path.trim_matches('/').split('/').collect();
+    method == "GET" && matches!(parts.as_slice(), ["channels", _, "messages"])
+}
+
 impl Plugin for TimezoneDb {
     fn manifest(&self) -> &Manifest {
         &self.manifest
     }
 
     fn wants(&self, event: &EventKind) -> bool {
-        matches!(
-            event,
-            EventKind::Dispatch {
-                name: "MESSAGE_CREATE"
+        match event {
+            EventKind::Dispatch { name } => {
+                matches!(
+                    *name,
+                    "READY" | "RESUMED" | "MESSAGE_CREATE" | lunacord_core::plugin::TIMER_EVENT
+                )
             }
-        )
+            EventKind::RestRequest { method, route } => commands::is_interaction(method, route),
+            EventKind::RestResponse { method, route } => is_history(method, route),
+            _ => false,
+        }
     }
 
     fn wants_gateway(&self) -> bool {
@@ -375,6 +621,86 @@ impl Plugin for TimezoneDb {
     }
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
+        self.sync_mine(host);
+        if let Event::RestRequest {
+            method,
+            route,
+            body: Some(body),
+        } = &event
+            && commands::is_interaction(method, route)
+            && let Some(call) = commands::invocation(body)
+            && call.sub == "timezone"
+        {
+            let args = Args {
+                options: call.options.into_iter().collect(),
+            };
+            *self.prepared.lock() = Some(self.answer(host, &args));
+            return Verdict::Pass;
+        }
+        if let Event::RestResponse {
+            method,
+            route,
+            status: 200,
+            body,
+        } = &event
+            && is_history(method, route)
+        {
+            let opts = Opts::read(host);
+            if !opts.in_messages {
+                return Verdict::Pass;
+            }
+            let schedule = {
+                let mut st = self.state.lock();
+                st.h24 = opts.h24;
+                for message in body.as_list() {
+                    let (Some(id), Some(author)) =
+                        (message.id_at(&["id"]), message.id_at(&["author", "id"]))
+                    else {
+                        continue;
+                    };
+                    if message.at(&["author", "bot"]).and_then(Val::as_bool) == Some(true) {
+                        continue;
+                    }
+                    st.authors.put(id, (author, author_names(message)));
+                    if opts.look_up
+                        && st.zone_of(author).is_none()
+                        && !st.pending.contains(&author)
+                        && st.pending.len() < ZONES
+                    {
+                        st.pending.push_back(author);
+                    }
+                }
+                !st.pending.is_empty()
+            };
+            if schedule {
+                host.cancel_schedule(HISTORY_LOOKUP);
+                if host.schedule(1, HISTORY_LOOKUP).is_err() {
+                    self.state.lock().pending.clear();
+                }
+            }
+            return Verdict::Pass;
+        }
+        if let Event::Dispatch {
+            name: lunacord_core::plugin::TIMER_EVENT,
+            payload,
+            ..
+        } = &event
+            && payload.str_at(&["d", "tag"]) == Some(HISTORY_LOOKUP)
+        {
+            let opts = Opts::read(host);
+            if !opts.in_messages || !opts.look_up {
+                self.state.lock().pending.clear();
+                return Verdict::Pass;
+            }
+            let author = self.state.lock().pending.pop_front();
+            if let Some(author) = author {
+                self.look_up(host, author);
+            }
+            if !self.state.lock().pending.is_empty() {
+                let _ = host.schedule(100, HISTORY_LOOKUP);
+            }
+            return Verdict::Pass;
+        }
         let Event::Dispatch {
             name: "MESSAGE_CREATE",
             payload,
@@ -396,7 +722,6 @@ impl Plugin for TimezoneDb {
         {
             let mut st = self.state.lock();
             st.h24 = opts.h24;
-            st.mine = read_mine(host);
             st.authors.put(id, (author, author_names(d)));
         }
         let has_own = self.state.lock().mine.iter().any(|(u, _)| *u == author);
@@ -434,7 +759,7 @@ mod tests {
     }
 
     fn run(p: &TimezoneDb, h: &mut Rec, options: &[(&str, &str)]) -> String {
-        p.command().run(
+        p.answer(
             h,
             &Args {
                 options: options
@@ -580,5 +905,274 @@ mod tests {
         assert!(run(&p, &mut off, &[("user", "5")]).contains("No timezone known"));
         assert!(off.fetch_calls.is_empty());
         assert_eq!(p.manifest().fetch, [API_HOST]);
+    }
+    fn history(p: &TimezoneDb, h: &mut Rec, text: &str) {
+        let mut body = j(text);
+        assert_eq!(
+            p.on_event(
+                h,
+                Event::RestResponse {
+                    method: "GET",
+                    route: "/channels/5/messages",
+                    status: 200,
+                    body: &mut body,
+                }
+            ),
+            Verdict::Pass
+        );
+    }
+
+    #[test]
+    fn old_messages_and_later_overrides_reach_proxy_snapshots() {
+        let p = TimezoneDb::new();
+        let mut h = Rec::default().with("lookUp", Val::Bool(false));
+        history(
+            &p,
+            &mut h,
+            r#"[{"id":"801","author":{"id":"77","username":"ann"}},{"id":"802","author":{"id":"77","global_name":"Ann"}}]"#,
+        );
+        let zones = Zones(p.state.clone());
+        assert!(zones.all().is_empty());
+        run(
+            &p,
+            &mut h,
+            &[("user", "77"), ("zone", "America/Argentina/Buenos_Aires")],
+        );
+        let rows = zones.all();
+        assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), [801, 802]);
+        assert_eq!(rows[0].names, ["ann"]);
+        let renderer = Zones::default();
+        assert_eq!(renderer.apply_remote(true, &rows, &[]), [801, 802]);
+        assert_eq!(
+            renderer.of_message_at(801, at(NOW)).unwrap().mark.text,
+            "\u{25F7} 10:05"
+        );
+        assert_eq!(
+            renderer
+                .of_message_at(801, at("2026-12-20T13:06:00Z"))
+                .unwrap()
+                .mark
+                .text,
+            "\u{25F7} 10:06"
+        );
+        assert!(renderer.apply_remote(false, &rows, &[]).is_empty());
+        assert_eq!(renderer.apply_remote(false, &[], &[801]), [801]);
+        assert!(renderer.of_message(801).is_none());
+        assert_eq!(renderer.apply_remote(true, &[], &[]), [802]);
+        assert!(h.fetch_calls.is_empty());
+    }
+
+    #[test]
+    fn history_lookups_are_deferred_and_deduplicated() {
+        let p = TimezoneDb::new();
+        let mut h = Rec::default().answer_fetch(
+            "GET",
+            &format!("https://{API_HOST}/api/user/77"),
+            200,
+            r#"{"timezoneId":"Asia/Tokyo"}"#,
+        );
+        history(
+            &p,
+            &mut h,
+            r#"[{"id":"901","author":{"id":"77","username":"ann"}},{"id":"902","author":{"id":"77","username":"ann"}}]"#,
+        );
+        assert!(
+            h.fetch_calls.is_empty(),
+            "history response never waits on the service"
+        );
+        assert_eq!(h.scheduled, [(1, HISTORY_LOOKUP.to_string())]);
+        assert_eq!(p.state.lock().pending.len(), 1);
+        let mut frame = Rec::timer_frame(HISTORY_LOOKUP);
+        p.on_event(
+            &mut h,
+            Event::Dispatch {
+                name: lunacord_core::plugin::TIMER_EVENT,
+                payload: &mut frame,
+                extra: &mut vec![],
+            },
+        );
+        assert_eq!(h.fetch_calls.len(), 1);
+        assert_eq!(Zones(p.state.clone()).all().len(), 2);
+        assert!(p.state.lock().pending.is_empty());
+    }
+
+    #[test]
+    fn malformed_zones_and_disabled_history_do_not_create_clocks() {
+        let renderer = Zones::default();
+        assert!(
+            renderer
+                .apply_remote(
+                    false,
+                    &[HeaderZone {
+                        id: 1,
+                        names: vec![],
+                        zone: "Mars/Base".into(),
+                        h24: true
+                    }],
+                    &[]
+                )
+                .is_empty()
+        );
+        let p = TimezoneDb::new();
+        let mut h = Rec::default().with("showInMessages", Val::Bool(false));
+        history(&p, &mut h, r#"[{"id":"801","author":{"id":"77"}}]"#);
+        assert_eq!(p.state.lock().authors.len(), 0);
+        assert!(h.scheduled.is_empty());
+        assert!(p.wants(&EventKind::RestResponse {
+            method: "GET",
+            route: "/channels/5/messages?before=9"
+        }));
+        assert!(!p.wants(&EventKind::RestResponse {
+            method: "GET",
+            route: "/channels/5/messages/7"
+        }));
+    }
+    fn owned_command(
+        p: &TimezoneDb,
+        owner: &mut Rec,
+        framework: &mut Rec,
+        options: &[(&str, &str)],
+    ) -> String {
+        let options: Vec<_> = options
+            .iter()
+            .map(|(name, value)| serde_json::json!({"name":name,"type":3,"value":value}))
+            .collect();
+        let mut body = Val::from_json(serde_json::json!({
+            "application_id": commands::APP_ID, "type":2,
+            "data":{"name":commands::COMMAND_NAME,"options":[{"name":"timezone","type":1,"options":options}]}
+        }));
+        assert!(p.wants(&EventKind::RestRequest {
+            method: "POST",
+            route: "/interactions"
+        }));
+        assert_eq!(
+            p.on_event(
+                owner,
+                Event::RestRequest {
+                    method: "POST",
+                    route: "/interactions",
+                    body: Some(&mut body)
+                }
+            ),
+            Verdict::Pass
+        );
+        p.command().run(
+            framework,
+            &Args {
+                options: Default::default(),
+            },
+        )
+    }
+
+    #[test]
+    fn command_uses_owner_storage_and_survives_messages_and_restart() {
+        let p = TimezoneDb::new();
+        let mut owner = Rec::default().with("use24Hour", Val::Bool(false));
+        let mut commands = Rec::default();
+        assert!(
+            owned_command(
+                &p,
+                &mut owner,
+                &mut commands,
+                &[("user", "77"), ("zone", "America/Argentina/Buenos_Aires")]
+            )
+            .contains("Buenos_Aires")
+        );
+        assert!(
+            commands.kv.is_empty(),
+            "the commands plugin must never own timezone storage"
+        );
+        assert!(owner.kv.contains_key(KV_OVERRIDES));
+        create(&p, &mut owner, 990, 77);
+        assert_eq!(
+            Zones(p.state.clone())
+                .of_message_at(990, at(NOW))
+                .unwrap()
+                .mark
+                .text,
+            "\u{25F7} 10:05 AM"
+        );
+        let restarted = TimezoneDb::new();
+        create(&restarted, &mut owner, 991, 77);
+        assert_eq!(
+            Zones(restarted.state.clone()).all()[0].zone,
+            "America/Argentina/Buenos_Aires"
+        );
+        assert!(owner.fetch_calls.is_empty());
+        assert!(
+            owned_command(
+                &restarted,
+                &mut owner,
+                &mut commands,
+                &[("user", "77"), ("zone", "clear")]
+            )
+            .contains("Removed")
+        );
+        assert!(Zones(restarted.state.clone()).all().is_empty());
+    }
+
+    #[test]
+    fn old_command_store_migrates_without_overriding_an_explicit_clear() {
+        let p = TimezoneDb::new();
+        let mut owner = Rec::default().with("lookUp", Val::Bool(false));
+        let mut commands = Rec::default();
+        commands.kv.insert(
+            KV_OVERRIDES.into(),
+            j(r#"{"77":"America/Argentina/Buenos_Aires"}"#),
+        );
+        create(&p, &mut owner, 900, 77);
+        recover_legacy_for(&p.state, &commands);
+        create(&p, &mut owner, 901, 77);
+        assert_eq!(
+            Zones(p.state.clone()).all().len(),
+            2,
+            "migration restores clocks on already loaded messages too"
+        );
+        assert!(owner.kv.contains_key(KV_OVERRIDES));
+        owned_command(
+            &p,
+            &mut owner,
+            &mut commands,
+            &[("user", "77"), ("zone", "clear")],
+        );
+        let restarted = TimezoneDb::new();
+        recover_legacy_for(&restarted.state, &commands);
+        create(&restarted, &mut owner, 902, 77);
+        assert!(
+            Zones(restarted.state.clone()).all().is_empty(),
+            "cleared canonical storage wins over an old legacy copy"
+        );
+    }
+    #[test]
+    fn configured_author_clocks_do_not_require_any_observed_message() {
+        let p = TimezoneDb::new();
+        let mut owner = Rec::default();
+        let mut framework = Rec::default();
+        owned_command(
+            &p,
+            &mut owner,
+            &mut framework,
+            &[("user", "77"), ("zone", "America/Argentina/Buenos_Aires")],
+        );
+        let local = Zones(p.state.clone());
+        assert!(
+            local.all().is_empty(),
+            "no message IDs have crossed the proxy"
+        );
+        let users = local.users();
+        assert_eq!(users.len(), 1);
+        let renderer = Zones::default();
+        renderer.apply_users(true, &users, &[]);
+        assert!(
+            renderer
+                .of_author(77)
+                .unwrap()
+                .mark
+                .text
+                .starts_with("\u{25F7} ")
+        );
+        assert!(renderer.of_message(999).is_none());
+        renderer.apply_users(false, &[], &[77]);
+        assert!(renderer.of_author(77).is_none());
     }
 }

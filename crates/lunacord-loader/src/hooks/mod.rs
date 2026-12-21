@@ -788,3 +788,9 @@ mod tests {
 }
 
 pub mod selectable_text;
+
+/// TimezoneDB headers synchronized from the proxy.
+pub mod timezones;
+
+/// Native scroll anchoring for the message archive.
+pub mod archive_scroll;

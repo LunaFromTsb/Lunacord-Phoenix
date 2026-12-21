@@ -97,7 +97,9 @@ impl eframe::App for Logs {
                     let matches_tab = match self.tab {
                         0 => kind == "deleted",
                         1 => kind == "edited",
-                        _ => row["ghost_pinged"].as_bool() == Some(true),
+                        _ => {
+                            row["kind"] == "deleted" && row["ghost_pinged"].as_bool() == Some(true)
+                        }
                     };
                     matches_tab
                         && (filter.is_empty() || row.to_string().to_lowercase().contains(&filter))

@@ -23,6 +23,54 @@ pub const LINK_CLICK_OFFSET: usize = 66 << 20;
 /// Building client elements for thousands of archived messages on every keystroke/render can
 /// freeze Discord. Keep the UI tree bounded; the archive on disk remains complete.
 const VISIBLE_LIMIT: usize = 100;
+const IMAGE_PAGE_LIMIT: usize = 12;
+const PREVIEW_CONCURRENCY: usize = 4;
+
+fn page_size(file_type: usize) -> usize {
+    if file_type == 1 {
+        IMAGE_PAGE_LIMIT
+    } else {
+        VISIBLE_LIMIT
+    }
+}
+
+fn query_page_size(filter: &str) -> usize {
+    let kind = filter
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("type:")?
+                .split_whitespace()
+                .next()?
+                .parse::<usize>()
+                .ok()
+        })
+        .unwrap_or(0);
+    page_size(kind)
+}
+
+struct PreviewPermit<'a>(&'a std::sync::atomic::AtomicUsize);
+impl Drop for PreviewPermit<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+fn reserve_preview(active: &std::sync::atomic::AtomicUsize) -> Option<PreviewPermit<'_>> {
+    let mut count = active.load(std::sync::atomic::Ordering::Acquire);
+    loop {
+        if count >= PREVIEW_CONCURRENCY {
+            return None;
+        }
+        match active.compare_exchange_weak(
+            count,
+            count + 1,
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Acquire,
+        ) {
+            Ok(_) => return Some(PreviewPermit(active)),
+            Err(current) => count = current,
+        }
+    }
+}
 type CachedPage = (usize, usize, bool, usize, String, Arc<[Value]>);
 
 #[derive(Default)]
@@ -428,11 +476,16 @@ pub fn preview_status(url: &str) -> Option<bool> {
     if let Some(status) = status.get(url) {
         return *status;
     }
+    static ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let permit = reserve_preview(&ACTIVE)?;
     status.insert(url.to_owned(), None);
+    drop(status);
     let url = url.to_owned();
-    let _ = std::thread::Builder::new()
+    let failed_url = url.clone();
+    let spawned = std::thread::Builder::new()
         .name("lunacord-image-check".into())
         .spawn(move || {
+            let _permit = permit;
             let agent: ureq::Agent = ureq::Agent::config_builder()
                 .timeout_global(Some(Duration::from_secs(10)))
                 .proxy(None)
@@ -448,6 +501,12 @@ pub fn preview_status(url: &str) -> Option<bool> {
                 .unwrap_or_else(|e| e.into_inner())
                 .insert(url, Some(ready));
         });
+    if spawned.is_err() {
+        statuses
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&failed_url);
+    }
     None
 }
 
@@ -621,11 +680,15 @@ pub fn consume(event: &Outgoing) -> bool {
                 action if action.starts_with("type-") => {
                     archive.file_type = action[5..].parse::<usize>().unwrap_or(0).min(5);
                     archive.page = 0;
+                    archive.start_at_bottom = false;
+                    archive.scroll_epoch = archive.scroll_epoch.wrapping_add(1);
                     archive.cached = None;
                 }
                 "messages-only" => {
                     archive.messages_only = !archive.messages_only;
                     archive.page = 0;
+                    archive.start_at_bottom = false;
+                    archive.scroll_epoch = archive.scroll_epoch.wrapping_add(1);
                     archive.cached = None;
                 }
                 "deleted" => archive.tab = 0,
@@ -638,6 +701,7 @@ pub fn consume(event: &Outgoing) -> bool {
             }
             if matches!(action.as_str(), "deleted" | "edited" | "ghost" | "sort") {
                 archive.page = 0;
+                archive.start_at_bottom = false;
             }
             true
         }
@@ -778,6 +842,7 @@ fn prepare_media(row: &mut Value) {
 }
 
 pub struct Snapshot {
+    pub page_size: usize,
     pub scroll_epoch: u64,
     pub loading: bool,
     pub start_at_bottom: bool,
@@ -810,9 +875,11 @@ pub fn snapshot(filter: &str, username: &str) -> Snapshot {
         .is_some_and(|cached| cached.4 != filter)
     {
         archive.page = 0;
+        archive.start_at_bottom = false;
         archive.scroll_epoch = archive.scroll_epoch.wrapping_add(1);
     }
     let visible_len = archive.visible_len();
+    let page_size = page_size(archive.file_type);
     let cache_is_current = archive.cached.as_ref().is_some_and(
         |(count, tab, oldest, cached_page, cached_filter, _)| {
             *count == visible_len
@@ -825,7 +892,7 @@ pub fn snapshot(filter: &str, username: &str) -> Snapshot {
     if !cache_is_current {
         let total = count_matches(&archive.rows[..visible_len], archive.tab, &filter);
         archive.matched_total = total;
-        let pages = total.div_ceil(VISIBLE_LIMIT).max(1);
+        let pages = total.div_ceil(page_size).max(1);
         archive.page = archive.page.min(pages - 1);
         let rows = select(
             &archive.rows[..visible_len],
@@ -852,9 +919,10 @@ pub fn snapshot(filter: &str, username: &str) -> Snapshot {
     let first = if total == 0 {
         0
     } else {
-        archive.page * VISIBLE_LIMIT + 1
+        archive.page * page_size + 1
     };
     Snapshot {
+        page_size,
         scroll_epoch: archive.scroll_epoch,
         loading: !archive.loaded,
         start_at_bottom: archive.start_at_bottom,
@@ -886,7 +954,7 @@ fn count_matches(rows: &[Value], tab: usize, filter: &str) -> usize {
             let selected = match tab {
                 0 => row["kind"] == "deleted",
                 1 => row["kind"] == "edited",
-                _ => row["ghost_pinged"].as_bool() == Some(true),
+                _ => row["kind"] == "deleted" && row["ghost_pinged"].as_bool() == Some(true),
             };
             selected && (filter.is_empty() || matches_filter(row, filter))
         })
@@ -896,6 +964,7 @@ fn count_matches(rows: &[Value], tab: usize, filter: &str) -> usize {
 fn select(rows: &[Value], tab: usize, oldest: bool, filter: &str, page: usize) -> Vec<Value> {
     let authors = author_cache().lock().unwrap_or_else(|e| e.into_inner());
     let filter = filter.trim().to_lowercase();
+    let limit = query_page_size(&filter);
     let iter: Box<dyn Iterator<Item = &Value>> = if oldest {
         Box::new(rows.iter())
     } else {
@@ -908,12 +977,12 @@ fn select(rows: &[Value], tab: usize, oldest: bool, filter: &str, page: usize) -
         let selected = match tab {
             0 => row["kind"] == "deleted",
             1 => row["kind"] == "edited",
-            _ => row["ghost_pinged"].as_bool() == Some(true),
+            _ => row["kind"] == "deleted" && row["ghost_pinged"].as_bool() == Some(true),
         };
         selected && (filter.is_empty() || matches_filter(row, &filter))
     })
-    .skip(page * VISIBLE_LIMIT)
-    .take(VISIBLE_LIMIT)
+    .skip(page * limit)
+    .take(limit)
     .cloned()
     .collect()
 }
@@ -1048,6 +1117,20 @@ fn has_text_only_content(row: &Value) -> bool {
 
 pub fn has_file_type(row: &Value, kind: usize) -> bool {
     fn classify(name: &str, mime: &str) -> usize {
+        // Large inline archived images must be classified from their short MIME header,
+        // never lowercased or scanned as multi-megabyte filenames on the render thread.
+        if let Some(data) = name.strip_prefix("data:") {
+            let mime = data.split(';').next().unwrap_or("");
+            return if mime.starts_with("image/") {
+                1
+            } else if mime.starts_with("video/") {
+                2
+            } else if mime.starts_with("audio/") {
+                3
+            } else {
+                5
+            };
+        }
         let name = name.split('?').next().unwrap_or(name).to_lowercase();
         let ext = name.rsplit('.').next().unwrap_or("");
         if mime.starts_with("image/")
@@ -1092,7 +1175,11 @@ pub fn has_file_type(row: &Value, kind: usize) -> bool {
         })
         || row["message"]["embeds"].as_array().is_some_and(|items| {
             items.iter().any(|item| match kind {
-                1 => item["image"].is_object() || item["thumbnail"].is_object(),
+                1 => {
+                    let gif = item["type"].as_str() == Some("gifv");
+                    let video = item["video"].is_object() || item["type"].as_str() == Some("video");
+                    (gif || !video) && (item["image"].is_object() || item["thumbnail"].is_object())
+                }
                 2 => item["video"].is_object(),
                 _ => false,
             })
@@ -1131,6 +1218,63 @@ fn avatar_for_author(user: &Value, size: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ghost_tab_needs_both_a_deletion_and_a_recorded_ping() {
+        let rows = vec![
+            serde_json::json!({"kind":"deleted","ghost_pinged":true,"content":"ping"}),
+            serde_json::json!({"kind":"edited","ghost_pinged":true,"content":"edit"}),
+            serde_json::json!({"kind":"deleted","ghost_pinged":false,"content":"ordinary"}),
+        ];
+        assert_eq!(super::count_matches(&rows, 2, ""), 1);
+        assert_eq!(super::select(&rows, 2, false, "", 0), [rows[0].clone()]);
+    }
+
+    #[test]
+    fn image_pages_bound_render_work_without_losing_matches() {
+        let rows: Vec<_> = (0..35)
+            .map(|id| {
+                serde_json::json!({
+                    "id":id,"kind":"deleted","content":"image",
+                    "message":{"attachments":[{"filename":"picture.png"}]}
+                })
+            })
+            .collect();
+        let pages: Vec<_> = (0..3)
+            .map(|page| super::select(&rows, 0, true, "type:1", page))
+            .collect();
+        assert_eq!(pages.iter().map(Vec::len).collect::<Vec<_>>(), [12, 12, 11]);
+        assert_eq!(pages.into_iter().flatten().collect::<Vec<_>>(), rows);
+        assert_eq!(super::select(&rows, 0, true, "type:0", 0).len(), 35);
+    }
+
+    #[test]
+    fn preview_checks_are_bounded_and_release_capacity() {
+        let active = std::sync::atomic::AtomicUsize::new(0);
+        let mut permits: Vec<_> = (0..super::PREVIEW_CONCURRENCY)
+            .map(|_| super::reserve_preview(&active).unwrap())
+            .collect();
+        assert!(super::reserve_preview(&active).is_none());
+        permits.pop();
+        let permit = super::reserve_preview(&active).unwrap();
+        drop(permits);
+        drop(permit);
+        assert_eq!(active.load(std::sync::atomic::Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn image_filter_excludes_video_posters_but_keeps_gifs_and_saved_images() {
+        let row = serde_json::json!({"message":{"embeds":[{
+            "type":"video","video":{"url":"https://example.com/a.mp4"},
+            "thumbnail":{"url":"https://example.com/a.jpg"}
+        }]}});
+        assert!(!super::has_file_type(&row, 1));
+        let mut gif = row;
+        gif["message"]["embeds"][0]["type"] = serde_json::json!("gifv");
+        assert!(super::has_file_type(&gif, 1));
+        let image =
+            serde_json::json!({"message":{"attachments":[{"url":"data:image/png;base64,AAAA"}]}});
+        assert!(super::has_file_type(&image, 1));
+    }
     use super::*;
     #[test]
     fn media_patches_update_the_saved_sender_without_extra_entries() {

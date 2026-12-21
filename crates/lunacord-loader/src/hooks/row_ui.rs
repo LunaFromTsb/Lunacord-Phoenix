@@ -116,6 +116,10 @@ pub trait RowSource: Send + Sync + 'static {
     fn marks(&self, _id: u64) -> Vec<HeaderMark> {
         Vec::new()
     }
+    /// Header clocks that depend on an author, including messages only in the native cache.
+    fn author_marks(&self, _author: u64) -> Vec<HeaderMark> {
+        Vec::new()
+    }
 }
 
 pub use lunacord_plugins::show_timeout_duration::Timeout;
@@ -289,6 +293,15 @@ impl RowSource for Plugins {
             .flatten()
             .collect()
     }
+    fn author_marks(&self, author: u64) -> Vec<HeaderMark> {
+        if !self.latency || author == 0 {
+            return vec![];
+        }
+        lunacord_plugins::timezone_db::shared_zones()
+            .of_author(author)
+            .into_iter()
+            .collect()
+    }
 }
 
 /// IrcColors' colour for a header's name ([`RowSource::header_color`]).
@@ -310,7 +323,17 @@ pub fn header_decor<S: RowSource>(
 ) -> header_nodes::Decor {
     let id = message.id;
     let header = source.header(id);
-    let marks = source.marks(id);
+    let mut marks = source.marks(id);
+    for mark in source.author_marks(
+        message
+            .author
+            .or_else(|| header.as_ref().map(|header| header.author))
+            .unwrap_or(0),
+    ) {
+        if !marks.iter().any(|known| known.mark == mark.mark) {
+            marks.push(mark);
+        }
+    }
     let color = source.header_color(message);
     header_nodes::Decor {
         tint: color.tint,
@@ -510,17 +533,23 @@ pub unsafe fn wake_row(app: usize, message: u64) -> bool {
 pub unsafe fn repaint_marked(app: usize) -> usize {
     let mut ids = super::logger_marks::take_dirty();
     ids.extend(super::translations::take_dirty());
+    ids.extend(super::timezones::take_dirty());
+    let authors_changed = super::timezones::take_authors_dirty();
     let Some(shared) = LIVE.get() else {
         return 0;
     };
-    if ids.is_empty() {
+    if ids.is_empty() && !authors_changed {
         return 0;
     }
     let entities: Vec<u64> = {
         let inner = shared.lock();
-        ids.iter()
-            .filter_map(|id| inner.entities.get(id).copied())
-            .collect()
+        if authors_changed {
+            inner.entities.values().copied().collect()
+        } else {
+            ids.iter()
+                .filter_map(|id| inner.entities.get(id).copied())
+                .collect()
+        }
     };
     let repaints = REPAINTS.fetch_add(1, Ordering::Relaxed);
     if repaints < 20 {
@@ -1010,13 +1039,14 @@ fn around_style(around: row_ui::Around) -> Option<Style> {
 /// (no picture is wrapped where the client keeps it, [`super::media_tint`]).
 const COVER_ALPHA: f32 = 0.25;
 
-/// The layer over a deleted row's content ([`Composed::cover`]): only in the overlay style
-/// (`deleteStyle = "overlay"`, the plan's [`row_ui::Around`] has a wash). In the text style the
-/// row gets no red layer, only its text in red: a cover there drew the overlay all the same
-/// (1.2.0 to 1.3.6, a user on Stable with "Text (red text)" picked).
-fn cover(plan: &row_ui::RowPlan) -> Option<Hsla> {
+/// A deleted image-bearing message needs a cover in either red style. Keep this
+/// in the loader-owned root, where GPUI lays out/prepaints the overlay normally;
+/// never replace opaque client image slots. Text-only messages in text mode stay
+/// without a background wash.
+fn cover(plan: &row_ui::RowPlan, has_images: bool) -> Option<Hsla> {
     let overlay = plan.around.is_some_and(|a| a.wash.is_some());
-    (plan.deleted && !plan.hide && overlay).then(|| Hsla::rgb(super::media_tint::RED, COVER_ALPHA))
+    (plan.deleted && !plan.hide && (overlay || has_images))
+        .then(|| Hsla::rgb(super::media_tint::RED, COVER_ALPHA))
 }
 
 /// The tint painted over the row for [`row_ui::Around`]'s wash ([`Composed::tint`]).
@@ -1229,7 +1259,7 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
         let composed = Composed {
             around: plan.around.and_then(around_style),
             tint: plan.around.and_then(tint),
-            cover: cover(&plan),
+            cover: cover(&plan, mark.as_ref().is_some_and(|mark| mark.has_images)),
             indent: plan.indent,
             hide: plan.hide,
             group: (!pinned.is_empty() || plan.reveals).then_some(ROW_GROUP),
@@ -1433,6 +1463,57 @@ mod tests {
     use crate::hooks::element::stand_in;
     use crate::hooks::message_row::ROW_MESSAGE_ID;
 
+    #[test]
+    fn native_cached_message_header_gets_author_clock_without_proxy_message_id() {
+        struct AuthorClock;
+        impl RowSource for AuthorClock {
+            fn mark(&self, _: u64) -> Option<Mark> {
+                None
+            }
+            fn translation(&self, _: u64) -> Option<MessageTranslation> {
+                None
+            }
+            fn channel(&self, _: u64) -> Option<u64> {
+                None
+            }
+            fn author_marks(&self, author: u64) -> Vec<HeaderMark> {
+                if author != 77 {
+                    return vec![];
+                }
+                vec![HeaderMark {
+                    names: vec![],
+                    mark: lunacord_plugins::header_marks::Mark {
+                        text: "clock 13:05".into(),
+                        color: 0x949BA4,
+                    },
+                }]
+            }
+        }
+        let cached = header_nodes::Message {
+            id: 999,
+            author: Some(77),
+            ..Default::default()
+        };
+        let decor = header_decor(&AuthorClock, &cached);
+        assert!(
+            decor
+                .pieces
+                .iter()
+                .any(|piece| piece.text.contains("13:05"))
+        );
+        assert!(
+            header_decor(
+                &AuthorClock,
+                &header_nodes::Message {
+                    id: 999,
+                    ..Default::default()
+                }
+            )
+            .pieces
+            .is_empty()
+        );
+    }
+
     const STATE: usize = 0x5000;
     const CX: usize = 0x6000;
     const ID: u64 = 1_576_002_719_922_262_037;
@@ -1598,7 +1679,12 @@ mod tests {
             text: Some(row_ui::DELETED_RED),
             wash: None,
         });
-        assert!(cover(&text).is_none(), "no cover in the text style");
+        assert!(cover(&text, false).is_none(), "no cover in the text style");
+        assert_eq!(
+            cover(&text, true).map(|c| c.a),
+            Some(COVER_ALPHA),
+            "images keep their cover in red-text mode"
+        );
         assert!(
             text.around.and_then(tint).is_none(),
             "no tint in the text style"
@@ -1607,12 +1693,17 @@ mod tests {
             text: None,
             wash: Some((row_ui::DELETED_RED, row_ui::WASH)),
         });
-        assert_eq!(cover(&overlay).map(|c| c.a), Some(COVER_ALPHA));
+        assert_eq!(cover(&overlay, false).map(|c| c.a), Some(COVER_ALPHA));
         let folded = row_ui::RowPlan {
             hide: true,
             ..overlay
         };
-        assert!(cover(&folded).is_none(), "a folded row is not covered");
+        assert!(
+            cover(&folded, false).is_none(),
+            "a folded row is not covered"
+        );
+        assert!(cover(&folded, true).is_none());
+        assert!(cover(&row_ui::RowPlan::default(), true).is_none());
     }
 
     #[test]

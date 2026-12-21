@@ -450,9 +450,12 @@ fn an_own_deletion_without_its_request_is_taken_as_removed_by_the_client() {
         (Verdict::Changed, Some("MESSAGE_CREATE"))
     );
     assert!(h.logs.iter().any(|l| l.contains("no DELETE request seen")));
-    // Not the newest: kept for its history (the row cannot draw a message the client dropped).
-    assert_eq!(delete(&p, &mut h, 200, 9).0, Verdict::Drop);
-    assert!(h.logs.iter().any(|l| l.contains("200 is not the newest")));
+    // Older messages also return with their original identity and position.
+    let (v, d) = delete(&p, &mut h, 200, 9);
+    assert_eq!(v, Verdict::Changed);
+    assert_eq!(d.str_at(&["t"]), Some("MESSAGE_CREATE"));
+    assert_eq!(d.str_at(&["d", "id"]), Some("200"));
+    assert!(marks.is_deleted(200));
     assert_eq!(delete(&p, &mut h, 201, 9).0, Verdict::Drop);
     assert!(marks.is_deleted(201));
     // A local delete of a message Lunacord Phoenix never saw says so.
@@ -501,6 +504,28 @@ fn own_deletions_stay_in_place_where_the_client_keeps_them() {
         delete(&p, &mut h, 403, 9).1.str_at(&["t"]),
         Some("MESSAGE_CREATE")
     );
+}
+
+#[test]
+fn every_own_message_in_a_deleted_group_returns_with_its_original_identity() {
+    let (p, marks) = in_rows();
+    let mut h = host();
+    for id in 700..720 {
+        create(&p, &mut h, id, 9, 1, "e");
+    }
+    create(&p, &mut h, 720, 9, 2, "newer message");
+    for id in (700..720).rev() {
+        let (verdict, payload) = delete(&p, &mut h, id, 9);
+        assert_eq!(verdict, Verdict::Changed, "{id}");
+        assert_eq!(payload.str_at(&["t"]), Some("MESSAGE_CREATE"));
+        assert_eq!(payload.str_at(&["d", "id"]), Some(id.to_string().as_str()));
+        assert_eq!(payload.str_at(&["d", "author", "id"]), Some("1"));
+        assert_eq!(
+            payload.str_at(&["d", "timestamp"]),
+            Some("2026-12-13T10:00:00+00:00")
+        );
+        assert!(marks.is_deleted(id));
+    }
 }
 
 /// A client that says which of your deletions it kept (the loader's pending-delete hook reports
@@ -628,7 +653,7 @@ fn through_the_proxy_a_bulk_deletion_becomes_updates() {
 }
 
 /// Phoenix takes your own deleted message off the screen before Discord confirms: it comes back
-/// as a new one, quietly, if it is the channel's newest.
+/// with its original identity, quietly, including older messages.
 #[test]
 fn a_message_the_client_removed_itself_comes_back() {
     for rows in [true, false] {
@@ -661,7 +686,7 @@ fn a_message_the_client_removed_itself_comes_back() {
         assert!(d.at(&["d", "mentions"]).unwrap().as_list().is_empty());
         assert!(d.at(&["d", "content"]).is_some());
     }
-    // An older message is not added back live.
+    // An older removed message is also restored.
     let (p, _) = in_rows();
     let mut h = host();
     create(&p, &mut h, 130, 9, 1, "old");
@@ -671,7 +696,24 @@ fn a_message_the_client_removed_itself_comes_back() {
         &mut h,
         &format!(r#"{{"op":0,"t":"{LOCAL_DELETE_EVENT}","d":{{"id":"130","channel_id":"9"}}}}"#),
     );
-    assert_eq!(delete(&p, &mut h, 130, 9).0, Verdict::Drop);
+    assert_eq!(delete(&p, &mut h, 130, 9).0, Verdict::Changed);
+}
+
+#[test]
+fn deleted_image_metadata_reaches_row_marks() {
+    let (p, marks) = in_rows();
+    let mut h = host();
+    dispatch(
+        &p,
+        &mut h,
+        r#"{"op":0,"t":"MESSAGE_CREATE","d":{"id":"880","channel_id":"9","author":{"id":"2"},"attachments":[{"id":"881","filename":"photo.png","content_type":"image/png","url":"https://example.com/photo.png"}]}}"#,
+    );
+    delete(&p, &mut h, 880, 9);
+    let mark = marks.get(880).unwrap();
+    assert!(mark.deleted && mark.has_images);
+    create(&p, &mut h, 882, 9, 2, "plain text");
+    delete(&p, &mut h, 882, 9);
+    assert!(!marks.get(882).unwrap().has_images);
 }
 
 /// A message deleted a moment after it was sent is kept like any other: the client's own local
@@ -1483,7 +1525,7 @@ fn archive_records_include_profile_and_media_metadata() {
         "attachments":[{"id":"1580000000000000004", "filename":"image.png", "url":"https://example.com/image.png", "width":640, "height":480}]
     }));
     let saved: serde_json::Value =
-        serde_json::from_str(&serde_json_line("deleted", &msg, None)).unwrap();
+        serde_json::from_str(&serde_json_line("deleted", &msg, None, false)).unwrap();
     assert_eq!(saved["author_id"], "1580000000000000003");
     assert_eq!(saved["message"]["author"]["username"], "archive_user");
     assert_eq!(saved["message"]["author"]["avatar"], "avatar_hash");
@@ -1547,4 +1589,27 @@ fn saved_image_bytes_never_enter_live_message_state() {
             .is_none()
     );
     assert_eq!(live.str_at(&["content"]), Some("hello"));
+}
+
+#[test]
+fn ghost_ping_flag_is_written_only_after_deleting_a_message_that_pinged_me() {
+    let (p, _) = in_rows();
+    let mut h = host();
+    h.settings.insert("write_log".into(), Val::Bool(true));
+    dispatch(
+        &p,
+        &mut h,
+        r#"{"op":0,"t":"MESSAGE_CREATE","d":{"id":"991","channel_id":"9","author":{"id":"2"},"content":"hey <@1>","mentions":[{"id":"1"}]}}"#,
+    );
+    assert!(h.lines.is_empty());
+    delete(&p, &mut h, 991, 9);
+    let row: serde_json::Value = serde_json::from_str(h.lines.last().unwrap()).unwrap();
+    assert_eq!(row["ghost_pinged"], true);
+    create(&p, &mut h, 992, 9, 2, "not a ping");
+    delete(&p, &mut h, 992, 9);
+    let row: serde_json::Value = serde_json::from_str(h.lines.last().unwrap()).unwrap();
+    assert_eq!(row["ghost_pinged"], false);
+    let edited: serde_json::Value =
+        serde_json::from_str(&serde_json_line("edited", &Val::Null, None, true)).unwrap();
+    assert_eq!(edited["ghost_pinged"], false);
 }

@@ -363,6 +363,8 @@ pub const LAYOUT_NAMES: &[&str] = &[
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Layouts {
     #[serde(default = "not_decoded")]
+    pub scroll_handle: Found<locate::scroll::ScrollHandle>,
+    #[serde(default = "not_decoded")]
     pub selectable_text: Found<locate::selectable::Selectable>,
     pub switch_row: Found<SwitchRow>,
     /// The byte of the client state that holds the open settings page.
@@ -543,6 +545,7 @@ impl Layouts {
     #[must_use]
     pub fn missed(why: &str) -> Layouts {
         Layouts {
+            scroll_handle: Err(why.to_owned()),
             selectable_text: Err(why.to_owned()),
             switch_row: Err(why.to_owned()),
             settings_page_byte: Err(why.to_owned()),
@@ -581,6 +584,11 @@ impl Layouts {
         let menu = locate::menu::message_context_menu(ix);
         let section = locate::settings::settings_section(ix);
         Layouts {
+            scroll_handle: locate::scroll::scroll_handle(ix).map(|mut found| {
+                found.new = rva(found.new);
+                found.set_offset = rva(found.set_offset);
+                found
+            }),
             selectable_text: locate::selectable::selectable(ix).map(|mut found| {
                 found.text_into_any = rva(found.text_into_any);
                 found.handle_new = rva(found.handle_new);

@@ -708,7 +708,7 @@ unsafe fn archive_scrim(
                 builders,
                 view.seq,
                 5,
-                "↑ Load newer 100",
+                &format!("↑ Load newer {}", snapshot.page_size),
             ));
         }
         if retained_only {
@@ -824,7 +824,7 @@ unsafe fn archive_scrim(
                         // image source can animate it, while the archived data URL is retained
                         // as a local fallback after Discord expires the attachment.
                         let saved_url = attachment.and_then(|item| item["archived_data"].as_str());
-                        let live_url = archive::full_resolution_url(original_url);
+                        let live_url = original_url;
                         let is_gif = file_name
                             .is_some_and(|name| name.to_ascii_lowercase().ends_with(".gif"))
                             || attachment
@@ -835,17 +835,17 @@ unsafe fn archive_scrim(
                                 .next()
                                 .is_some_and(|path| path.to_ascii_lowercase().ends_with(".gif"));
                         let url = if is_gif {
-                            std::borrow::Cow::Borrowed(live_url.as_str())
+                            live_url
                         } else {
-                            std::borrow::Cow::Borrowed(saved_url.unwrap_or(&live_url))
+                            saved_url.unwrap_or(live_url)
                         };
                         let fallback_url = if is_gif { saved_url } else { None };
-                        let image_key = archive::register_image(&url, width as u32, height as u32);
+                        let image_key = archive::register_image(url, width as u32, height as u32);
                         let (preview_width, preview_height) =
                             archive::image_dimensions(width as u32, height as u32, 320);
                         let preview_url = attachment
                             .and_then(|item| item["archive_preview"].as_str())
-                            .unwrap_or(&url);
+                            .unwrap_or(url);
                         let preview = archive_image(
                             builders,
                             preview_url,
@@ -970,17 +970,16 @@ unsafe fn archive_scrim(
                                 .map(|url| (url, &embed["thumbnail"]))
                         })
                     {
-                        let url = archive::full_resolution_url(url);
                         let width =
                             dimensions["width"].as_u64().unwrap_or(640).clamp(1, 2048) as u32;
                         let height =
                             dimensions["height"].as_u64().unwrap_or(480).clamp(1, 2048) as u32;
-                        let image_key = archive::register_image(&url, width, height);
+                        let image_key = archive::register_image(url, width, height);
                         let (preview_width, preview_height) =
                             archive::image_dimensions(width, height, 320);
                         if let Some(preview) = archive_image(
                             builders,
-                            &url,
+                            url,
                             None,
                             preview_width,
                             preview_height,
@@ -1008,7 +1007,7 @@ unsafe fn archive_scrim(
                                 text_style(13.0, 0xDBDEE1),
                             ));
                         }
-                        if let Some(id) = archive::register_link(&url)
+                        if let Some(id) = archive::register_link(url)
                             && let Some(label) = intern("Open image in browser")
                         {
                             card.extend(block(
@@ -1072,19 +1071,12 @@ unsafe fn archive_scrim(
                 builders,
                 view.seq,
                 6,
-                "Load older 100 ↓",
+                &format!("Load older {} ↓", snapshot.page_size),
             ));
-        }
-        if snapshot.start_at_bottom {
-            messages.reverse();
         }
         let scrolling = Block {
             style: Style {
-                flex: Some(if snapshot.start_at_bottom {
-                    Direction::ColumnReverse
-                } else {
-                    Direction::Column
-                }),
+                flex: Some(Direction::Column),
                 grow: Some(1.0),
                 height: Some(Length::Fraction(1.0)),
                 min_height: Some(Length::Px(0.0)),
@@ -1097,7 +1089,19 @@ unsafe fn archive_scrim(
             children: &messages,
             ..Block::default()
         };
-        parts.push(builders.block(&scrolling).ok()?.element);
+        parts.push(
+            builders
+                .block_with(&scrolling, |div| {
+                    crate::hooks::archive_scroll::attach(
+                        builders,
+                        div,
+                        (0, snapshot.scroll_epoch),
+                        snapshot.start_at_bottom,
+                    );
+                })
+                .ok()?
+                .element,
+        );
         let label = [Child::Text(intern(snapshot.sort_label)?)];
         parts.extend(block(
             builders,

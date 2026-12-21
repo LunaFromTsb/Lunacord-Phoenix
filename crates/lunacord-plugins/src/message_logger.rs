@@ -51,6 +51,8 @@
 //! messages remembered before an edit or deletion) and `write_log` (true). Ephemeral messages are
 //! never kept.
 
+mod pings;
+
 use lunacord_core::route::message_route_channel;
 use lunacord_core::{
     ButtonTone, Event, EventKind, Host, LOCAL_DELETE_EVENT, Manifest, MenuEntry, MenuKind, Modal,
@@ -155,6 +157,8 @@ pub struct Attachment {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Mark {
     pub deleted: bool,
+    /// Image-bearing messages need a red media cover in both deletion styles.
+    pub has_images: bool,
     /// When the deletion arrived, Unix milliseconds.
     pub deleted_at: Option<u64>,
     pub channel_id: u64,
@@ -997,6 +1001,11 @@ fn wants_dispatch(name: &str) -> bool {
             | "MESSAGE_DELETE"
             | "MESSAGE_DELETE_BULK"
             | "READY"
+            | "USER_GUILD_SETTINGS_UPDATE"
+            | "GUILD_CREATE"
+            | "GUILD_MEMBERS_CHUNK"
+            | "GUILD_MEMBER_UPDATE"
+            | "SESSIONS_REPLACE"
             | LOCAL_DELETE_EVENT
             | TIMER_EVENT
     )
@@ -1058,6 +1067,7 @@ fn wants_history(method: &str, route: &str) -> bool {
 #[derive(Default)]
 struct State {
     cache: Cache,
+    pings: pings::Pings,
     /// Messages kept with a deletion or a history.
     logged: HashMap<u64, Logged>,
     /// Messages the client removed itself when you deleted them (the request left; Discord has
@@ -1192,6 +1202,9 @@ impl MessageLogger {
             .or_else(|| e.msg.str_at(&["timestamp"]));
         Some(Mark {
             deleted: e.deleted_at.is_some(),
+            has_images: lunacord_core::message_facts::facts_of(&e.msg, None)
+                & lunacord_core::message_facts::bit::IMAGES
+                != 0,
             deleted_at: e.deleted_at,
             channel_id: e.channel(),
             posted_at: e.msg.str_at(&["timestamp"]).map(str::to_string),
@@ -1465,11 +1478,19 @@ impl MessageLogger {
         }
     }
 
-    fn write(&self, host: &mut dyn Host, s: &Settings, kind: &str, msg: &Val, was: Option<&str>) {
+    fn write(
+        &self,
+        host: &mut dyn Host,
+        s: &Settings,
+        kind: &str,
+        msg: &Val,
+        was: Option<&str>,
+        ghost_pinged: bool,
+    ) {
         if !s.write_log {
             return;
         }
-        let line = serde_json_line(kind, msg, was);
+        let line = serde_json_line(kind, msg, was, ghost_pinged);
         if let Err(e) = host.append_data(LOG_FILE, &line) {
             host.log(&format!("could not write {LOG_FILE}: {e}"));
         }
@@ -1657,7 +1678,8 @@ impl MessageLogger {
             e.msg.set("guild_id", Val::Str(guild.to_string()));
         }
         e.deleted_at = Some(now_ms());
-        self.write(host, s, "deleted", &e.msg, None);
+        let ghost_pinged = st.pings.was_pinged(&e.msg, host.self_id());
+        self.write(host, s, "deleted", &e.msg, None, ghost_pinged);
         let shown = self.shown(host, s, &e);
         st.evict();
         st.logged.insert(id, e);
@@ -1800,7 +1822,7 @@ impl MessageLogger {
             return verdict;
         }
         if old_text != new {
-            self.write(host, s, "edited", &m, Some(&old_text));
+            self.write(host, s, "edited", &m, Some(&old_text), false);
         }
         st.cache.pop(id);
         let e = Logged {
@@ -2034,28 +2056,17 @@ impl MessageLogger {
                     "message_logger: your message {id} was taken off by the client although it keeps deletions (a delete that skipped its pending record, such as Shift+click on the trash button): brought back"
                 ));
             }
-            // The client removed the message itself: an update of a message it no longer has
-            // shows nothing, so it comes back as a new one. Only the
-            // channel's newest message comes back live (an older one would move the read state
-            // and look new; it comes back with the history), with its own flags.
-            let channel = shown.id_at(&["channel_id"]).unwrap_or(0);
-            let newest = st.newest.get(&channel).copied().unwrap_or(0);
-            if id >= newest {
-                inert(&mut shown);
-                // The flags, the timestamp and the author stay as they were: an "@silent" flag
-                // would show the client's bell and a field Discord's own messages lack would
-                // start a new group with its own header. The local echo's nonce goes.
-                shown.remove("nonce");
-                // Drawn by a row as a new message, before the rows may have its mark.
-                if self.marks.in_rows() {
-                    self.redraw_soon(host, st, &shown);
-                }
-                rewrite(payload, "MESSAGE_CREATE", shown);
-                return Verdict::Changed;
+            // A pending-delete path can remove any own message, including an older member
+            // of a consecutive group. An update cannot restore a missing record. Reinsert
+            // the saved message with its original ID, timestamp, author and flags, never a
+            // new identity or nonce; the existing message order remains chronological.
+            inert(&mut shown);
+            shown.remove("nonce");
+            if self.marks.in_rows() {
+                self.redraw_soon(host, st, &shown);
             }
-            host.log(&format!(
-                "message_logger: message {id} is not the newest of channel {channel}: kept for its history, not added back live"
-            ));
+            rewrite(payload, "MESSAGE_CREATE", shown);
+            return Verdict::Changed;
         }
         let place = match (channel, shown.id_at(&["guild_id"])) {
             (Some(c), Some(g)) => format!("channel {c} of server {g}"),
@@ -2147,7 +2158,7 @@ impl MessageLogger {
     }
 }
 
-fn serde_json_line(kind: &str, msg: &Val, was: Option<&str>) -> String {
+fn serde_json_line(kind: &str, msg: &Val, was: Option<&str>, ghost_pinged: bool) -> String {
     use lunacord_core::Val as V;
     let attachments: Vec<V> = msg
         .get("attachments")
@@ -2162,6 +2173,10 @@ fn serde_json_line(kind: &str, msg: &Val, was: Option<&str>) -> String {
     let line = V::Map(vec![
         (V::Str("time".into()), V::Str(rfc3339(now_ms() / 1000))),
         (V::Str("kind".into()), V::Str(kind.into())),
+        (
+            V::Str("ghost_pinged".into()),
+            V::Bool(kind == "deleted" && ghost_pinged),
+        ),
         (V::Str("id".into()), id(msg.id_at(&["id"]))),
         (V::Str("channel".into()), id(msg.id_at(&["channel_id"]))),
         (V::Str("guild".into()), id(msg.id_at(&["guild_id"]))),
@@ -2210,6 +2225,42 @@ impl Plugin for MessageLogger {
         self.load(host, &s, st);
         self.refresh(host, &s, st);
         self.unline(host, st);
+        if let Event::Dispatch { name, payload, .. } = &event
+            && let Some(data) = payload.get("d")
+        {
+            if matches!(*name, "MESSAGE_CREATE" | "MESSAGE_UPDATE") {
+                let mut observed = data.clone();
+                if *name == "MESSAGE_UPDATE"
+                    && let Some(old) = data.id_at(&["id"]).and_then(|id| st.known(id))
+                {
+                    for key in [
+                        "guild_id",
+                        "channel_id",
+                        "author",
+                        "content",
+                        "mentions",
+                        "mention_roles",
+                        "mention_everyone",
+                    ] {
+                        if observed.get(key).is_none()
+                            && let Some(value) = old.get(key)
+                        {
+                            observed.set(key, value.clone());
+                        }
+                    }
+                }
+                if observed.get("guild_id").is_none()
+                    && let Some(guild) = observed
+                        .id_at(&["channel_id"])
+                        .and_then(|channel| host.channel_guild(channel))
+                {
+                    observed.set("guild_id", Val::Str(guild.to_string()));
+                }
+                st.pings.observe(name, &observed, host.self_id());
+            } else {
+                st.pings.observe(name, data, host.self_id());
+            }
+        }
         match event {
             Event::Ui(UiEvent::MenuAction {
                 entry: MENU_REMOVE_DELETED,
