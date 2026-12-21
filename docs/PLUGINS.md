@@ -308,4 +308,4 @@ MessageLogger Ghost Pinged: deleted messages with recorded mentions of this acco
 
 TimezoneDB timezone commands execute as TimezoneDB, including storage, settings and network rights. Overrides written in the old Commands scope migrate automatically; a canonical cleared map prevents stale legacy entries from returning.
 
-TimezoneDB native headers also look up zones by author ID, so messages drawn directly from Phoenix’s local cache do not need to cross the proxy. Saved author overrides are hydrated when the loader subscribes.
+TimezoneDB native headers also look up zones by author ID, so messages drawn directly from Phoenix’s local cache do not need to cross the proxy. Saved author overrides are hydrated when the loader subscribes. Headers show the message's original send time in that author's timezone, in brackets after the normal timestamp (`18:20 (15:20)`); this is not their current clock. Old messages use the timezone rules at the send instant.

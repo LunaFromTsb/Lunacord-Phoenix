@@ -10,8 +10,10 @@
 //! Here: `MESSAGE_CREATE` notes who wrote each message; the first time an author is seen their zone
 //! is asked from the service (`GET /api/user/{id}`, answer
 //! `{"userId": "1", "timezoneId": "Europe/Berlin", "timezone": "+1"}`, 404 for a user who set none), the answer is kept for an hour and a failure pauses the lookups
-//! for five minutes. The header clock is the author's local time, `◷ 14:05`, placed after the
-//! author's name by the loader's row hook (`lunacord_loader::hooks::row_ui`, from
+//! for five minutes. The header shows the message's send time in the author's timezone,
+//! bracketed beside the client's timestamp, such as `18:20 (15:20)`. Its instant comes from
+//! the message snowflake, so old messages use historical daylight-saving rules. The loader
+//! extends the existing timestamp text node (`lunacord_loader::hooks::header_nodes`, from
 //! [`shared_zones`]); proxy launches synchronize author zones over `timezone.sub`.
 //! REST history records old message authors; public lookups run later through host timers.
 //!
@@ -40,6 +42,14 @@ const ZONES: usize = 2048;
 const MESSAGES: usize = 4096;
 const HISTORY_LOOKUP: &str = "timezone_history_lookup";
 const GREY: u32 = 0x949BA4;
+
+/// Discord snowflakes encode the creation instant, including for messages loaded from cache.
+fn message_time(id: u64) -> Option<jiff::Timestamp> {
+    if id == 0 {
+        return None;
+    }
+    jiff::Timestamp::from_millisecond((id >> 22) as i64 + 1_420_070_400_000).ok()
+}
 
 /// The clock text of `zone` (an IANA name) at `now`: `14:05`, or `2:05 PM` when `h24` is off.
 /// `None` for a name the zone database does not know.
@@ -219,7 +229,7 @@ impl Zones {
             })
             .collect()
     }
-    pub fn of_author(&self, user: u64) -> Option<HeaderMark> {
+    pub fn of_author(&self, user: u64, message: u64) -> Option<HeaderMark> {
         let st = self.0.lock();
         let remote = st.remote_users.get(&user);
         let zone = remote
@@ -229,10 +239,7 @@ impl Zones {
         Some(HeaderMark {
             names: vec![],
             mark: Mark {
-                text: format!(
-                    "\u{25F7} {}",
-                    clock_text(&zone, jiff::Timestamp::now(), h24)?
-                ),
+                text: format!("({})", clock_text(&zone, message_time(message)?, h24)?),
                 color: GREY,
             },
         })
@@ -296,9 +303,9 @@ impl Zones {
         dirty.dedup();
         dirty
     }
-    /// What message `id`'s header gets: its author's local time now.
+    /// The send time from the message ID, converted to its author's timezone.
     pub fn of_message(&self, id: u64) -> Option<HeaderMark> {
-        self.of_message_at(id, jiff::Timestamp::now())
+        self.of_message_at(id, message_time(id)?)
     }
 
     fn of_message_at(&self, id: u64, now: jiff::Timestamp) -> Option<HeaderMark> {
@@ -307,7 +314,7 @@ impl Zones {
             return Some(HeaderMark {
                 names: remote.names.clone(),
                 mark: Mark {
-                    text: format!("\u{25F7} {}", clock_text(&remote.zone, now, remote.h24)?),
+                    text: format!("({})", clock_text(&remote.zone, now, remote.h24)?),
                     color: GREY,
                 },
             });
@@ -317,7 +324,7 @@ impl Zones {
         Some(HeaderMark {
             names: names.clone(),
             mark: Mark {
-                text: format!("\u{25F7} {text}"),
+                text: format!("({text})"),
                 color: GREY,
             },
         })
@@ -833,7 +840,7 @@ mod tests {
         create(&p, &mut h, 900, 77);
         let zones = Zones(p.state.clone());
         let mark = zones.of_message_at(900, at(NOW)).unwrap();
-        assert_eq!(mark.mark.text, "\u{25F7} 14:05");
+        assert_eq!(mark.mark.text, "(14:05)");
         assert_eq!(mark.names, ["Ann", "ann"]);
         // The second message of the same author does not ask again.
         create(&p, &mut h, 901, 77);
@@ -880,7 +887,7 @@ mod tests {
             "an entry of your own skips the service"
         );
         let mark = Zones(p.state.clone()).of_message_at(900, at(NOW)).unwrap();
-        assert_eq!(mark.mark.text, "\u{25F7} 22:05");
+        assert_eq!(mark.mark.text, "(22:05)");
         assert!(run(&p, &mut h, &[]).contains("<@77> Asia/Tokyo"));
         assert!(run(&p, &mut h, &[("user", "77")]).contains("from your list"));
         assert!(run(&p, &mut h, &[("user", "77"), ("zone", "clear")]).contains("Removed"));
@@ -945,7 +952,7 @@ mod tests {
         assert_eq!(renderer.apply_remote(true, &rows, &[]), [801, 802]);
         assert_eq!(
             renderer.of_message_at(801, at(NOW)).unwrap().mark.text,
-            "\u{25F7} 10:05"
+            "(10:05)"
         );
         assert_eq!(
             renderer
@@ -953,7 +960,7 @@ mod tests {
                 .unwrap()
                 .mark
                 .text,
-            "\u{25F7} 10:06"
+            "(10:06)"
         );
         assert!(renderer.apply_remote(false, &rows, &[]).is_empty());
         assert_eq!(renderer.apply_remote(false, &[], &[801]), [801]);
@@ -1090,7 +1097,7 @@ mod tests {
                 .unwrap()
                 .mark
                 .text,
-            "\u{25F7} 10:05 AM"
+            "(10:05 AM)"
         );
         let restarted = TimezoneDb::new();
         create(&restarted, &mut owner, 991, 77);
@@ -1165,14 +1172,59 @@ mod tests {
         renderer.apply_users(true, &users, &[]);
         assert!(
             renderer
-                .of_author(77)
+                .of_author(77, 999)
                 .unwrap()
                 .mark
                 .text
-                .starts_with("\u{25F7} ")
+                .starts_with("(")
         );
         assert!(renderer.of_message(999).is_none());
         renderer.apply_users(false, &[], &[77]);
-        assert!(renderer.of_author(77).is_none());
+        assert!(renderer.of_author(77, 999).is_none());
+    }
+
+    #[test]
+    fn message_clocks_use_send_time_and_historical_dst_not_the_current_clock() {
+        let renderer = Zones::default();
+        renderer.apply_users(
+            true,
+            &[UserZone {
+                user: 77,
+                zone: "America/Argentina/Buenos_Aires".into(),
+                h24: true,
+            }],
+            &[],
+        );
+        let id_at = |time: &str| ((at(time).as_millisecond() - 1_420_070_400_000) as u64) << 22;
+        let first = id_at("2026-12-21T18:20:00Z");
+        let second = id_at("2026-12-21T18:10:00Z");
+        assert_eq!(renderer.of_author(77, first).unwrap().mark.text, "(15:20)");
+        assert_eq!(renderer.of_author(77, second).unwrap().mark.text, "(15:10)");
+        assert!(renderer.of_author(77, 0).is_none());
+        renderer.apply_users(
+            false,
+            &[UserZone {
+                user: 77,
+                zone: "Europe/Berlin".into(),
+                h24: true,
+            }],
+            &[],
+        );
+        assert_eq!(
+            renderer
+                .of_author(77, id_at("2026-01-01T18:20:00Z"))
+                .unwrap()
+                .mark
+                .text,
+            "(19:20)"
+        );
+        assert_eq!(
+            renderer
+                .of_author(77, id_at("2026-07-01T18:20:00Z"))
+                .unwrap()
+                .mark
+                .text,
+            "(20:20)"
+        );
     }
 }

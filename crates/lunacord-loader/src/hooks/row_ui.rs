@@ -117,8 +117,8 @@ pub trait RowSource: Send + Sync + 'static {
         Vec::new()
     }
     /// Header clocks that depend on an author, including messages only in the native cache.
-    fn author_marks(&self, _author: u64) -> Vec<HeaderMark> {
-        Vec::new()
+    fn timestamp_suffix(&self, _author: u64, _message: u64) -> Option<String> {
+        None
     }
 }
 
@@ -283,24 +283,15 @@ impl RowSource for Plugins {
         let clock = self
             .latency
             .then(|| lunacord_plugins::message_latency::shared_clocks().of_message(id));
-        // Empty unless TimezoneDB is on and has noted the message.
-        let zone = self
-            .latency
-            .then(|| lunacord_plugins::timezone_db::shared_zones().of_message(id));
-        [voice, clock, zone]
-            .into_iter()
-            .flatten()
-            .flatten()
-            .collect()
+        [voice, clock].into_iter().flatten().flatten().collect()
     }
-    fn author_marks(&self, author: u64) -> Vec<HeaderMark> {
+    fn timestamp_suffix(&self, author: u64, message: u64) -> Option<String> {
         if !self.latency || author == 0 {
-            return vec![];
+            return None;
         }
         lunacord_plugins::timezone_db::shared_zones()
-            .of_author(author)
-            .into_iter()
-            .collect()
+            .of_author(author, message)
+            .map(|mark| mark.mark.text)
     }
 }
 
@@ -323,17 +314,14 @@ pub fn header_decor<S: RowSource>(
 ) -> header_nodes::Decor {
     let id = message.id;
     let header = source.header(id);
-    let mut marks = source.marks(id);
-    for mark in source.author_marks(
+    let marks = source.marks(id);
+    let timestamp_suffix = source.timestamp_suffix(
         message
             .author
             .or_else(|| header.as_ref().map(|header| header.author))
             .unwrap_or(0),
-    ) {
-        if !marks.iter().any(|known| known.mark == mark.mark) {
-            marks.push(mark);
-        }
-    }
+        id,
+    );
     let color = source.header_color(message);
     header_nodes::Decor {
         tint: color.tint,
@@ -343,6 +331,7 @@ pub fn header_decor<S: RowSource>(
             header.as_ref().map(|h| h.pronouns.as_str()),
         ),
         author: color.author,
+        timestamp_suffix,
     }
 }
 
@@ -1476,17 +1465,8 @@ mod tests {
             fn channel(&self, _: u64) -> Option<u64> {
                 None
             }
-            fn author_marks(&self, author: u64) -> Vec<HeaderMark> {
-                if author != 77 {
-                    return vec![];
-                }
-                vec![HeaderMark {
-                    names: vec![],
-                    mark: lunacord_plugins::header_marks::Mark {
-                        text: "clock 13:05".into(),
-                        color: 0x949BA4,
-                    },
-                }]
+            fn timestamp_suffix(&self, author: u64, message: u64) -> Option<String> {
+                (author == 77 && message == 999).then(|| "(13:05)".into())
             }
         }
         let cached = header_nodes::Message {
@@ -1495,12 +1475,8 @@ mod tests {
             ..Default::default()
         };
         let decor = header_decor(&AuthorClock, &cached);
-        assert!(
-            decor
-                .pieces
-                .iter()
-                .any(|piece| piece.text.contains("13:05"))
-        );
+        assert_eq!(decor.timestamp_suffix.as_deref(), Some("(13:05)"));
+        assert!(decor.pieces.is_empty(), "no separate clock row is appended");
         assert!(
             header_decor(
                 &AuthorClock,
@@ -1509,8 +1485,8 @@ mod tests {
                     ..Default::default()
                 }
             )
-            .pieces
-            .is_empty()
+            .timestamp_suffix
+            .is_none()
         );
     }
 

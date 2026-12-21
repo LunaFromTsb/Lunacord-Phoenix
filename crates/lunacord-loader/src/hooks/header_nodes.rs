@@ -90,6 +90,8 @@ pub struct Piece {
 /// What one message's header gets.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Decor {
+    /// Author-local send time appended inside the client's existing timestamp text node.
+    pub timestamp_suffix: Option<String>,
     /// IrcColors' colour for the name, `0xRRGGBB`.
     pub tint: Option<u32>,
     /// The client's own name colour (a role colour) wins where it has one: IrcColors'
@@ -301,7 +303,7 @@ pub fn pronouns_placed() -> bool {
 
 impl Decor {
     pub fn is_empty(&self) -> bool {
-        self.tint.is_none() && self.pieces.is_empty()
+        self.tint.is_none() && self.pieces.is_empty() && self.timestamp_suffix.is_none()
     }
 }
 
@@ -353,6 +355,8 @@ impl NameColor {
 /// What a row's render did to its header, once the render returned ([`leave`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Done {
+    /// The existing timestamp text received its author-local send time.
+    pub timestamp: bool,
     /// The message.
     pub id: u64,
     /// Pieces went after the name.
@@ -466,6 +470,7 @@ fn leave_build() {
         };
         if let Some(outer) = frames.last_mut().filter(|outer| outer.done.id == done.id) {
             outer.done.appended |= done.appended;
+            outer.done.timestamp |= done.timestamp;
             outer.done.pronouns |= done.pronouns;
             outer.done.tinted |= done.tinted;
             outer.done.named |= done.named;
@@ -610,6 +615,43 @@ pub fn take_pieces(decorate: &dyn Fn(&Message) -> Decor) -> Vec<Piece> {
     .unwrap_or_default()
 }
 
+/// Match only a header's clock label; names, message text and date separators are untouched.
+fn clock_label(text: &str) -> bool {
+    let clock = text
+        .strip_suffix(" AM")
+        .or_else(|| text.strip_suffix(" PM"))
+        .unwrap_or(text);
+    let Some((hour, minute)) = clock.split_once(':') else {
+        return false;
+    };
+    (1..=2).contains(&hour.len())
+        && minute.len() == 2
+        && hour.bytes().all(|c| c.is_ascii_digit())
+        && minute.bytes().all(|c| c.is_ascii_digit())
+        && hour.parse::<u8>().is_ok_and(|h| h < 24)
+        && minute.parse::<u8>().is_ok_and(|m| m < 60)
+}
+
+/// Extend the first timestamp after this header's name, preserving its original node/style.
+pub fn timestamp_text(decorate: &dyn Fn(&Message) -> Decor, text: &str) -> Option<[u8; 24]> {
+    if !clock_label(text) {
+        return None;
+    }
+    with_decor(decorate, |done, decor| {
+        if !done.named || done.timestamp {
+            return None;
+        }
+        let suffix = decor.timestamp_suffix.as_ref()?;
+        let combined = format!("{text} {suffix}");
+        if combined.len() > INLINE {
+            return None;
+        }
+        done.timestamp = true;
+        Some(inline_text(&combined))
+    })
+    .flatten()
+}
+
 /// `child_node(node, child) -> node`.
 pub type ChildNodeFn = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
 /// `node_new() -> node`.
@@ -724,6 +766,7 @@ mod install {
     }
 
     static STATE: OnceLock<State> = OnceLock::new();
+    static PUSH_TEXT: AtomicUsize = AtomicUsize::new(0);
     static PRODUCERS: [AtomicUsize; SITES] = [const { AtomicUsize::new(0) }; SITES];
     static LOGGED: AtomicU32 = AtomicU32::new(0);
     const LOG_APPENDED: u32 = 1;
@@ -731,6 +774,7 @@ mod install {
     const LOG_NO_ROW: u32 = 4;
     const LOG_PRODUCER_NO_FRAME: u32 = 8;
     const LOG_KEPT: u32 = 16;
+    const LOG_TIMESTAMP: u32 = 32;
 
     fn once(state: &State, bit: u32, line: impl FnOnce() -> String) {
         if LOGGED.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
@@ -759,7 +803,7 @@ mod install {
             )));
         }
         // SAFETY: the caller's contract for each address and signature.
-        let state = unsafe {
+        let mut state = unsafe {
             State {
                 child_node: std::mem::transmute::<usize, ChildNodeFn>(found.child_node),
                 fns: found.text.map(|[node_new, text_color, push_text]| NodeFns {
@@ -773,6 +817,17 @@ mod install {
                 breaker: Breaker::new("header_nodes"),
             }
         };
+        if let Some(fns) = &mut state.fns {
+            // SAFETY: `push_text` is the located two-argument node text builder. The detour
+            // forwards its arguments and changes only valid inline timestamp strings.
+            let hook =
+                unsafe { set.add(fns.push_text as *const (), timestamp_detour as *const ()) }?;
+            PUSH_TEXT.store(hook.original() as usize, Ordering::Release);
+            // SAFETY: the hook's trampoline has the same ABI as the located text builder.
+            fns.push_text = unsafe {
+                std::mem::transmute::<usize, super::PushTextFn>(hook.original() as usize)
+            };
+        }
         if STATE.set(state).is_err() {
             return Err(HookError::Detour("header nodes already prepared".into()));
         }
@@ -810,6 +865,49 @@ mod install {
             }
         }
         Ok((pointed, producers))
+    }
+
+    /// Extends a header's existing timestamp without creating another layout node.
+    unsafe extern "C" fn timestamp_detour(node: *mut c_void, text: *const [u8; 24]) -> *mut c_void {
+        // SAFETY: initialized before this hook is installed, with the original text builder.
+        let original = unsafe {
+            std::mem::transmute::<usize, super::PushTextFn>(PUSH_TEXT.load(Ordering::Acquire))
+        };
+        let replacement = STATE.get().and_then(|state| {
+            state.breaker.guard(
+                &state.log,
+                || None,
+                || {
+                    if text.is_null() {
+                        return None;
+                    }
+                    // SAFETY: the caller supplies the text builder's live 24-byte SmolStr.
+                    // Copy only; a heap-backed value is never modified or consumed here.
+                    let raw = unsafe { text.read() };
+                    let len = usize::from(raw[0]);
+                    if len > super::INLINE {
+                        return None;
+                    }
+                    let label = std::str::from_utf8(&raw[1..1 + len]).ok()?;
+                    super::timestamp_text(&*state.decorate, label)
+                },
+            )
+        });
+        if replacement.is_some()
+            && let Some(state) = STATE.get()
+        {
+            once(state, LOG_TIMESTAMP, || {
+                "message header: author-local send time appended to timestamp".into()
+            });
+        }
+        // SAFETY: forwards the original node and text ownership. A replacement is inline,
+        // and only replaces inline text, so no allocation is leaked or freed by this hook.
+        unsafe {
+            original(
+                node,
+                replacement.as_ref().map_or(text, |raw| raw as *const _),
+            )
+        }
     }
 
     /// Adds the name to the header row, then the pieces of the message the row renders.
@@ -996,6 +1094,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn timezone_stays_inside_the_existing_timestamp_after_the_name() {
+        let decorate = |_: &Message| Decor {
+            timestamp_suffix: Some("(15:20)".into()),
+            ..Default::default()
+        };
+        assert!(timestamp_text(&decorate, "18:20").is_none());
+        enter(7);
+        assert!(
+            timestamp_text(&decorate, "18:20").is_none(),
+            "not a named header yet"
+        );
+        note_named();
+        for other in ["Zonder_Zolat", "Today at 18:20", "99:99", "message text"] {
+            assert!(timestamp_text(&decorate, other).is_none());
+        }
+        let text = timestamp_text(&decorate, "18:20").unwrap();
+        assert_eq!(
+            std::str::from_utf8(&text[1..=usize::from(text[0])]).unwrap(),
+            "18:20 (15:20)"
+        );
+        assert!(
+            timestamp_text(&decorate, "18:20").is_none(),
+            "never add twice or change the body"
+        );
+        assert!(take_pieces(&decorate).is_empty(), "no extra clock node");
+        assert!(leave().unwrap().timestamp);
+    }
+
     /// A row with no known message, or none rendering, gets nothing; the colour stays the
     /// client's.
     #[test]
@@ -1049,6 +1176,7 @@ mod tests {
         assert_eq!(
             leave(),
             Some(Done {
+                timestamp: false,
                 id: 7,
                 appended: true,
                 pronouns: true,
