@@ -2890,6 +2890,263 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "lunacord-catalog"
+version = "1.4.15"
+dependencies = [
+ "anyhow",
+ "lunacord-plugin-runtime",
+ "lunacord-transport",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toml",
+ "ureq 3.6.0",
+ "zip",
+]
+
+[[package]]
+name = "lunacord-cli"
+version = "1.4.15"
+dependencies = [
+ "anyhow",
+ "clap",
+ "dirs",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "lunacord-catalog",
+ "lunacord-core",
+ "lunacord-i18n",
+ "lunacord-installer",
+ "lunacord-loader",
+ "lunacord-plugin-runtime",
+ "lunacord-plugins",
+ "lunacord-proxy",
+ "lunacord-sigs",
+ "lunacord-transport",
+ "object 0.41.1",
+ "rustls",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "tracing",
+ "tracing-subscriber",
+ "windows-sys 0.101.0",
+ "winresource",
+]
+
+[[package]]
+name = "lunacord-core"
+version = "1.4.15"
+dependencies = [
+ "anyhow",
+ "flate2",
+ "serde_json",
+]
+
+[[package]]
+name = "lunacord-i18n"
+version = "1.4.15"
+dependencies = [
+ "fluent-bundle",
+ "sys-locale",
+ "tracing",
+ "unic-langid",
+]
+
+[[package]]
+name = "lunacord-installer"
+version = "1.4.15"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "blake2",
+ "brotli",
+ "brotli-decompressor",
+ "dirs",
+ "ed25519-dalek",
+ "lunacord-core",
+ "lunacord-loader",
+ "lunacord-proxy",
+ "minisign-verify",
+ "regex",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
+ "time",
+ "toml",
+ "tracing",
+ "ureq 3.6.0",
+ "zip",
+]
+
+[[package]]
+name = "lunacord-installer-gui"
+version = "1.4.15"
+dependencies = [
+ "anyhow",
+ "dirs",
+ "eframe",
+ "egui-phosphor",
+ "egui_extras",
+ "fastrand",
+ "image",
+ "lunacord-catalog",
+ "lunacord-core",
+ "lunacord-i18n",
+ "lunacord-installer",
+ "lunacord-loader",
+ "lunacord-plugin-runtime",
+ "lunacord-plugins",
+ "lunacord-proxy",
+ "rfd",
+ "rodio",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "winresource",
+]
+
+[[package]]
+name = "lunacord-loader"
+version = "1.4.15"
+dependencies = [
+ "base64 0.22.1",
+ "iced-x86",
+ "image",
+ "libc",
+ "lunacord-catalog",
+ "lunacord-core",
+ "lunacord-i18n",
+ "lunacord-plugin-runtime",
+ "lunacord-plugins",
+ "lunacord-sigs",
+ "lunacord-transport",
+ "memchr",
+ "retour",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toml",
+ "ureq 3.6.0",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "lunacord-plugin-runtime"
+version = "1.4.15"
+dependencies = [
+ "lunacord-core",
+ "lunacord-i18n",
+ "lunacord-plugin-sdk",
+ "notify",
+ "serde",
+ "toml",
+ "wasmtime",
+]
+
+[[package]]
+name = "lunacord-plugin-sdk"
+version = "1.4.15"
+dependencies = [
+ "lunacord-plugin-sdk-macros",
+ "wit-bindgen 0.64.0",
+]
+
+[[package]]
+name = "lunacord-plugin-sdk-macros"
+version = "1.4.15"
+
+[[package]]
+name = "lunacord-plugins"
+version = "1.4.15"
+dependencies = [
+ "image",
+ "jiff",
+ "lunacord-core",
+ "lunacord-i18n",
+ "lunacord-plugin-runtime",
+ "opus-pure",
+ "regex",
+ "serde_json",
+ "time",
+]
+
+[[package]]
+name = "lunacord-proxy"
+version = "1.4.15"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "criterion",
+ "dirs",
+ "flate2",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "lunacord-core",
+ "lunacord-i18n",
+ "lunacord-loader",
+ "lunacord-plugin-runtime",
+ "lunacord-plugins",
+ "lunacord-transport",
+ "notify-rust",
+ "rcgen",
+ "ring",
+ "rustls",
+ "serde",
+ "serde_json",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "toml",
+ "tracing",
+ "webpki-roots 1.0.12",
+ "zstd",
+]
+
+[[package]]
+name = "lunacord-sigs"
+version = "1.4.15"
+dependencies = [
+ "iced-x86",
+ "memchr",
+ "object 0.41.1",
+ "serde",
+]
+
+[[package]]
+name = "lunacord-transport"
+version = "1.4.15"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "dirs",
+ "lunacord-core",
+ "lunacord-i18n",
+ "lunacord-plugin-runtime",
+ "lunacord-plugins",
+ "notify-rust",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml",
+ "tracing",
+]
+
+[[package]]
 name = "mac-notification-sys"
 version = "0.6.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3741,263 +3998,6 @@ name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
-
-[[package]]
-name = "lunacord-catalog"
-version = "1.4.14"
-dependencies = [
- "anyhow",
- "lunacord-plugin-runtime",
- "lunacord-transport",
- "semver",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "toml",
- "ureq 3.6.0",
- "zip",
-]
-
-[[package]]
-name = "lunacord-cli"
-version = "1.4.14"
-dependencies = [
- "anyhow",
- "clap",
- "dirs",
- "futures-util",
- "http-body-util",
- "hyper",
- "hyper-util",
- "object 0.41.1",
- "lunacord-catalog",
- "lunacord-core",
- "lunacord-i18n",
- "lunacord-installer",
- "lunacord-loader",
- "lunacord-plugin-runtime",
- "lunacord-plugins",
- "lunacord-proxy",
- "lunacord-sigs",
- "lunacord-transport",
- "rustls",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-rustls",
- "tokio-tungstenite",
- "tracing",
- "tracing-subscriber",
- "windows-sys 0.101.0",
- "winresource",
-]
-
-[[package]]
-name = "lunacord-core"
-version = "1.4.14"
-dependencies = [
- "anyhow",
- "flate2",
- "serde_json",
-]
-
-[[package]]
-name = "lunacord-i18n"
-version = "1.4.14"
-dependencies = [
- "fluent-bundle",
- "sys-locale",
- "tracing",
- "unic-langid",
-]
-
-[[package]]
-name = "lunacord-installer"
-version = "1.4.14"
-dependencies = [
- "anyhow",
- "base64 0.23.1",
- "blake2",
- "brotli",
- "brotli-decompressor",
- "dirs",
- "ed25519-dalek",
- "minisign-verify",
- "lunacord-core",
- "lunacord-loader",
- "lunacord-proxy",
- "regex",
- "semver",
- "serde",
- "serde_json",
- "sha2",
- "tar",
- "tempfile",
- "time",
- "toml",
- "tracing",
- "ureq 3.6.0",
- "zip",
-]
-
-[[package]]
-name = "lunacord-installer-gui"
-version = "1.4.14"
-dependencies = [
- "anyhow",
- "dirs",
- "eframe",
- "egui-phosphor",
- "egui_extras",
- "fastrand",
- "image",
- "lunacord-catalog",
- "lunacord-core",
- "lunacord-i18n",
- "lunacord-installer",
- "lunacord-loader",
- "lunacord-plugin-runtime",
- "lunacord-plugins",
- "lunacord-proxy",
- "rfd",
- "rodio",
- "serde",
- "serde_json",
- "tempfile",
- "winresource",
-]
-
-[[package]]
-name = "lunacord-loader"
-version = "1.4.14"
-dependencies = [
- "base64 0.22.1",
- "iced-x86",
- "image",
- "libc",
- "memchr",
- "lunacord-catalog",
- "lunacord-core",
- "lunacord-i18n",
- "lunacord-plugin-runtime",
- "lunacord-plugins",
- "lunacord-sigs",
- "lunacord-transport",
- "retour",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "toml",
- "ureq 3.6.0",
- "windows-sys 0.101.0",
-]
-
-[[package]]
-name = "lunacord-plugin-runtime"
-version = "1.4.14"
-dependencies = [
- "notify",
- "lunacord-core",
- "lunacord-i18n",
- "lunacord-plugin-sdk",
- "serde",
- "toml",
- "wasmtime",
-]
-
-[[package]]
-name = "lunacord-plugin-sdk"
-version = "1.4.14"
-dependencies = [
- "lunacord-plugin-sdk-macros",
- "wit-bindgen 0.64.0",
-]
-
-[[package]]
-name = "lunacord-plugin-sdk-macros"
-version = "1.4.14"
-
-[[package]]
-name = "lunacord-plugins"
-version = "1.4.14"
-dependencies = [
- "image",
- "jiff",
- "opus-pure",
- "lunacord-core",
- "lunacord-i18n",
- "lunacord-plugin-runtime",
- "regex",
- "serde_json",
- "time",
-]
-
-[[package]]
-name = "lunacord-proxy"
-version = "1.4.14"
-dependencies = [
- "anyhow",
- "bytes",
- "criterion",
- "dirs",
- "flate2",
- "futures-util",
- "http-body-util",
- "hyper",
- "hyper-util",
- "notify-rust",
- "lunacord-core",
- "lunacord-i18n",
- "lunacord-loader",
- "lunacord-plugin-runtime",
- "lunacord-plugins",
- "lunacord-transport",
- "rcgen",
- "ring",
- "rustls",
- "serde",
- "serde_json",
- "time",
- "tokio",
- "tokio-rustls",
- "tokio-tungstenite",
- "toml",
- "tracing",
- "webpki-roots 1.0.12",
- "zstd",
-]
-
-[[package]]
-name = "lunacord-sigs"
-version = "1.4.14"
-dependencies = [
- "iced-x86",
- "memchr",
- "object 0.41.1",
- "serde",
-]
-
-[[package]]
-name = "lunacord-transport"
-version = "1.4.14"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "dirs",
- "notify-rust",
- "lunacord-core",
- "lunacord-i18n",
- "lunacord-plugin-runtime",
- "lunacord-plugins",
- "rusqlite",
- "serde",
- "serde_json",
- "tokio",
- "toml",
- "tracing",
-]
 
 [[package]]
 name = "pin-project"
