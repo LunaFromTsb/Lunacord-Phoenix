@@ -4,6 +4,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+- Show each message's send time in its author's timezone, bracketed beside the existing timestamp (for example, `18:20 (15:20)`), instead of a separate current-time line. Use historical daylight-saving rules for old messages.
+
 ## [1.4.17] - 2026-12-21
 
 - Synchronize author timezone records independently of message IDs, so native cached messages and newly arrived headers can show clocks without waiting for the proxy to observe those messages. Hydrate overrides directly in their owning host scope on subscription.

@@ -159,7 +159,7 @@ mod tests {
         );
         let header = model.of_message(42).unwrap();
         assert_eq!(header.names, ["Zonder_Zolat"]);
-        assert!(header.mark.text.starts_with("\u{25F7} "));
+        assert!(header.mark.text.starts_with("("));
         assert!(take_dirty().contains(&42));
         let bytes = ipc::encode_line(&Msg::TimezonePush {
             reset: false,
@@ -189,7 +189,7 @@ mod tests {
         })
         .unwrap();
         read_pushes(&mut std::io::Cursor::new(line), &model);
-        assert!(model.of_author(77).is_some());
+        assert!(model.of_author(77, 999).is_some());
         assert!(model.of_message(999).is_none());
     }
 }
