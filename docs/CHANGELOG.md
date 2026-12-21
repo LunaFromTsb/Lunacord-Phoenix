@@ -4,6 +4,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.4.16] - 2026-12-21
+
 - Fix archive pagination across all tabs and file filters: use normal flow with a native scroll handle for bottom anchoring on newer pages, avoiding unreachable content and blank space.
 - Record ghost pings on deleted messages that mentioned the current account, including eligible broadcast and role pings. Respect broadcast/role suppression and active-session requirements for @here; edited-only records stay out of Ghost Pinged.
 
