@@ -11,6 +11,10 @@ const RECONNECT: Duration = Duration::from_secs(2);
 #[cfg(native_hooks)]
 const RECONNECT_MAX: Duration = Duration::from_secs(30);
 static DIRTY: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+static AUTHORS_DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn take_authors_dirty() -> bool {
+    AUTHORS_DIRTY.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
 pub fn take_dirty() -> Vec<u64> {
     std::mem::take(&mut *DIRTY.lock().unwrap_or_else(|e| e.into_inner()))
 }
@@ -39,7 +43,35 @@ fn read_pushes(reader: &mut impl BufRead, model: &Zones) -> String {
                     reset,
                     entries,
                     remove,
-                }) => apply(model, reset, &entries, &remove),
+                    users,
+                    remove_users,
+                }) => {
+                    if reset || !users.is_empty() || !remove_users.is_empty() {
+                        AUTHORS_DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    #[cfg(not(test))]
+                    if !users.is_empty() {
+                        static RECEIVED: std::sync::atomic::AtomicBool =
+                            std::sync::atomic::AtomicBool::new(false);
+                        if !RECEIVED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                            crate::log::Logger::from_env()
+                                .log("timezone: author zones received from the proxy");
+                        }
+                    }
+                    model.apply_users(
+                        reset,
+                        &users
+                            .into_iter()
+                            .map(|row| lunacord_plugins::timezone_db::UserZone {
+                                user: row.user,
+                                zone: row.zone,
+                                h24: row.h24,
+                            })
+                            .collect::<Vec<_>>(),
+                        &remove_users,
+                    );
+                    apply(model, reset, &entries, &remove);
+                }
                 Ok(_) => return "not a timezone.push".into(),
                 Err(e) => return format!("bad line: {e}"),
             },
@@ -75,6 +107,8 @@ fn subscribe_forever() {
                 said = true;
             }
             apply(&model, true, &[], &[]);
+            model.apply_users(true, &[], &[]);
+            AUTHORS_DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);
             if began.elapsed() > RECONNECT_MAX {
                 pause = RECONNECT;
             }
@@ -115,6 +149,8 @@ mod tests {
             reset: true,
             entries: vec![entry],
             remove: vec![],
+            users: vec![],
+            remove_users: vec![],
         })
         .unwrap();
         assert_eq!(
@@ -129,10 +165,31 @@ mod tests {
             reset: false,
             entries: vec![],
             remove: vec![42],
+            users: vec![],
+            remove_users: vec![],
         })
         .unwrap();
         read_pushes(&mut std::io::Cursor::new(bytes), &model);
         assert!(model.of_message(42).is_none());
         assert!(take_dirty().contains(&42));
+    }
+    #[test]
+    fn author_only_push_works_without_message_rows_from_the_proxy() {
+        let model = Zones::default();
+        let line = ipc::encode_line(&Msg::TimezonePush {
+            reset: true,
+            entries: vec![],
+            remove: vec![],
+            users: vec![ipc::WireUserZone {
+                user: 77,
+                zone: "America/Argentina/Buenos_Aires".into(),
+                h24: true,
+            }],
+            remove_users: vec![],
+        })
+        .unwrap();
+        read_pushes(&mut std::io::Cursor::new(line), &model);
+        assert!(model.of_author(77).is_some());
+        assert!(model.of_message(999).is_none());
     }
 }

@@ -116,6 +116,10 @@ pub trait RowSource: Send + Sync + 'static {
     fn marks(&self, _id: u64) -> Vec<HeaderMark> {
         Vec::new()
     }
+    /// Header clocks that depend on an author, including messages only in the native cache.
+    fn author_marks(&self, _author: u64) -> Vec<HeaderMark> {
+        Vec::new()
+    }
 }
 
 pub use lunacord_plugins::show_timeout_duration::Timeout;
@@ -289,6 +293,15 @@ impl RowSource for Plugins {
             .flatten()
             .collect()
     }
+    fn author_marks(&self, author: u64) -> Vec<HeaderMark> {
+        if !self.latency || author == 0 {
+            return vec![];
+        }
+        lunacord_plugins::timezone_db::shared_zones()
+            .of_author(author)
+            .into_iter()
+            .collect()
+    }
 }
 
 /// IrcColors' colour for a header's name ([`RowSource::header_color`]).
@@ -310,7 +323,17 @@ pub fn header_decor<S: RowSource>(
 ) -> header_nodes::Decor {
     let id = message.id;
     let header = source.header(id);
-    let marks = source.marks(id);
+    let mut marks = source.marks(id);
+    for mark in source.author_marks(
+        message
+            .author
+            .or_else(|| header.as_ref().map(|header| header.author))
+            .unwrap_or(0),
+    ) {
+        if !marks.iter().any(|known| known.mark == mark.mark) {
+            marks.push(mark);
+        }
+    }
     let color = source.header_color(message);
     header_nodes::Decor {
         tint: color.tint,
@@ -511,17 +534,22 @@ pub unsafe fn repaint_marked(app: usize) -> usize {
     let mut ids = super::logger_marks::take_dirty();
     ids.extend(super::translations::take_dirty());
     ids.extend(super::timezones::take_dirty());
+    let authors_changed = super::timezones::take_authors_dirty();
     let Some(shared) = LIVE.get() else {
         return 0;
     };
-    if ids.is_empty() {
+    if ids.is_empty() && !authors_changed {
         return 0;
     }
     let entities: Vec<u64> = {
         let inner = shared.lock();
-        ids.iter()
-            .filter_map(|id| inner.entities.get(id).copied())
-            .collect()
+        if authors_changed {
+            inner.entities.values().copied().collect()
+        } else {
+            ids.iter()
+                .filter_map(|id| inner.entities.get(id).copied())
+                .collect()
+        }
     };
     let repaints = REPAINTS.fetch_add(1, Ordering::Relaxed);
     if repaints < 20 {
@@ -1434,6 +1462,57 @@ mod tests {
     use super::*;
     use crate::hooks::element::stand_in;
     use crate::hooks::message_row::ROW_MESSAGE_ID;
+
+    #[test]
+    fn native_cached_message_header_gets_author_clock_without_proxy_message_id() {
+        struct AuthorClock;
+        impl RowSource for AuthorClock {
+            fn mark(&self, _: u64) -> Option<Mark> {
+                None
+            }
+            fn translation(&self, _: u64) -> Option<MessageTranslation> {
+                None
+            }
+            fn channel(&self, _: u64) -> Option<u64> {
+                None
+            }
+            fn author_marks(&self, author: u64) -> Vec<HeaderMark> {
+                if author != 77 {
+                    return vec![];
+                }
+                vec![HeaderMark {
+                    names: vec![],
+                    mark: lunacord_plugins::header_marks::Mark {
+                        text: "clock 13:05".into(),
+                        color: 0x949BA4,
+                    },
+                }]
+            }
+        }
+        let cached = header_nodes::Message {
+            id: 999,
+            author: Some(77),
+            ..Default::default()
+        };
+        let decor = header_decor(&AuthorClock, &cached);
+        assert!(
+            decor
+                .pieces
+                .iter()
+                .any(|piece| piece.text.contains("13:05"))
+        );
+        assert!(
+            header_decor(
+                &AuthorClock,
+                &header_nodes::Message {
+                    id: 999,
+                    ..Default::default()
+                }
+            )
+            .pieces
+            .is_empty()
+        );
+    }
 
     const STATE: usize = 0x5000;
     const CX: usize = 0x6000;
