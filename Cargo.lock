@@ -2891,7 +2891,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lunacord-catalog"
-version = "1.4.18"
+version = "1.4.19"
 dependencies = [
  "anyhow",
  "lunacord-plugin-runtime",
@@ -2908,7 +2908,7 @@ dependencies = [
 
 [[package]]
 name = "lunacord-cli"
-version = "1.4.18"
+version = "1.4.19"
 dependencies = [
  "anyhow",
  "clap",
@@ -2942,7 +2942,7 @@ dependencies = [
 
 [[package]]
 name = "lunacord-core"
-version = "1.4.18"
+version = "1.4.19"
 dependencies = [
  "anyhow",
  "flate2",
@@ -2951,7 +2951,7 @@ dependencies = [
 
 [[package]]
 name = "lunacord-i18n"
-version = "1.4.18"
+version = "1.4.19"
 dependencies = [
  "fluent-bundle",
  "sys-locale",
@@ -2961,7 +2961,7 @@ dependencies = [
 
 [[package]]
 name = "lunacord-installer"
-version = "1.4.18"
+version = "1.4.19"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2990,7 +2990,7 @@ dependencies = [
 
 [[package]]
 name = "lunacord-installer-gui"
-version = "1.4.18"
+version = "1.4.19"
 dependencies = [
  "anyhow",
  "dirs",
@@ -3017,7 +3017,7 @@ dependencies = [
 
 [[package]]
 name = "lunacord-loader"
-version = "1.4.18"
+version = "1.4.19"
 dependencies = [
  "base64 0.22.1",
  "iced-x86",
@@ -3043,7 +3043,7 @@ dependencies = [
 
 [[package]]
 name = "lunacord-plugin-runtime"
-version = "1.4.18"
+version = "1.4.19"
 dependencies = [
  "lunacord-core",
  "lunacord-i18n",
@@ -3056,7 +3056,7 @@ dependencies = [
 
 [[package]]
 name = "lunacord-plugin-sdk"
-version = "1.4.18"
+version = "1.4.19"
 dependencies = [
  "lunacord-plugin-sdk-macros",
  "wit-bindgen 0.64.0",
@@ -3064,11 +3064,11 @@ dependencies = [
 
 [[package]]
 name = "lunacord-plugin-sdk-macros"
-version = "1.4.18"
+version = "1.4.19"
 
 [[package]]
 name = "lunacord-plugins"
-version = "1.4.18"
+version = "1.4.19"
 dependencies = [
  "image",
  "jiff",
@@ -3083,7 +3083,7 @@ dependencies = [
 
 [[package]]
 name = "lunacord-proxy"
-version = "1.4.18"
+version = "1.4.19"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3118,7 +3118,7 @@ dependencies = [
 
 [[package]]
 name = "lunacord-sigs"
-version = "1.4.18"
+version = "1.4.19"
 dependencies = [
  "iced-x86",
  "memchr",
@@ -3128,7 +3128,7 @@ dependencies = [
 
 [[package]]
 name = "lunacord-transport"
-version = "1.4.18"
+version = "1.4.19"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
