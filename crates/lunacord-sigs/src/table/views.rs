@@ -622,6 +622,9 @@ fn fifth_arg_read(ix: &Index<'_>, func: usize) -> Found<usize> {
 /// ([`locate::header::name_color`]). All RVAs.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HeaderNodes {
+    /// Borrowed string conversion in the timestamp property setter, when located.
+    #[serde(default)]
+    pub timestamp_text: Option<usize>,
     /// The `call rel32`s of `child_node` adding the name to a header row, one per display mode.
     pub sites: Vec<usize>,
     /// `child_node(node, child) -> node`.
@@ -665,6 +668,7 @@ pub fn header_nodes(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<Heade
         );
     }
     Ok(HeaderNodes {
+        timestamp_text: locate::header::timestamp_text(ix, &header).ok().map(rva),
         sites: header.sites.iter().map(|site| rva(site.site)).collect(),
         child_node: rva(header.child_node),
         text,

@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.4.19] - 2026-12-22
+
+- Fix missing author-local send times on native headers: locate the timestamp property's borrowed-string conversion and allow it before the name is added, matching Discord's actual build order.
+
 ## [1.4.18] - 2026-12-21
 
 - Show each message's send time in its author's timezone, bracketed beside the existing timestamp (for example, `18:20 (15:20)`), instead of a separate current-time line. Use historical daylight-saving rules for old messages.
