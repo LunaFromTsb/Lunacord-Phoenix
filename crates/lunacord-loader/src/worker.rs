@@ -5823,6 +5823,7 @@ fn header_nodes_hook(
         }
     };
     let found = header_nodes::Found {
+        timestamp_text: nodes.timestamp_text.map(|rva| base + rva),
         sites: nodes.sites.iter().map(|rva| base + rva).collect(),
         child_node: base + nodes.child_node,
         text: nodes

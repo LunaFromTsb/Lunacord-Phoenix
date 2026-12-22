@@ -12,6 +12,30 @@ use lunacord_sigs::{
     index::{Index, Isa},
 };
 
+/// The timestamp is a property built from a String before the header adds the name;
+/// decoration text's SmolStr child push is not the function that renders that timestamp.
+#[test]
+fn timestamp_conversion_is_distinct_from_decoration_text_on_the_given_builds() {
+    let Some(paths) = std::env::var_os("LUNACORD_PHOENIX_EXE") else {
+        return;
+    };
+    for path in std::env::split_paths(&paths) {
+        let data = std::fs::read(&path).unwrap();
+        let parsed = BinaryFile::parse(&path.display().to_string(), &data).unwrap();
+        let ix = Index::new(parsed.image(), Isa::X86_64 { win64: true });
+        let header = lunacord_sigs::locate::header::message_header(&ix).unwrap();
+        let text = lunacord_sigs::locate::header::node_text(&ix, &header).unwrap();
+        let timestamp = lunacord_sigs::locate::header::timestamp_text(&ix, &header).unwrap();
+        assert_ne!(timestamp, text.push);
+        assert!(
+            lunacord_sigs::table::views::header_nodes(&ix, &|at| at)
+                .unwrap()
+                .timestamp_text
+                .is_some()
+        );
+    }
+}
+
 #[test]
 fn every_desktop_locator_finds_its_target_on_the_given_builds() {
     let Some(paths) = std::env::var_os("LUNACORD_PHOENIX_EXE") else {

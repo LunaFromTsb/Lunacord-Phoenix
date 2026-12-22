@@ -973,6 +973,58 @@ pub fn node_text(ix: &Index<'_>, header: &MessageHeader) -> Found<NodeText> {
     Ok(NodeText { new, color, push })
 }
 
+/// The borrowed-string conversion used by the header's timestamp setter. Unlike decoration
+/// text, timestamps set a node property from a formatted String, before the name is added.
+pub fn timestamp_text(ix: &Index<'_>, header: &MessageHeader) -> Found<usize> {
+    let color = node_text(ix, header)?.color;
+    let mut matches = Vec::new();
+    for builder in builders(header) {
+        let steps = ix.func(builder)?.flat_steps();
+        let start = steps
+            .iter()
+            .position(|s| matches!(s.op, Op::Call(t) if t == color))
+            .ok_or("timestamp color call missing")?;
+        let mut candidates = Vec::new();
+        for step in steps.iter().skip(start + 1).take(90) {
+            let Op::Call(target) = step.op else { continue };
+            if let Some(convert) = string_setter_conversion(ix, target) {
+                candidates.push(convert);
+            }
+        }
+        matches.push(only(candidates, "timestamp String setter conversion")?);
+    }
+    only(matches, "shared timestamp string conversion")
+}
+
+fn string_setter_conversion(ix: &Index<'_>, target: usize) -> Option<usize> {
+    let (arg0, arg1, arg2) = (ix.isa.arg(0)?, ix.isa.arg(1)?, ix.isa.arg(2)?);
+    let head = ix.func(target).ok()?.head(24);
+    let call = head.iter().position(flow::calls)?;
+    let Op::Call(convert) = head[call].op else {
+        return None;
+    };
+    let mut ptr = false;
+    let mut len = false;
+    flow::follow(ix.isa, &head[..call], arg1, |step, holds| {
+        if let Op::Load {
+            reg,
+            base,
+            offset,
+            size: 8,
+        } = step.op
+            && holds(base)
+        {
+            let at = head.iter().position(|s| s.at == step.at).unwrap_or(call);
+            if at < call {
+                ptr |= offset == 8 && carries(ix.isa, &head[at + 1..], call - at - 1, reg, arg1);
+                len |= offset == 16 && carries(ix.isa, &head[at + 1..], call - at - 1, reg, arg2);
+            }
+        }
+    });
+    let regs = regs_of(ix, &head);
+    (ptr && len && matches!(regs[call][usize::from(arg0)], Val::Stack(_))).then_some(convert)
+}
+
 /// The text push where `child_node` passes its node kind: a caller of `push_child` that tags its
 /// child 1 and passes the same kind, or a copy of it.
 fn kinded_push(
