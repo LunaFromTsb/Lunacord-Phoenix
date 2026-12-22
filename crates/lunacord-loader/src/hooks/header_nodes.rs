@@ -60,6 +60,8 @@ pub fn on() -> bool {
 
 /// The longest text a node holds inline: what is appended is cut to it.
 pub const INLINE: usize = 23;
+/// Bound dated/localized timestamp labels while allowing the client converter to own its text.
+const TIMESTAMP_MAX: usize = 256;
 
 /// Discord's muted text, `0xRRGGBBAA`: the pronouns' colour.
 pub const MUTED: u32 = 0x949B_A4FF;
@@ -615,12 +617,20 @@ pub fn take_pieces(decorate: &dyn Fn(&Message) -> Decor) -> Vec<Piece> {
     .unwrap_or_default()
 }
 
-/// Match only a header's clock label; names, message text and date separators are untouched.
+/// Match the clock at the end of a header label, retaining any date/localized prefix.
 fn clock_label(text: &str) -> bool {
-    let clock = text
+    if text.len() > TIMESTAMP_MAX || text.chars().any(char::is_control) {
+        return false;
+    }
+    let label = text
         .strip_suffix(" AM")
         .or_else(|| text.strip_suffix(" PM"))
+        .or_else(|| text.strip_suffix(" am"))
+        .or_else(|| text.strip_suffix(" pm"))
         .unwrap_or(text);
+    let Some(clock) = label.split_whitespace().last() else {
+        return false;
+    };
     let Some((hour, minute)) = clock.split_once(':') else {
         return false;
     };
@@ -633,7 +643,7 @@ fn clock_label(text: &str) -> bool {
 }
 
 /// Extend the header timestamp, built before its name, preserving its original node/style.
-pub fn timestamp_text(decorate: &dyn Fn(&Message) -> Decor, text: &str) -> Option<[u8; 24]> {
+pub fn timestamp_text(decorate: &dyn Fn(&Message) -> Decor, text: &str) -> Option<String> {
     if !clock_label(text) {
         return None;
     }
@@ -643,11 +653,8 @@ pub fn timestamp_text(decorate: &dyn Fn(&Message) -> Decor, text: &str) -> Optio
         }
         let suffix = decor.timestamp_suffix.as_ref()?;
         let combined = format!("{text} {suffix}");
-        if combined.len() > INLINE {
-            return None;
-        }
         done.timestamp = true;
-        Some(inline_text(&combined))
+        Some(combined)
     })
     .flatten()
 }
@@ -879,7 +886,7 @@ mod install {
                 &state.log,
                 || None,
                 || {
-                    if text.is_null() || len > super::INLINE {
+                    if text.is_null() || len > super::TIMESTAMP_MAX {
                         return None;
                     }
                     // SAFETY: the caller supplies a live borrowed string slice for this
@@ -901,7 +908,7 @@ mod install {
         // lives through this call; the original formatted String retains its own ownership.
         unsafe {
             match replacement.as_ref() {
-                Some(raw) => original(out, raw[1..].as_ptr(), usize::from(raw[0])),
+                Some(text) => original(out, text.as_ptr(), text.len()),
                 None => original(out, text, len),
             }
         }
@@ -1099,21 +1106,61 @@ mod tests {
         };
         assert!(timestamp_text(&decorate, "18:20").is_none());
         enter(7);
-        for other in ["Zonder_Zolat", "Today at 18:20", "99:99", "message text"] {
+        for other in ["Zonder_Zolat", "Yesterday", "99:99", "message text"] {
             assert!(timestamp_text(&decorate, other).is_none());
         }
         let text = timestamp_text(&decorate, "18:20").unwrap();
         note_named(); // Native builds create the timestamp before adding the name.
-        assert_eq!(
-            std::str::from_utf8(&text[1..=usize::from(text[0])]).unwrap(),
-            "18:20 (15:20)"
-        );
+        assert_eq!(text, "18:20 (15:20)");
         assert!(
             timestamp_text(&decorate, "18:20").is_none(),
             "never add twice or change the body"
         );
         assert!(take_pieces(&decorate).is_empty(), "no extra clock node");
         assert!(leave().unwrap().timestamp);
+    }
+
+    #[test]
+    fn dated_and_localized_timestamp_labels_keep_their_prefix_without_inline_truncation() {
+        let decorate = |_: &Message| Decor {
+            timestamp_suffix: Some("(15:20)".into()),
+            ..Default::default()
+        };
+        for label in [
+            "Yesterday at 18:20",
+            "Today at 18:20",
+            "21/12/2026 18:20",
+            "Yesterday at 6:20 PM",
+            "Вчера в 18:20",
+            "21 décembre 2026 à 18:20",
+        ] {
+            enter(7);
+            let expected = format!("{label} (15:20)");
+            assert_eq!(
+                timestamp_text(&decorate, label).as_deref(),
+                Some(expected.as_str())
+            );
+            assert!(
+                timestamp_text(&decorate, label).is_none(),
+                "append once per message"
+            );
+            assert!(
+                take_pieces(&decorate).is_empty(),
+                "stay in the original text node"
+            );
+            leave();
+        }
+        for bad in [
+            "Yesterday at 99:99",
+            "Yesterday at 18:20\n",
+            "Yesterday at 18:20 (15:20)",
+        ] {
+            assert!(!clock_label(bad));
+        }
+        assert!(!clock_label(&format!(
+            "{} 18:20",
+            "a".repeat(TIMESTAMP_MAX)
+        )));
     }
 
     /// A row with no known message, or none rendering, gets nothing; the colour stays the

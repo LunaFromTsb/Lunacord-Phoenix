@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.4.20] - 2026-12-22
+
+- Keep author-local send times on dated/localized timestamps such as `Yesterday at 18:20 (15:20)`. Preserve the date prefix and allow the client string converter to own labels longer than the decoration text's inline limit.
+
 ## [1.4.19] - 2026-12-22
 
 - Fix missing author-local send times on native headers: locate the timestamp property's borrowed-string conversion and allow it before the name is added, matching Discord's actual build order.
