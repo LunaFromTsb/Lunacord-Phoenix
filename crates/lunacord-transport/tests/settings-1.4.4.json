@@ -978,15 +978,6 @@
   "no_accidental_calls": {},
   "send_and_forget": {},
   "no_onboarding_delay": {},
-  "no_middle_click_paste": {
-    "pasteScope": {
-      "kind": "choice",
-      "options": [
-        "always",
-        "focus"
-      ]
-    }
-  },
   "color_sighted": {},
   "muted_servers_activity_badge": {},
   "dont_round_my_timestamps": {},

@@ -325,7 +325,7 @@ mod tests {
             store_path(Path::new("R")),
             Path::new("R")
                 .join("data")
-                .join("lunacord")
+                .join("lunacord-phoenix")
                 .join("credentials.bin")
         );
     }

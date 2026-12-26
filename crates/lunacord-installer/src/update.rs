@@ -1698,13 +1698,13 @@ mod tests {
     }
 
     #[test]
-    fn the_second_release_key_is_a_valid_minisign_key_and_not_the_first() {
+    fn the_compatibility_key_keeps_the_forks_existing_update_trust() {
         let second = minisign_verify::PublicKey::decode(UPDATE_KEY_2).unwrap();
         let first = minisign_verify::PublicKey::decode(UPDATE_KEY).unwrap();
-        assert_ne!(
+        assert_eq!(
             UPDATE_KEY_2.lines().nth(1),
             UPDATE_KEY.lines().nth(1),
-            "two different keys"
+            "the existing fork key remains authoritative"
         );
         drop((first, second));
     }
@@ -2185,7 +2185,7 @@ mod tests {
         let file = t
             .path()
             .join(DIR)
-            .join("Lunacord Phoenix_0.6.0_x64-setup.exe");
+            .join("lunacord-phoenix-installer_0.6.0_x64-setup.exe");
         std::fs::remove_file(&file).unwrap();
         let before = f.asked.borrow().len();
         u.check(1 + CHECK_EVERY, false).unwrap();

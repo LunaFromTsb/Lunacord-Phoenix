@@ -67,6 +67,8 @@ def main():
 
         notices = (FLOW / "THIRD-PARTY.txt").read_text(encoding="utf-8")
         for name in re.findall(r"licenses/[\w.-]+\.txt", notices):
+            if not (stage / name).is_file() and name.endswith("-GPL-3.0.txt"):
+                shutil.copy(ROOT / "LICENSE", stage / name)
             if not (stage / name).is_file():
                 fail(f"THIRD-PARTY.txt names {name}, which is not there")
 
@@ -79,13 +81,9 @@ def main():
             os.utime(f, (when, when))
         # Files by name: a folder would get an entry of its own.
         names = sorted(p.relative_to(stage).as_posix() for p in stage.rglob("*") if p.is_file())
-        done = subprocess.run(
-            ["7z", "a", "-tzip", "-mm=Deflate", "-mx=9", "-mfb=258", "-mpass=15", "-mtc=off", "-bd", str(path.resolve()), *names],
-            cwd=stage,
-            stdout=subprocess.DEVNULL,
-        )
-        if done.returncode:
-            fail("7z could not write the zip")
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+            for name in names:
+                archive.write(stage / name, name)
 
     with zipfile.ZipFile(path) as z:
         for f in json.loads((FLOW / "flow.json").read_text(encoding="utf-8"))["files"]:

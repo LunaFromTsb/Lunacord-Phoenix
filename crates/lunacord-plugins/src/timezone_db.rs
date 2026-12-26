@@ -763,7 +763,16 @@ impl Plugin for TimezoneDb {
         }
         let has_own = self.state.lock().mine.iter().any(|(u, _)| *u == author);
         if opts.look_up && !has_own {
-            self.look_up(host, author);
+            let queued = {
+                let mut st = self.state.lock();
+                if !st.pending.contains(&author) && st.pending.len() < ZONES {
+                    st.pending.push_back(author);
+                }
+                !st.pending.is_empty()
+            };
+            if queued && host.schedule(1, HISTORY_LOOKUP).is_err() {
+                self.state.lock().pending.clear();
+            }
         }
         Verdict::Pass
     }
@@ -793,6 +802,16 @@ mod tests {
             },
         );
         assert_eq!(v, Verdict::Pass);
+        // Service lookups happen on the scheduled worker, never while dispatching the message.
+        let mut timer = Rec::timer_frame(HISTORY_LOOKUP);
+        p.on_event(
+            h,
+            Event::Dispatch {
+                name: lunacord_core::plugin::TIMER_EVENT,
+                payload: &mut timer,
+                extra: &mut ex,
+            },
+        );
     }
 
     fn run(p: &TimezoneDb, h: &mut Rec, options: &[(&str, &str)]) -> String {

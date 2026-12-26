@@ -586,8 +586,15 @@ mod tests {
             assert_eq!(rows.rickroll(id), Some(hit), "this process's own");
             let far = rows.rickroll(old).expect("the proxy's");
             assert_eq!((far.channel, far.custom), (5, true));
-            assert_eq!(rows.marks(id).len(), 2, "the delay and the local time");
-            assert_eq!(rows.marks(old).len(), 1, "the local time");
+            assert_eq!(
+                rows.marks(id).len(),
+                1,
+                "the delay; author time decorates the timestamp"
+            );
+            assert!(
+                rows.marks(old).is_empty(),
+                "author time decorates the timestamp"
+            );
             assert!(rows.marks(old + 1).is_empty() && rows.rickroll(old + 1).is_none());
         }
     }

@@ -796,7 +796,10 @@ mod tests {
         assert_eq!(run(Some("C:/red.ico")).0, both);
         let (done, call) = run(None);
         assert_eq!(done, both, "the client's icon is back");
-        assert!(call.contains("Discord.exe Lunacord Phoenix"), "{call}");
+        assert!(
+            call.contains("lunacord-phoenix LunacordPhoenix.DiscordPhoenix"),
+            "{call}"
+        );
         assert!(run(None).0.is_empty());
         // Pinned while the window had the icon, then switched off: no start has seen that pin.
         assert_eq!(run(Some("C:/red.ico")).0, both);
@@ -805,7 +808,10 @@ mod tests {
         let (done, call) = run(None);
         assert_eq!(done, [start.clone(), pin.clone(), later.clone()]);
         assert!(call.contains("Phoenix.lnk"), "{call}");
-        assert!(call.contains("Discord.exe Lunacord Phoenix"), "{call}");
+        assert!(
+            call.contains("lunacord-phoenix LunacordPhoenix.DiscordPhoenix"),
+            "{call}"
+        );
         assert!(run(None).0.is_empty(), "once");
         assert!(applied.is_empty());
         assert_eq!(std::fs::read(&foreign).unwrap(), b"Discord's own");

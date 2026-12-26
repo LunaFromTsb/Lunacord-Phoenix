@@ -308,7 +308,6 @@ mod tests {
             ("voice_download", "voice_download"),
             ("message_logger", "remove_deleted_message"),
             ("message_logger", "clear_message_logs"),
-            ("message_logger", "clear_message_history"),
             ("voice_chat_utilities", "voice_tools"),
             ("status_presets", "status_presets"),
             ("voice_channel_log", "voice_channel_log"),

@@ -449,7 +449,10 @@ fn main() {
     // Whether nobody sees what a failed start prints; asked before the command runs.
     let unseen = matches!(cli.cmd, Some(Cmd::Run | Cmd::Launch { .. })) && detach::is_hidden_copy();
     let background = matches!(cli.cmd, Some(Cmd::Run));
-    let (config, log) = (paths.config.clone(), paths.data.join("lunacord.log"));
+    let (config, log) = (
+        paths.config.clone(),
+        paths.data.join("lunacord-phoenix.log"),
+    );
     if let Err(e) = dispatch(cli, paths, &resolved, &l10n) {
         if lunacord_core::portable::current().is_some() {
             tracing::error!("portable: stopped with an error: {e:#}");

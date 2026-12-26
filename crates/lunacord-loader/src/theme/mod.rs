@@ -981,7 +981,7 @@ mod tests {
             let got = contrast(theme, text, back);
             assert!(got >= least, "{}: {text} on {back}: {got:.2}", theme.name);
         };
-        for theme in [built_in!("midnight"), built_in!("system24")] {
+        for theme in [built_in!("midnight-v2"), built_in!("system24")] {
             check(
                 &theme,
                 "notice-text-critical",

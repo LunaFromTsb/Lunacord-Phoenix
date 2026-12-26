@@ -190,9 +190,11 @@ mod tests {
     fn linux_writes_unit_and_logs_every_step() {
         let (_t, e, sys, r) = run(Os::Linux);
         assert!(e.data_dir.join("ca.pem").is_file() && e.data_dir.join("ca.key").is_file());
-        let unit =
-            std::fs::read_to_string(e.config_home.join("systemd/user/lunacord-phoenix.service"))
-                .unwrap();
+        let unit = std::fs::read_to_string(
+            e.config_home
+                .join(format!("systemd/user/{}", crate::autostart::SYSTEMD_UNIT)),
+        )
+        .unwrap();
         assert!(unit.contains("lunacord-phoenix\" run"));
         assert_eq!(
             sys.calls(),

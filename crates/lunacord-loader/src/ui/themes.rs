@@ -437,6 +437,7 @@ const PREVIOUS: &[(&str, &[&str])] = &[
         &[
             "91fb4e6a895b58be682ff7cb16a15c1e8db5a483739b7f6c79570a83b4fe207a",
             "6b30f320acb8b77bdd6380ea8f0a485dc3ceff85c200c32ea1a31898c16f69ed",
+            "9245f002394e2dad417c6f316f1f004de2f5046112666965815d18667b007ed3",
         ],
     ),
     (
@@ -455,16 +456,21 @@ const PREVIOUS: &[(&str, &[&str])] = &[
             "4f37ea0f746751780061fadac7edc0a95ae2b2b07e912362de6d2a04cbefdda3",
             "32cce3fce4341d7e8670ed45714f364782d8d74093bbe32b173f649faa3c51e9",
             "d310c045063010b9d19c5bc60ac92ae8c4f41590862d19245274d65df0aabfba",
+            "d4266dff9d6a02c798ffe3afb806d130fd1993653d0259677865455a1f63df02",
+            "ec64aa2ad64dd05385c49dfb5adf23052ba2abd989cc5b1888048aaadb568255",
         ],
     ),
     (
         "light",
         &[
+            "3034cde2131c18272bd17225df01ce3d21ab15ee8056d73356b6df1c9ff9ff74",
             "17e3e32508d0760bf85d7c43f275e1226b95deb2bdca9890b4c46884e1e043c7",
             "5690faba9cdf13dbb35315967bdcc1037438cb46e621c3070c65d304c3ba0cd6",
             "2fe0fc09f56e5f377cec10127e0235da0690fe5e093364a2b26d7edc6d19c35b",
             "b1c831e0cfa015b672d766e59689f5cd9ea40ecb7855faa2fbed9c412b6395f5",
             "d40cd660ffec0d5086de924c8c90b1286be81e72294a05bf3965d1a6b26593c2",
+            "fd0ffbbaac14fa422a54c29d1fa30051829dfc7a5831e04b53688840ce519dff",
+            "0455cfa5137544502233e866c2717fe7a3283435dacd299ef7a23084560a6cb1",
         ],
     ),
     // New in the release after 1.1.1.
@@ -537,6 +543,7 @@ const PREVIOUS: &[(&str, &[&str])] = &[
             "2aa29f58ee5f4cbbd7082350c5885e0e0f1f2fe3a8eac0c68c6cb38ccd0a54db",
             "e26c8c5725f8a4764e337dc41acbf43cd258ca34dcfc366aa9db00ed02a9748a",
             "fbc5c39182727f067b0680f3238fb27cccd80f07364e20f67327dcaa7ab02128",
+            "d6bfd8c23551863c3b950a5a3f50fd3302127d8154497adf4c0bbc5d05e305e2",
         ],
     ),
     (
@@ -545,6 +552,7 @@ const PREVIOUS: &[(&str, &[&str])] = &[
             "c2f092ed045e8e2a5db3e8b5b55536fa15d434a0c45eb2556086e81d3164c0f8",
             "7e9527e11f4f57afa1264936f4f7c927e4dfb9bf784fd2a6363651fd7774da21",
             "362c8cfdc00411a78f9b0741aa35661b1e560ca11cba96b4df02f1c5f1603045",
+            "cce93142debca167dfe633090f1c799f8263a5b35b8a4388fcb825bbdd9ad80b",
         ],
     ),
     (
@@ -553,6 +561,7 @@ const PREVIOUS: &[(&str, &[&str])] = &[
             "0bc0aa4a5a54f435c14afd5696e6422bf183b0e432917c3eeef126486e17fcc7",
             "54eff37b432a0af65da918fd8fe6ed44f44c55af70e6cf2ac4ab4e99ade872bb",
             "887a4dd3c553aedcf73adb591df39e9a4ffca84747b8deac4e3a230e58509132",
+            "b8e6f4a58aaf08efa3f6c7c313c3da2bce3dde64cfc89503db04eddd02c939f7",
         ],
     ),
     // ClearVision, new in the release after 1.3.8.
@@ -564,6 +573,7 @@ const PREVIOUS: &[(&str, &[&str])] = &[
             "b1fb06c95e229a58557e0b7965625db92aa2aac45507e49fb2cb8a1166b66e64",
             "b332bbeb67dc5ee096025fe141fd4b443788927cfc05ca586154eca0a8f1253f",
             "f525dfab2e0729ba6eec1f9ea350bbf78e470f4ee0b27e02afaaf16c4606adae",
+            "234864c53662cf52f5c44fb0271160071ea21aa18c10c7331352840d2ff14ebb",
         ],
     ),
     // system24, new in the release after 1.3.8.
@@ -576,6 +586,7 @@ const PREVIOUS: &[(&str, &[&str])] = &[
             "4660107d7fa73ef840dbb3eb8bcccba2562f362b6165491d5ce3b9eb2058dc91",
             "3b2869cf4b23ed15ac715eb6169fa328a863f57eee3f2f6b778e807336129af1",
             "22a4a3c496bed2eb0b51502e342b5474f64e2753818a1539fc503821b93db2be",
+            "89a906b3a9c023476984ec1c067bc071b44efe3d6e512b2cf2bdfe92b7ca30c0",
         ],
     ),
     // Cyberpunk, new in the release after 1.4.0.
@@ -587,6 +598,7 @@ const PREVIOUS: &[(&str, &[&str])] = &[
             "7b86c631636a37f337a52e3bba2e7bbd0de78685ba1cb1697fba28956382dbda",
             "7b86c631636a37f337a52e3bba2e7bbd0de78685ba1cb1697fba28956382dbda",
             "76720a236a25ebd1c844e3ac54d9176bd254275eb1c7191b18047b4ea0e91899",
+            "a93ac420383fb0328d65151271a30321b9fb11832aa4be1a42620f2ebb8c8ba0",
         ],
     ),
     // Modern Glass, new in the release after 1.4.3.

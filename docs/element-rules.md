@@ -23,11 +23,24 @@ css = '''
 
 `file` (a path next to `theme.toml`, or an absolute one) is read first, then `css`, as one sheet. The themes picker copies the picked theme to the active `theme.toml` next to `config.toml`, so a relative `file` is looked for there: keep the rules in `css`, or give `file` an absolute path, for a theme that is picked from the list. Variables are the theme's `[colors]` tokens (`var(--background-base-lower)`, each token as `--` and its name) under the CSS's own `:root`, `.theme-dark`, `.theme-light` and `@media (prefers-color-scheme)` ones; a later text's variables reach an earlier one's rules. Everything else is an element rule. Element rules inside those blocks apply in their mode (`.theme-light { #sidebar-nav { background: #f2f3f5; } }`), and `var()` reads that mode's variables, with CSS's fallback. Lunacord Phoenix does not read Phoenix's light or dark switch yet: the dark sheet (the rules outside any mode, and those in `.theme-dark` and `prefers-color-scheme: dark`) is the one applied. A variable whose name is no palette token (`--panel`) is the theme's own. `@shader` blocks are skipped.
 
+`server_row`, `server_row_top` and `server_row_bottom` are CSS texts beside `css`, read after it only while the HorizontalServerList plugin is on (the last two for its place): for a theme whose own rules take the server list to be a column at the left. The row's scrolling box is `#lunacord-server-row`, the space it fills `#lunacord-server-bar` (an empty box behind it, for a background and a border); Discord's own list, `#rail-nav`, is then laid out out of sight. See `themes/midnight.toml`.
+
 Phoenix has no DOM. While Discord lays out an element, its window holds the stack of element IDs from the root down to it; that stack, with a level for each container without an ID, is the element's path, and selectors match it as CSS matches a DOM path. IDs (`#dm-list`) are strings Discord's engineers wrote and work like classes; component type names (`Avatar`) work like tag names. A rule is written into the element's style each frame, before Discord lays it out. Rules apply in file order and a later one wins; there is no specificity.
 
 Property and at-rule names are read in any case, IDs, type names and font families as written. A theme has up to 4096 rules in each mode, one for each selector and one more for each `color` a container or `svg` rule passes to its text or icons, their blocks up to 65536 properties together, and a selector up to 1024 bytes; it reports its first 100 problems in each mode.
 
 A mistake costs what it costs in CSS: the declaration, rule or at-rule is left out and the rest loads. What is over a limit is left out the same way. Each is logged in `loader.log` with the theme file's key `elements` and its line: `elements: line <n>: <why>` (the line in `theme.toml` for `css`), or `elements: <file>: line <n>: <why>`. A test in `crates/lunacord-loader/src/theme/elements/mod.rs` holds the tables below to the reader.
+
+## Quick CSS
+
+The user's own rules go on top of any theme: the **Quick CSS** card of Lunacord Phoenix's Themes page, or `quick.css` beside `config.toml` in any editor (`lunacord theme quick-css path` prints where). It is this same language, read as one more text after the theme's:
+
+- its rules come last, so they win over the theme's at the same weight, and `var()` reads the theme's colours and `:root` variables;
+- a `:root` variable named as a palette token (`--text-default`) sets that colour of the client, as `[colors]` does;
+- a saved change applies within two seconds, without a restart. A mistake leaves out only its own declaration or rule: the card lists it by its line, and `loader.log` has it as `quick.css: line <n>: <why>`;
+- the file may have up to 256 KB. The card's own field takes 16 KB; a longer file is edited in an editor.
+
+The card's switch turns the rules off and keeps the file. If a rule hid the settings themselves, `lunacord theme quick-css off` does the same from a terminal.
 
 ## Finding IDs
 
@@ -40,15 +53,22 @@ Lunacord Phoenix's overlay containers (what it draws over Discord's window) carr
 | ID | The container | Pinned at (default) |
 |---|---|---|
 | `#lunacord-title-buttons` | the plugin buttons in the title bar | `top: 4px; left: 200px` |
+| `#lunacord-panels-menu` | CollapsibleUI's menu under its button in the title bar, over the whole window | `top: 36px; left: 200px` |
 | `#lunacord-toolbox` | the toolbox button (and its menu) over the title bar | `top`, `left: 80px` |
 | `#lunacord-chat-bar-buttons` | the plugin buttons row beside Discord's chat input buttons (in flow, no position) | none |
 | `#lunacord-account-card` | the quick-switch card over the account panel | its corner |
 | `#lunacord-call-timer` | the call timer row on the voice panel | its row |
+| `#lunacord-spotify-card` | the SpotifyControls card at the top of the user panel's stack (inside `#user-panels-host`); its cover is `#lunacord-spotify-card::image`; without rules it takes the palette's icon colour, and from a light theme its `panel-bg` and text colours too | none (its place is a holder's) |
+| `#lunacord-spotify-cover`, `#lunacord-spotify-cover-large` | the card's cover, small or enlarged by a click, and in it the enlarged picture (behind the small one until the click) | none |
+| `#lunacord-spotify-title`, `#lunacord-spotify-artist`, `#lunacord-spotify-album` | the card's lines of text; without an album it has two | none |
+| `#lunacord-spotify-buttons` | the card's row of buttons, each with its own ID: `#spotify-shuffle`, `#spotify-previous`, `#spotify-toggle`, `#spotify-next`, `#spotify-repeat` (their icons are pictures in the palette's icon colour, so `::icon` does not reach them) | none |
+| `#lunacord-spotify-times` | the row with the two times, under the bar | none |
+| `#lunacord-spotify-track`, `#lunacord-spotify-progress` | the bar, and the part of it already played | none |
 | `#lunacord-char-counter` | the character counter row beside the composer buttons | none |
 | `#lunacord-gif-provider` | the GIF provider picker | its corner |
 | `#lunacord-notifications` | the notification cards in the bottom-right corner | `bottom`, `right` |
 
-Example, for a short title bar: `#lunacord-title-buttons { top: 90px; }` or `#lunacord-toolbox { display: none; }`. The IDs also show in `lunacord theme elements dump`.
+Example, for a short title bar: `#lunacord-title-buttons { top: 90px; }` or `#lunacord-toolbox { display: none; }`. The Spotify card's height is fixed and Discord's panel starts right under it, so a rule that makes the card taller covers the panel. The IDs also show in `lunacord theme elements dump`.
 
 ## Selectors
 
@@ -123,7 +143,7 @@ Lengths are pixels at 100% zoom: `px` are written as rems, a 16th of one, which 
 | `@font-face { font-family: "Figtree"; src: url("fonts/Figtree.ttf"); }` | yes | a font file next to the theme file (or in Lunacord Phoenix's themes folder), for Discord's process only; the name is a family the file holds, or the face is left out with a warning naming what it holds; a file over 64 MiB is left out too |
 | `@font-face { font-family: "gg sans"; src: url("fonts/Figtree.ttf"); }` | yes | one of Discord's families named for a file of one family stands for it |
 | `@font-face { font-family: "X"; src: local("Y"); font-weight: 700; }` | no | that descriptor is left out and the face kept: the font's own weights and styles are used |
-| `@font-face { font-family: "gg sans"; src: local("Figtree"); }` | yes | Discord's main or code family (`gg sans`, `ABC Ginto…`, `gg sans mono`) stands for another; FontChanger's fonts win; left out when the family is one the theme brings in files, none read, and is not installed |
+| `@font-face { font-family: "gg sans"; src: local("Figtree"); }` | yes | Discord's main or code family (`gg sans`, `ABC Ginto…`, `gg sans mono`) stands for another; when that family is not on the PC, the system's own fallback font is drawn |
 | `@import "palette.css";` | no | `@import` is not read: use `[elements]`'s `file` |
 | `.theme-light { #x { gap: 4px; } }`, `@media (prefers-color-scheme: dark) { #x { gap: 4px; } }` | yes | in that mode only |
 | `@media (min-width: 800px) { #x { gap: 4px; } }`, `@media (prefers-color-scheme: dark) and (min-width: 800px) { }` | no | `@media` is read for `prefers-color-scheme` only |
@@ -138,8 +158,10 @@ Lengths are pixels at 100% zoom: `px` are written as rems, a 16th of one, which 
 | `node` | into the style the box hands the layout engine | the layout request, which also reads the rem size painted `px` lengths follow |
 | `::text`, `::icon`, `::image`, `::box` | as GPUI paints it, on a copy of the colour, corners or quad; so `::text` takes a colour, not a font | `Window::paint_glyph`, `paint_svg`, `paint_image`, `paint_quad` |
 | `::before`, `::after` | as the container is laid out: a container of their own put first and last among its children and styled as containers are, which GPUI lays out, paints and drops with it; `position: absolute` places one against the container, and `#x::text` and `#x::box` reach what it paints as they reach `#x`'s own | `Div`'s layout |
-| `@font-face` | its file is read when the theme is applied and handed to GPUI's text system on Discord's UI thread, at the next layout of the window's outermost container; Discord's family is mapped as fonts are looked up | `TextSystem::add_fonts`, a detour on `TextSystem::resolve_font` |
+| `@font-face` | its file is read when the theme is applied and handed to GPUI's text system on Discord's UI thread, at the next layout of the window's outermost container; Discord's family is mapped as fonts are looked up, and where Discord picks a display name's font, since it keeps the widths of names by family; until the files are handed over the fonts from before stay. A change of families alone is handed over too, with no file, since each window keeps the fonts it looked up until the text system is given some | `TextSystem::add_fonts`, detours on `TextSystem::resolve_font` and `name_font` |
 
-What the hooks need is located as Discord starts (the structural `element_rules`, `resolve_font` and `add_fonts` targets, `lunacord sigs`), but a hook goes in only while a rule in effect needs it, put in and taken out each time the theme file is loaded, with Discord's other threads held: a theme without element rules hooks nothing, and one with only `::text` rules hooks only `paint_glyph`. The container layout's detour is the element ID recorder's, shared: it is in while either needs it. The rules reach Discord's UI thread through a generation number each hook checks, so a theme edit applies at the next frame; once the hooks are in or out, that frame also refreshes the whole window as GPUI's `Window::refresh` does (the `window_refresh` target), because views GPUI caches, such as the channel list (`#sidebar-nav`), would otherwise keep what they drew until they redraw on their own. If a locator misses, a hook does not go in or one panics, element rules are off for the rest of the run: every hook comes out, `loader.log` says why (`element rules: off for this run: ...`), and the theme's colours apply as before. `LUNACORD_SKIP=element_rules` leaves the engine out; `LUNACORD_SKIP=element_ids` leaves out the container layout too, so container rules and `::before`/`::after` do nothing.
+What the hooks need is located as Discord starts (the structural `element_rules`, `resolve_font`, `add_fonts` and `name_font` targets, `lunacord sigs`), but a hook goes in only while a rule in effect needs it, put in and taken out each time the theme file is loaded, with Discord's other threads held: a theme without element rules hooks nothing, and one with only `::text` rules hooks only `paint_glyph`. The container layout's detour is the element ID recorder's, shared: it is in while either needs it. The rules reach Discord's UI thread through a generation number each hook checks, so a theme edit applies at the next frame; once the hooks are in or out, that frame also refreshes the whole window as GPUI's `Window::refresh` does (the `window_refresh` target), because views GPUI caches, such as the channel list (`#sidebar-nav`), would otherwise keep what they drew until they redraw on their own. If a locator misses, a hook does not go in or one panics, element rules are off for the rest of the run: every hook comes out, `loader.log` says why (`element rules: off for this run: ...`), and the theme's colours apply as before. `PHOECORD_SKIP=element_rules` leaves the engine out; `PHOECORD_SKIP=element_ids` leaves out the container layout too, so container rules and `::before`/`::after` do nothing.
 
-A hover style made where Discord gave a container none, `::before` and `::after`, and `@font-face` files are built with the client's element builders the overlay locates; where those are missing (so far on Linux and macOS) such rules do nothing and the rest apply. Windows x64 Stable is the build the locators are checked on (2.0.101321); Linux x64 and macOS arm64 run the same engine where the locators find their targets, unverified on a live client. An `svg` rule with a position in its selector reaches only GPUI's `Svg`, not Mana's own icon element or a Lottie icon.
+A hover style made where Discord gave a container none, `::before` and `::after`, and `@font-face` files are built with the client's element builders the overlay locates; where those are missing (so far on Linux and macOS) such rules do nothing and the rest apply. The locators were first checked on Windows x64 Stable 2.0.101321; Linux x64 and macOS arm64 run the same engine where the locators find their targets, unverified on a live client. An `svg` rule with a position in its selector reaches only GPUI's `Svg`, not Mana's own icon element or a Lottie icon.
+
+Since Windows Stable 2.0.101989 `paint_svg` takes nine arguments (an optional mask came in before the colour). On Windows the icon hook changes the colour's pointer where the caller put it and jumps to the function, so it works with any number of arguments (not checked live there yet). On Linux and macOS builds of nine arguments that hook stays off and icons keep Discord's colour; the other rules work.

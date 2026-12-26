@@ -42,7 +42,7 @@ pub fn look(config: &Config) -> Look {
     use lunacord_plugins::spotify_controls::{LOOK, LOOK_LUNACORD};
     let set = config.plugins.get(ID).and_then(|t| t.get(LOOK));
     match set.and_then(|v| v.as_str()) {
-        Some(LOOK_LUNACORD) => Look::Lunacord,
+        Some(LOOK_LUNACORD | "lunacord") => Look::Lunacord,
         _ => Look::Vencord,
     }
 }
@@ -382,7 +382,10 @@ mod tests {
                 "macchiato",
                 include_str!("../../../../themes/catppuccin-macchiato.toml"),
             ),
-            ("midnight", include_str!("../../../../themes/midnight.toml")),
+            (
+                "midnight",
+                include_str!("../../../../themes/midnight-v2.toml"),
+            ),
             (
                 "glass",
                 include_str!("../../../../themes/modern-glass.toml"),
@@ -417,7 +420,7 @@ mod tests {
     #[test]
     fn only_midnight_makes_the_card_narrower() {
         let of = |text: &str| side_margins(&Theme::from_toml(text, "x").expect("a theme").0);
-        let midnight = of(include_str!("../../../../themes/midnight.toml"));
+        let midnight = of(include_str!("../../../../themes/midnight-v2.toml"));
         assert!((midnight - 94.8).abs() < 0.01, "{midnight}");
         for text in [
             include_str!("../../../../themes/default.toml"),
