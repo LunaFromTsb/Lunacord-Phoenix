@@ -11,6 +11,9 @@ publish = false
 
 [dependencies]
 lunacord-core.workspace = true
+# The flow service (docs/BYPASS.md): its package check and its elevated step.
+lunacord-bypass.workspace = true
+lunacord-flow.workspace = true
 # Signature files only (2.2.10); without the DLL itself.
 lunacord-loader = { path = "../lunacord-loader", default-features = false }
 lunacord-proxy.workspace = true
@@ -34,6 +37,14 @@ sha2 = "0.11"
 tar = { version = "0.4", default-features = false }
 # The "Collect logs" zip.
 zip = { version = "9", default-features = false, features = ["deflate"] }
+
+# The lock around an update being installed (`apply_lock`): `flock`.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+# The "Flow" workflow installs a package it signed itself; never in a release.
+[features]
+flow-test-key = ["lunacord-flow/test-key"]
 
 [lints]
 workspace = true

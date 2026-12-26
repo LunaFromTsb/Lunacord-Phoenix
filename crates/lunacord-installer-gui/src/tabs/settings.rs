@@ -14,7 +14,7 @@ const SUPPORT_DISCORD: &str = "https://discord.gg/shMmM2uS86";
 
 impl App {
     /// A settings group: title and hint on the left, the control below on narrow windows.
-    fn setting(
+    pub(super) fn setting(
         &mut self,
         ui: &mut egui::Ui,
         title: &str,
@@ -97,6 +97,24 @@ impl App {
                 if widgets::switch(ui, app.reduce_motion, &label).clicked() {
                     app.reduce_motion = !app.reduce_motion;
                     motion::set_reduced(ui.ctx(), app.reduce_motion);
+                }
+                ui.add_space(theme::S2);
+                widgets::body(ui, label);
+            });
+        });
+
+        // Safe mode: after two starts that crashed or froze, one with every plugin off.
+        let t = self.tr.t("phoenix-pc-safe-mode");
+        let h = self.tr.t("phoenix-pc-safe-mode-hint");
+        self.setting(ui, &t, &h, |app, ui| {
+            ui.horizontal(|ui| {
+                let label = app.tr.t("phoenix-pc-safe-mode");
+                let on = app.config.phoenix.safe_mode;
+                if widgets::switch(ui, on, &label).clicked()
+                    && let Err(e) = app.save_config(|c| c.phoenix.safe_mode = !on)
+                {
+                    let t = app.tr.f("gui-pkg-err-io", &[("why", &e)]);
+                    app.toast(ui.ctx(), t, Tone::Danger);
                 }
                 ui.add_space(theme::S2);
                 widgets::body(ui, label);

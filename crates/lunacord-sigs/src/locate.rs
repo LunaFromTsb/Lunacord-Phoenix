@@ -2,6 +2,8 @@
 //! every binary of its [`Family`], whatever the ISA.
 
 #[cfg(desktop_locators)]
+pub mod alert_hold;
+#[cfg(desktop_locators)]
 pub mod animate;
 #[cfg(desktop_locators)]
 pub mod app;
@@ -38,14 +40,21 @@ pub mod dismiss_stack;
 pub mod elements;
 #[cfg(desktop_locators)]
 pub mod favorite_media;
-#[cfg(desktop_locators)]
 pub mod fields;
+#[cfg(desktop_locators)]
+pub(crate) mod floats;
 #[cfg(desktop_locators)]
 pub mod folder_icon;
 #[cfg(desktop_locators)]
+pub mod format_bar;
+#[cfg(desktop_locators)]
 pub mod forward;
 #[cfg(desktop_locators)]
+pub mod frame_draw;
+#[cfg(desktop_locators)]
 pub mod frames;
+#[cfg(desktop_locators)]
+pub mod friends_page;
 #[cfg(desktop_locators)]
 pub mod gateway;
 #[cfg(desktop_locators)]
@@ -55,6 +64,8 @@ pub mod gif_picker;
 #[cfg(desktop_locators)]
 pub mod gif_picker_start;
 pub mod gif_send;
+#[cfg(desktop_locators)]
+pub mod go_live;
 #[cfg(desktop_locators)]
 pub mod header;
 #[cfg(desktop_locators)]
@@ -68,6 +79,8 @@ pub mod http;
 #[cfg(desktop_locators)]
 pub mod image;
 #[cfg(desktop_locators)]
+pub mod loading_tip;
+#[cfg(desktop_locators)]
 pub mod macos;
 #[cfg(desktop_locators)]
 pub mod media_viewer;
@@ -80,7 +93,11 @@ pub mod menu;
 pub mod message;
 #[cfg(desktop_locators)]
 pub mod message_author;
+#[cfg(desktop_locators)]
+pub mod message_buttons;
 pub mod message_fade;
+#[cfg(desktop_locators)]
+pub mod middle_paste;
 #[cfg(desktop_locators)]
 #[cfg(desktop_locators)]
 pub mod modal;
@@ -93,10 +110,16 @@ pub mod onboarding;
 #[cfg(desktop_locators)]
 pub mod paint;
 #[cfg(desktop_locators)]
+pub mod panel_height;
+#[cfg(desktop_locators)]
 pub mod pending;
+#[cfg(desktop_locators)]
+pub mod playback_speed;
 #[cfg(desktop_locators)]
 pub mod profile_popout;
 pub mod profile_roles;
+#[cfg(desktop_locators)]
+pub mod quick_switcher;
 #[cfg(desktop_locators)]
 pub mod rail;
 #[cfg(desktop_locators)]
@@ -108,6 +131,8 @@ pub mod ready;
 #[cfg(desktop_locators)]
 pub mod relative_time;
 #[cfg(desktop_locators)]
+pub mod role_menu;
+#[cfg(desktop_locators)]
 pub mod rows;
 #[cfg(desktop_locators)]
 pub mod scale_fade;
@@ -116,13 +141,21 @@ pub mod scroll;
 #[cfg(desktop_locators)]
 pub mod selectable;
 #[cfg(desktop_locators)]
+pub mod self_mute;
+#[cfg(desktop_locators)]
+pub mod send_limit;
+#[cfg(desktop_locators)]
 pub mod serde_layout;
+#[cfg(desktop_locators)]
+pub mod server_row;
 #[cfg(desktop_locators)]
 pub mod server_tooltip;
 #[cfg(desktop_locators)]
 pub mod settings;
 #[cfg(desktop_locators)]
 pub mod settings_fade;
+#[cfg(desktop_locators)]
+pub mod settings_menu;
 #[cfg(desktop_locators)]
 pub mod settings_page;
 #[cfg(desktop_locators)]
@@ -134,6 +167,8 @@ pub mod startup_splash;
 pub mod sticker;
 #[cfg(desktop_locators)]
 pub mod stream;
+#[cfg(desktop_locators)]
+pub mod stream_policy;
 #[cfg(desktop_locators)]
 pub mod streamer_mode;
 #[cfg(desktop_locators)]
@@ -160,6 +195,10 @@ pub mod video_player;
 pub mod views;
 pub mod voice_join;
 #[cfg(desktop_locators)]
+pub mod voice_name_view;
+#[cfg(desktop_locators)]
+pub mod voice_user_row;
+#[cfg(desktop_locators)]
 pub mod wheel;
 
 #[cfg(desktop_locators)]
@@ -170,6 +209,8 @@ pub mod gpui_layout;
 pub mod mana_theme;
 #[cfg(desktop_locators)]
 mod metallib;
+#[cfg(desktop_locators)]
+pub mod search_menu;
 #[cfg(desktop_locators)]
 pub mod select;
 
@@ -677,6 +718,27 @@ pub const LOCATORS: &[Locator] = &[
     },
     #[cfg(desktop_locators)]
     Locator {
+        name: "header name line",
+        families: DESKTOP,
+        run: |ix| {
+            header::message_header(ix)
+                .and_then(|found| header::name_line(ix, &found))
+                .map(|sites| format!("{sites:x?}"))
+        },
+    },
+    #[cfg(desktop_locators)]
+    Locator {
+        name: "node style",
+        families: DESKTOP,
+        run: |ix| {
+            header::message_header(ix)
+                .and_then(|found| header::node_text(ix, &found))
+                .and_then(|text| header::node_style(ix, &text))
+                .map(|func| format!("{func:#x}"))
+        },
+    },
+    #[cfg(desktop_locators)]
+    Locator {
         name: "header name color",
         families: DESKTOP,
         run: |ix| {
@@ -875,11 +937,45 @@ pub const LOCATORS: &[Locator] = &[
     },
     #[cfg(desktop_locators)]
     Locator {
+        name: "go live",
+        families: DESKTOP,
+        run: |ix| go_live::go_live(ix).map(|found| format!("{found:x?}")),
+    },
+    #[cfg(desktop_locators)]
+    Locator {
+        name: "go live cameras",
+        families: DESKTOP,
+        run: |ix| {
+            let go = go_live::go_live(ix)?;
+            go_live::cameras(ix, &go).map(|found| format!("{found:x?}"))
+        },
+    },
+    #[cfg(desktop_locators)]
+    Locator {
+        name: "self mute",
+        families: DESKTOP,
+        run: |ix| self_mute::self_mute(ix).map(|found| format!("{found:x?}")),
+    },
+    #[cfg(desktop_locators)]
+    Locator {
         name: "onboarding delay",
         families: DESKTOP,
         run: |ix| {
             onboarding::delay_patches(ix)
                 .map(|[first, second]| format!("{:#x}, {:#x}", first.site, second.site))
+        },
+    },
+    #[cfg(desktop_locators)]
+    Locator {
+        name: "playback speed",
+        families: DESKTOP,
+        run: |ix| {
+            let count = |patches: Found<Vec<CodePatch>>| patches.map(|p| p.len());
+            Ok(format!(
+                "video {} patches, voice {} patches",
+                count(playback_speed::video(ix))?,
+                count(playback_speed::voice(ix))?
+            ))
         },
     },
     #[cfg(desktop_locators)]
@@ -1458,6 +1554,12 @@ pub const LOCATORS: &[Locator] = &[
     },
     #[cfg(desktop_locators)]
     Locator {
+        name: "settings menu",
+        families: DESKTOP,
+        run: |ix| settings_menu::settings_menu(ix).map(|m| format!("{m:x?}")),
+    },
+    #[cfg(desktop_locators)]
+    Locator {
         name: "server list entry",
         families: DESKTOP,
         run: |ix| hookable(ix, rail::item(ix)?),
@@ -1511,6 +1613,42 @@ pub const LOCATORS: &[Locator] = &[
                 found.borrow,
                 found.remeasure
             ))
+        },
+    },
+    #[cfg(desktop_locators)]
+    Locator {
+        name: "server row",
+        families: DESKTOP,
+        run: |ix| {
+            let folders = server_row::folders(ix)?;
+            let width = server_row::rail_width(ix)?;
+            Ok(format!(
+                "list width {} ({} calls beside the list), box {}, folder area {}, transition {}, open folders at self+{:#x}",
+                hookable(ix, width.func)?,
+                width.beside.len(),
+                hookable(ix, width.boxed)?,
+                hookable(ix, server_row::folder_area(ix)?)?,
+                hookable(ix, server_row::folder_transition(ix)?)?,
+                folders.open
+            ))
+        },
+    },
+    #[cfg(desktop_locators)]
+    Locator {
+        name: "server list tooltips",
+        families: DESKTOP,
+        run: |ix| {
+            let found = server_row::tooltips(ix)?
+                .into_iter()
+                .map(|t| {
+                    Ok(format!(
+                        "{} (side at arg {})",
+                        hookable(ix, t.entry)?,
+                        t.placement
+                    ))
+                })
+                .collect::<Found<Vec<_>>>()?;
+            Ok(found.join(", "))
         },
     },
     #[cfg(desktop_locators)]
@@ -1634,6 +1772,12 @@ pub const LOCATORS: &[Locator] = &[
         name: "add fonts",
         families: DESKTOP,
         run: |ix| add_fonts(ix).map(|func| format!("{func:#x}")),
+    },
+    #[cfg(desktop_locators)]
+    Locator {
+        name: "name font",
+        families: DESKTOP,
+        run: |ix| name_font(ix).and_then(|func| hookable(ix, func)),
     },
     #[cfg(desktop_locators)]
     Locator {
@@ -1775,6 +1919,41 @@ pub fn add_fonts(ix: &Index<'_>) -> Found<usize> {
     crate::only(found, "TextSystem::add_fonts")
 }
 
+/// What picks a display name's font: `(out, style, size, cx) -> out`, `out` a family
+/// `SharedString` at 0, then the weights of the name's style.
+///
+/// `DisplayName` (the one function with a `"role-glow"` layer) keys its cache of name widths and
+/// its cache of laid out names by what this returns, and measures with the same: neither notices
+/// that a family stands for another one since. It is the function `DisplayName` calls that knows
+/// the weights 400, 500, 600 and 700 of the styled names' fonts.
+#[cfg(desktop_locators)]
+pub fn name_font(ix: &Index<'_>) -> Found<usize> {
+    const WEIGHTS: [u64; 4] = [400, 500, 600, 700];
+    const MOST: usize = 0x400;
+    let mut callees = ix
+        .literal(b"role-glow")
+        .iter()
+        .flat_map(Func::calls)
+        .collect::<Vec<_>>();
+    callees.sort_unstable();
+    callees.dedup();
+    let found = callees
+        .into_iter()
+        .filter(|&callee| {
+            ix.func(callee).is_ok_and(|func| {
+                let steps = func.steps();
+                func.size() <= MOST
+                    && WEIGHTS.iter().all(|&weight| {
+                        steps
+                            .iter()
+                            .any(|step| matches!(step.op, Op::Imm { value, .. } if value == weight))
+                    })
+            })
+        })
+        .collect();
+    crate::only(found, "a display name's font")
+}
+
 /// Whether `func`'s first call goes through `[[this + 8] + 0x18]`, the first
 /// method of the `Arc<dyn _>` at `this`, with its second argument untouched.
 /// x86-64 Linux calls through the slot itself, Windows loads it for its
@@ -1896,10 +2075,11 @@ const GATE_PAGE: [&[u8]; 2] = [b"desktop_access_gate_blocked", b"access gate sho
 pub fn access_gate<'ix>(ix: &'ix Index<'ix>) -> Found<Func<'ix>> {
     const STUB: usize = 64;
 
-    let page = GATE_PAGE
+    let (page, logs_state) = GATE_PAGE
         .iter()
-        .map(|text| ix.literal(text).one("access gate page"))
-        .reduce(|found, next| found.or(next))
+        .enumerate()
+        .map(|(at, text)| Ok((ix.literal(text).one("access gate page")?, at > 0)))
+        .reduce(|found: Found<_>, next| found.or(next))
         .ok_or("no access gate page text")??;
     let reads = page
         .calls()
@@ -1913,7 +2093,7 @@ pub fn access_gate<'ix>(ix: &'ix Index<'ix>) -> Found<Func<'ix>> {
         .collect::<Vec<Func<'ix>>>();
 
     if reads.is_empty() {
-        return inlined_read(ix, &page);
+        return inlined_read(ix, &page, logs_state);
     }
     crate::one("access gate read", &reads)
 }
@@ -1921,14 +2101,12 @@ pub fn access_gate<'ix>(ix: &'ix Index<'ix>) -> Found<Func<'ix>> {
 /// `cmp w, #2` as an arm64 word, whose register field is masked out.
 pub const CMP_NO_GATE_MASK: (u32, u32) = (0xFFFF_FC1F, 0x7100_081F);
 
-/// `cmp wzr, wzr`, which leaves the Z flag set so the `b.eq` after it always branches.
-pub const CMP_EQUAL: [u8; 4] = [0xFF, 0x03, 0x1F, 0x6B];
-
 /// arm64 Stable 2.0.101652: the read returns an `Arc` to the gate's state, or null, and its
 /// callers load the state's `u32` at some offset and compare it with 2 ([`NO_GATE`]'s answer).
 /// The blocked page only reports the screen; the sign-in view that shows it is the other caller
-/// that makes that compare. Returns the address of that `cmp w, #2`; the loader turns it into
-/// [`CMP_EQUAL`], so the view always sees "no gate".
+/// that makes that compare. Returns the address of that `cmp w, #2`. The loader only tells by it
+/// that there is no read to answer: forced equal, the view shows "Build expired" to an account that
+/// has Phoenix (2.0.101989, 2.0.102170).
 pub fn access_gate_compare(ix: &Index<'_>) -> Found<usize> {
     const PAGE: usize = 14;
     const VIEW: usize = 80;
@@ -2009,14 +2187,20 @@ pub fn access_gate_compare(ix: &Index<'_>) -> Found<usize> {
 ///
 /// From Canary 2.0.101917 the page also compares another function's answer with `2`, the state
 /// it writes to the log. The page asks that one once and the gate's read twice, which tells
-/// them apart.
-fn inlined_read<'ix>(ix: &'ix Index<'ix>, page: &Func<'ix>) -> Found<Func<'ix>> {
+/// them apart. On such a page (`logs_state`: the one found by its log line) a lone candidate the
+/// page asks once is therefore that state, the read's own compare having changed form. Kept to
+/// Windows, where it was read.
+///
+/// From Windows Canary 2.0.102217 the page has unwind landing pads, and a `nop` between the call
+/// and the compare: it is stepped over.
+fn inlined_read<'ix>(ix: &'ix Index<'ix>, page: &Func<'ix>, logs_state: bool) -> Found<Func<'ix>> {
     // Every ISA [`Op`] decodes for here returns a value through its register 0 (`rax`, `x0` or
     // `r0`, the [`Reg`] doc), so a `cmp` right after a call is only about that call's own result
     // when it reads that same register, not some other value the call's bytes happen to sit next
     // to (live: a `cmp ebp, 2` after an unrelated drop call, set up long before it).
     const RETURN: Reg = 0;
-    let steps = page.steps();
+    let mut steps = page.steps();
+    steps.retain(|step| !matches!(step.native, Native::X86(iced_x86::Mnemonic::Nop)));
     let reads = steps
         .windows(2)
         .filter_map(|pair| match (pair[0].op, pair[1].op) {
@@ -2031,7 +2215,10 @@ fn inlined_read<'ix>(ix: &'ix Index<'ix>, page: &Func<'ix>) -> Found<Func<'ix>> 
         })
         .filter_map(|target| ix.func(target).ok())
         .collect::<Vec<Func<'ix>>>();
-    if let [read] = reads[..] {
+    let twice = logs_state && ix.isa == crate::index::Isa::X86_64 { win64: true };
+    if let [read] = reads[..]
+        && !twice
+    {
         return Ok(read);
     }
     let asked_again = |read: &Func<'ix>| {
@@ -2256,6 +2443,62 @@ mod access_gate_tests {
         let image = m.image();
         let ix = Index::new(&image, Isa::X86_64 { win64: true });
         is_the_read(access_gate(&ix), reader);
+    }
+
+    #[test]
+    fn a_nop_between_the_call_and_the_compare_is_stepped_over() {
+        let mut m = Mock::new();
+        let string = m.string(0x00, b"access gate shown blocked");
+        let (page, reader, state) = (TEXT, TEXT + 0x100, TEXT + 0x200);
+        // Windows Canary 2.0.102219.
+        const NOP: &[u8] = &[0x90];
+        m.func(
+            page,
+            0x40,
+            &[
+                Insn::Call(reader),
+                Insn::Raw(NOP),
+                Insn::Raw(CMP_AL_2),
+                Insn::Call(reader),
+                Insn::Raw(NOP),
+                Insn::Raw(TEST_AL_1),
+                Insn::Call(state),
+                Insn::Raw(NOP),
+                Insn::Raw(CMP_AL_2),
+                Insn::LeaRdx(string),
+            ],
+        );
+        m.func(reader, 0x10, &[]);
+        m.func(state, 0x10, &[]);
+        let image = m.image();
+        let ix = Index::new(&image, Isa::X86_64 { win64: true });
+        is_the_read(access_gate(&ix), reader);
+    }
+
+    #[test]
+    fn the_logged_state_alone_is_not_the_read() {
+        let mut m = Mock::new();
+        let string = m.string(0x00, b"access gate shown blocked");
+        let (page, reader, state) = (TEXT, TEXT + 0x100, TEXT + 0x200);
+        // The read's own compare changed form: only the state is compared with 2.
+        m.func(
+            page,
+            0x40,
+            &[
+                Insn::Call(reader),
+                Insn::Raw(TEST_AL_1),
+                Insn::Call(reader),
+                Insn::Raw(TEST_AL_1),
+                Insn::Call(state),
+                Insn::Raw(CMP_AL_2),
+                Insn::LeaRdx(string),
+            ],
+        );
+        m.func(reader, 0x10, &[]);
+        m.func(state, 0x10, &[]);
+        let image = m.image();
+        let ix = Index::new(&image, Isa::X86_64 { win64: true });
+        assert!(access_gate(&ix).is_err());
     }
 }
 
@@ -3324,6 +3567,17 @@ pub fn stack_arity(ix: &Index<'_>, func: &Func<'_>) -> Option<usize> {
 #[cfg(desktop_locators)]
 pub(crate) fn passes_on(ix: &Index<'_>, func: &Func<'_>) -> Found<()> {
     const PASSED: usize = 8;
+    match places(ix, func) {
+        Some(arity) if arity > PASSED => Err(format!(
+            "{func:?} takes {arity} arguments, more than a hook passes on"
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// [`stack_arity`] with the x86 floats on the stack counted in.
+#[cfg(desktop_locators)]
+pub(crate) fn places(ix: &Index<'_>, func: &Func<'_>) -> Option<usize> {
     let mut floats = None::<usize>;
     if matches!(ix.isa, crate::index::Isa::X86_64 { .. }) {
         crate::index::flow::walk(ix.isa, &framed_steps(func), |_, step, vals| {
@@ -3340,12 +3594,7 @@ pub(crate) fn passes_on(ix: &Index<'_>, func: &Func<'_>) -> Found<()> {
             }
         });
     }
-    match stack_arity(ix, func).max(floats) {
-        Some(arity) if arity > PASSED => Err(format!(
-            "{func:?} takes {arity} arguments, more than a hook passes on"
-        )),
-        _ => Ok(()),
-    }
+    stack_arity(ix, func).max(floats)
 }
 
 /// Whether `func` keeps argument `arg` among its first `head` instructions,
@@ -3494,6 +3743,29 @@ pub(crate) fn one_decoded<C, T>(
     }
 }
 
+/// The value of the top `(count, value)`, unless another has as many: which one of two won would
+/// be chance, and half of the time the wrong function.
+#[cfg(desktop_locators)]
+pub(crate) fn busiest<T>(what: &str, counts: impl IntoIterator<Item = (usize, T)>) -> Found<T> {
+    let mut top = None::<(usize, T)>;
+    let mut tied = false;
+    for (count, value) in counts {
+        match &top {
+            Some((most, _)) if count < *most => {}
+            Some((most, _)) if count == *most => tied = true,
+            _ => {
+                top = Some((count, value));
+                tied = false;
+            }
+        }
+    }
+    match top {
+        Some((count, _)) if tied => Err(format!("{what}: two have {count} callers")),
+        Some((_, value)) => Ok(value),
+        None => Err(format!("{what} matched 0 times")),
+    }
+}
+
 /// The top `(count, value)` if it beats the runner-up `margin` times over.
 #[cfg(desktop_locators)]
 pub(crate) fn clear_winner(
@@ -3521,6 +3793,16 @@ mod tests {
     use iced_x86::Register;
 
     use super::Frame;
+
+    #[test]
+    fn the_busiest_is_no_one_when_two_are() {
+        assert_eq!(
+            super::busiest("x", [(3, 'a'), (9, 'b'), (9, 'c'), (12, 'd')]),
+            Ok('d')
+        );
+        assert!(super::busiest("x", [(12, 'a'), (3, 'b'), (12, 'c')]).is_err());
+        assert!(super::busiest("x", [(0, 'a'); 0]).is_err());
+    }
 
     #[test]
     fn islands_hand_over_the_frame() {

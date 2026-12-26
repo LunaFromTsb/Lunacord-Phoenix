@@ -7,8 +7,8 @@
 //! `Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>` at [`CLICK_LISTENERS`].
 //!
 //! The listener list is a `Vec` the client frees, so its buffer comes from the client's
-//! allocator. The `Rc` is built as in [`crate::hooks::switch`]: a box of Lunacord's memory with a
-//! strong count the client can never bring to zero, so it is never dropped or freed there. A click
+//! allocator. The ordinary `Rc` is built as in [`crate::hooks::switch`]: a box of Lunacord Phoenix's memory with a
+//! strong count the client can never bring to zero, so it is never dropped or freed there. Toolbar listeners instead use the client allocator for both objects. A click
 //! only tells [`set_handler`]'s handler the key. The page shows a change at its next render, which
 //! GPUI's click handling asks for; that is **not confirmed on a running Phoenix** (2.5.1), and
 //! neither is the click itself.
@@ -28,52 +28,72 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 /// In a `Div`'s interactivity: `Option<ElementId>`, [`ID_LEN`] bytes whose first is
 /// [`NO_ID`] for `None`. The builds up to Stable 2.0.101652 keep it here; [`element_id_at`] says
 /// where the running build does.
-pub const ELEMENT_ID: usize = 0x390;
-/// Where [`element_id_at`] takes an offset from the locator: inside the interactivity, past the
-/// click listeners.
-const ELEMENT_IDS: std::ops::Range<usize> = CLICK_LISTENERS + 0x18..0x1000;
+pub const ELEMENT_ID: usize = crate::div_layout::FIRST.element_id;
 
-/// Where the running build keeps a `Div`'s element id in its interactivity: the structural
-/// `element_ids` target's offset, read from layout's own check of it, or [`ELEMENT_ID`] without
-/// one. Stable 2.0.101989 moved it to `0x3c8`, where the fixed `0x390` left Lunacord Phoenix's own
-/// buttons with no click (the title bar's windows did not open).
-pub fn element_id_at() -> usize {
-    static AT: OnceLock<usize> = OnceLock::new();
-    // Read once the locators have run; before that (never while the client draws) the default.
+/// Where the running build keeps the click listeners and the element id in a `Div`'s
+/// interactivity (`crate::div_layout`), `None` where that is not known: then nothing is written
+/// and the `Div` gets no click.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Fields {
+    listeners: Option<usize>,
+    id: Option<usize>,
+}
+
+fn fields() -> Fields {
+    static AT: OnceLock<Fields> = OnceLock::new();
+    // Read once the locators have run; before that (never while the client draws), and where they
+    // cannot read the client, the signature table's builds.
     let Some(structural) = crate::structural::current() else {
-        return ELEMENT_ID;
+        return Fields {
+            listeners: Some(CLICK_LISTENERS),
+            id: Some(ELEMENT_ID),
+        };
     };
     *AT.get_or_init(|| {
-        structural
-            .targets
-            .element_ids
-            .as_ref()
-            .ok()
-            .map(|ids| ids.layout.element_id)
-            .filter(|at| ELEMENT_IDS.contains(at))
-            .unwrap_or(ELEMENT_ID)
+        let (targets, build) = (&structural.targets, crate::structural::build());
+        let layout = targets.element_ids.as_ref().ok();
+        let layout = layout.map(|ids| ids.layout.element_id);
+        Fields {
+            listeners: crate::div_layout::click_listeners(&targets.layouts, build).ok(),
+            id: crate::div_layout::element_id(&targets.layouts, layout, build).ok(),
+        }
     })
 }
 
-/// The `Div`'s pointer to its `Interactivity` offset on this build (`0x8` on 2.0.101989, decoded
-/// by the structural locator), else the older layout's.
-pub fn div_interactivity_offset() -> usize {
-    crate::structural::current()
-        .and_then(|s| s.targets.element_ids.as_ref().ok())
-        .map_or(0xa8, |ids| ids.interactivity)
+/// Where the running build keeps a `Div`'s element id in its interactivity. Stable 2.0.101989
+/// moved it to `0x3c8`, where the fixed `0x390` left Lunacord Phoenix's own buttons with no click (the
+/// title bar's windows did not open).
+pub fn element_id_at() -> Option<usize> {
+    fields().id
+}
+
+/// Where the running build keeps a `Div`'s click listeners in its interactivity.
+pub fn click_listeners_at() -> Option<usize> {
+    fields().listeners
+}
+
+/// The `Div`'s pointer to its `Interactivity` offset on this build (`0x8` on 2.0.101989), decoded
+/// by the structural locator.
+pub fn div_interactivity_offset() -> Option<usize> {
+    let ids = crate::structural::current()?.targets.element_ids.as_ref();
+    ids.ok().map(|ids| ids.interactivity)
 }
 const ID_LEN: usize = 0x28;
 const NO_ID: u8 = 0xff;
 /// `ElementId::Name`: this tag byte, then at 8 its `SharedString`.
 const NAME: u8 = 2;
-/// In a `Div`'s interactivity: the click listeners, a `Vec` (capacity, pointer, length).
-pub const CLICK_LISTENERS: usize = 0x2e8;
+/// In a `Div`'s interactivity: the click listeners, a `Vec` (capacity, pointer, length), between
+/// those for the mouse going down and up, which are as empty on a new `Div`: only
+/// [`click_listeners_at`] says where the running build keeps them.
+pub const CLICK_LISTENERS: usize = crate::div_layout::FIRST.click_listeners;
 /// An empty `Vec`'s pointer: the element's alignment.
 const NOTHING: usize = 8;
 /// One listener: the `Rc` pointer, then the vtable.
 const LISTENER: usize = 16;
-/// The most distinct keys [`callback`] makes boxes for; each is a few words, never freed.
-pub const CALLBACKS: usize = 4096;
+/// The most distinct keys [`callback`] makes boxes for; each is a few words, never freed. The
+/// surfaces reuse their keys, so a session stays far below it; past it an element is drawn
+/// without its click.
+pub const CALLBACKS: usize = 1 << 16;
 /// So large that the client's counting never reaches zero.
 const STRONG: usize = 1 << 60;
 
@@ -187,15 +207,30 @@ pub fn last_context() -> Option<(usize, usize)> {
     CONTEXT.with(|c| c.get())
 }
 
+/// The window to ask for a frame after a click: that of the click whose handler is running, which
+/// is live, else `last_drawn`, the one a render was given last, which may have been closed since.
+/// What was clicked is drawn in the clicked window, and a callback on any live window's frames
+/// notifies a view by its entity, in whichever window shows it.
+pub fn window_or(last_drawn: usize) -> usize {
+    last_context()
+        .map(|(window, _)| window)
+        .filter(|&window| window != 0)
+        .unwrap_or(last_drawn)
+}
+
 /// The client's `__rust_alloc(size, align)`.
 pub type Alloc = unsafe extern "C-unwind" fn(usize, usize) -> usize;
 /// `Fn::call(data, event, window, app)`.
 type CallFn = unsafe extern "C-unwind" fn(*const usize, usize, usize, usize);
 
-/// A Rust `dyn Fn` vtable: no drop glue, size, alignment, `call_once`, `call_mut`, `call`.
+/// Drop glue that has nothing to drop, for a vtable whose box the client frees. Rust allows null
+/// there, but only since 1.79, and the locators do not say which Rust built the client.
+pub(super) unsafe extern "C-unwind" fn no_drop(_: *mut u8) {}
+
+/// A Rust `dyn Fn` vtable: drop glue, size, alignment, `call_once`, `call_mut`, `call`.
 #[repr(C)]
 struct VTable {
-    drop_in_place: usize,
+    drop_in_place: Option<unsafe extern "C-unwind" fn(*mut u8)>,
     size: usize,
     align: usize,
     call_once: CallFn,
@@ -204,7 +239,8 @@ struct VTable {
 }
 
 static VTABLE: VTable = VTable {
-    drop_in_place: 0,
+    // Never called: these boxes are never freed.
+    drop_in_place: None,
     size: size_of::<usize>(),
     align: align_of::<usize>(),
     call_once: on_click,
@@ -278,9 +314,28 @@ fn dispatch(key: usize, app: usize) {
     }
 }
 
+/// Runs the routed handler of `key` from a listener other than a click's (a mouse-down
+/// listener, [`super::secondary`]): the client's window and `&mut App`, and a click detail with
+/// no modifiers, so `last_click()` inside the handler never reads a previous click's.
+pub(crate) fn dispatch_routed(key: usize, window: usize, app: usize) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        LAST.with(|l| {
+            l.set(Some(Detail {
+                count: 1,
+                ..Detail::default()
+            }))
+        });
+        POSITION.with(|p| p.set(None));
+        CONTEXT.with(|c| c.set(Some((window, app))));
+        dispatch(key, app);
+    }));
+    CONTEXT.with(|c| c.set(None));
+    POSITION.with(|p| p.set(None));
+    LAST.with(|l| l.set(None));
+}
+
 unsafe extern "C-unwind" fn on_click(data: *const usize, event: usize, window: usize, app: usize) {
-    // SAFETY: the client calls this through `VTABLE` only, with `data` pointing at the `key` of
-    // one of the boxes `callback` leaked.
+    // SAFETY: the callback box or toolbar shim keeps this key live through dispatch.
     let key = unsafe { *data };
     // Nothing may unwind into the client's click dispatch.
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -290,11 +345,39 @@ unsafe extern "C-unwind" fn on_click(data: *const usize, event: usize, window: u
         POSITION.with(|p| p.set(fields.and_then(|(_, position)| position)));
         CONTEXT.with(|c| c.set(Some((window, app))));
         dispatch(key, app);
-        CONTEXT.with(|c| c.set(None));
-        POSITION.with(|p| p.set(None));
-        LAST.with(|l| l.set(None));
     }));
+    // After a panic too: a window kept past its click may be closed when it is used.
+    CONTEXT.with(|c| c.set(None));
+    POSITION.with(|p| p.set(None));
+    LAST.with(|l| l.set(None));
 }
+
+// Toolbar listeners own their payload. Never recycle a numeric key for a
+// different message while a previous frame could still deliver a click.
+#[cfg(all(native_hooks, feature = "dll"))]
+unsafe extern "C-unwind" fn toolbar_click(
+    data: *const usize,
+    event: usize,
+    window: usize,
+    app: usize,
+) {
+    // SAFETY: this vtable is paired only with an owned toolbar press.
+    let press = unsafe { data.cast::<super::toolbar::PressData>().read() };
+    super::toolbar::dispatch(press, || {
+        // SAFETY: synchronous dispatch with the client's unmodified arguments.
+        unsafe { on_click(&super::toolbar::CLICK_KEY, event, window, app) }
+    });
+}
+
+#[cfg(all(native_hooks, feature = "dll"))]
+static TOOLBAR: VTable = VTable {
+    drop_in_place: Some(no_drop),
+    size: size_of::<super::toolbar::PressData>(),
+    align: align_of::<super::toolbar::PressData>(),
+    call_once: toolbar_click,
+    call_mut: toolbar_click,
+    call: toolbar_click,
+};
 
 /// The `Rc<dyn Fn>` that reports `key`: the address of its box. One box per key, kept for the life
 /// of the process; `None` once [`CALLBACKS`] keys have one.
@@ -361,25 +444,17 @@ impl Clicks {
         // SAFETY: the caller's contract; the accessor gives the `Div`'s interactivity.
         let interactivity = unsafe { (self.interactivity)(div) };
         // SAFETY: forwarded from the caller's contract.
-        unsafe { self.attach_to(interactivity, id, key, false) }
+        unsafe { self.attach_to(interactivity, id, key) }
     }
 
-    /// As [`Clicks::attach`], with the `Interactivity` pointer already known. Writes our id and
-    /// listener into a fresh or named element; `replace_id` replaces an existing id so every
-    /// button is unique. `false`, leaving it as it was, when it already has a listener (or does
-    /// not look fresh).
+    /// As [`Clicks::attach`], with the `Interactivity` pointer already known. `false`, leaving it as it was, when it already has an id or a
+    /// listener (or does not look fresh).
     ///
     /// # Safety
     /// `interactivity` must point at a live `Div`'s interactivity, on the client's UI thread
     /// during the draw that made the element.
-    pub unsafe fn attach_to(
-        &self,
-        interactivity: usize,
-        id: &'static str,
-        key: usize,
-        replace_id: bool,
-    ) -> bool {
-        let Some(listener) = callback(key) else {
+    unsafe fn attach_to(&self, interactivity: usize, id: &'static str, key: usize) -> bool {
+        let (Some(id_at), Some(list_at)) = (element_id_at(), click_listeners_at()) else {
             return false;
         };
         if interactivity < 0x10000 {
@@ -390,16 +465,30 @@ impl Clicks {
         // listener, which it frees with the list.
         unsafe {
             let interactivity = interactivity as *mut u8;
-            let element_id = interactivity.add(element_id_at());
-            let list = interactivity.add(CLICK_LISTENERS).cast::<[usize; 3]>();
-            if list.read() != [0, NOTHING, 0] || (!replace_id && element_id.read() != NO_ID) {
+            let element_id = interactivity.add(id_at);
+            let list = interactivity.add(list_at).cast::<[usize; 3]>();
+            if list.read() != [0, NOTHING, 0] || element_id.read() != NO_ID {
                 return false;
             }
             let buffer = (self.alloc)(LISTENER, 8) as *mut [usize; 2];
             if buffer.is_null() {
                 return false;
             }
-            buffer.write([listener, (&raw const VTABLE) as usize]);
+            let ordinary = || callback(key).map(|p| [p, (&raw const VTABLE) as usize]);
+            #[cfg(all(native_hooks, feature = "dll"))]
+            let listener = if super::toolbar::toolbar_key(key) {
+                super::toolbar::press_box(self.alloc).map(|p| [p, (&raw const TOOLBAR) as usize])
+            } else {
+                ordinary()
+            };
+            #[cfg(not(all(native_hooks, feature = "dll")))]
+            let listener = ordinary();
+            let Some(listener) = listener else {
+                // Keep the empty allocation owned by the client's Vec.
+                list.write([1, buffer as usize, 0]);
+                return false;
+            };
+            buffer.write(listener);
             element_id.write_bytes(0, ID_LEN);
             element_id.write(NAME);
             element_id
@@ -417,10 +506,13 @@ impl Clicks {
     /// # Safety
     /// As [`Clicks::attach`].
     pub unsafe fn name(&self, div: usize, id: &'static str) -> bool {
+        let Some(id_at) = element_id_at() else {
+            return false;
+        };
         // SAFETY: the caller's contract; the id is inside the interactivity, and an unset id
         // owns nothing.
         unsafe {
-            let element_id = ((self.interactivity)(div) as *mut u8).add(element_id_at());
+            let element_id = ((self.interactivity)(div) as *mut u8).add(id_at);
             if element_id.read() != NO_ID {
                 return false;
             }
@@ -464,6 +556,12 @@ pub(crate) mod stand_in {
                 ((*vtable).call)((rc + 16) as *const usize, event, 0x71, 0xA9);
             }
         }
+    }
+
+    /// A click on an element of `window` whose listener reports `key`.
+    pub fn press(key: usize, window: usize, app: usize) {
+        // SAFETY: the listener's data is one key, and 0xE7 is no address (as in [`click`]).
+        unsafe { on_click(&raw const key, 0xE7, window, app) }
     }
 }
 
@@ -679,6 +777,31 @@ mod tests {
         }
         assert_eq!(*SEEN.lock().unwrap(), [Some(double_shift), None]);
         assert_eq!(last_click(), None, "nothing outside a handler");
+    }
+
+    /// A handler that panics must not leave its window and app behind: the window may be closed
+    /// by the time something outside a click asks.
+    #[test]
+    fn a_panic_in_a_handler_leaves_no_click_behind() {
+        let base = ROUTED_KEYS + (200 << 20);
+        assert!(route(base, |_, _| panic!("a handler's panic")));
+        stand_in::press(base, 0x71, 0xA9);
+        assert_eq!(last_context(), None);
+        assert_eq!((last_click(), last_position()), (None, None));
+    }
+
+    #[test]
+    fn the_window_to_ask_is_the_clicked_one_only_while_its_handler_runs() {
+        static ASKED: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+        let base = ROUTED_KEYS + (203 << 20);
+        assert!(route(base, |_, _| ASKED
+            .lock()
+            .unwrap()
+            .push(window_or(0x33))));
+        stand_in::press(base, 0x71, 0xA9);
+        stand_in::press(base, 0, 0xA9);
+        assert_eq!(*ASKED.lock().unwrap(), [0x71, 0x33]);
+        assert_eq!(window_or(0x33), 0x33, "outside a click");
     }
 
     #[test]

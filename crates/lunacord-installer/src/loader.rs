@@ -65,7 +65,11 @@ pub struct Reconciled {
 /// to `lunacord-phoenix.exe` would be loaded into Lunacord's own programs by the DLL search order.
 pub const DLL_DIR: &str = "loader";
 
-/// The Linux loader, a shared object `lunacord-phoenix launch` preloads into Phoenix (`LD_PRELOAD`).
+/// The link in the data folder a Linux loader is preloaded through when its own path has a space or
+/// a colon, which `LD_PRELOAD` cannot hold.
+pub const PRELOAD_LINK: &str = "loader-link.so";
+
+/// The Linux loader, a shared object `lunacord launch` preloads into Phoenix (`LD_PRELOAD`).
 pub const SO_NAME: &str = "liblunacord_loader.so";
 
 /// The macOS loader (P.89), a dynamic library `lunacord launch` inserts into a re-signed copy of

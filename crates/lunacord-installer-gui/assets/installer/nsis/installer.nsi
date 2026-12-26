@@ -392,6 +392,8 @@ FunctionEnd
 {{#each language_files}}
   !include "{{this}}"
 {{/each}}
+; Lunacord Phoenix: its own string; the Russian and Turkish ones are in Russian.nsh and Turkish.nsh.
+LangString lunacordSetupRunning ${LANG_ENGLISH} "${PRODUCTNAME} is being installed or updated right now. Wait until it is done, then try again."
 
 !macro SetContext
   !if "${INSTALLMODE}" == "currentUser"
@@ -411,8 +413,73 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+; Lunacord Phoenix: `/LAUNCHCLIENT` runs `lunacord resume-launch`, which reads the arguments the launch
+; kept in `<data>\updates\relaunch.json` (task 2.4.5, owner 2026-12-11). A silent setup does so
+; without the switch too when that file is there: Discord was opened again while the setup ran.
+!macro LunacordResumeLaunch
+  StrCpy $R1 0
+  ClearErrors
+  ${GetOptions} $CMDLINE "/LAUNCHCLIENT" $R0
+  ${IfNot} ${Errors}
+    StrCpy $R1 1
+  ${ElseIf} ${Silent}
+  ${AndIf} ${FileExists} "$APPDATA\lunacord\updates\relaunch.json"
+    StrCpy $R1 1
+  ${EndIf}
+  ${If} $R1 = 1
+  ${AndIf} ${FileExists} "$INSTDIR\lunacord-phoenix.exe"
+    ; Hidden: lunacord-phoenix.exe is a console program and a plain `Exec` opens a console window that
+    ; the user then sees through the whole start (owner, 2026-12-13).
+    ExecShell "open" '$INSTDIR\lunacord-phoenix.exe' 'resume-launch' SW_HIDE
+  ${EndIf}
+!macroend
+
+; Lunacord Phoenix: `/WARMCLIENT` installs nothing. The Lunacord Phoenix that downloaded this setup starts it while
+; Discord runs, so this version's lunacord-phoenix.exe reads the client ahead of its own first start: it is
+; unpacked into the setup's temporary folder, under a name that a setup which comes meanwhile does
+; not end, and the folder goes when it is done. nsExec: no console window.
+!macro LunacordWarmClient
+  ClearErrors
+  ${GetOptions} $CMDLINE "/WARMCLIENT" $R0
+  ${IfNot} ${Errors}
+    InitPluginsDir
+    {{#each binaries}}
+      File /a "/oname=$PLUGINSDIR\warm-{{this}}" "{{@key}}"
+    {{/each}}
+    nsExec::Exec '"$PLUGINSDIR\warm-lunacord-phoenix.exe" warm-client'
+    Pop $R0
+    Quit
+  ${EndIf}
+  ClearErrors
+!macroend
+
+; Lunacord Phoenix: one setup at a time. Two at once (two starts that found the same update, from a
+; Lunacord Phoenix that has no lock of its own yet) ended each other's lunacord-phoenix.exe. The mutex goes with the
+; process, so a setup that crashed blocks nobody. A silent second setup waits for the first and
+; then only does what its caller expects after it: the window, Discord. It installs nothing.
+!macro LunacordOneSetup
+  System::Call 'kernel32::CreateMutex(p 0, i 1, t "LunacordSetup") p .r1 ?e'
+  Pop $0
+  ${If} $0 = 183 ; ERROR_ALREADY_EXISTS
+    ${If} ${Silent}
+      System::Call 'kernel32::WaitForSingleObject(p r1, i 120000) i .r0'
+      ClearErrors
+      ${GetOptions} $CMDLINE "/R" $R0
+      ${IfNot} ${Errors}
+        Exec '"$INSTDIR\${MAINBINARYNAME}.exe"'
+      ${EndIf}
+      !insertmacro LunacordResumeLaunch
+    ${Else}
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(lunacordSetupRunning)"
+    ${EndIf}
+    Quit
+  ${EndIf}
+!macroend
+
 Var PassiveMode
 Function .onInit
+  !insertmacro LunacordWarmClient
+
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   IfErrors +2 0
     StrCpy $PassiveMode 1
@@ -444,6 +511,7 @@ Function .onInit
     Call RestorePreviousInstallLocation
   ${EndIf}
 
+  !insertmacro LunacordOneSetup
 
   !if "${INSTALLMODE}" == "both"
     !insertmacro MULTIUSER_INIT
@@ -535,11 +603,35 @@ SectionEnd
   ${EndIf}
 !macroend
 
+; Lunacord Phoenix: a program or DLL that is in use cannot be overwritten or deleted, but Windows lets it be
+; renamed: it moves aside into `loader\` as a `.tmp`, which the next setup or the uninstaller
+; deletes. One that is not in use stays as it is.
+!macro LunacordMoveAside FILE
+  ${If} ${FileExists} "${FILE}"
+    ClearErrors
+    FileOpen $R1 "${FILE}" a
+    ${If} ${Errors}
+      GetTempFileName $R1 "$INSTDIR\loader"
+      Delete $R1
+      Rename "${FILE}" $R1
+      Delete /REBOOTOK $R1
+    ${Else}
+      FileClose $R1
+    ${EndIf}
+    ClearErrors
+  ${EndIf}
+!macroend
+
 Section Install
   SetOutPath $INSTDIR
 
   !insertmacro CheckIfAppIsRunning
   !insertmacro LunacordStopProxies
+  ; Lunacord Phoenix: one started again since (a second click, sign-in) must not keep the old lunacord-phoenix.exe
+  ; beside the new loader.
+  CreateDirectory "$INSTDIR\loader"
+  !insertmacro LunacordMoveAside "$INSTDIR\lunacord-phoenix.exe"
+  !insertmacro LunacordMoveAside "$INSTDIR\${MAINBINARYNAME}.exe"
 
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
@@ -576,9 +668,35 @@ Section Install
   {{/each}}
 
   ; Copy external binaries
+  ; Lunacord Phoenix: seconds have passed since lunacord-phoenix.exe was moved aside, and one started or opened in
+  ; the meantime (sign-in, a scanner) locks it again. A silent setup would skip the file and leave
+  ; the old lunacord-phoenix.exe beside the new loader: end it, move it aside and copy again.
+  SetOverwrite try
   {{#each binaries}}
+    StrCpy $R2 0
+    lunacord_copy_{{@index}}:
+    ClearErrors
     File /a "/oname={{this}}" "{{@key}}"
+    IfErrors 0 lunacord_copied_{{@index}}
+    IntOp $R2 $R2 + 1
+    IntCmp $R2 20 lunacord_held_{{@index}} 0 lunacord_held_{{@index}}
+    nsis_tauri_utils::KillProcess "{{this}}"
+    Pop $R0
+    Sleep 250
+    !insertmacro LunacordMoveAside "$INSTDIR\\{{this}}"
+    Goto lunacord_copy_{{@index}}
+    lunacord_held_{{@index}}:
+    ; Still held after all tries: the plain copy, which asks (Abort, Retry, Ignore) in a setup with
+    ; windows. A silent one cannot ask and ends with 3, so a caller can see that it is incomplete.
+    SetOverwrite on
+    ClearErrors
+    File /a "/oname={{this}}" "{{@key}}"
+    IfErrors 0 lunacord_copied_{{@index}}
+    SetErrorLevel 3
+    lunacord_copied_{{@index}}:
+    SetOverwrite try
   {{/each}}
+  SetOverwrite on
 
   ; Create file associations
   {{#each file_associations as |association| ~}}
@@ -671,6 +789,13 @@ Function .onInstSuccess
   ; Lunacord Phoenix: `/LAUNCHCLIENT` (an update `lunacord launch` handed over to) starts Discord the way
   ; that click asked, through the new lunacord-phoenix.exe.
   !insertmacro LunacordResumeLaunch
+
+  ; Lunacord Phoenix: read Discord Phoenix now, in the background, so its first start does not have to. A
+  ; client that was started just now ($R1, set above) does it itself.
+  ${If} $R1 <> 1
+  ${AndIf} ${FileExists} "$INSTDIR\lunacord-phoenix.exe"
+    ExecShell "open" '$INSTDIR\lunacord-phoenix.exe' 'warm-client' SW_HIDE
+  ${EndIf}
 FunctionEnd
 
 ; Lunacord Phoenix: an update that fails still ends the user's click with Discord open, through the
@@ -698,9 +823,31 @@ Section Uninstall
   ClearErrors
   ${GetOptions} $CMDLINE "/UPDATE" $R0
   ${If} ${Errors}
-  ${AndIf} ${FileExists} "$INSTDIR\lunacord-phoenix.exe"
+  ${If} ${FileExists} "$INSTDIR\lunacord-phoenix.exe"
+    ; It also takes off the flow service with its driver, if the user switched that on (one
+    ; administrator question).
     nsExec::ExecToLog '"$INSTDIR\lunacord-phoenix.exe" uninstall'
     Pop $R0
+  ${ElseIf} ${FileExists} "$PROGRAMFILES64\Lunacord Phoenix Flow\bin\lunacord-flow.exe"
+    ; lunacord-phoenix.exe is gone: the flow service must not stay behind.
+    ExecShellWait "runas" "$PROGRAMFILES64\Lunacord Phoenix Flow\bin\lunacord-flow.exe" "uninstall" SW_HIDE
+  ${EndIf}
+  ${EndIf}
+  ClearErrors
+
+  ; Lunacord Phoenix: `uninstall` stops the proxies it finds. One that still runs keeps its file, and the
+  ; folder with it. Ended by name only then: another copy (Lunacord Phoenix Portable) has the same name.
+  ${If} ${FileExists} "$INSTDIR\lunacord-phoenix.exe"
+    ClearErrors
+    FileOpen $R1 "$INSTDIR\lunacord-phoenix.exe" a
+    ${If} ${Errors}
+      nsis_tauri_utils::KillProcess "lunacord-phoenix.exe"
+      Pop $R0
+      Sleep 500
+    ${Else}
+      FileClose $R1
+    ${EndIf}
+    ClearErrors
   ${EndIf}
 
   ; Delete the app directory and its content from disk
@@ -732,9 +879,12 @@ Section Uninstall
     !endif
   {{/each}}
 
-  ; Lunacord Phoenix: the loader folder.
+  ; Lunacord Phoenix: the loader folder, with what updates moved aside. A running Discord keeps the DLL it
+  ; has loaded; that one goes at the next reboot where Windows allows it.
+  Delete "$INSTDIR\loader\*.tmp"
+  !insertmacro LunacordMoveAside "$INSTDIR\loader\version.dll"
   Delete "$INSTDIR\loader\version.dll"
-  RMDir "$INSTDIR\loader"
+  RMDir /REBOOTOK "$INSTDIR\loader"
 
   ; Delete uninstaller
   Delete "$INSTDIR\uninstall.exe"

@@ -31,8 +31,8 @@ impl App {
             None => ("gui-dbuild-pill-checking", Tone::Neutral),
             Some(_) if newer.is_some() => ("gui-dbuild-pill-older", Tone::Warn),
             Some(f) if f.latest.is_err() => ("gui-dbuild-pill-unknown", Tone::Neutral),
-            Some(_) => match &pick {
-                Some(p) if p.gate_only || !crate::discord_build::has_table(&p.build.version) => {
+            Some(f) => match &pick {
+                Some(p) if p.gate_only || f.starts_gate_only(&p.build.version) => {
                     ("gui-dbuild-latest-gate-only", Tone::Warn)
                 }
                 _ => ("gui-dbuild-pill-newest", Tone::Ok),
@@ -263,6 +263,12 @@ impl App {
         if beside.is_empty() {
             return;
         }
+        let gate_only = self
+            .discord
+            .found
+            .as_ref()
+            .map(|f| f.gate_only.clone())
+            .unwrap_or_default();
         ui.add_space(theme::S4);
         widgets::text(
             ui,
@@ -299,10 +305,10 @@ impl App {
             });
             ui.horizontal(|ui| {
                 widgets::body(ui, label);
-                let (key, tone) = if crate::discord_build::has_table(&version) {
-                    ("gui-dbuild-latest-supported", Tone::Ok)
-                } else {
+                let (key, tone) = if gate_only.contains(&version) {
                     ("gui-dbuild-latest-gate-only", Tone::Warn)
+                } else {
+                    ("gui-dbuild-latest-supported", Tone::Ok)
                 };
                 widgets::pill(
                     ui,
@@ -479,7 +485,7 @@ impl App {
 }
 
 /// A thin determinate bar, labelled for screen readers.
-fn bar(ui: &mut egui::Ui, frac: f32, label: &str) {
+pub(super) fn bar(ui: &mut egui::Ui, frac: f32, label: &str) {
     let (r, resp) =
         ui.allocate_exact_size(vec2(ui.available_width().min(520.0), 4.0), Sense::hover());
     resp.widget_info(|| {
@@ -492,7 +498,7 @@ fn bar(ui: &mut egui::Ui, frac: f32, label: &str) {
 }
 
 /// The running bar of a step whose length is unknown (the install tab's phase rows use the same).
-fn indeterminate(ui: &mut egui::Ui, ctx: &egui::Context) {
+pub(super) fn indeterminate(ui: &mut egui::Ui, ctx: &egui::Context) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width().min(520.0), 4.0), Sense::hover());
     ui.painter().rect_filled(r, theme::radius(2), color::RAISED);
     let t = if motion::reduced(ctx) {

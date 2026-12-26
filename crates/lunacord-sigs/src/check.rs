@@ -242,13 +242,13 @@ fn modal_line(found: &locate::modal::Modal) -> String {
 }
 
 /// The menu entry record sizes the loader has a layout for (`ui::context_menu::layout_of_size`):
-/// 2.0.101321/2.0.101329, 2.0.101652, 2.0.101989. A build with another size has no user, channel
-/// or message menu entries, so `lunacord sigs` fails on it.
-pub const MENU_ITEM_SIZES: &[usize] = &[0x210, 0x218, 0x220];
+/// 2.0.101321/2.0.101329, 2.0.101652, 2.0.101989, 2.0.102222. A build with another size has no
+/// user, channel or message menu entries, so `lunacord sigs` fails on it.
+pub const MENU_ITEM_SIZES: &[usize] = &[0x210, 0x218, 0x220, 0x270];
 
 /// The 2.0.x server menu record sizes the loader has a shape for
-/// (`ui::context_menu::RecordShape::server`): 2.0.101321, 2.0.101441, 2.0.101989.
-pub const SERVER_RECORD_SIZES: &[usize] = &[0x488, 0x498, 0x4b0];
+/// (`ui::context_menu::RecordShape::server`): 2.0.101321, 2.0.101441, 2.0.101989, 2.0.102222.
+pub const SERVER_RECORD_SIZES: &[usize] = &[0x488, 0x498, 0x4b0, 0x500];
 
 /// Signature-table names that a build has or does without: alternatives to another name or
 /// layout (a menu push helper or the grow of an inlined push, a member row builder or the member
@@ -280,6 +280,7 @@ pub const OPTIONAL_TABLE: &[&str] = &[
     "banner_render_2",
     "banner_render_3",
     "banner_render_4",
+    "edit_field_render",
     "message_body_render_2",
     "message_body_render_3",
     "reaction_command_step_twin",
@@ -289,15 +290,31 @@ pub const OPTIONAL_TABLE: &[&str] = &[
 /// layout) instead of `MemberRowView`.
 pub const OPTIONAL_VIEWS: &[&str] = &["member_row_render"];
 
-/// Plugin targets of one platform only: the taskbar and tray (Windows), the access screen's
-/// patches (macOS); elsewhere their misses are listed apart.
-const WINDOWS_ONLY: &[&str] = &["taskbar_overlay", "tray_icon"];
+/// Targets of one platform only, a miss of which is listed apart elsewhere: the access screen's
+/// patches (macOS), and what only the Windows loader has a use for (task 2.4.34): the taskbar and
+/// the tray, Go Live's sources with the self mute it alone calls, the chat box's "+", whose hook
+/// presses Windows keys, the reading of `GetKeyState`, WebScreenShare's stream and CallTimer's
+/// card in the new channel list. By the names of the locators, the
+/// layouts, the plugin targets and the signature table.
+const WINDOWS_ONLY: &[&str] = &[
+    "taskbar_overlay",
+    "tray_icon",
+    "go live",
+    "go live cameras",
+    "self mute",
+    "go_live",
+    "go_live_cameras",
+    "self_mute",
+    "attach button",
+    "modifier state",
+    "modifier_update",
+    "stream policy",
+    "voice row over",
+];
 const MACOS_ONLY: &[&str] = &["access_gate", "access_enforced"];
 /// Plugin targets of Linux only (NoMiddleClickPaste's primary selection): elsewhere, and on a
 /// System V image that is not an ELF, their misses are listed apart.
 const LINUX_ONLY: &[&str] = &["read_from_primary", "middle_press"];
-/// Plugin targets no plugin uses now (the sound player: NotificationVolume was removed).
-const UNUSED: &[&str] = &["sound_play"];
 
 /// What the loader needs at runtime beyond the locators [`desktop`] reports: every plugin
 /// target ([`Targets::tweaks`] and the others apart from [`Targets::report`]), the
@@ -314,15 +331,18 @@ pub fn runtime(image: &Image<'_>, targets: &Targets) -> Runtime {
     let abi = x86::Abi::of(image);
     let mut required: Vec<Line> = Vec::new();
     let mut optional: Vec<Line> = Vec::new();
+    let elf = image.format == crate::image::Format::Elf;
     for (name, found) in targets
         .tweaks
         .report()
         .into_iter()
         .chain(targets.calls_report())
     {
-        let elsewhere = elsewhere(name, abi, image.format == crate::image::Format::Elf);
+        let elsewhere = elsewhere(name, abi, elf);
+        // A build from before the new channel list has no voice name view.
+        let older = matches!(&found, Err(e) if e == crate::locate::voice_name_view::NO_VIEW);
         let line = (format!("plugin {name}"), found);
-        if elsewhere {
+        if elsewhere || older {
             optional.push(line);
         } else {
             required.push(line);
@@ -331,7 +351,12 @@ pub fn runtime(image: &Image<'_>, targets: &Targets) -> Runtime {
     let hex = |r: &Found<usize>| r.as_ref().map(|v| format!("{v:#x}")).map_err(Clone::clone);
     for (name, found) in &targets.table {
         let line = (format!("table {name}"), hex(found));
-        if OPTIONAL_TABLE.contains(&name.as_str()) {
+        // Where the render has no list function and makes the list's `dyn` call itself, the loader
+        // redirects that call.
+        let inlined = name == "settings_sidebar_list"
+            && found.is_err()
+            && targets.layouts.sidebar_list_call.is_ok();
+        if OPTIONAL_TABLE.contains(&name.as_str()) || inlined || elsewhere(name, abi, elf) {
             optional.push(line);
         } else {
             required.push(line);
@@ -364,14 +389,32 @@ pub fn runtime(image: &Image<'_>, targets: &Targets) -> Runtime {
     required.push(("check server menu".into(), server_menu(image, abi, &table)));
     required.push(("check text field".into(), text_field(&table, targets)));
     required.push(("check member list".into(), member_list(targets, &table)));
+    // Lunacord Phoenix's settings pages stay off without it on the builds that need one of its own.
+    optional.push((
+        "check settings carrier".into(),
+        layouts
+            .settings_carrier
+            .as_ref()
+            .map(|page| format!("page {page}"))
+            .map_err(Clone::clone),
+    ));
     Runtime { required, optional }
 }
 
-/// Whether the plugin target `name` belongs to another platform than this image's (or to no
-/// plugin), so its miss is only listed.
+/// Takes the lines of another platform's targets out of `lines`, which count as needed: they are
+/// only listed on `image`.
+pub fn take_elsewhere(image: &Image<'_>, lines: &mut Vec<Line>) -> Vec<Line> {
+    let abi = x86::Abi::of(image);
+    let elf = image.format == crate::image::Format::Elf;
+    lines
+        .extract_if(.., |(name, _)| elsewhere(name, abi, elf))
+        .collect()
+}
+
+/// Whether the target `name` belongs to another platform than this image's, so its miss is
+/// only listed.
 fn elsewhere(name: &str, abi: x86::Abi, elf: bool) -> bool {
-    UNUSED.contains(&name)
-        || (LINUX_ONLY.contains(&name) && !(elf && abi == x86::Abi::SysV))
+    (LINUX_ONLY.contains(&name) && !(elf && abi == x86::Abi::SysV))
         || match abi {
             x86::Abi::Win64 => MACOS_ONLY.contains(&name),
             x86::Abi::SysV => MACOS_ONLY.contains(&name) || WINDOWS_ONLY.contains(&name),
@@ -453,27 +496,15 @@ fn server_menu(
     }
 }
 
-/// The record size the server menu's record pass at `entry` multiplies by: `imul r64,
-/// [records + 0x10], imm32` in its first 0x60 bytes, as the loader reads it
-/// (`hooks::context_menu::record_pass_size`).
+/// The record size the server menu's record pass at `entry` multiplies its records' count by, from
+/// its first 0x60 bytes, as the loader reads it (`hooks::context_menu::record_pass_size`).
 fn record_pass_size(image: &Image<'_>, abi: x86::Abi, entry: usize) -> Option<usize> {
     const PROLOGUE: usize = 0x60;
-    let records_disp8 = match abi {
-        x86::Abi::Win64 => 0x42,
-        x86::Abi::SysV => 0x46,
+    let records = match abi {
+        x86::Abi::Win64 => x86::Register::RDX,
+        x86::Abi::SysV => x86::Register::RSI,
     };
-    imul_size(image.read(entry, PROLOGUE)?, records_disp8)
-}
-
-/// The `imm32` of the first `imul r64, [records + 0x10], imm32` in `code`, `records_disp8` the
-/// ModRM bits of `[records + disp8]`.
-fn imul_size(code: &[u8], records_disp8: u8) -> Option<usize> {
-    code.windows(8).find_map(|w| {
-        let rex_w = w[0] & 0xf8 == 0x48;
-        let records = w[2] & 0xc7 == records_disp8;
-        (rex_w && w[1] == 0x69 && records && w[3] == 0x10)
-            .then(|| u32::from_le_bytes([w[4], w[5], w[6], w[7]]) as usize)
-    })
+    x86::vec_stride(image.read(entry, PROLOGUE)?, records)
 }
 
 /// The text field is built whole or not at all (`hooks::found::Scan::element_input`): its
@@ -493,11 +524,18 @@ fn text_field(table: &dyn Fn(&str) -> Found<usize>, targets: &Targets) -> Found<
         .allocator
         .as_ref()
         .map_err(|e| format!("no allocator ({e})"))?;
-    targets
+    let field = targets
         .layouts
         .text_field
         .as_ref()
         .map_err(|e| format!("no text field layout ({e})"))?;
+    if field.bar_len > crate::table::TEXT_FIELD_MAX {
+        return Err(format!(
+            "the text field takes {:#x} bytes, more than the loader's {:#x}",
+            field.bar_len,
+            crate::table::TEXT_FIELD_MAX
+        ));
+    }
     Ok("constructor, read and value, bar, into_any, allocator".to_owned())
 }
 
@@ -539,6 +577,10 @@ mod runtime_tests {
             assert!(elsewhere(name, x86::Abi::Win64, false));
         }
         assert!(elsewhere("tray_icon", x86::Abi::SysV, true));
+        // What the Linux loader hooks is needed there.
+        for name in ["voice_name_view", "quick_switcher", "friends_page"] {
+            assert!(!elsewhere(name, x86::Abi::SysV, true));
+        }
         assert!(!elsewhere("tray_icon", x86::Abi::Win64, false));
     }
 
@@ -612,15 +654,5 @@ mod runtime_tests {
             "dm_menu_inline",
         ]);
         assert!(menus(&inline, true).is_ok());
-    }
-
-    #[test]
-    fn the_record_pass_size_is_read_from_its_imul() {
-        // imul rax, [rdx + 0x10], 0x4b0 (Win64) and imul rax, [rsi + 0x10], 0x4b0 (System V).
-        let win = [0x90, 0x48, 0x69, 0x42, 0x10, 0xb0, 0x04, 0x00, 0x00];
-        let sysv = [0x90, 0x48, 0x69, 0x46, 0x10, 0xb0, 0x04, 0x00, 0x00];
-        assert_eq!(imul_size(&win, 0x42), Some(0x4b0));
-        assert_eq!(imul_size(&sysv, 0x46), Some(0x4b0));
-        assert_eq!(imul_size(&win, 0x46), None);
     }
 }

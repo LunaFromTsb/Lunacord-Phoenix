@@ -21,7 +21,7 @@ pub struct Marks {
 
 /// The Lunacord Phoenix version each plugin first shipped in, for the plugins added since 1.2.0. A
 /// version above the running one is a plugin merged but not released yet. A plugin added to the
-/// registry gets its line here; one that has none is "new" only by the visit rule of
+/// registry gets its line here (a test asks for it), else it is "new" only by the visit rule of
 /// [`Marks::visit`].
 pub const SHIPPED: &[(&str, &str)] = &[
     ("greet_sticker_picker", "1.2.0"),
@@ -33,14 +33,55 @@ pub const SHIPPED: &[(&str, &str)] = &[
     ("ignore_calls", "1.3.7"),
     ("stream_codec_selector", "1.3.7"),
     ("super_reaction_tweaks", "1.3.9"),
+    ("game_activity_toggle", "1.4.1"),
+    ("no_masked_url_paste", "1.4.2"),
+    ("account_panel_server_profile", "1.4.3"),
+    ("muted_servers_activity_badge", "1.4.3"),
+    ("no_middle_click_paste", "1.4.3"),
+    ("no_server_emojis", "1.4.3"),
+    ("timezone_db", "1.4.3"),
+    ("instant_screenshare", "1.4.4"),
+    ("notification_volume", "1.4.4"),
+    ("secret_ring_tone_enabler", "1.4.4"),
+    ("soundboard_to_voice", "1.4.4"),
+    ("active_account_notifications", "1.5.0"),
+    ("custom_sounds", "1.5.0"),
+    ("ansi_colors", "1.5.0"),
+    ("normalize_message_links", "1.5.0"),
+    ("loading_quotes", "1.5.0"),
+    ("status_presets", "1.5.0"),
+    ("edit_users", "1.5.0"),
+    ("export_messages", "1.5.0"),
+    ("pdf_preview", "1.5.0"),
+    ("voice_channel_log", "1.5.0"),
+    ("voice_rejoin", "1.5.0"),
+    ("read_receipts", "1.5.2"),
+    ("quick_switcher_filter", "1.5.3"),
+    ("app_icon", "1.5.5"),
+    ("better_role_context", "1.5.6"),
+    ("web_screen_share", "1.5.8"),
+    ("wait_for_slot", "1.6.0"),
+    ("voice_time_machine", "1.6.0"),
+    ("split_large_messages", "1.6.0"),
+    ("formatting_bar", "1.6.0"),
+    ("horizontal_server_list", "1.6.0"),
+    ("staff_tags", "1.6.0"),
+    ("write_uppercase", "1.6.0"),
+    ("better_friend_list", "1.6.0"),
+    ("media_playback_speed", "1.6.0"),
+    ("collapsible_ui", "1.6.0"),
+    ("sticker_server_icons", "1.6.0"),
 ];
 
 /// The releases the "New" filter looks back over: the running one and the two before it.
 const RECENT_RELEASES: usize = 3;
 
-/// Every release from 1.2.0 on, oldest first; the running version need not be in it yet.
+/// Every release from 1.2.0 on, oldest first (a test asks for each of `docs/releases`). One above
+/// the running version is not counted yet.
 const RELEASES: &[&str] = &[
-    "1.2.0", "1.3.0", "1.3.1", "1.3.2", "1.3.3", "1.3.4", "1.3.5", "1.3.6", "1.3.7",
+    "1.2.0", "1.3.0", "1.3.1", "1.3.2", "1.3.3", "1.3.4", "1.3.5", "1.3.6", "1.3.7", "1.3.8",
+    "1.3.9", "1.4.0", "1.4.1", "1.4.2", "1.4.3", "1.4.4", "1.5.0", "1.5.1", "1.5.2", "1.5.3",
+    "1.5.4", "1.5.5", "1.5.6", "1.5.7", "1.5.8", "1.5.9", "1.5.10", "1.5.11", "1.6.0", "1.6.1",
 ];
 
 fn parse(version: &str) -> Option<(u32, u32, u32)> {
@@ -58,7 +99,11 @@ pub fn shipped_recently<'a>(
     let Some(current) = parse(current) else {
         return BTreeSet::new();
     };
-    let mut releases: Vec<_> = RELEASES.iter().filter_map(|v| parse(v)).collect();
+    let mut releases: Vec<_> = RELEASES
+        .iter()
+        .filter_map(|v| parse(v))
+        .filter(|v| *v <= current)
+        .collect();
     releases.push(current);
     releases.sort();
     releases.dedup();
@@ -80,12 +125,26 @@ pub fn path(data: &Path) -> PathBuf {
 }
 
 impl Marks {
-    /// The marks in `path`; none for a file that is not there or does not read.
-    pub fn load(path: &Path) -> Marks {
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|text| toml::from_str(&text).ok())
-            .unwrap_or_default()
+    /// The marks in `path`; none for a file that is not there or holds no marks. An error when
+    /// the file is there and could not be read: saving over it would lose what it has.
+    pub fn load(path: &Path) -> std::io::Result<Marks> {
+        match std::fs::read(path) {
+            Ok(bytes) => Ok(std::str::from_utf8(&bytes)
+                .ok()
+                .and_then(|text| toml::from_str(text).ok())
+                .unwrap_or_default()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Marks::default()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Makes one change to the marks in `path` as they are now: another Discord may have saved
+    /// its own since these were read. When the file cannot be read only these change.
+    pub fn change(&mut self, path: &Path, change: impl FnOnce(&mut Marks)) -> std::io::Result<()> {
+        let read = Marks::load(path).map(|now| *self = now);
+        change(self);
+        read?;
+        self.save(path)
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
@@ -93,7 +152,7 @@ impl Marks {
         if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder)?;
         }
-        std::fs::write(path, text)
+        lunacord_core::atomic::write(path, text.as_bytes())
     }
 
     /// A visit to the page that shows the plugins `ids`: those not seen before, which are then
@@ -138,6 +197,35 @@ mod tests {
     }
 
     #[test]
+    fn two_discords_keep_each_others_favourites() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = path(dir.path());
+        let mut one = Marks::load(&path).unwrap();
+        let mut two = one.clone();
+        one.change(&path, |m| m.toggle("a")).unwrap();
+        two.change(&path, |m| m.toggle("b")).unwrap();
+        one.change(&path, |m| {
+            m.hidden_buttons.insert("c".into());
+        })
+        .unwrap();
+        let saved = Marks::load(&path).unwrap();
+        assert_eq!(saved.favorites.into_iter().collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(saved.hidden_buttons.len(), 1);
+    }
+
+    #[test]
+    fn marks_that_cannot_be_read_are_not_saved_over() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder in the file's place: there, and not readable as a file.
+        let path = path(dir.path());
+        std::fs::create_dir(&path).unwrap();
+        assert!(Marks::load(&path).is_err());
+        let mut marks = Marks::default();
+        assert!(marks.change(&path, |m| m.toggle("a")).is_err());
+        assert!(marks.favorites.contains("a"), "for this run");
+    }
+
+    #[test]
     fn recent_releases_stay_new_over_visits() {
         let ids = [
             "mention_avatars",
@@ -153,15 +241,118 @@ mod tests {
         // The three last releases and what is not out yet; 1.2.0 is too old.
         assert_eq!(new("1.3.6"), ["better_upload_button", "sticker_paste"]);
         assert_eq!(new("1.3.6"), new("1.3.6"), "the same on every visit");
-        // 1.3.7 is out and not in RELEASES yet: it is the newest of the three.
         assert_eq!(new("1.3.7"), ["better_upload_button", "sticker_paste"]);
-        assert_eq!(
-            new("1.3.8"),
-            ["better_upload_button", "sticker_paste"],
-            "RELEASES has gaps"
-        );
+        assert_eq!(new("1.3.8"), ["better_upload_button", "sticker_paste"]);
+        assert_eq!(new("1.3.9"), ["better_upload_button"]);
+        // A version not in RELEASES yet is the newest of the three.
+        assert!(new("99.0.0").is_empty());
         assert!(new("garbage").is_empty());
     }
+
+    /// The tables ended at 1.3.7 and 1.3.9: 1.4.3 called plugins of 1.3.6 new and none of its own.
+    #[test]
+    fn the_last_releases_have_their_plugins() {
+        let builtin = builtin_ids();
+        let new = shipped_recently(builtin.iter().map(String::as_str), "1.4.3");
+        for id in ["game_activity_toggle", "no_masked_url_paste", "timezone_db"] {
+            assert!(new.contains(id), "{id}");
+        }
+        assert!(new.contains("soundboard_to_voice"), "not out yet");
+        assert!(!new.contains("super_reaction_tweaks"), "1.3.9 is too old");
+    }
+
+    fn builtin_ids() -> BTreeSet<String> {
+        lunacord_plugins::builtin()
+            .iter()
+            .map(|p| p.manifest().id.clone())
+            .collect()
+    }
+
+    /// Adding a plugin: give it its line in [`SHIPPED`], with the version it will ship in.
+    #[test]
+    fn every_plugin_since_1_2_0_says_when_it_shipped() {
+        let before: BTreeSet<&str> = BEFORE_1_2_0.split_whitespace().collect();
+        let builtin = builtin_ids();
+        for id in &builtin {
+            let shipped = SHIPPED.iter().filter(|(s, _)| s == id).count();
+            assert_eq!(
+                shipped,
+                usize::from(!before.contains(id.as_str())),
+                "{id}: a plugin newer than 1.1.1 needs one line in SHIPPED"
+            );
+        }
+        for (id, _) in SHIPPED {
+            let archived = lunacord_core::archived::reason(id).is_some();
+            assert!(builtin.contains(*id) || archived, "{id} is no plugin");
+        }
+    }
+
+    /// Writing `docs/releases/<version>.md`: add the version to [`RELEASES`] too.
+    #[test]
+    fn every_release_since_1_2_0_is_known() {
+        let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
+        let first = parse(RELEASES[0]).unwrap();
+        let files = std::fs::read_dir(docs.join("releases")).unwrap();
+        let mut found: Vec<String> = files
+            .filter_map(|f| f.ok()?.file_name().into_string().ok())
+            .filter_map(|name| name.strip_suffix(".md").map(str::to_owned))
+            .collect();
+        let changelog = std::fs::read_to_string(docs.join("CHANGELOG.md")).unwrap();
+        found.extend(
+            changelog
+                .lines()
+                .filter_map(|l| l.strip_prefix("## [")?.split(']').next())
+                .map(str::to_owned),
+        );
+        let mut seen = 0;
+        for v in &found {
+            if parse(v).is_some_and(|p| p >= first) {
+                seen += 1;
+                assert!(RELEASES.contains(&v.as_str()), "{v} is not in RELEASES");
+            }
+        }
+        assert!(seen >= RELEASES.len(), "the docs were not read");
+        assert!(RELEASES.is_sorted_by_key(|v| parse(v)));
+        for (id, v) in SHIPPED {
+            // A plugin on its way may name the next version before that has its notes.
+            let next = parse(v) > parse(RELEASES[RELEASES.len() - 1]);
+            assert!(next || RELEASES.contains(v), "{id}: no release {v}");
+        }
+    }
+
+    /// The plugins 1.1.1 had. Never added to.
+    const BEFORE_1_2_0: &str = "\
+        add_attachments always_animate always_expand_roles anonymise_file_names \
+        anti_rickroll better_activities better_gif_alt_text better_gif_picker \
+        better_role_dot better_search better_sessions better_settings better_youtube_embeds \
+        bigger_stream_preview block_keywords call_timer character_counter clear_urls \
+        client_theme color_sighted commands composer_select copy_emoji_markdown \
+        copy_file_contents copy_user_urls ctrl_enter_send custom_commands dearrow decor \
+        direct_file_download disable_call_idle dont_round_my_timestamps experiments \
+        expression_manager fake_deafen fake_nitro fake_profile_themes favorite_emoji_first \
+        fix_codeblock_gap fix_embeds fix_images_quality fix_spotify_embeds follow_user \
+        force_owner_crown friend_invites full_search_context gif_names gif_paste \
+        gif_provider_switcher global_badges hide_composer_buttons hide_media \
+        hide_nitro_clutter i_love_spam image_filename image_link image_zoom \
+        implicit_relationships jump_to_top keyword_notify member_count message_click_actions \
+        message_latency message_link_embeds message_logger more_quick_reactions \
+        music_rich_presence mutual_group_dms new_guild_settings no_accidental_calls \
+        no_animations no_blocked_messages no_f1 no_mosaic no_onboarding_delay \
+        no_pending_count no_profile_themes no_reply_mention no_track no_typing_animation \
+        one_ping_per_dm oneko override_forum_defaults pause_invites_forever \
+        permission_free_will permissions_viewer petpet picture_in_picture pin_dms \
+        plain_folder_icon platform_indicators preview_message quest_master quick_mention \
+        quick_reply radial_status read_all_notifications_button relationship_notifier \
+        replace_google_search reply_timestamp reveal_all_spoilers reverse_image_search \
+        review_db rmcord role_color_everywhere send_and_forget send_timestamps \
+        server_list_indicators shiki_codeblocks show_connections show_hidden_things \
+        show_me_your_name show_timeout_duration silent_delete silent_message_toggle \
+        silent_typing sort_friend_requests spoiler_mode spotify_controls \
+        spotify_share_commands spotify_tweaks streamer_mode_on_stream text_replace translate \
+        typing_indicator typing_tweaks unindent unlocked_avatar_zoom unsuppress_embeds \
+        user_messages_pronouns user_voice_show usrbg valid_reply valid_user view_icons \
+        view_raw voice_chat_double_click voice_chat_utilities voice_download voice_messages \
+        volume_booster who_reacted";
 
     #[test]
     fn old_seen_list_is_read_and_does_not_hide_a_recent_plugin() {
@@ -187,13 +378,13 @@ mod tests {
     fn favourites_toggle_and_survive_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = path(&dir.path().join("data"));
-        assert_eq!(Marks::load(&path), Marks::default());
+        assert_eq!(Marks::load(&path).unwrap(), Marks::default());
         let mut marks = Marks::default();
         marks.toggle("clear_urls");
         marks.toggle("no_track");
         marks.toggle("no_track");
         marks.save(&path).unwrap();
-        let read = Marks::load(&path);
+        let read = Marks::load(&path).unwrap();
         assert_eq!(
             read.favorites.into_iter().collect::<Vec<_>>(),
             ["clear_urls"]

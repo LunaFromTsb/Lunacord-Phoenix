@@ -10,7 +10,7 @@ use lunacord_installer::discord_build::{self, Error, HttpRange, Progress};
 use lunacord_installer::discover::Client;
 use lunacord_installer::phoenix_release::{self as rules, PhoenixRelease, Pick, Update};
 use lunacord_loader::supported::Distro;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -30,9 +30,17 @@ pub struct Found {
     pub pick: Option<Pick>,
     /// Every build kept beside the installed one, `(version, executable)`.
     pub beside: Vec<(String, PathBuf)>,
+    /// The versions on this PC that start gate-only: no table names them and the structural
+    /// locators do not find what a full start rests on.
+    pub gate_only: Vec<String>,
 }
 
 impl Found {
+    /// Whether the build of `version` on this PC starts with no plugins.
+    pub fn starts_gate_only(&self, version: &str) -> bool {
+        self.gate_only.iter().any(|v| v == version)
+    }
+
     /// Discord's newest build, when this PC does not have it.
     pub fn newer(&self) -> Option<&Distro> {
         let latest = self.latest.as_ref().ok()?;
@@ -124,28 +132,6 @@ fn signatures() -> PathBuf {
         .unwrap_or_default()
 }
 
-/// Whether Lunacord has a signature table for `version` (2.4.30): a build without one starts
-/// gate-only (`[phoenix] gate_only = "auto"`).
-pub fn has_table(version: &str) -> bool {
-    // Signature tables are for Windows builds; elsewhere no build is "gate-only".
-    if !cfg!(windows) {
-        return true;
-    }
-    static SET: std::sync::OnceLock<lunacord_loader::signatures::SignatureSet> =
-        std::sync::OnceLock::new();
-    let set = SET.get_or_init(|| {
-        lunacord_loader::signatures::SignatureSet::parse(lunacord_loader::signatures::BUILTIN)
-            .unwrap_or_default()
-    });
-    set.builds().any(|(key, count)| {
-        count > 0
-            && key
-                .split('+')
-                .next()
-                .is_some_and(|k| discord_build::same_build(k, version))
-    })
-}
-
 /// A made-up newest build for `--dry-run`.
 fn dry_distro() -> Distro {
     Distro {
@@ -196,12 +182,27 @@ impl State {
                     rules::passes_check(exe, &signatures)
                 })
             });
+            let beside = discord_build::beside_builds(&client.root);
+            let here = installed.map(|(exe, v)| (v.to_string(), exe.to_path_buf()));
+            let gate_only = here
+                .iter()
+                .chain(&beside)
+                .filter(|(_, exe)| {
+                    !dry && lunacord_installer::phoenix::gate_only::unchecked_build(
+                        exe,
+                        Some(&signatures),
+                    )
+                    .is_some()
+                })
+                .map(|(v, _)| v.clone())
+                .collect();
             Some(Msg::DiscordBuild(Event::Found(Box::new(Found {
                 release,
                 latest,
                 here: builds.into_iter().map(|b| b.version).collect(),
                 pick,
-                beside: discord_build::beside_builds(&client.root),
+                beside,
+                gate_only,
             }))))
         });
     }
@@ -340,10 +341,6 @@ fn install_phoenix(
     cancel: &AtomicBool,
     report: &mut dyn FnMut(Progress),
 ) -> Result<String, Fail> {
-    let other = |e: anyhow::Error| match e.downcast::<Error>() {
-        Ok(e) => Fail::from(e),
-        Err(e) => Fail::Other(format!("{e:#}")),
-    };
     let local = if cfg!(windows) {
         lunacord_core::portable::phoenix_local_app_data().map(PathBuf::from)
     } else {
@@ -353,26 +350,47 @@ fn install_phoenix(
         Fail::Other("the data folder is not set (LOCALAPPDATA, XDG_DATA_HOME)".into())
     })?;
     let app = lunacord_installer::discover::own_phoenix_dir(&local);
-    let version = rules::install_fresh(
-        &HttpRange,
-        release,
-        &mode.paths().data,
-        &app,
-        cancel,
-        RETRY_WAIT,
-        report,
-    )
-    .map_err(other)?;
-    // Lunacord's own install is no longer found by itself (the early-access Phoenix in
+    install_phoenix_in(&HttpRange, mode, &app, release, cancel, report)
+}
+
+fn install_phoenix_in(
+    http: &dyn discord_build::Http,
+    mode: &crate::backend::Mode,
+    app: &Path,
+    release: PhoenixRelease,
+    cancel: &AtomicBool,
+    report: &mut dyn FnMut(Progress),
+) -> Result<String, Fail> {
+    let other = |e: anyhow::Error| match e.downcast::<Error>() {
+        Ok(e) => Fail::from(e),
+        Err(e) => Fail::Other(format!("{e:#}")),
+    };
+    let version = match discord_build::client(app) {
+        // An install that stopped after its files were in place (`config.toml` with a typo in it, a
+        // shortcut that was refused) goes on from there.
+        Some(exe) => rules::version_of(&exe).unwrap_or_else(|| release.name().to_string()),
+        None => rules::install_fresh(
+            http,
+            release,
+            &mode.paths().data,
+            app,
+            cancel,
+            RETRY_WAIT,
+            report,
+        )
+        .map_err(other)?,
+    };
+    // Lunacord Phoenix's own install is no longer found by itself (the early-access Phoenix in
     // `Discord\phoenix-*` is the default): list it among the config's clients, as the CLI does.
     let config = mode.paths().config;
     let mut cfg = lunacord_proxy::config::Config::load_or_init(&config).map_err(other)?;
-    if lunacord_installer::early_access::list_lunacord_install(&app, &mut cfg.clients) {
+    if lunacord_installer::early_access::list_lunacord_install(app, &mut cfg.clients) {
         cfg.save(&config).map_err(other)?;
     }
     let env = mode.env().map_err(other)?;
     if cfg!(windows) || mode.is_dry() {
-        let desktop = lunacord_installer::early_access::desktop_dir_if_enabled(&cfg.extra);
+        let desktop = lunacord_installer::early_access::desktop_dir_if_enabled(&cfg.extra)
+            .map(|real| mode.desktop(real));
         rules::create_shortcuts(&env, mode.system().as_ref(), desktop.as_deref()).map_err(other)?;
     } else {
         // Linux: the `.desktop` entries for every Phoenix found, ours included.
@@ -415,7 +433,78 @@ mod tests {
             here: here.iter().map(|v| v.to_string()).collect(),
             pick: None,
             beside: Vec::new(),
+            gate_only: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_phoenix_install_that_stopped_after_its_files_goes_on() {
+        struct Offline;
+        impl discord_build::Http for Offline {
+            fn get(&self, _: &str, _: u64) -> anyhow::Result<Vec<u8>> {
+                anyhow::bail!("offline")
+            }
+            fn range(&self, _: &str, _: u64, _: u64) -> anyhow::Result<Vec<u8>> {
+                anyhow::bail!("offline")
+            }
+        }
+        let t = tempfile::tempdir().unwrap();
+        let mode = crate::backend::Mode {
+            sandbox: Some(t.path().to_path_buf()),
+            ..Default::default()
+        };
+        // The files are there, and `config.toml` could not be read the first time.
+        let app = t.path().join("app");
+        let exe = if cfg!(target_os = "linux") {
+            app.join(discord_build::LINUX_CLIENT)
+        } else {
+            app.join("Discord.exe")
+        };
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"exe").unwrap();
+        let config = mode.paths().config;
+        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+        std::fs::write(&config, "clients = [").unwrap();
+        let run = || {
+            install_phoenix_in(
+                &Offline,
+                &mode,
+                &app,
+                PhoenixRelease::Stable,
+                &AtomicBool::new(false),
+                &mut |_| {},
+            )
+        };
+        assert!(matches!(run(), Err(Fail::Other(_))));
+        std::fs::write(&config, "").unwrap();
+        assert!(run().is_ok(), "{:?}", run());
+        let cfg = lunacord_proxy::config::Config::load(&config).unwrap();
+        assert_eq!(cfg.clients, std::slice::from_ref(&app));
+        if cfg!(windows) {
+            assert!(t.path().join("desktop").read_dir().unwrap().count() == 1);
+        }
+    }
+
+    /// Whether Lunacord Phoenix has a signature table for `version` (2.4.30): a build without one starts
+    /// gate-only (`[phoenix] gate_only = "auto"`).
+    fn has_table(version: &str) -> bool {
+        // Signature tables are for Windows builds; elsewhere no build is "gate-only".
+        if !cfg!(windows) {
+            return true;
+        }
+        static SET: std::sync::OnceLock<lunacord_loader::signatures::SignatureSet> =
+            std::sync::OnceLock::new();
+        let set = SET.get_or_init(|| {
+            lunacord_loader::signatures::SignatureSet::parse(lunacord_loader::signatures::BUILTIN)
+                .unwrap_or_default()
+        });
+        set.builds().any(|(key, count)| {
+            count > 0
+                && key
+                    .split('+')
+                    .next()
+                    .is_some_and(|k| discord_build::same_build(k, version))
+        })
     }
 
     /// The build `signatures/discord.json` lists (the loader warns against it, the build watch

@@ -309,6 +309,7 @@ impl<M: Memory + Send + Sync + 'static> DmPinHook<M> {
         let kit = KitDraw {
             builders: &self.builders,
             key_base: DM_HEADER_KEYS,
+            secondary: None,
         };
         // A DM row has a fixed height: a header line above an open category's first DM pushed
         // its content onto the next row (seen live, 2026-12-11). So an open category's header
@@ -371,6 +372,7 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for DmPinHook<M> {
             builders: &self.builders,
             // Nothing here is clickable; keep it clear of the routed ranges.
             key_base: 0,
+            secondary: None,
         };
         // SAFETY: what `new` requires of the builders and of when this runs.
         let Some(pinned) = (unsafe { kit.draw(&Node::text(glyph, Tone::Text, Size::Caption)) })
@@ -422,11 +424,12 @@ pub fn header_action(pins: &Pins, key: usize) -> Option<(&'static str, u64)> {
     }
 }
 
-/// Asks the DM rows' window for the next frame, drawing the row of `entity` again: the rows a
-/// click marked dirty are drawn at once, not at the next mouse move. Logs once how it went.
+/// Asks the clicked window (else the DM rows' last one) for the next frame, drawing the row of
+/// `entity` again: the rows a click marked dirty are drawn at once, not at the next mouse move.
+/// Logs once how it went.
 fn ask_frame(entity: u64) {
     static LOGGED: AtomicBool = AtomicBool::new(false);
-    let window = DM_WINDOW.load(Ordering::Acquire);
+    let window = crate::hooks::click::window_or(DM_WINDOW.load(Ordering::Acquire));
     let line = match FRAMES.get() {
         None => "pin_dms: header click: no frame requests located (redraw waits for input)".into(),
         Some(_) if window == 0 || entity == 0 => {
@@ -434,7 +437,7 @@ fn ask_frame(entity: u64) {
         }
         Some(frames) => {
             // SAFETY: the client's own functions; a click handler runs on its UI thread outside
-            // a draw, and `window` is the one the DM rows were drawn in.
+            // a draw, and `window` is the clicked one, live while its handler runs.
             let asked =
                 unsafe { frames.request_entity(&crate::hooks::ProcessMemory, window, entity) };
             match asked {
@@ -934,6 +937,20 @@ mod tests {
                 })
             })
         }
+    }
+
+    /// The window a DM row was last drawn in may be closed by the time a header is clicked: the
+    /// frame is asked of the clicked one.
+    #[cfg(native_hooks)]
+    #[test]
+    fn a_header_click_asks_the_window_it_was_made_in() {
+        use crate::hooks::{click, frames::tests as stand_in};
+        set_frames(stand_in::frames());
+        let (clicked, asked) = stand_in::kept_window();
+        let base = click::ROUTED_KEYS + (202 << 20);
+        assert!(click::route(base, |_, _| ask_frame(5 << 32 | 3)));
+        click::stand_in::press(base, clicked, 0xA9);
+        assert_eq!(asked(), 1);
     }
 
     /// Pins channel 30 through the plugin into a new category, as a click in the menu does.

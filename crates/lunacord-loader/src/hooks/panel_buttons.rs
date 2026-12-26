@@ -10,10 +10,10 @@
 //! render is not hooked: the buttons are pinned onto that stack ([`StackPin`]), from its bottom
 //! and right edges, at the place the client's own buttons leave free on their left. The place is
 //! read from the element ID recorder's dump of Stable 2.0.101989 (`element-ids.json`, serial 18,
-//! 100 % zoom): the stack `user-panels-host` ends at x 337.75 and y 178.04; `mute-button` is
-//! 25.3 px square at x 209.45, y 142.25, so its left edge is 128.3 px from the stack's right edge
-//! and its bottom 10.5 px above the stack's bottom; the client's pairs are 6 px apart. A button
-//! here is [`ICON_BUTTON`] px square, its icon centred, one more pair's width ([`PAIR`]) left of
+//! taken at 80 % zoom, [`SEEN_ZOOM`]): the stack `user-panels-host` ends at x 337.75 and y
+//! 178.04; `mute-button` is 25.3 px square at x 209.45, y 142.25, so its left edge is 128.3 px
+//! from the stack's right edge and its bottom 10.5 px above the stack's bottom; the client's pairs
+//! are 6 px apart. A button here is [`ICON_BUTTON`] px square, its icon centred, one more pair's width ([`PAIR`]) left of
 //! the mute button's centre.
 //!
 //! **Themes and zoom.** That fixed place is the default layout's at 100 %: a theme that moves the
@@ -46,17 +46,26 @@
 //! (`panel buttons: off (...)`). The account panel's quick toggles (`[plugins.quick_toggles]`,
 //! 2.3.17) and `/lunacord-phoenix toggle` stay the way to flip the plugin.
 //!
+//! **VoiceTimeMachine's button** ([`Kind::Replay`], Windows) is not a switch: it is there while the
+//! plugin is on, a click saves the last seconds of the call, and while they are kept it is red with
+//! a tooltip that says so. `showButton = false` leaves a red dot in its place for as long as sound
+//! is kept: no setting takes that mark away. Where it cannot be drawn, nothing is kept
+//! ([`crate::hooks::voice_replay`]).
+//!
 //! **Adding a button.** One more [`PanelButton`] in [`BUTTONS`]: its plugin's id, the client
 //! icon it is drawn with and the glyph drawn where the icon cannot be built. At most
 //! [`MAX_BUTTONS`] are drawn; they grow leftwards from the mute button in the order listed.
-//! A plugin's `showButton = false` (`[plugins.<id>]`) leaves its button out.
+//! A plugin's `showButton = false` (`[plugins.<id>]`) leaves its button out, and the settings
+//! page's switch applies at once ([`crate::ui::show_button`]): the row is set up either way.
 
 use crate::element_ids::Bounds;
 use crate::hooks::element::{Builders, Child, Placement};
 use crate::hooks::guard::LogFn;
 use crate::hooks::kit_draw::KitDraw;
 use crate::hooks::user_stack::StackPin;
-use crate::ui::kit::{Axis, Node, Press, Surface, Tone};
+use crate::hooks::voice_replay;
+use crate::ipc::WireReplay;
+use crate::ui::kit::{Axis, Hover, Node, Press, Size, Surface, Tone};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -68,7 +77,16 @@ pub const PANEL_BUTTON_KEYS: usize = crate::hooks::click::ROUTED_KEYS + (17 << 2
 /// The most buttons drawn: the name and the status need the rest of the row.
 pub const MAX_BUTTONS: usize = 2;
 
-/// One button: a plugin's on/off switch.
+/// What a button does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// The plugin's on/off switch.
+    Switch,
+    /// VoiceTimeMachine's: saves, and is the mark that sound is kept.
+    Replay,
+}
+
+/// One button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PanelButton {
     /// The plugin's id, as in `config.toml` and `lunacord toggle`.
@@ -77,6 +95,7 @@ pub struct PanelButton {
     pub icon: &'static str,
     /// What is drawn where the icon cannot be built.
     pub glyph: &'static str,
+    pub kind: Kind,
 }
 
 /// GameActivityToggle (#1159): the client's controller, struck while the game is hidden.
@@ -84,28 +103,41 @@ pub const GAME_ACTIVITY: PanelButton = PanelButton {
     plugin: "game_activity_toggle",
     icon: "icons/GameController.svg",
     glyph: "\u{1F3AE}",
+    kind: Kind::Switch,
+};
+
+/// VoiceTimeMachine: the client's clock.
+pub const VOICE_REPLAY: PanelButton = PanelButton {
+    plugin: "voice_time_machine",
+    icon: "icons/Clock.svg",
+    glyph: "\u{23F1}",
+    kind: Kind::Replay,
 };
 
 /// The buttons, nearest the mute button first.
-pub const BUTTONS: &[PanelButton] = &[GAME_ACTIVITY];
+pub const BUTTONS: &[PanelButton] = if cfg!(windows) {
+    &[GAME_ACTIVITY, VOICE_REPLAY]
+} else {
+    &[GAME_ACTIVITY]
+};
 
-/// A button's box: the size of the client's own on 2.0.101989 (`25.6px` in its style, 25.3 as
-/// drawn), rounded up to the kit's icon button.
+/// A button's box at 100 % zoom: the client's own on 2.0.101989 (`25.6px` in its style at 80 %).
 pub const ICON_BUTTON: f32 = crate::ui::kit::ICON_BUTTON;
-/// The icon's size: the client's own panel icons are 16 px (`LottieIcon`, 15.7 as drawn).
-const ICON_SIZE: f32 = 16.0;
-/// The client's icon grey.
-const ICON_GREY: u32 = 0x00b5_bac1;
+/// The icon's size at 100 % zoom: the client's own panel icons (`LottieIcon`, 15.7 px at 80 %).
+const ICON_SIZE: f32 = 20.0;
+
+/// The zoom the client's sizes below were read at.
+const SEEN_ZOOM: f32 = 0.8;
 
 /// The mute button's left edge from the stack's right edge, and its bottom edge from the stack's
-/// bottom edge, on Stable 2.0.101989 (see the module's notes).
-const MUTE_LEFT: f32 = 128.3;
-const MUTE_BOTTOM: f32 = 10.5;
+/// bottom edge, on Stable 2.0.101989 (see the module's notes), at 100 % zoom.
+const MUTE_LEFT: f32 = 128.3 / SEEN_ZOOM;
+const MUTE_BOTTOM: f32 = 10.5 / SEEN_ZOOM;
 /// The client's button as drawn there.
-const CLIENT_BUTTON: f32 = 25.3;
+const CLIENT_BUTTON: f32 = 25.3 / SEEN_ZOOM;
 /// From one button's centre to the next one's on the left: one client button and the 6 px the
 /// client leaves between its pairs.
-const PAIR: f32 = CLIENT_BUTTON + 6.0;
+const PAIR: f32 = CLIENT_BUTTON + 6.0 / SEEN_ZOOM;
 /// Between two of Lunacord Phoenix's buttons.
 const GAP: f32 = 0.0;
 
@@ -123,17 +155,22 @@ pub fn placement() -> Placement {
     }
 }
 
-/// The left margin given to the mute button's pair (`account-input-pair`) while a button is
-/// shown, in pixels at 100 % zoom: room for one button and a little gap, so the name and status
-/// beside it end before the button instead of running under it.
-pub const ROOM: f32 = ICON_BUTTON + 4.0;
+/// The left margin given to the mute button's pair (`account-input-pair`) while `buttons` are
+/// shown, in pixels at 100 % zoom: room for them and a little gap, so the name and status
+/// beside them end before the buttons instead of running under them.
+pub fn room(buttons: usize) -> f32 {
+    match buttons {
+        0 => 0.0,
+        n => n as f32 * (ICON_BUTTON + GAP) + 4.0,
+    }
+}
 
 /// The zooms a measured place is believed at (the client's own range is 50 % to 200 %).
 const ZOOMS: std::ops::RangeInclusive<f32> = 0.4..=3.0;
 
 /// Where the row is pinned when the client's own boxes were measured: `stack`, the panel stack
 /// the row is pinned onto (`user-panels-host`), and `mute`, the account row's mute button, as
-/// laid out in the window. The first button's centre is one client button and the client's 6 px
+/// laid out in the window. The first button's centre is one client button and the client's
 /// gap (at the zoom the mute button's width tells) left of the mute button's centre, vertically
 /// on the mute button's middle, whatever a theme or the zoom did to the row. `None` when the two
 /// do not make sense together (the mute button not inside the stack, not a button's size and
@@ -159,9 +196,11 @@ pub fn placement_from(stack: Bounds, mute: Bounds) -> Option<Placement> {
     }
     let centre = mute.x + mute.width / 2.0 - PAIR * zoom;
     let middle = mute.y + mute.height / 2.0;
-    let right = stack.x + stack.width - centre - ICON_BUTTON / 2.0;
-    let bottom = stack.y + stack.height - middle - ICON_BUTTON / 2.0;
-    (right >= 0.0 && right + ICON_BUTTON <= stack.width && bottom >= 0.0).then_some(Placement {
+    // The button follows the zoom too.
+    let side = ICON_BUTTON * zoom;
+    let right = stack.x + stack.width - centre - side / 2.0;
+    let bottom = stack.y + stack.height - middle - side / 2.0;
+    (right >= 0.0 && right + side <= stack.width && bottom >= 0.0).then_some(Placement {
         top: bottom,
         right,
         from_bottom: true,
@@ -215,12 +254,7 @@ fn moved(before: Option<(Placed, Placement)>, now: (Placed, Placement)) -> bool 
 
 /// Whether `[plugins.<id>] showButton = false` leaves the button of `b` out.
 pub fn hidden(config: &lunacord_transport::config::Config, b: &PanelButton) -> bool {
-    config
-        .plugins
-        .get(b.plugin)
-        .and_then(|t| t.get("showButton"))
-        .and_then(toml::Value::as_bool)
-        == Some(false)
+    crate::ui::show_button::off_in(config, b.plugin)
 }
 
 /// The buttons shown with `config`, in order, at most [`MAX_BUTTONS`].
@@ -228,6 +262,7 @@ pub fn wanted(config: &lunacord_transport::config::Config) -> Vec<PanelButton> {
     BUTTONS
         .iter()
         .filter(|b| !hidden(config, b))
+        .filter(|b| b.kind == Kind::Switch || config.is_enabled(b.plugin))
         .take(MAX_BUTTONS)
         .copied()
         .collect()
@@ -241,6 +276,12 @@ pub trait Toggles: Send + Sync + 'static {
     /// Switches `plugin` on or off, as the settings page's switch does: on the UI thread in the
     /// click's dispatch, or on a thread of Lunacord Phoenix's for clicks coalesced after it.
     fn set_enabled(&self, plugin: &str, on: bool);
+    /// Whether the button of `plugin` is shown now (`showButton`). Called for every draw.
+    fn shown(&self, _plugin: &str) -> bool {
+        true
+    }
+    /// The interface's text `key`, about `seconds`. Called for every draw.
+    fn text(&self, key: &str, seconds: u32) -> String;
 }
 
 /// The `index`th button in the state `on` (`None`: not known, drawn unstruck).
@@ -248,7 +289,7 @@ pub fn button_node(index: usize, b: &PanelButton, on: Option<bool>) -> Node {
     let icon = Node::Icon {
         path: b.icon,
         size: ICON_SIZE,
-        color: ICON_GREY,
+        color: super::icon_colour::rest(),
         text: b.glyph.into(),
     };
     let mut layers = vec![icon];
@@ -264,15 +305,81 @@ pub fn button_node(index: usize, b: &PanelButton, on: Option<bool>) -> Node {
         })
 }
 
-/// The row of `buttons`, each with its state; the first is drawn rightmost (nearest the mute
-/// button). `None` for none.
-pub fn row(buttons: &[(PanelButton, Option<bool>)]) -> Option<Node> {
-    let mut children: Vec<Node> = buttons
-        .iter()
-        .enumerate()
-        .take(MAX_BUTTONS)
-        .map(|(i, (b, on))| button_node(i, b, *on))
-        .collect();
+/// The hover group of [`replay_node`]'s tooltip.
+const REPLAY_GROUP: &str = "lunacord-panel-replay";
+/// Where [`replay_node`]'s tooltip starts, from the button's left edge: the account panel cuts what
+/// lies beyond it. In the middle over the button nearest the mute button; for one further left as
+/// much further right, up to the button's own edge.
+fn tip_left(before: usize) -> f32 {
+    let middle = (ICON_BUTTON - crate::ui::kit::TIP_WIDTH) / 2.0;
+    (middle + before as f32 * (ICON_BUTTON + GAP)).min(0.0)
+}
+
+/// The mark without the button.
+const MARK: f32 = 10.0;
+
+/// VoiceTimeMachine's button `b`, the `index`th, as `now` is; with `shown` off only the mark while
+/// sound is kept. `tip` is the tooltip's text for a key of the interface's language, `None` when
+/// it cannot be drawn; `before` how many buttons stand between this one and the mute button.
+/// `None` when there is nothing to draw.
+pub fn replay_node(
+    index: usize,
+    before: usize,
+    b: &PanelButton,
+    now: voice_replay::Now,
+    shown: bool,
+    tip: Option<&dyn Fn(&str) -> String>,
+) -> Option<Node> {
+    let (key, surface) = match now.state {
+        WireReplay::Recording if !shown => ("voice-replay-mark", Surface::IconButton),
+        WireReplay::Recording => ("voice-replay-recording", Surface::IconSwitch(Tone::Danger)),
+        _ if !shown => return None,
+        WireReplay::Off => return None,
+        WireReplay::Idle => ("voice-replay-idle", Surface::IconButton),
+        WireReplay::Left => ("voice-replay-left", Surface::IconButton),
+    };
+    let node = if shown {
+        let icon = Node::Icon {
+            path: b.icon,
+            size: ICON_SIZE,
+            color: match now.state {
+                WireReplay::Recording => 0x00ff_ffff,
+                _ => super::icon_colour::rest(),
+            },
+            text: b.glyph.into(),
+        };
+        Node::row(0.0, vec![icon]).surface(surface).press(Press {
+            id: format!("lunacord-panel-{}", b.plugin),
+            key: index,
+        })
+    } else {
+        // The box of a button, so the dot stands where the button would.
+        Node::row(0.0, vec![Node::dot(Tone::Danger, MARK)]).surface(surface)
+    };
+    let mut layers = vec![node];
+    if let Some(tip) = tip {
+        let text = Node::text(tip(key), Tone::Rgb(0x00db_dee1), Size::Caption);
+        layers.push(
+            Node::column(0.0, vec![text])
+                .surface(Surface::Tip {
+                    above: ICON_BUTTON,
+                    left: tip_left(before),
+                })
+                .hover(Hover::Reveal {
+                    group: REPLAY_GROUP,
+                    until: 0.0,
+                }),
+        );
+    }
+    Some(
+        Node::row(0.0, layers)
+            .occlude()
+            .hover(Hover::Group(REPLAY_GROUP)),
+    )
+}
+
+/// The row of `children`; the first is drawn rightmost (nearest the mute button). `None` for none.
+pub fn row(mut children: Vec<Node>) -> Option<Node> {
     match children.len() {
         0 => None,
         1 => children.pop(),
@@ -416,6 +523,11 @@ impl<T: Toggles> PanelButtons<T> {
         let Some(b) = self.buttons.get(index).copied() else {
             return;
         };
+        if b.kind == Kind::Replay {
+            #[cfg(all(windows, target_arch = "x86_64"))]
+            voice_replay::save();
+            return;
+        }
         let on = !self.state(index).unwrap_or(false);
         let now = Instant::now();
         self.shown
@@ -498,7 +610,32 @@ impl<T: Toggles> PanelButtons<T> {
         crate::hooks::click::route(PANEL_BUTTON_KEYS, move |key, app| me.click(key, app))
     }
 
+    /// The buttons drawn now, each with its own index as its click key; `tips` whether tooltips
+    /// are drawn.
+    fn nodes(&self, now: voice_replay::Now, tips: bool) -> Vec<Node> {
+        let tip = |key: &str| self.toggles.text(key, now.seconds);
+        let mut drawn = 0;
+        self.buttons
+            .iter()
+            .enumerate()
+            .filter_map(|(i, b)| {
+                let shown = self.toggles.shown(b.plugin);
+                let node = match b.kind {
+                    Kind::Switch => shown.then(|| button_node(i, b, self.state(i))),
+                    Kind::Replay => {
+                        let tip: &dyn Fn(&str) -> String = &tip;
+                        replay_node(i, drawn, b, now, shown, tips.then_some(tip))
+                    }
+                };
+                drawn += usize::from(node.is_some());
+                node
+            })
+            .collect()
+    }
+
     fn fail(&self, why: String) {
+        // Without the mark nothing may be kept.
+        voice_replay::no_mark();
         if !self.failed.swap(true, Ordering::AcqRel) {
             (self.log)(&format!("panel buttons: off ({why})"));
         }
@@ -510,19 +647,39 @@ impl<T: Toggles> StackPin for PanelButtons<T> {
         if self.failed.load(Ordering::Acquire) {
             return;
         }
-        let states: Vec<(PanelButton, Option<bool>)> = (0..self.buttons.len())
-            .map(|i| (self.buttons[i], self.state(i)))
-            .collect();
-        let Some(node) = row(&states) else {
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        if self.buttons.iter().any(|b| b.kind == Kind::Replay) {
+            voice_replay::start();
+        }
+        let now = voice_replay::now();
+        // A button switched off leaves its place in the row; the others keep their click keys.
+        let nodes = self.nodes(now, true);
+        let count = nodes.len();
+        // No room beside the mute button while nothing stands there.
+        set_room(room(count));
+        let Some(node) = row(nodes) else {
             return;
         };
         let kit = KitDraw {
             builders: &self.builders,
             key_base: PANEL_BUTTON_KEYS,
+            secondary: None,
         };
         // SAFETY: the trait's contract: the live stack `Div` of the running render, on the UI
         // thread; the builders are the client's own (`new`). The element is used once, here.
-        let Some(element) = (unsafe { kit.draw(&node) }) else {
+        let drawn = unsafe { kit.draw(&node) }.or_else(|| {
+            // No room for a tooltip's text: the buttons and the mark have none of their own.
+            let node = crate::hooks::element::strings_full()
+                .then(|| row(self.nodes(now, false)))
+                .flatten()?;
+            // SAFETY: as above.
+            unsafe { kit.draw(&node) }
+        });
+        let Some(element) = drawn else {
+            if crate::hooks::element::strings_full() {
+                voice_replay::no_mark();
+                return;
+            }
             return self.fail("the row could not be built".into());
         };
         let elements: [Child; 1] = [element];
@@ -551,8 +708,8 @@ impl<T: Toggles> StackPin for PanelButtons<T> {
         // SAFETY: as above. The fixed place is written in rems, so it follows the zoom.
         let pinned = unsafe {
             match how {
-                Placed::Measured => self.builders.pin_into(stack, &elements, at),
-                Placed::Fixed => self.builders.pin_into_zoomed(stack, &elements, at),
+                Placed::Measured => self.builders.pin_into_drawn(stack, &elements, at),
+                Placed::Fixed => self.builders.pin_into(stack, &elements, at),
             }
         };
         match pinned {
@@ -563,13 +720,11 @@ impl<T: Toggles> StackPin for PanelButtons<T> {
                     (self.log)(&match (how, boxes) {
                         (Placed::Measured, Some([stack, mute])) => format!(
                             "panel buttons: {} pinned left of the mute button at bottom {:.2} right {:.2} (stack {stack:?}, mute {mute:?})",
-                            states.len(),
-                            at.top,
-                            at.right
+                            count, at.top, at.right
                         ),
                         _ => format!(
                             "panel buttons: {} pinned at the fixed place, bottom {} right {} at 100 % zoom ({})",
-                            states.len(),
+                            count,
                             at.top,
                             at.right,
                             match anchors {
@@ -614,6 +769,14 @@ unsafe fn mark_pin_box(stack: usize) {
 
 #[cfg(not(native_hooks))]
 unsafe fn mark_pin_box(_stack: usize) {}
+
+#[cfg(native_hooks)]
+fn set_room(room: f32) {
+    crate::hooks::element_ids::set_room(room);
+}
+
+#[cfg(not(native_hooks))]
+fn set_room(_room: f32) {}
 
 #[cfg(native_hooks)]
 fn anchors_off() -> Option<String> {
@@ -688,7 +851,7 @@ mod tests {
         assert!(at.right > MUTE_LEFT);
     }
 
-    /// The default layout of Stable 2.0.101989 at 100 % (the recorder's dump): the stack ends at
+    /// The default layout of Stable 2.0.101989 at 80 % (the recorder's dump): the stack ends at
     /// x 337.75, y 178.04; the mute button is 25.3 px square at x 209.45, y 142.25.
     fn bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds {
         Bounds {
@@ -705,20 +868,32 @@ mod tests {
         bounds(right - width, bottom - 120.0, width, 120.0)
     }
 
-    /// The button's centre and middle in the window for `at` pinned on `stack`.
-    fn centre(stack: Bounds, at: Placement) -> (f32, f32) {
+    /// The button's centre and middle in the window for `at` pinned on `stack` at `zoom`.
+    fn centre(stack: Bounds, at: Placement, zoom: f32) -> (f32, f32) {
         (
-            stack.x + stack.width - at.right - ICON_BUTTON / 2.0,
-            stack.y + stack.height - at.top - ICON_BUTTON / 2.0,
+            stack.x + stack.width - at.right - ICON_BUTTON * zoom / 2.0,
+            stack.y + stack.height - at.top - ICON_BUTTON * zoom / 2.0,
         )
+    }
+
+    /// The client's button as it was in the dump, and half of one of Lunacord Phoenix's there.
+    const SEEN: f32 = CLIENT_BUTTON * SEEN_ZOOM;
+    const HALF: f32 = ICON_BUTTON * SEEN_ZOOM / 2.0;
+
+    fn drawn(at: Placement) -> Placement {
+        Placement {
+            top: at.top * SEEN_ZOOM,
+            right: at.right * SEEN_ZOOM,
+            ..at
+        }
     }
 
     #[test]
     fn measured_in_the_default_layout_it_is_the_fixed_place() {
         let stack = stack_ending_at(STACK.0, STACK.1, 330.0);
-        let mute = bounds(209.45, 142.25, CLIENT_BUTTON, CLIENT_BUTTON);
+        let mute = bounds(209.45, 142.25, SEEN, SEEN);
         let at = placement_from(stack, mute).expect("fits");
-        let fixed = placement();
+        let fixed = drawn(placement());
         assert!((at.right - fixed.right).abs() < 0.01, "{at:?} {fixed:?}");
         // The fixed place rounds the dump to 10.5 px.
         assert!((at.top - fixed.top).abs() < 0.02, "{at:?} {fixed:?}");
@@ -731,16 +906,16 @@ mod tests {
     #[test]
     fn measured_with_a_narrower_card_it_follows_the_mute_button() {
         let stack = stack_ending_at(STACK.0, STACK.1, 330.0);
-        let mute = bounds(209.45 - 46.0, 142.25, CLIENT_BUTTON, CLIENT_BUTTON);
+        let mute = bounds(209.45 - 46.0, 142.25, SEEN, SEEN);
         let at = placement_from(stack, mute).expect("fits");
-        let (x, y) = centre(stack, at);
-        assert!((x - (mute.x + CLIENT_BUTTON / 2.0 - PAIR)).abs() < 0.01);
-        assert!((y - (mute.y + CLIENT_BUTTON / 2.0)).abs() < 0.01);
+        let (x, y) = centre(stack, at, SEEN_ZOOM);
+        assert!((x - (mute.x + SEEN / 2.0 - PAIR * SEEN_ZOOM)).abs() < 0.01);
+        assert!((y - (mute.y + SEEN / 2.0)).abs() < 0.01);
         // Clear of the mute button.
-        assert!(x + ICON_BUTTON / 2.0 <= mute.x);
+        assert!(x + HALF <= mute.x);
         // The fixed place would cover it.
-        let (fixed, _) = centre(stack, placement());
-        assert!(fixed + ICON_BUTTON / 2.0 > mute.x);
+        let (fixed, _) = centre(stack, drawn(placement()), SEEN_ZOOM);
+        assert!(fixed + HALF > mute.x);
     }
 
     /// 125 % zoom: the client's buttons and gaps grow by a quarter; the button keeps one pair
@@ -752,30 +927,33 @@ mod tests {
         let side = CLIENT_BUTTON * zoom;
         let mute = bounds(260.0, 175.0, side, side);
         let at = placement_from(stack, mute).expect("fits");
-        let (x, y) = centre(stack, at);
+        let (x, y) = centre(stack, at, zoom);
         assert!(
             (x - (mute.x + side / 2.0 - PAIR * zoom)).abs() < 0.01,
             "{x}"
         );
         assert!((y - (mute.y + side / 2.0)).abs() < 0.01, "{y}");
-        assert!(x + ICON_BUTTON / 2.0 <= mute.x, "clear of the mute button");
+        assert!(
+            x + ICON_BUTTON * zoom / 2.0 <= mute.x,
+            "clear of the mute button"
+        );
     }
 
     #[test]
     fn boxes_that_do_not_fit_together_give_no_place() {
         let stack = stack_ending_at(STACK.0, STACK.1, 330.0);
         // The mute button outside the stack.
-        let outside = bounds(500.0, 142.25, CLIENT_BUTTON, CLIENT_BUTTON);
+        let outside = bounds(500.0, 142.25, SEEN, SEEN);
         assert_eq!(placement_from(stack, outside), None);
         // An odd size.
         let tiny = bounds(209.45, 142.25, 2.0, 2.0);
         assert_eq!(placement_from(stack, tiny), None);
         // No room left of it for a button.
-        let leftmost = bounds(stack.x + 2.0, 142.25, CLIENT_BUTTON, CLIENT_BUTTON);
+        let leftmost = bounds(stack.x + 2.0, 142.25, SEEN, SEEN);
         assert_eq!(placement_from(stack, leftmost), None);
     }
 
-    /// The live log of the default layout on Windows Stable 2.0.101989 (100 %): the pinned stack
+    /// The live log of the default layout on Windows Stable 2.0.101989 (80 %): the pinned stack
     /// and the mute button from one layout, relative to its root.
     const DEFAULT_STACK: Bounds = Bounds {
         x: 7.85,
@@ -804,44 +982,40 @@ mod tests {
         height: 25.31,
     };
     const MIDNIGHT_MUTE_ON_SCREEN: f32 = 223.0;
+    /// How much of the button's old 32 px each side gives up at 80 %.
+    const SMALLER: f32 = ICON_BUTTON / 2.0 - HALF;
 
     #[test]
     fn the_live_default_boxes_put_it_left_of_the_mute_button() {
         let at = placement_from(DEFAULT_STACK, DEFAULT_MUTE).expect("fits");
-        // The log said bottom 7.13 right 130.95 (from the unrounded boxes).
+        // The log said bottom 7.13 right 130.95 for a button drawn 32 px at every zoom.
         assert!(
-            (at.top - 7.13).abs() < 0.01 && (at.right - 130.95).abs() < 0.01,
+            (at.top - 7.13 - SMALLER).abs() < 0.02 && (at.right - 130.95 - SMALLER).abs() < 0.02,
             "{at:?}"
         );
-        let (x, y) = centre(DEFAULT_STACK, at);
-        assert!(
-            x + ICON_BUTTON / 2.0 <= DEFAULT_MUTE.x,
-            "clear of the mute button: {x}"
-        );
+        let (x, y) = centre(DEFAULT_STACK, at, SEEN_ZOOM);
+        assert!(x + HALF <= DEFAULT_MUTE.x, "clear of the mute button: {x}");
         assert!((y - (DEFAULT_MUTE.y + DEFAULT_MUTE.height / 2.0)).abs() < 0.01);
     }
 
     #[test]
     fn the_live_midnight_boxes_put_it_left_of_the_mic_on_screen() {
         let at = placement_from(MIDNIGHT_STACK, MIDNIGHT_MUTE).expect("fits");
-        // The log said bottom 7.13 right 167.60 (from the unrounded boxes).
+        // The log said bottom 7.13 right 167.60 for a button drawn 32 px at every zoom.
         assert!(
-            (at.top - 7.13).abs() < 0.01 && (at.right - 167.60).abs() < 0.01,
+            (at.top - 7.13 - SMALLER).abs() < 0.02 && (at.right - 167.60 - SMALLER).abs() < 0.02,
             "{at:?}"
         );
         // Both boxes are in one space; the screen is that space moved by the root's offset.
         let offset = MIDNIGHT_MUTE_ON_SCREEN - MIDNIGHT_MUTE.x;
-        let (x, y) = centre(MIDNIGHT_STACK, at);
-        let (left, right) = (
-            x - ICON_BUTTON / 2.0 + offset,
-            x + ICON_BUTTON / 2.0 + offset,
-        );
+        let (x, y) = centre(MIDNIGHT_STACK, at, SEEN_ZOOM);
+        let (left, right) = (x - HALF + offset, x + HALF + offset);
         // Left of the mic (its left edge at 223), where one more client button would sit: 6 px
         // and a button's width left of it (223 - 6 - 25).
         assert!(right <= MIDNIGHT_MUTE_ON_SCREEN, "{left}..{right}");
-        let client = MIDNIGHT_MUTE_ON_SCREEN - 6.0 - CLIENT_BUTTON;
+        let client = MIDNIGHT_MUTE_ON_SCREEN - 6.0 - SEEN;
         assert!(
-            ((left + right) / 2.0 - (client + CLIENT_BUTTON / 2.0)).abs() < 1.0,
+            ((left + right) / 2.0 - (client + SEEN / 2.0)).abs() < 1.0,
             "{left}..{right}"
         );
         assert!((y - (MIDNIGHT_MUTE.y + MIDNIGHT_MUTE.height / 2.0)).abs() < 0.01);
@@ -910,6 +1084,30 @@ mod tests {
     }
 
     #[test]
+    fn a_button_switched_off_is_not_pinned_and_comes_back_without_a_restart() {
+        use crate::hooks::element::ABSOLUTE;
+        stand_in::take();
+        stand_in::take_looks();
+        let (buttons, switch) = buttons(Some(false));
+        let stack = Box::leak(Box::new([0u64; 0x90 / 8]));
+        let location = [0u64; 4];
+        // SAFETY: the stand-in `div` fills the slot and reads the location's line.
+        unsafe {
+            (stand_in::BUILDERS.div)(stack.as_mut_ptr() as usize, location.as_ptr() as usize)
+        };
+        for hidden in [true, false] {
+            switch.hidden.store(hidden, Ordering::Relaxed);
+            stand_in::take_looks();
+            // SAFETY: the stand-in builders over a stand-in stack.
+            unsafe { buttons.pin(stack.as_ptr() as usize) };
+            let pinned = stand_in::take_looks()
+                .iter()
+                .any(|l| l.layout.position == ABSOLUTE);
+            assert_eq!(pinned, !hidden);
+        }
+    }
+
+    #[test]
     fn the_icon_is_struck_only_while_the_plugin_is_on() {
         let slashed = |on| format!("{:?}", button_node(0, &GAME_ACTIVITY, on)).contains("Slash");
         assert!(slashed(Some(true)));
@@ -925,8 +1123,59 @@ mod tests {
 
     #[test]
     fn no_button_no_row() {
-        assert_eq!(row(&[]), None);
-        assert!(row(&[(GAME_ACTIVITY, Some(true))]).is_some());
+        assert_eq!(row(Vec::new()), None);
+        assert!(row(vec![button_node(0, &GAME_ACTIVITY, Some(true))]).is_some());
+        assert_eq!(room(0), 0.0);
+        assert_eq!(room(1), ICON_BUTTON + 4.0);
+        assert_eq!(room(2), 2.0 * ICON_BUTTON + 4.0);
+    }
+
+    #[test]
+    fn the_replay_button_is_there_only_while_its_plugin_is_on() {
+        let on = wanted(&config("[plugins.voice_time_machine]\nenabled = true"));
+        assert_eq!(on.contains(&VOICE_REPLAY), cfg!(windows));
+        let bare = config("[plugins.voice_time_machine]\nenabled = true\nshowButton = false");
+        assert!(!wanted(&bare).contains(&VOICE_REPLAY));
+    }
+
+    /// The panel is about 330 px wide and the button nearest the mute button starts 167 px in it.
+    #[test]
+    fn the_tooltip_stays_inside_the_account_panel() {
+        for before in 0..=3 {
+            let left = 167.0 - before as f32 * (ICON_BUTTON + GAP) + tip_left(before);
+            let right = left + crate::ui::kit::TIP_WIDTH;
+            assert!(left >= 0.0 && right <= 330.0, "{before}: {left} to {right}");
+        }
+    }
+
+    #[test]
+    fn recording_always_shows_a_red_mark() {
+        let node = |state, shown, tips: bool| {
+            let now = voice_replay::Now { state, seconds: 60 };
+            let tip: &dyn Fn(&str) -> String = &|key| key.to_string();
+            replay_node(1, 0, &VOICE_REPLAY, now, shown, tips.then_some(tip))
+        };
+        use WireReplay::{Idle, Left, Off, Recording};
+        // The button: red with its tooltip, and pressed to save.
+        let button = node(Recording, true, true).unwrap();
+        assert!(format!("{button:?}").contains("IconSwitch(Danger)"));
+        assert_eq!(button.texts(), ["voice-replay-recording"]);
+        assert_eq!(button.presses()[0].key, 1);
+        // `showButton` off: a red dot, not a button.
+        let mark = node(Recording, false, true).unwrap();
+        assert!(format!("{mark:?}").contains("Dot { tone: Danger"));
+        assert_eq!(mark.texts(), ["voice-replay-mark"]);
+        assert!(mark.presses().is_empty());
+        // Without room for the text, the mark alone.
+        assert!(node(Recording, false, false).unwrap().texts().is_empty());
+        // No red when nothing is kept.
+        for (state, text) in [(Idle, "voice-replay-idle"), (Left, "voice-replay-left")] {
+            let button = node(state, true, true).unwrap();
+            assert!(!format!("{button:?}").contains("Danger"));
+            assert_eq!(button.texts(), [text]);
+            assert_eq!(node(state, false, true), None);
+        }
+        assert_eq!(node(Off, true, true), None);
     }
 
     /// A plugin switch that remembers what it was set to.
@@ -934,9 +1183,18 @@ mod tests {
     struct Switch {
         on: Mutex<Option<bool>>,
         set: Mutex<Vec<(String, bool)>>,
+        hidden: AtomicBool,
     }
 
     impl Toggles for Arc<Switch> {
+        fn shown(&self, _plugin: &str) -> bool {
+            !self.hidden.load(Ordering::Relaxed)
+        }
+
+        fn text(&self, key: &str, _seconds: u32) -> String {
+            key.into()
+        }
+
         fn enabled(&self, _plugin: &str) -> Option<bool> {
             *self.on.lock().unwrap()
         }

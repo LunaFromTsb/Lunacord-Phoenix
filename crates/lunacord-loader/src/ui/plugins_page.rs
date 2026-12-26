@@ -145,11 +145,11 @@ pub struct Page {
 
 /// Whether `name` or `description` contains `query`, ignoring case; a blank query matches all.
 fn matches(row: &Row, query: &str) -> bool {
-    let q = query.trim().to_lowercase();
+    let q = lunacord_i18n::fold(query.trim());
     q.is_empty()
         || [&row.name, &row.description]
             .iter()
-            .any(|s| s.to_lowercase().contains(&q))
+            .any(|s| lunacord_i18n::fold(s).contains(&q))
 }
 
 /// Every row of `src`, packages first, with whether it is a package.
@@ -176,7 +176,8 @@ pub fn page(src: &Source<'_>, view: &View) -> Page {
         })
         .map(|(r, package)| Card {
             favorite: view.favorites.contains(&r.id),
-            has_settings: !r.controls.is_empty(),
+            has_settings: !r.controls.is_empty()
+                || r.id == lunacord_plugins::text_replace::PLUGIN_ID,
             package,
             id: r.id,
             name: r.name,
@@ -446,7 +447,7 @@ mod tests {
         f(&Source {
             manifests: &manifests,
             packages: &["hello_wasm".to_string()],
-            crashed: &[],
+            crashed: &Default::default(),
             config,
             rights: &|_| vec![],
             ui: &ui,
@@ -532,6 +533,26 @@ mod tests {
         let p = with_source(&c, |s| page(s, &View::default()));
         let cog: Vec<bool> = p.cards.iter().map(|c| c.has_settings).collect();
         assert_eq!(cog, [false, true, false]);
+        // TextReplace has a custom settings editor even though its manifest declares no SettingSpecs.
+        let tr = [Manifest::new(
+            lunacord_plugins::text_replace::PLUGIN_ID,
+            "TextReplace",
+            "1.0.0",
+            "Replace text",
+        )];
+        let tr_page = page(
+            &Source {
+                manifests: &tr,
+                packages: &[],
+                crashed: &Default::default(),
+                config: &c,
+                rights: &|_| vec![],
+                ui: &ui,
+                plugin_t: &|_, key| key.to_string(),
+            },
+            &View::default(),
+        );
+        assert!(tr_page.cards[0].has_settings);
         let quiet = with_source(&c, |s| dialog(s, "quiet")).expect("an info modal");
         assert!(quiet.fields.is_empty() && !quiet.package);
         assert_eq!(quiet.description, "Says nothing");

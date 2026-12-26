@@ -57,6 +57,7 @@ impl GreetStickerPicker {
                     env!("CARGO_PKG_VERSION"),
                     "Greet with the welcome sticker you choose",
                 );
+                m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
                 m.authors = vec!["Cheterin Group".into()];
                 m.vencord = Some("GreetStickerPicker".into());
                 m

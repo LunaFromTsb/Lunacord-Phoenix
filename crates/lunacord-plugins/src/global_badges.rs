@@ -1,45 +1,107 @@
-//! GlobalBadges: badges from other client mods (Vencord, Equicord, Aliucord, BetterDiscord and
-//! more) on everyone's profile.
+//! GlobalBadges: Lunacord Phoenix's badges on everyone's profile, and those of other client mods.
 //!
-//! No Vencord original in its official list; Lunacord's own plugin, written for 2.4.23. Not the
-//! same as localDevBadges (which adds Discord's own badges to your own profile, with nothing
-//! fetched): this one shows other people's community badges and needs a third-party server.
+//! **Lunacord Phoenix's badges.** Whoever wants one asks for it on Lunacord Phoenix's Discord server (a button in
+//! #badges, [`PAGE`]); nobody is listed without that. The server's bot writes the list, [`LIST`]:
 //!
-//! **Privacy:** while it is on, Lunacord downloads the whole badge list,
-//! `https://badges.equicord.org/users` (Equibadges, run by the Equicord project; about 2 MB, every
-//! user with a badge), through `Host::fetch_with`: once when the gateway connects and again every
-//! six hours (after 30 seconds when it failed). That server sees your IP address and when you
-//! connect; it is never told whose profile you open, since the list is matched locally. Off by
-//! default.
+//! ```json
+//! {"version": 1, "users": {"<sha256 of lunacord-badge:<user id>, 32 hex digits>": ["user", "developer"]}}
+//! ```
 //!
-//! On the way in, the badges of the profile's user are put at the start of `badges` in the answer
-//! to `GET /users/{id}/profile` (or `@me`): `id`, `description` (the badge's name, with the mod's
-//! name in front of role badges such as "Contributor"), `icon` and `link` (the picture's address).
-//! Only pictures on the hosts the badge services use (`cdn.discordapp.com`, `*.equicord.org`,
-//! `badges.vencord.dev`, `gb.obamabot.me`, `nekocord.dev`, `codeberg.org`,
-//! `paicord.llsc12.me`) are taken; Discord's own badges (`mod` = `discord`) are skipped.
+//! They go into Discord's own `badges` of the profile answer, beside Discord's ([`own_badge`]).
+//! Once, when none of the user's accounts is on the
+//! list, a card asks whether they want one.
 //!
-//! Settings (`[plugins.global_badges]`): `badgeVault` (`false`): also BadgeVault badges, which any
-//! user can make for themselves.
+//! **Other mods' badges** (Vencord, Equicord, Aliucord, BetterDiscord and more; 2.4.23), with
+//! `otherMods` on: the list [`API`] of Equibadges, run by the Equicord project (about 2 MB, every
+//! user with a badge). Only pictures on the hosts the badge services use ([`ART_HOSTS`],
+//! `cdn.discordapp.com`) are taken; Discord's own badges (`mod` = `discord`) are skipped.
 //!
-//! Open: the client draws a badge's picture from `cdn.discordapp.com/badge-icons/{icon}.png`, so a
-//! picture on another host needs the picture URL hook (2.3.8) to learn badge icons; until then the
-//! badge shows with its name and link and no picture. Needs a live Phoenix run (2.5.1).
+//! **Privacy:** each list is downloaded whole through `Host::fetch_with` after the gateway connects
+//! and then every [`LIST_MS`] or [`REFRESH_MS`] (after [`RETRY_MS`] when it failed), and matched
+//! here: its server sees the IP address, and never whose profile is opened or who the user is.
+//!
+//! On the way in, other mods' badges go into the answer to `GET /users/{id}/profile` (or `@me`)
+//! under a key of our own, [`KEY`]: `name`, `image` and `link` (what a click opens). The profile's
+//! section draws them (`lunacord-loader`, `ui::profile`). Not into Discord's `badges`: the client
+//! looks for those pictures on Discord's CDN, where most of these are not.
+//!
+//! **On Android** ([`GlobalBadges::on_android`]) only Lunacord Phoenix's own come: nothing there draws
+//! [`KEY`] or the card. Android ends apps often, so the list is kept in the plugin's store and
+//! asked for again when it is [`LIST_MS`] old, not at each start.
+//!
+//! Settings (`[plugins.global_badges]`): `otherMods` (`false`); `badgeVault` (`false`): with it also
+//! BadgeVault badges, which any user can make for themselves.
 
+use crate::late::Alarm;
 use crate::state::Shared;
 use lunacord_core::{
-    Event, EventKind, Host, HostResponse, Manifest, Plugin, TIMER_EVENT, Val, Verdict,
+    ButtonTone, Event, EventKind, Host, HostResponse, Manifest, Modal, ModalButton, ModalItem,
+    Plugin, TIMER_EVENT, UiEvent, Val, Verdict,
 };
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-const PLUGIN_ID: &str = "global_badges";
+pub const PLUGIN_ID: &str = "global_badges";
+/// Where other mods' badges are in the profile answer.
+pub const KEY: &str = "lunacord_badges";
+/// How to get a badge; what a click on one opens.
+pub const PAGE: &str = "https://discord.gg/shMmM2uS86";
+const LIST_HOST: &str = "lunafromtsb.github.io";
+const LIST: &str = "https://lunafromtsb.github.io/Lunacord-Phoenix/badges.json";
+const LIST_MS: u64 = 60 * 60 * 1000;
+const LIST_TAG: &str = "lunacord-phoenix";
+
+/// Lunacord Phoenix's badges: the name in the list, what the profile says and the picture, an emoji of our
+/// bot (`assets/badges` in the repository). In the order they are shown.
+const KINDS: &[(&str, &str, &str)] = &[
+    (
+        "developer",
+        "Lunacord Phoenix Developer",
+        "1586160876925227140",
+    ),
+    (
+        "contributor",
+        "Lunacord Phoenix Contributor",
+        "1586160879815102635",
+    ),
+    (
+        "bug_hunter",
+        "Lunacord Phoenix Bug Hunter",
+        "1586160882587668480",
+    ),
+    ("user", "Lunacord Phoenix User", "1586160874018840677"),
+];
+
+/// A badge of [`KINDS`] as Discord's own `badges` have them. The client takes a badge's picture from
+/// `cdn.discordapp.com/badge-icons/{icon}.png` and resolves the `..`, so an emoji on the same CDN
+/// serves (seen live on Windows, Stable 2.0.102170).
+fn own_badge(place: usize) -> Val {
+    let (kind, name, emoji) = KINDS[place];
+    let mut v = Val::map();
+    v.set("id", Val::Str(format!("lunacord_{kind}")));
+    v.set("description", Val::Str(name.into()));
+    v.set("icon", Val::Str(format!("../emojis/{emoji}")));
+    v.set("link", Val::Str(PAGE.into()));
+    v
+}
+
+/// The card that asks whether the user wants a badge.
+const ASK: &str = "ask";
+/// Set in the plugin's store once it was shown.
+const ASKED: &str = "asked";
+/// The last list in the plugin's store: when it came and what it said.
+const KEPT: &str = "list";
+/// After the start, so that it does not come up while Discord is still loading.
+const ASK_MS: u64 = 30 * 1000;
+/// How often a client that cannot show it yet is tried.
+const ASK_TRIES: u32 = 10;
+
 const HOST: &str = "badges.equicord.org";
 const API: &str = "https://badges.equicord.org/users";
 const REFRESH_MS: u64 = 6 * 60 * 60 * 1000;
 const RETRY_MS: u64 = 30 * 1000;
 const TAG: &str = "refresh";
-/// Badge ids Lunacord makes up start here, away from Discord's own names.
-const ID_PREFIX: &str = "lunacord_global_";
 const ART_HOSTS: &[&str] = &[
     "*.equicord.org",
     "badges.vencord.dev",
@@ -90,16 +152,6 @@ struct Badge {
 }
 
 impl Badge {
-    /// A stable id from the picture address (FNV-1a).
-    fn id(&self) -> String {
-        let mut hash: u32 = 2_166_136_261;
-        for c in self.uri.chars() {
-            hash ^= c as u32;
-            hash = hash.wrapping_mul(16_777_619);
-        }
-        format!("{ID_PREFIX}{hash:08x}")
-    }
-
     fn display_name(&self) -> String {
         if is_role(&self.name)
             && !self
@@ -114,14 +166,50 @@ impl Badge {
     }
 
     fn to_val(&self) -> Val {
-        let mut v = Val::map();
-        v.set("id", Val::Str(self.id()));
-        v.set("description", Val::Str(self.display_name()));
-        let icon: String = self.uri.bytes().map(|b| format!("{b:02x}")).collect();
-        v.set("icon", Val::Str(format!("phx_u_{icon}")));
-        v.set("link", Val::Str(self.uri.clone()));
-        v
+        shown(&self.display_name(), &self.uri, &self.uri)
     }
+}
+
+/// One badge of [`KEY`].
+fn shown(name: &str, image: &str, link: &str) -> Val {
+    let mut v = Val::map();
+    v.set("name", Val::Str(name.into()));
+    v.set("image", Val::Str(image.into()));
+    v.set("link", Val::Str(link.into()));
+    v
+}
+
+/// `user` as Lunacord Phoenix's list names them: who is on it cannot be read off it, only asked for a
+/// known id.
+fn list_key(user: u64) -> String {
+    let hash = Sha256::digest(format!("lunacord-badge:{user}"));
+    hash[..16].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn now_ms() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |d| d.as_millis() as u64)
+}
+
+/// The list kept in the store and how long it is still new enough, if it is.
+fn kept_list(kept: &Val, now: u64) -> Option<(HashMap<String, Vec<usize>>, u64)> {
+    let at = u64::try_from(kept.get("at")?.as_i64()?).ok()?;
+    let left = LIST_MS.checked_sub(now.checked_sub(at)?)?;
+    Some((parse_list(kept.get("list")?)?, left))
+}
+
+/// The users of Lunacord Phoenix's list with the places of their badges in [`KINDS`]; a badge this version
+/// does not know is left out. `None`: it is no such list.
+fn parse_list(list: &Val) -> Option<HashMap<String, Vec<usize>>> {
+    let Val::Map(users) = list.get("users")? else {
+        return None;
+    };
+    let users = users.iter().filter_map(|(key, kinds)| {
+        let has = |kind: &str| kinds.as_list().iter().any(|k| k.as_str() == Some(kind));
+        let places: Vec<usize> = (0..KINDS.len()).filter(|&i| has(KINDS[i].0)).collect();
+        Some((key.as_str()?.to_owned(), places))
+    });
+    Some(users.collect())
 }
 
 fn is_role(name: &str) -> bool {
@@ -181,9 +269,15 @@ fn parse(entries: &[Val]) -> Vec<Badge> {
 
 #[derive(Default)]
 struct State {
+    /// Lunacord Phoenix's list, once it came.
+    ours: Option<HashMap<String, Vec<usize>>>,
+    ours_pending: Alarm,
+    /// Other mods' badges.
     users: HashMap<u64, Vec<Badge>>,
-    /// A refresh is scheduled or running.
-    pending: bool,
+    /// A refresh of them is scheduled or running.
+    pending: Alarm,
+    /// How often the card was tried at this start; `None` before the first login.
+    ask_tries: Option<u32>,
 }
 
 /// The user of `GET /users/{id or @me}/profile`.
@@ -201,6 +295,7 @@ fn profile_user(method: &str, route: &str, me: Option<u64>) -> Option<u64> {
 pub struct GlobalBadges {
     manifest: Manifest,
     state: Shared<State>,
+    android: bool,
 }
 
 impl GlobalBadges {
@@ -211,25 +306,139 @@ impl GlobalBadges {
                     PLUGIN_ID,
                     "GlobalBadges",
                     env!("CARGO_PKG_VERSION"),
-                    "Badges from other client mods on profiles (fetched from badges.equicord.org)",
+                    "Lunacord Phoenix badges on profiles, and badges from other client mods if you want them",
                 );
+                m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
                 m.authors = vec!["LunaRBX".into()];
-                m.fetch = vec![HOST.into()];
+                m.fetch = vec![LIST_HOST.into(), HOST.into()];
                 m
             },
             state: Shared::default(),
+            android: false,
         }
+    }
+
+    /// Lunacord Phoenix's own badges only, no card, and the list kept over restarts.
+    pub fn on_android() -> GlobalBadges {
+        let mut plugin = GlobalBadges::new();
+        plugin.manifest.fetch = vec![LIST_HOST.into()];
+        plugin.android = true;
+        plugin
+    }
+
+    /// Whether other mods' badges are asked for.
+    fn others(&self, host: &dyn Host) -> bool {
+        !self.android && setting(host, "otherMods")
     }
 
     fn schedule(&self, host: &mut dyn Host, after_ms: u64) {
         let mut st = self.state.lock();
-        if !st.pending && host.schedule(after_ms, TAG).is_ok() {
-            st.pending = true;
+        if !st.pending.is_set() && host.schedule(after_ms, TAG).is_ok() {
+            st.pending.set(after_ms);
+        }
+    }
+
+    fn schedule_list(&self, host: &mut dyn Host, after_ms: u64) {
+        let mut st = self.state.lock();
+        if !st.ours_pending.is_set() && host.schedule(after_ms, LIST_TAG).is_ok() {
+            st.ours_pending.set(after_ms);
+        }
+    }
+
+    /// Downloads Lunacord Phoenix's list.
+    fn refresh_list(&self, host: &mut dyn Host) {
+        self.state.lock().ours_pending.clear();
+        if self.android {
+            // Two timers may have come at once after the phone slept.
+            host.cancel_schedule(LIST_TAG);
+            let kept = host.kv_get(KEPT);
+            if let Some((list, left)) = kept.and_then(|kept| kept_list(&kept, now_ms())) {
+                self.state.lock().ours = Some(list);
+                return self.schedule_list(host, left);
+            }
+        }
+        let list = match host.fetch_with("GET", LIST, &[("Accept", "application/json")], None) {
+            Ok(HostResponse {
+                status: 200..=299,
+                body: Some(b),
+                ..
+            }) => match parse_list(&b) {
+                Some(list) => {
+                    if self.android {
+                        let mut kept = Val::map();
+                        kept.set("at", Val::Int(now_ms() as i64));
+                        kept.set("list", b);
+                        host.kv_set(KEPT, kept);
+                    }
+                    Ok(list)
+                }
+                None => Err("not a badge list".to_owned()),
+            },
+            Ok(HostResponse { status, .. }) => Err(format!("HTTP {status}")),
+            Err(e) => Err(e),
+        };
+        match list {
+            Ok(list) => {
+                self.state.lock().ours = Some(list);
+                self.schedule_list(host, LIST_MS);
+            }
+            Err(why) => {
+                host.log(&format!("Lunacord Phoenix's badge list: {why}"));
+                // The last one stays. A server that is away is not asked twice a minute for hours.
+                self.schedule_list(host, 10 * RETRY_MS);
+            }
+        }
+    }
+
+    /// Asks once whether the user wants a badge, when none of their accounts has one.
+    fn ask(&self, host: &mut dyn Host) {
+        if host.kv_get(ASKED).is_some() {
+            return;
+        }
+        let mine = host.self_ids();
+        let known = {
+            let st = self.state.lock();
+            st.ours
+                .as_ref()
+                .map(|list| mine.iter().any(|&id| list.contains_key(&list_key(id))))
+        };
+        if known == Some(true) {
+            return host.kv_set(ASKED, Val::Bool(true));
+        }
+        // Without the list it is not known whether they have one already.
+        let shown = known.is_some() && !mine.is_empty() && {
+            let text = |key: &str| host.t(key, &[]);
+            let card = Modal::new(ASK, text("global_badges-ask-title"))
+                .with(ModalItem::Text(text("global_badges-ask")))
+                .with(ModalItem::Muted(text("global_badges-ask-note")))
+                .button(ModalButton::new("close", "").tone(ButtonTone::Corner))
+                .button(ModalButton::new("no", text("global_badges-ask-no")))
+                .button(
+                    ModalButton::new("get", text("global_badges-ask-get"))
+                        .tone(ButtonTone::Primary),
+                )
+                .as_card(false);
+            host.open_modal(card).is_ok()
+        };
+        if shown {
+            return host.kv_set(ASKED, Val::Bool(true));
+        }
+        let again = {
+            let mut st = self.state.lock();
+            let tries = st.ask_tries.get_or_insert(0);
+            *tries += 1;
+            *tries < ASK_TRIES
+        };
+        if again {
+            let _ = host.schedule(ASK_MS, ASK);
         }
     }
 
     fn refresh(&self, host: &mut dyn Host) {
-        self.state.lock().pending = false;
+        self.state.lock().pending.clear();
+        if !self.others(host) {
+            return;
+        }
         let list = match host.fetch_with("GET", API, &[("Accept", "application/json")], None) {
             Ok(HostResponse {
                 status: 200..=299,
@@ -265,6 +474,10 @@ impl GlobalBadges {
     }
 }
 
+fn setting(host: &dyn Host, key: &str) -> bool {
+    host.setting(key).and_then(|v| v.as_bool()) == Some(true)
+}
+
 impl Default for GlobalBadges {
     fn default() -> Self {
         Self::new()
@@ -282,6 +495,7 @@ impl Plugin for GlobalBadges {
             EventKind::RestResponse { method, route } => {
                 *method == "GET" && route.starts_with("/users/") && route.ends_with("/profile")
             }
+            EventKind::Ui { name } => *name == "modal_action",
             _ => false,
         }
     }
@@ -293,9 +507,23 @@ impl Plugin for GlobalBadges {
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
         match event {
             Event::Dispatch { name: "READY", .. } => {
-                if self.state.lock().users.is_empty() {
+                // Also when a refresh of a list already here fell due with the plugin off.
+                self.schedule_list(host, 0);
+                if self.others(host) {
                     self.schedule(host, 0);
                 }
+                let first = self.state.lock().ask_tries.replace(0).is_none();
+                if first && !self.android && host.kv_get(ASKED).is_none() {
+                    let _ = host.schedule(ASK_MS, ASK);
+                }
+                Verdict::Pass
+            }
+            Event::Ui(UiEvent::ModalAction {
+                modal: ASK,
+                action: "get",
+            }) => {
+                let title = host.t("global_badges-ask-title", &[]);
+                crate::outside::open_or_tell(host, &title, PAGE);
                 Verdict::Pass
             }
             Event::Dispatch {
@@ -306,8 +534,11 @@ impl Plugin for GlobalBadges {
                 let tag = payload
                     .str_at(&["d", "tag"])
                     .or_else(|| payload.str_at(&["tag"]));
-                if tag == Some(TAG) {
-                    self.refresh(host);
+                match tag {
+                    Some(TAG) => self.refresh(host),
+                    Some(LIST_TAG) => self.refresh_list(host),
+                    Some(ASK) => self.ask(host),
+                    _ => {}
                 }
                 Verdict::Pass
             }
@@ -320,44 +551,42 @@ impl Plugin for GlobalBadges {
                 let Some(user) = profile_user(method, route, host.self_id()) else {
                     return Verdict::Pass;
                 };
-                let vault = host
-                    .setting("badgeVault")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
-                let extra: Vec<Val> = {
+                let (others, vault) = (self.others(host), setting(host, "badgeVault"));
+                let (ours, theirs, no_list, no_others) = {
                     let st = self.state.lock();
-                    if st.users.is_empty() && !st.pending {
-                        drop(st);
-                        // The list never arrived (the plugin was switched on after READY).
-                        self.schedule(host, 0);
-                        return Verdict::Pass;
-                    }
-                    st.users
-                        .get(&user)
-                        .map(|b| {
-                            b.iter()
-                                .filter(|b| vault || b.kind != "badgevault")
-                                .map(Badge::to_val)
-                                .collect()
-                        })
-                        .unwrap_or_default()
+                    let ours = st.ours.as_ref().and_then(|l| l.get(&list_key(user)));
+                    let ours: Vec<Val> =
+                        ours.into_iter().flatten().map(|&i| own_badge(i)).collect();
+                    let theirs = st.users.get(&user).filter(|_| others);
+                    let theirs: Vec<Val> = theirs
+                        .into_iter()
+                        .flatten()
+                        .filter(|b| vault || b.kind != "badgevault")
+                        .map(Badge::to_val)
+                        .collect();
+                    let no_others = others && st.users.is_empty();
+                    (ours, theirs, st.ours.is_none(), no_others)
                 };
-                if extra.is_empty() || !matches!(body, Val::Map(_)) {
+                // A list never arrived (the plugin, or `otherMods`, was switched on after READY).
+                if no_list {
+                    self.schedule_list(host, 0);
+                }
+                if no_others {
+                    self.schedule(host, 0);
+                }
+                if (ours.is_empty() && theirs.is_empty()) || !matches!(body, Val::Map(_)) {
                     return Verdict::Pass;
                 }
-                let mut list = extra;
-                if let Some(old) = body.get("badges") {
-                    let ours: HashSet<&str> =
-                        list.iter().filter_map(|b| b.str_at(&["id"])).collect();
-                    let kept: Vec<Val> = old
-                        .as_list()
-                        .iter()
-                        .filter(|b| !b.str_at(&["id"]).is_some_and(|id| ours.contains(id)))
-                        .cloned()
-                        .collect();
-                    list.extend(kept);
+                if !ours.is_empty() {
+                    let mut badges = body
+                        .get("badges")
+                        .map_or_else(Vec::new, |b| b.as_list().to_vec());
+                    badges.extend(ours);
+                    body.set("badges", Val::List(badges));
                 }
-                body.set("badges", Val::List(list));
+                if !theirs.is_empty() {
+                    body.set(KEY, Val::List(theirs));
+                }
                 Verdict::Changed
             }
             _ => Verdict::Pass,
@@ -370,13 +599,22 @@ mod tests {
     use super::*;
     use crate::testutil::{Rec, j};
 
-    const LIST: &str = r#"{"status":200,"users":{
+    const THEIRS: &str = r#"{"status":200,"users":{
         "5":[{"tooltip":"Vencord Contributor","mod":"vencord","badge":"https://badges.equicord.org/public/badges/vencord.png"},
              {"tooltip":"Cute","mod":"badgevault","badge":"https://gb.obamabot.me/1.png"},
              {"tooltip":"Evil","mod":"x","badge":"https://evil.example/a.png"},
              {"tooltip":"Staff","mod":"discord","badge":"https://cdn.discordapp.com/a.png"},
              {"tooltip":"Dup","mod":"equicord","badge":"https://badges.equicord.org/public/badges/vencord.png"}],
-        "6":[{"tooltip":"Equicord Donor","mod":"equicord","badge":"https://cdn.discordapp.com/emojis/1.webp"}]}}"#;
+        "6":[{"tooltip":"Donor","mod":"equicord","badge":"https://cdn.discordapp.com/emojis/1.webp"}]}}"#;
+    const READY: &str = r#"{"op":0,"t":"READY","d":{}}"#;
+
+    fn ours(users: &[(u64, &str)]) -> String {
+        let users = users
+            .iter()
+            .map(|(id, kinds)| format!("\"{}\":{kinds}", list_key(*id)));
+        let users = users.collect::<Vec<_>>().join(",");
+        format!(r#"{{"version":1,"users":{{{users}}}}}"#)
+    }
 
     fn ev(p: &GlobalBadges, h: &mut Rec, t: &str, frame: &str) {
         let mut f = j(frame);
@@ -390,82 +628,244 @@ mod tests {
         );
     }
 
-    fn profile(p: &GlobalBadges, h: &mut Rec, route: &str, body: &str) -> (Verdict, Val) {
-        let mut b = j(body);
-        let v = p.on_event(
+    fn timer(p: &GlobalBadges, h: &mut Rec, tag: &str) {
+        let frame = Rec::timer_frame(tag).to_json().to_string();
+        ev(p, h, TIMER_EVENT, &frame);
+    }
+
+    /// What the profile of `route` got: the name of each badge in Discord's row, then of each under
+    /// [`KEY`].
+    fn names(p: &GlobalBadges, h: &mut Rec, route: &str) -> Vec<String> {
+        let mut body = j(r#"{"badges":[{"id":"hypesquad"}]}"#);
+        let verdict = p.on_event(
             h,
             Event::RestResponse {
                 method: "GET",
                 route,
                 status: 200,
-                body: &mut b,
+                body: &mut body,
             },
         );
-        (v, b)
+        let row = body.get("badges").unwrap().as_list();
+        assert_eq!(row[0].str_at(&["id"]), Some("hypesquad"), "Discord's first");
+        let theirs = body.get(KEY).map(Val::as_list).unwrap_or_default();
+        let ours = row[1..].iter().map(|b| b.str_at(&["description"]));
+        let names = ours.chain(theirs.iter().map(|b| b.str_at(&["name"])));
+        let names: Vec<String> = names.map(|n| n.unwrap().to_owned()).collect();
+        assert_eq!(verdict == Verdict::Changed, !names.is_empty());
+        names
+    }
+
+    fn tags(h: &Rec) -> Vec<&str> {
+        h.scheduled.iter().map(|(_, tag)| tag.as_str()).collect()
     }
 
     #[test]
-    fn fetches_on_ready_and_adds_badges_to_profiles() {
+    fn those_who_asked_for_a_lunacord_badge_have_it_on_their_profile() {
+        let list = ours(&[(5, r#"["user","developer","from-the-future"]"#), (6, "[]")]);
+        let mut h = Rec::default().answer_fetch("GET", LIST, 200, &list);
         let p = GlobalBadges::new();
-        let mut h = Rec::default().answer_fetch("GET", API, 200, LIST);
-        h.self_id = Some(6);
-        ev(&p, &mut h, "READY", r#"{"op":0,"t":"READY","d":{}}"#);
-        assert_eq!(h.scheduled, vec![(0, TAG.to_string())]);
-        ev(
-            &p,
-            &mut h,
-            TIMER_EVENT,
-            &Rec::timer_frame(TAG).to_json().to_string(),
+        ev(&p, &mut h, "READY", READY);
+        assert_eq!(tags(&h), [LIST_TAG, ASK], "nobody else's server is asked");
+        timer(&p, &mut h, LIST_TAG);
+        assert_eq!(h.scheduled[2], (LIST_MS, LIST_TAG.to_string()));
+        assert_eq!(
+            names(&p, &mut h, "/users/5/profile"),
+            ["Lunacord Phoenix Developer", "Lunacord Phoenix User"]
         );
+        assert!(names(&p, &mut h, "/users/6/profile").is_empty());
+        assert!(names(&p, &mut h, "/users/7/profile").is_empty());
         assert_eq!(h.fetch_calls.len(), 1);
-        assert_eq!(h.scheduled[1], (REFRESH_MS, TAG.to_string()));
-        let (v, b) = profile(
-            &p,
-            &mut h,
-            "/users/5/profile",
-            r#"{"user":{"id":"5"},"badges":[{"id":"hypesquad","description":"HypeSquad"}]}"#,
-        );
-        assert_eq!(v, Verdict::Changed);
-        let badges = b.get("badges").unwrap().as_list();
-        assert_eq!(badges.len(), 2, "{badges:?}");
+    }
+
+    /// The bot that writes the list makes its keys the same way (`lunacord-bot`, `badges.ts`).
+    #[test]
+    fn the_keys_of_the_list_never_change() {
         assert_eq!(
-            badges[0].str_at(&["description"]),
-            Some("Vencord Contributor")
+            list_key(1219803151180370021),
+            "ae4b59565b1169799b80ab0065486efd"
         );
-        assert!(badges[0].str_at(&["id"]).unwrap().starts_with(ID_PREFIX));
-        assert_eq!(badges[1].str_at(&["id"]), Some("hypesquad"));
-        // A role badge gets its mod's name; @me is the signed-in user.
-        let (_, b) = profile(&p, &mut h, "/users/@me/profile", r#"{"user":{"id":"6"}}"#);
-        assert_eq!(
-            b.get("badges").unwrap().as_list()[0].str_at(&["description"]),
-            Some("Equicord Donor")
-        );
-        // BadgeVault only when asked for.
-        h.settings.insert("badgeVault".into(), Val::Bool(true));
-        let (_, b) = profile(&p, &mut h, "/users/5/profile", r#"{"user":{"id":"5"}}"#);
-        assert_eq!(b.get("badges").unwrap().as_list().len(), 2);
-        // Nobody else is touched.
-        let (v, _) = profile(&p, &mut h, "/users/7/profile", r#"{"user":{"id":"7"}}"#);
-        assert_eq!(v, Verdict::Pass);
     }
 
     #[test]
-    fn failures_retry_and_a_late_switch_on_fetches() {
-        let p = GlobalBadges::new();
+    fn a_list_that_failed_is_asked_for_again_and_the_last_one_stays() {
         let mut h = Rec::default();
-        let (v, _) = profile(&p, &mut h, "/users/5/profile", r#"{"user":{"id":"5"}}"#);
-        assert_eq!(v, Verdict::Pass);
-        assert_eq!(h.scheduled, vec![(0, TAG.to_string())]);
-        ev(
-            &p,
-            &mut h,
-            TIMER_EVENT,
-            &Rec::timer_frame(TAG).to_json().to_string(),
+        let p = GlobalBadges::new();
+        assert!(names(&p, &mut h, "/users/5/profile").is_empty());
+        assert_eq!(h.scheduled, [(0, LIST_TAG.to_string())]);
+        timer(&p, &mut h, LIST_TAG);
+        assert_eq!(h.scheduled[1], (10 * RETRY_MS, LIST_TAG.to_string()));
+        names(&p, &mut h, "/users/5/profile");
+        assert_eq!(h.scheduled.len(), 2, "one timer at a time");
+        h = h.answer_fetch("GET", LIST, 200, &ours(&[(5, r#"["user"]"#)]));
+        timer(&p, &mut h, LIST_TAG);
+        h = h.answer_fetch("GET", LIST, 200, "[]");
+        timer(&p, &mut h, LIST_TAG);
+        assert_eq!(
+            names(&p, &mut h, "/users/5/profile"),
+            ["Lunacord Phoenix User"]
         );
-        assert_eq!(h.scheduled[1], (RETRY_MS, TAG.to_string()));
-        // Only one timer at a time.
-        profile(&p, &mut h, "/users/5/profile", r#"{"user":{"id":"5"}}"#);
-        assert_eq!(h.scheduled.len(), 2);
+    }
+
+    #[test]
+    fn a_refresh_lost_while_the_plugin_was_off_is_made_up_for() {
+        let mut h = Rec::default().with("otherMods", Val::Bool(true));
+        let p = GlobalBadges::new();
+        ev(&p, &mut h, "READY", READY);
+        assert_eq!(tags(&h), [LIST_TAG, TAG, ASK]);
+        // Off when they were due: the next login, or a profile, asks again.
+        for by_login in [true, false] {
+            p.state.lock().pending.lose();
+            p.state.lock().ours_pending.lose();
+            h.scheduled.clear();
+            if by_login {
+                ev(&p, &mut h, "READY", READY);
+            } else {
+                names(&p, &mut h, "/users/5/profile");
+            }
+            assert_eq!(tags(&h), [LIST_TAG, TAG]);
+        }
+    }
+
+    #[test]
+    fn other_mods_badges_come_only_when_asked_for() {
+        let mut h = Rec::default()
+            .answer_fetch("GET", LIST, 200, &ours(&[(5, r#"["user"]"#)]))
+            .answer_fetch("GET", API, 200, THEIRS);
+        h.self_id = Some(6);
+        let p = GlobalBadges::new();
+        timer(&p, &mut h, LIST_TAG);
+        // Switched off since it was scheduled.
+        timer(&p, &mut h, TAG);
+        assert_eq!(h.fetch_calls.len(), 1);
+        h.settings.insert("otherMods".into(), Val::Bool(true));
+        names(&p, &mut h, "/users/5/profile");
+        assert_eq!(h.scheduled.last().unwrap(), &(0, TAG.to_string()));
+        timer(&p, &mut h, TAG);
+        assert_eq!(h.scheduled.last().unwrap(), &(REFRESH_MS, TAG.to_string()));
+        assert_eq!(
+            names(&p, &mut h, "/users/5/profile"),
+            ["Lunacord Phoenix User", "Vencord Contributor"]
+        );
+        // A role badge gets its mod's name; @me is the signed-in user.
+        assert_eq!(names(&p, &mut h, "/users/@me/profile"), ["Equicord Donor"]);
+        h.settings.insert("badgeVault".into(), Val::Bool(true));
+        assert_eq!(names(&p, &mut h, "/users/5/profile").len(), 3);
+        h.settings.insert("otherMods".into(), Val::Bool(false));
+        assert_eq!(
+            names(&p, &mut h, "/users/5/profile"),
+            ["Lunacord Phoenix User"]
+        );
+    }
+
+    #[test]
+    fn the_card_comes_once_and_not_to_those_who_have_a_badge() {
+        let host = |users: &[(u64, &str)]| {
+            let mut h = Rec::default().answer_fetch("GET", LIST, 200, &ours(users));
+            h.self_id = Some(6);
+            h.draws_modals = true;
+            h
+        };
+        let mut h = host(&[(5, r#"["user"]"#)]);
+        let p = GlobalBadges::new();
+        ev(&p, &mut h, "READY", READY);
+        // The list is not here yet: later.
+        timer(&p, &mut h, ASK);
+        assert!(h.modals.is_empty() && h.kv.is_empty());
+        assert_eq!(h.scheduled.last().unwrap(), &(ASK_MS, ASK.to_string()));
+        timer(&p, &mut h, LIST_TAG);
+        timer(&p, &mut h, ASK);
+        assert!(h.modals[0].card && h.modals.len() == 1);
+        timer(&p, &mut h, ASK);
+        assert_eq!(h.modals.len(), 1);
+        h.scheduled.clear();
+        ev(&GlobalBadges::new(), &mut h, "READY", READY);
+        assert_eq!(tags(&h), [LIST_TAG], "nor at the next start");
+
+        let mut h = host(&[(6, r#"["user"]"#)]);
+        let p = GlobalBadges::new();
+        timer(&p, &mut h, LIST_TAG);
+        timer(&p, &mut h, ASK);
+        assert!(h.modals.is_empty() && h.kv.contains_key(ASKED));
+
+        // A client that cannot show it is left alone after a while.
+        let mut h = host(&[]);
+        h.draws_modals = false;
+        timer(&p, &mut h, LIST_TAG);
+        h.scheduled.clear();
+        h.self_id = Some(7);
+        (0..ASK_TRIES + 3).for_each(|_| timer(&p, &mut h, ASK));
+        assert_eq!(h.scheduled.len(), ASK_TRIES as usize - 1);
+        assert!(h.kv.is_empty());
+    }
+
+    #[test]
+    fn on_android_the_list_is_kept_and_nothing_else_is_asked() {
+        let list = ours(&[(5, r#"["user"]"#)]);
+        let mut h = Rec::default()
+            .answer_fetch("GET", LIST, 200, &list)
+            .answer_fetch("GET", API, 200, THEIRS)
+            .with("otherMods", Val::Bool(true));
+        h.self_id = Some(6);
+        let p = GlobalBadges::on_android();
+        assert_eq!(p.manifest().fetch, [LIST_HOST]);
+        ev(&p, &mut h, "READY", READY);
+        assert_eq!(tags(&h), [LIST_TAG], "no card, no other list");
+        timer(&p, &mut h, LIST_TAG);
+        timer(&p, &mut h, TAG);
+        assert_eq!(
+            names(&p, &mut h, "/users/5/profile"),
+            ["Lunacord Phoenix User"]
+        );
+        // A second timer, and the next start within the hour: the kept one serves.
+        timer(&p, &mut h, LIST_TAG);
+        let p = GlobalBadges::on_android();
+        h.scheduled.clear();
+        ev(&p, &mut h, "READY", READY);
+        timer(&p, &mut h, LIST_TAG);
+        assert_eq!(
+            names(&p, &mut h, "/users/5/profile"),
+            ["Lunacord Phoenix User"]
+        );
+        let (after, tag) = h.scheduled.last().unwrap();
+        assert!(tag == LIST_TAG && *after <= LIST_MS && *after > LIST_MS - 60_000);
+        assert_eq!(h.fetch_calls.len(), 1);
+        // An hour old, or from a clock that was set back: asked for again.
+        for at in [now_ms() - LIST_MS - 1, now_ms() + LIST_MS] {
+            let mut kept = h.kv[KEPT].clone();
+            kept.set("at", Val::Int(at as i64));
+            h.kv.insert(KEPT.into(), kept);
+            let asked = h.fetch_calls.len();
+            timer(&p, &mut h, LIST_TAG);
+            assert_eq!(h.fetch_calls.len(), asked + 1);
+        }
+    }
+
+    #[test]
+    fn a_badge_of_ours_has_all_that_discords_row_reads() {
+        for (place, (kind, name, emoji)) in KINDS.iter().enumerate() {
+            assert!(emoji.parse::<u64>().is_ok() && name.starts_with("Lunacord Phoenix "));
+            let badge = own_badge(place);
+            let at = |key| badge.str_at(&[key]).unwrap().to_owned();
+            assert_eq!(at("id"), format!("lunacord_{kind}"));
+            assert_eq!(at("description"), *name);
+            assert_eq!(at("icon"), format!("../emojis/{emoji}"));
+            assert_eq!(at("link"), PAGE);
+        }
+        // An answer without the list gets one.
+        let mut h = Rec::default().answer_fetch("GET", LIST, 200, &ours(&[(5, r#"["user"]"#)]));
+        let p = GlobalBadges::new();
+        timer(&p, &mut h, LIST_TAG);
+        let mut body = j("{}");
+        let answer = Event::RestResponse {
+            method: "GET",
+            route: "/users/5/profile",
+            status: 200,
+            body: &mut body,
+        };
+        assert_eq!(p.on_event(&mut h, answer), Verdict::Changed);
+        assert_eq!(body.get("badges").unwrap().as_list().len(), 1);
+        assert!(body.get(KEY).is_none());
     }
 
     #[test]

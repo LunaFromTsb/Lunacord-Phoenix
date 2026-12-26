@@ -23,8 +23,8 @@
 use crate::jump_to_top::message_link;
 use crate::outside;
 use lunacord_core::{
-    ButtonTone, Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Modal, ModalButton,
-    ModalItem, Plugin, UiEvent, Val, Verdict,
+    ButtonTone, CloseReason, Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Modal,
+    ModalButton, ModalItem, Plugin, UiEvent, Val, Verdict,
 };
 use std::sync::{Mutex, MutexGuard};
 
@@ -160,6 +160,7 @@ impl FullSearchContext {
             env!("CARGO_PKG_VERSION"),
             "Makes the message context menu in message search results have all options you'd expect",
         );
+        m.layers = vec![lunacord_core::Layer::Ui];
         m.authors = vec!["Ven".into(), "Aria".into()];
         m.vencord = Some("FullSearchContext".into());
         m.menu = vec![MenuEntry::new(BUTTON, "fsc-button").in_menu(MenuKind::ServerList)];
@@ -419,7 +420,11 @@ impl Plugin for FullSearchContext {
                 modal: WINDOW,
                 action,
             }) => self.act(host, action),
-            Event::Ui(UiEvent::ModalClosed { modal: WINDOW, .. }) => *self.window() = None,
+            // "Replaced" is this plugin drawing the window again: it is still open.
+            Event::Ui(UiEvent::ModalClosed {
+                modal: WINDOW,
+                reason,
+            }) if reason != CloseReason::Replaced => *self.window() = None,
             _ => {}
         }
         Verdict::Pass
@@ -430,7 +435,6 @@ impl Plugin for FullSearchContext {
 mod tests {
     use super::*;
     use crate::testutil::{Rec, j};
-    use lunacord_core::CloseReason;
 
     const ANSWER: &str = r#"{"total_results":2,"messages":[
         [{"id":"11","channel_id":"20","author":{"id":"5","username":"ann","global_name":"Ann"},
@@ -598,6 +602,26 @@ mod tests {
         let m = h.modals.last().unwrap();
         assert_eq!(labels(&m.side), vec!["bob: (no text)"]);
         assert!(m.body.contains(&ModalItem::Text("Deleted.".into())));
+    }
+
+    /// The loader reports the window each click draws again as replaced.
+    #[test]
+    fn a_click_works_after_the_window_was_drawn_again() {
+        let p = FullSearchContext::new();
+        let mut h = host().answer("DELETE", "/channels/20/messages/11", 204, "null");
+        searched(&p, &mut h, "/guilds/9/messages/search");
+        open(&p, &mut h);
+        for _ in 0..2 {
+            click(&p, &mut h, DELETE);
+            p.on_event(
+                &mut h,
+                Event::Ui(UiEvent::ModalClosed {
+                    modal: WINDOW,
+                    reason: CloseReason::Replaced,
+                }),
+            );
+        }
+        assert_eq!(h.rest_calls.len(), 1, "the second click deletes");
     }
 
     #[test]

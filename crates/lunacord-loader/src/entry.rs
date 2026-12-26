@@ -49,6 +49,8 @@ pub unsafe extern "system" fn DllMain(module: HMODULE, reason: u32, reserved: *m
                 if is_child() {
                     return TRUE;
                 }
+                // Safe mode: before anything reads the config.
+                crate::safe_mode::enter_from_env();
                 // Gate-only (2.4.30): the access gate's hook and nothing else, for a build
                 // Lunacord was not checked on (`choice::ENV_GATE_ONLY`).
                 let gate_only = crate::choice::gate_only_from_env();
@@ -78,6 +80,11 @@ pub unsafe extern "system" fn DllMain(module: HMODULE, reason: u32, reserved: *m
                 if !gate_only {
                     crate::hooks::lists::early_install();
                 }
+                // Animated backgrounds: the client's composition tree is noted as it is made.
+                #[cfg(target_arch = "x86_64")]
+                if !gate_only {
+                    crate::backdrop::early_install();
+                }
                 let h = CreateThread(
                     std::ptr::null(),
                     0,
@@ -96,6 +103,10 @@ pub unsafe extern "system" fn DllMain(module: HMODULE, reason: u32, reserved: *m
         DLL_PROCESS_DETACH if reserved.is_null() => {
             #[cfg(target_arch = "x86_64")]
             crate::hooks::detour::uninstall_poll();
+            #[cfg(target_arch = "x86_64")]
+            crate::hooks::voice_flow::uninstall();
+            #[cfg(target_arch = "x86_64")]
+            crate::backdrop::uninstall();
             if let Ok(set) = crate::hook::global().try_lock() {
                 let _ = set.uninstall_all();
             }
@@ -134,9 +145,10 @@ fn detect(
     log: &Logger,
     exe: &std::path::Path,
 ) -> Result<(version::ClientVersion, Option<&'static [u8]>), String> {
-    let (mut v, image) = detect_in_memory()?;
+    let image = mapped_image()?;
+    let (mut v, hash) = version::detect_both(image, exe).map_err(|e| e.to_string())?;
     let mut patched = None;
-    match version::file_text_hash(image, exe) {
+    match hash {
         Ok(h) if h == v.text_hash => {}
         Ok(h) => {
             patched = Some(image);
@@ -156,23 +168,21 @@ fn detect(
     Ok((v, patched))
 }
 
-/// Detects the build from the exe already mapped in this process: no file read.
-fn detect_in_memory() -> Result<(version::ClientVersion, &'static [u8]), String> {
+/// The exe already mapped in this process.
+fn mapped_image() -> Result<&'static [u8], String> {
     // SAFETY: a null module name returns the host exe's base, mapped for the life of the process.
     // The first page holds the PE headers (the loader maps whole pages); `SizeOfImage` bytes from
     // the base are the mapped image, and we read only the headers, `.text` and the version
     // resource, all of which are mapped.
-    let image = unsafe {
+    unsafe {
         let base = GetModuleHandleW(std::ptr::null()) as *const u8;
         if base.is_null() {
             return Err("cannot get host module handle".into());
         }
         let size = crate::pe::Pe::image_size(std::slice::from_raw_parts(base, 0x1000))
             .map_err(|e| e.to_string())?;
-        std::slice::from_raw_parts(base, size)
-    };
-    let v = version::detect_mapped(image).map_err(|e| e.to_string())?;
-    Ok((v, image))
+        Ok(std::slice::from_raw_parts(base, size))
+    }
 }
 
 unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
@@ -200,7 +210,8 @@ struct Report {
 
 fn run() {
     let log = Logger::from_env();
-    // Portable mode (`lunacord_core::portable`): `lunacord-phoenix launch` gave this client its folders.
+    log.begin_session();
+    // Portable mode (`lunacord_core::portable`): `lunacord launch` gave this client its folders.
     if let Some(root) = std::env::var_os(lunacord_core::portable::ENV_ROOT) {
         log.log(&format!(
             "portable: root {}",
@@ -227,13 +238,21 @@ fn run() {
     report_access_gate(&log);
     crate::ui_check::start();
     if crate::choice::gate_only_from_env() {
-        // Gate-only (2.4.30): the access gate and Phoenix's own restart through `lunacord
-        // launch` (so the next start is gate-only too); no other hook, no plugins, no transport.
-        return log.log(&format!(
-            "lunacord-loader {} gate-only: the access gate is the only hook",
+        // Gate-only (2.4.30): the access gate, the message alerts it leaves held (#1096) and
+        // Phoenix's own restart through `lunacord launch` (so the next start is gate-only too);
+        // no other hook, no plugins, no transport.
+        log.log(&format!(
+            "lunacord-loader {} gate-only: only the access gate and the message alerts are hooked",
             env!("CARGO_PKG_VERSION")
         ));
+        #[cfg(target_arch = "x86_64")]
+        gate_only_message_alerts(&log);
+        return;
     }
+    crate::ui::safe_mode::start(&log);
+    #[cfg(target_arch = "x86_64")]
+    start_soundboard_to_voice(&log);
+    crate::voice_flow::start(&log, launched_in_process());
     if let Some(r) = analyze(&log) {
         report_to_proxy(&log, r);
     }
@@ -279,6 +298,8 @@ fn report_to_proxy(log: &Logger, r: Report) {
             dir: store_dir.clone().unwrap_or_default(),
         },
     ];
+    // For a proxy that comes later than the tries below, or is started anew (`report::Told`).
+    crate::report::keep(&msgs);
     let mut last = None;
     for (i, delay) in ipc::CONNECT_DELAYS_MS.iter().enumerate() {
         std::thread::sleep(Duration::from_millis(*delay));
@@ -396,6 +417,19 @@ fn analyze(log: &Logger) -> Option<Report> {
     // it as early as the worker can make it.
     #[cfg(target_arch = "x86_64")]
     late_access_gate(log, &v);
+    #[cfg(target_arch = "x86_64")]
+    if version::ClientKind::of(&exe.to_string_lossy(), v.file_version.as_deref())
+        == version::ClientKind::Phoenix
+        && !crate::hooks::skip::skipped("patches")
+    {
+        install_message_alerts(
+            log,
+            match structural() {
+                Some(s) => s.targets.alert_hold.clone(),
+                None => Err("the structural locators did not run".into()),
+            },
+        );
+    }
     // NoSystemBadge goes in first, before the signatures and the UI hooks (over a second on
     // 2.0.x, longer when the locators run): the client draws its unread badge as soon as it knows
     // the count and draws it again only when the count changes, so a later detour left the badge
@@ -404,6 +438,11 @@ fn analyze(log: &Logger) -> Option<Report> {
         == version::ClientKind::Phoenix
         && !crate::hooks::skip::skipped("patches")
         && install_no_system_badge(log);
+    // Before the theme, which gives the animated background its first job.
+    let frame_clear = version::ClientKind::of(&exe.to_string_lossy(), v.file_version.as_deref())
+        == version::ClientKind::Phoenix
+        && !crate::hooks::skip::skipped("patches")
+        && install_frame_clear(log);
     // The theme's palette goes in as soon as the structural result names `ManaTheme` (#1160): it
     // needs nothing the signature table, the view wraps or the settings page find, and installed
     // after them (seconds later on 2.0.x) the client's own colours showed first. Its colour remap
@@ -439,7 +478,7 @@ fn analyze(log: &Logger) -> Option<Report> {
     }
     let kind = version::ClientKind::of(&exe.to_string_lossy(), v.file_version.as_deref());
     let mut menu = false;
-    let mut patched = no_badge;
+    let mut patched = no_badge | frame_clear;
     #[cfg(target_arch = "x86_64")]
     report_full_ready(log, sigs);
     #[cfg(target_arch = "x86_64")]
@@ -480,11 +519,12 @@ fn analyze(log: &Logger) -> Option<Report> {
         if patches {
             patched = install_behaviour_patches(log, sigs, text, &v);
             patched |= install_no_unblock_to_jump(log, sigs, text, &v);
-            patched |= install_show_all_message_buttons(log, sigs, text, &v);
+            patched |= install_role_menus(log, sigs, text, &v);
             patched |= install_edit_last_patch(log, sigs, text, &v);
             patched |= install_emoji_command_patch(log, sigs, text, &v);
             patched |= install_list_order(log, sigs, text, &v);
             patched |= install_volume_booster(log, sigs, text, &v);
+            patched |= install_volume_live(log, sigs, text, &v);
             patched |= install_avatar_zoom(log, sigs, text, &v);
             patched |= install_picture_hook(log, sigs, text, &v);
             patched |= install_attachment_size(log, sigs, text, &v);
@@ -500,15 +540,26 @@ fn analyze(log: &Logger) -> Option<Report> {
             patched |= install_super_reaction(log);
             patched |= install_no_server_emojis(log);
             patched |= install_gif_picker_start(log);
+            patched |= install_search_menu(log, sigs, text, &v);
             patched |= install_upload_button(log);
             patched |= install_stream_codecs(log);
+            patched |= install_web_screen_share(log);
+            patched |= install_sounds(log);
+            patched |= install_loading_tip(log);
+            patched |= install_sidebar_widths(log);
+            patched |= install_quick_switcher(log);
+            patched |= install_message_box(log, sigs, text, &v);
+            patched |= install_friends_page(log);
             patched |= install_ctrl_enter_send(log, sigs, text, &v);
             patched |= install_frame_scripts(log);
             patched |= install_no_mosaic(log);
             patched |= install_plain_folder_icon(log);
             patched |= install_mention_avatars(log, sigs, text, &v);
             patched |= install_member_header(log);
+            patched |= install_voice_user_color(log);
+            patched |= install_voice_name_view(log);
             patched |= install_avatar_viewer(log);
+            patched |= install_settings_menu(log);
         }
         // The element ID recorder waits for `lunacord theme elements record on`; nothing is hooked
         // until then.
@@ -517,6 +568,9 @@ fn analyze(log: &Logger) -> Option<Report> {
         let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
         crate::hooks::element_ids::start(log, base, image_len() as usize, v.file_version.clone());
         crate::hooks::element_rules::start(log, base, image_len() as usize);
+        crate::hooks::icon_pack::start(log, base);
+        #[cfg(target_arch = "x86_64")]
+        crate::hooks::server_row::report(log);
     } else {
         log.log("Electron client: the in-process network hooks do not apply");
     }
@@ -574,34 +628,61 @@ fn configure_access_gate(log: &Logger) {
     }
 }
 
-/// Phoenix's own restart (Ctrl+R) through `lunacord-phoenix launch` (`hooks::restart`), so the new process
-/// gets the loader again. Only in a client a `lunacord-phoenix launch` started and said where it is.
+/// Phoenix's own restart (Ctrl+R) through `lunacord launch` (`hooks::restart`), so the new process
+/// gets the loader again. Only in a client a `lunacord launch` started and said where it is. In
+/// portable mode the same detour gives the PC's programs their own folders back
+/// (`hooks::portable_env`).
 #[cfg(target_arch = "x86_64")]
 fn configure_restart(log: &Logger) {
-    let Some(launcher) = std::env::var_os(crate::choice::ENV_LAUNCHER)
+    let launcher = std::env::var_os(crate::choice::ENV_LAUNCHER)
         .map(std::path::PathBuf::from)
-        .filter(|p| p.is_file())
-    else {
-        return log.log("restart: off (not started by lunacord-phoenix launch)");
-    };
+        .filter(|p| p.is_file());
     let proxy =
         crate::choice::Launched::from_env().is_some_and(|l| l.mode == crate::choice::Mode::Proxy);
+    let outside = crate::hooks::portable_env::from_env(proxy);
+    if launcher.is_none() {
+        log.log("restart: off (not started by lunacord launch)");
+        if outside.is_none() {
+            return;
+        }
+    }
+    let pc = outside.as_ref().map(|o| o.describe());
     let installed = match crate::hook::global().lock() {
-        Ok(mut set) => crate::hooks::restart::prepare(
-            &mut set,
-            launcher.clone(),
-            proxy,
-            crate::log::default_log_path(),
-        )
-        .and_then(|()| set.install_all().map_err(|e| e.to_string())),
+        Ok(mut set) => {
+            let before = set.len();
+            crate::hooks::restart::prepare(
+                &mut set,
+                launcher.clone(),
+                proxy,
+                outside,
+                crate::log::default_log_path(),
+            )
+            .and_then(|()| set.install_since(before).map_err(|e| e.to_string()))
+        }
         Err(_) => Err("hook set poisoned".into()),
     };
     match installed {
-        Ok(()) => log.log(&format!(
-            "restart: Phoenix's own restart goes through {}",
-            launcher.display()
-        )),
-        Err(e) => log.log(&format!("restart: off ({e})")),
+        Ok(()) => {
+            if let Some(launcher) = launcher {
+                log.log(&format!(
+                    "restart: Phoenix's own restart goes through {}",
+                    launcher.display()
+                ));
+            }
+            if let Some(pc) = pc {
+                log.log(&format!(
+                    "portable: the browser and other programs of the PC start with its own folders ({pc})"
+                ));
+            }
+        }
+        Err(e) => {
+            log.log(&format!("restart: off ({e})"));
+            if pc.is_some() {
+                log.log(&format!(
+                    "portable: programs of the PC start with the portable folders ({e}): a link may open a second browser with a fresh profile"
+                ));
+            }
+        }
     }
 }
 
@@ -615,6 +696,8 @@ fn configure_taskbar(log: &Logger) {
     else {
         return log.log("taskbar: off (not started by lunacord-phoenix launch)");
     };
+    #[cfg(windows)]
+    crate::next_build::watch(launcher.clone(), |line| Logger::from_env().log(line));
     // The window may not exist yet: the thread waits for it and logs the result itself.
     crate::taskbar::start(launcher);
 }
@@ -631,6 +714,25 @@ fn start_oneko(log: &Logger) {
         crate::oneko_window::start();
     } else {
         log.log("oneko: off");
+    }
+}
+
+/// Whether `lunacord launch` chose the in-process transport: no proxy runs then.
+fn launched_in_process() -> bool {
+    crate::choice::Launched::from_env().is_some_and(|l| l.mode == crate::choice::Mode::InProcess)
+}
+
+/// SoundboardToVoice (P.72) on a proxy launch, when it is on at start: the plugin runs in the
+/// proxy, the microphone is here. In an in-process launch `start::engine_from` does it.
+#[cfg(target_arch = "x86_64")]
+fn start_soundboard_to_voice(log: &Logger) {
+    use crate::hooks::mic_block::{Plugins, watch};
+    use lunacord_transport::config::{Config, Paths};
+    let in_process = launched_in_process();
+    let on = Config::load(&Paths::resolve().config)
+        .is_ok_and(|c| c.is_enabled(lunacord_plugins::soundboard_to_voice::PLUGIN_ID));
+    if on && !in_process {
+        watch(&|line| log.log(line), Plugins::InProxy);
     }
 }
 
@@ -669,6 +771,94 @@ fn late_access_gate(log: &Logger, v: &version::ClientVersion) {
     }
 }
 
+/// Lets message alerts through on an account the client holds them back for
+/// (`hooks::message_alerts`, #1096). `hold` is where the client's function is; a build where it is
+/// not found keeps the client's answer.
+#[cfg(target_arch = "x86_64")]
+fn install_message_alerts(log: &Logger, hold: Result<usize, String>) {
+    use crate::hooks::{access_gate, message_alerts};
+    if !access_gate::enabled() {
+        return log.log("message_alerts: left as they are ([phoenix] access_gate = false)");
+    }
+    let rva = match hold {
+        Ok(rva) => rva,
+        Err(e) => return log.log(&format!("message_alerts: off (not found: {e})")),
+    };
+    // SAFETY: a null module name returns the host exe's base, mapped for the life of the process.
+    let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+    if base == 0 {
+        return log.log("message_alerts: off (cannot get the host module)");
+    }
+    let installed = match crate::hook::global().lock() {
+        // SAFETY: `base + rva` is the unique match of the structural locator in this image: the
+        // access module's function in the client's table of "are alerts held?" functions.
+        Ok(mut set) => set.install_new(|set| unsafe { message_alerts::prepare(set, base + rva) }),
+        Err(_) => return log.log("message_alerts: off (hook set poisoned)"),
+    };
+    log.log(&match installed {
+        Ok(()) => format!("message_alerts: hook in at rva {rva:#x}, held alerts are let through"),
+        Err(e) => format!("message_alerts: off (rva {rva:#x}: {e})"),
+    });
+}
+
+/// [`install_message_alerts`] on a gate-only start: only this one locator runs, once per Discord
+/// build and Lunacord Phoenix release (`%LOCALAPPDATA%\Lunacord Phoenix\alert-hold.json`), here on the loader's
+/// own thread while the client starts.
+#[cfg(target_arch = "x86_64")]
+fn gate_only_message_alerts(log: &Logger) {
+    if crate::hooks::skip::skipped("patches") || !crate::hooks::access_gate::enabled() {
+        return log.log("message_alerts: left as they are (access_gate = false or LUNACORD_SKIP)");
+    }
+    let started = Instant::now();
+    // SAFETY: a null module name returns the host exe's base, mapped for the life of the process;
+    // `SizeOfImage` bytes from it are the mapped image, read through its own section table.
+    let image = unsafe {
+        let base = GetModuleHandleW(std::ptr::null()) as *const u8;
+        if base.is_null() {
+            return log.log("message_alerts: off (cannot get the host module)");
+        }
+        match crate::pe::Pe::image_size(std::slice::from_raw_parts(base, 0x1000)) {
+            Ok(size) => std::slice::from_raw_parts(base, size),
+            Err(e) => return log.log(&format!("message_alerts: off ({e})")),
+        }
+    };
+    let pe = match crate::pe::Pe::parse_mapped(image) {
+        Ok(pe) => pe,
+        Err(e) => return log.log(&format!("message_alerts: off ({e})")),
+    };
+    // The exe's own size and link time tell two builds of one version apart without hashing it.
+    let build = format!(
+        "{}+{:x}+{:x} {}",
+        pe.file_version().unwrap_or_default(),
+        image.len(),
+        pe.timestamp,
+        env!("CARGO_PKG_VERSION")
+    );
+    let cache = lunacord_core::portable::local_app_data().map(|dir| {
+        std::path::PathBuf::from(dir)
+            .join("Lunacord Phoenix")
+            .join("alert-hold.json")
+    });
+    let found = crate::hooks::message_alerts::gate_only_rva(
+        cache.as_deref(),
+        &build,
+        &|rva| crate::hooks::access_gate::code_in_memory(image.as_ptr() as usize, rva),
+        || crate::structural::alert_hold(&pe, image.as_ptr() as usize),
+    );
+    if let Ok((_, cached)) = &found {
+        log.log(&format!(
+            "message_alerts: {} in {} ms",
+            if *cached {
+                "read from the cache"
+            } else {
+                "located"
+            },
+            started.elapsed().as_millis()
+        ));
+    }
+    install_message_alerts(log, found.map(|(rva, _)| rva));
+}
+
 /// How long the worker waits to report the first emptied `IDENTIFY`.
 #[cfg(target_arch = "x86_64")]
 const FULL_READY_WAIT: Duration = Duration::from_secs(30);
@@ -690,7 +880,9 @@ fn report_full_ready(log: &Logger, sigs: &[signatures::Signature]) {
                     let (n, len) = cs::emptied();
                     if n > 0 {
                         return log.log(&format!(
-                            "full_ready: IDENTIFY's client_state sent its {len} guild versions as {{}}"
+                            "full_ready: IDENTIFY's client_state sent its {len} guild versions as \
+                             {{}}, the server last open left to READY in {} of {n}",
+                            cs::initial_dropped()
                         ));
                     }
                     std::thread::sleep(Duration::from_millis(100));
@@ -746,6 +938,98 @@ fn hide_deleted_actions(
             ));
             None
         }
+    }
+}
+
+/// BetterRoleContext's entries in the client's role menus, if the user switched it on, from the
+/// structural `role menus` layout. A miss leaves the client's own menus. Returns whether the
+/// detours are in place.
+fn install_role_menus(
+    log: &Logger,
+    sigs: &[signatures::Signature],
+    text: &[u8],
+    v: &version::ClientVersion,
+) -> bool {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        use crate::hooks::role_menu;
+        use lunacord_transport::config::{Config, Paths};
+        let id = role_menu::ID;
+        let Ok(cfg) = Config::load(&Paths::resolve().config) else {
+            return false;
+        };
+        if !cfg.is_enabled(id) || crate::hooks::skip::skipped("role_menu") {
+            return false;
+        }
+        let off = |why: &str| {
+            log.log(&format!("{id}: nothing added to the role menus ({why})"));
+            false
+        };
+        let Some(layouts) = crate::structural::layouts() else {
+            return off("no structural locators on this build");
+        };
+        let (found, size, icon) = match (
+            &layouts.role_menus,
+            &layouts.menu_item_size,
+            &layouts.menu_icon,
+        ) {
+            (Ok(found), Ok(size), Ok(icon)) => (*found, *size, icon.clone()),
+            (Err(e), ..) | (_, Err(e), _) | (.., Err(e)) => return off(e),
+        };
+        let scan = crate::hooks::found::Scan {
+            sigs,
+            text,
+            text_rva: v.text_rva,
+            image_len: image_len(),
+            structural: structural(),
+            build: v.file_version.as_deref().unwrap_or(""),
+        };
+        let allocator = match scan.allocator() {
+            Ok(found) => found,
+            Err(e) => return off(&e.to_string()),
+        };
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let parts = role_menu::Parts {
+            copy_id: base + found.copy_id,
+            open: base + found.open,
+            mention: base + found.mention,
+            settings: base + found.settings,
+            workspace: found.workspace.map(|w| role_menu::Workspace {
+                update: base + w.update,
+                type_id: base + w.type_id,
+            }),
+            allocator: (
+                base + allocator.rva as usize,
+                base + allocator.target.dealloc_rva as usize,
+            ),
+            size,
+            icons: crate::ui::context_menu::IconFields::of(&icon),
+            icon: Box::new(move |name| icon.id(name).unwrap_or(icon.none)),
+        };
+        let hook_log: crate::hooks::guard::LogFn =
+            std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
+        let installed = match crate::hook::global().lock() {
+            // SAFETY: every function is the unique match of its locator in this image, and the
+            // record's size and icon field were read from its own menus.
+            Ok(mut set) => {
+                set.install_new(|set| unsafe { role_menu::prepare(set, parts, hook_log) })
+            }
+            Err(_) => return off("hook set poisoned"),
+        };
+        match installed {
+            Ok(()) => {
+                log.log(&format!("{id}: on in the role menus ({found:x?})"));
+                true
+            }
+            Err(e) => off(&e.to_string()),
+        }
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        let _ = (log, sigs, text, v);
+        false
     }
 }
 
@@ -951,6 +1235,18 @@ fn install_context_menus(
         }
         let names: Vec<&str> = targets.iter().map(|t| t.kind.name()).collect();
         let names = names.join(", ");
+        // Which user menus are a voice row's: FakeDeafen's entry is only in your own (P.98).
+        match structural().map(|s| &s.targets.layouts.voice_menu) {
+            Some(Ok(at)) => context_menu::know_voice_menus(*at),
+            miss => log.log(&format!(
+                "context menu: no Fake deafen entry in your own voice row's menu ({})",
+                miss.and_then(|m| m.as_ref().err())
+                    .map_or("no structural layouts", String::as_str)
+            )),
+        }
+        if let Some(Ok(at)) = structural().map(|s| &s.targets.layouts.voice_menu_channel) {
+            context_menu::know_voice_channels(*at);
+        }
         let sink: std::sync::Arc<dyn MenuSink> = match crate::start::running() {
             Some(t) => {
                 crate::shell::register_outside();
@@ -979,8 +1275,7 @@ fn install_context_menus(
                     icon.names.len()
                 ));
                 Some(context_menu::MenuIcons {
-                    field: icon.field,
-                    none: icon.none,
+                    fields: crate::ui::context_menu::IconFields::of(&icon),
                     id: Box::new(move |name| icon.id(name)),
                 })
             }
@@ -1011,20 +1306,27 @@ fn install_context_menus(
             .flatten();
         let installed = match crate::hook::global().lock() {
             // SAFETY: every target is the unique match of its locator inside this image.
-            Ok(mut set) => unsafe {
-                context_menu::prepare(&mut set, targets, item_size, icons, sink, hook_log)
-            }
-            .map(|()| match dm_builder {
-                // SAFETY: the DM row menu builder `lunacord-sigs` found as the one other menu
-                // builder the user builder's callers run, inside this image.
-                Some(Ok((entry, inline))) => match unsafe { context_menu::hook_dm_builder(&mut set, entry, inline) } {
-                    Ok(()) => log.log("context menu: DM row menu builder hooked; DM rows get the user menu's entries"),
-                    Err(e) => log.log(&format!("context menu: DM row menu off ({e})")),
-                },
-                Some(Err(e)) => log.log(&format!("context menu: no DM row menu builder ({e})")),
-                None => {}
-            })
-            .and_then(|()| set.install_all()),
+            Ok(mut set) => set.install_new(|set| {
+                unsafe { context_menu::prepare(set, targets, item_size, icons, sink, hook_log) }?;
+                match dm_builder {
+                    // SAFETY: the DM row menu builder `lunacord-sigs` found as the one other
+                    // menu builder the user builder's callers run, inside this image.
+                    Some(Ok((entry, inline))) => {
+                        match unsafe { context_menu::hook_dm_builder(set, entry, inline) } {
+                            Ok(()) => log.log(
+                                "context menu: DM row menu builder hooked; DM rows get the user \
+                                 menu's entries",
+                            ),
+                            Err(e) => log.log(&format!("context menu: DM row menu off ({e})")),
+                        }
+                    }
+                    Some(Err(e)) => {
+                        log.log(&format!("context menu: no DM row menu builder ({e})"));
+                    }
+                    None => {}
+                }
+                Ok(())
+            }),
             Err(_) => {
                 log.log("context menu: off (hook set poisoned)");
                 return false;
@@ -1111,9 +1413,8 @@ const ADAPTED_LAYOUTS: &[&str] = &["0.1.0.2208"];
 /// where this gate holds, as is the avatar (its size byte moved and was not read live). The
 /// view wraps that read a view's struct have their own per-build layouts
 /// ([`crate::hooks::view_layout`], read live on both builds).
-/// The attachment size, the volume booster, the show-all-buttons patch and CallTimer read no
-/// view's struct: they have their own, per-build checks ([`build_checked`],
-/// `behaviour::shift_offset_for_build`, `VolumeSite::offset`) and are on for 0.1.0.2498.
+/// The attachment size, the volume booster and CallTimer read no view's struct: they have their
+/// own, per-build checks ([`build_checked`], `VolumeSite::offset`) and are on for 0.1.0.2498.
 /// `Err(why)` when `v`'s struct layouts are not the ones the hooks read.
 fn layouts_adapted(v: &version::ClientVersion) -> Result<(), String> {
     match v.file_version.as_deref() {
@@ -1403,6 +1704,7 @@ fn install_settings_page(
                     abs(input.target.dealloc_rva),
                     bar_len,
                 )
+                .with_area(crate::worker::text_area(log, &abs))
             }),
             Err(e) => {
                 log.log(&format!("settings page: no text fields ({e})"));
@@ -1491,9 +1793,9 @@ fn install_settings_page(
         let title = scan.settings_title();
         let installed = match crate::hook::global().lock() {
             // SAFETY: the render, the list's function and every other function are unique matches
-            // of their locators in this image. The render goes into the set first: left there by
-            // a failure of the second, it does nothing, as nothing can select a page.
+            // of their locators in this image.
             Ok(mut set) => unsafe {
+                let before = set.len();
                 use crate::hooks::diag::{self, Mode};
                 for (name, mode) in [("sidebar", diag::sidebar()), ("render", diag::render())] {
                     if mode != Mode::On {
@@ -1538,7 +1840,7 @@ fn install_settings_page(
                         Ok(())
                     }
                 };
-                render
+                let placed = render
                     .and(titled)
                     .and_then(|()| {
                         if diag::sidebar() == Mode::Off {
@@ -1556,7 +1858,7 @@ fn install_settings_page(
                             )
                         }
                     })
-                    .and_then(|()| set.install_all())
+                    .and_then(|()| set.install_since(before))
                     // The list call is patched last, once the page it opens is hooked.
                     .and_then(|()| {
                         if list_call && diag::sidebar() != Mode::Off {
@@ -1569,7 +1871,12 @@ fn install_settings_page(
                         } else {
                             Ok(())
                         }
-                    })
+                    });
+                if placed.is_err() {
+                    // Also what a prepare that failed half way added.
+                    let _ = set.roll_back(before);
+                }
+                placed
             },
             Err(_) => {
                 log.log("settings page: off (hook set poisoned)");
@@ -1594,8 +1901,7 @@ fn install_settings_page(
     }
 }
 
-/// The client behaviour patches the user switched on (2.3.20, AlwaysTrust). Each is located and
-/// hooked on its own. Returns whether at least one is on.
+/// [`crate::worker::install_behaviour_patches`] on the running client.
 fn install_behaviour_patches(
     log: &Logger,
     sigs: &[signatures::Signature],
@@ -1604,26 +1910,6 @@ fn install_behaviour_patches(
 ) -> bool {
     #[cfg(target_arch = "x86_64")]
     {
-        use crate::hooks::behaviour;
-        use lunacord_transport::config::{Config, Paths};
-        let paths = Paths::resolve();
-        if !paths.config.is_file() {
-            return false;
-        }
-        let wanted = match Config::load(&paths.config) {
-            Ok(cfg) => behaviour::wanted(&cfg),
-            Err(e) => {
-                log.log(&format!(
-                    "{}: off ({} not readable: {e:#})",
-                    behaviour::ID,
-                    paths.config.display()
-                ));
-                return false;
-            }
-        };
-        if wanted.is_empty() {
-            return false;
-        }
         let scan = crate::hooks::found::Scan {
             sigs,
             text,
@@ -1635,37 +1921,7 @@ fn install_behaviour_patches(
         // SAFETY: a null module name returns the host exe's base, mapped for the life of the
         // process.
         let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
-        let Ok(mut set) = crate::hook::global().lock() else {
-            log.log(&format!("{}: off (hook set poisoned)", behaviour::ID));
-            return false;
-        };
-        let mut on = Vec::new();
-        for patch in wanted {
-            let name = patch.setting();
-            let prepared = match patch.locate(&scan) {
-                // SAFETY: the target is the unique match of this patch's locator in this image.
-                Ok(rva) => unsafe { behaviour::prepare(&mut set, patch, base + rva as usize) }
-                    .map_err(|e| e.to_string()),
-                Err(e) => Err(e.to_string()),
-            };
-            match prepared {
-                Ok(()) => on.push(name),
-                Err(e) => log.log(&format!("{}: {name} off ({e})", behaviour::ID)),
-            }
-        }
-        if on.is_empty() {
-            return false;
-        }
-        match set.install_all() {
-            Ok(()) => {
-                log.log(&format!("{}: patched ({})", behaviour::ID, on.join(", ")));
-                true
-            }
-            Err(e) => {
-                log.log(&format!("{}: not installed ({e})", behaviour::ID));
-                false
-            }
-        }
+        crate::worker::install_behaviour_patches(log, &scan, base)
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
@@ -1719,16 +1975,11 @@ fn install_tweaks(log: &Logger) -> bool {
                 if unsafe { tweaks::trace(s, image.clone(), base, &patches) } {
                     return Ok(patches);
                 }
-                // SAFETY: as below; nothing is written, only read.
-                unsafe { tweaks::verify(image.clone(), base, &patches) }
+                // SAFETY: `image` is the host exe's mapped range from `base`, and `patches` are
+                // what the structural locators found on this build; every site is checked before
+                // any write.
+                unsafe { tweaks::apply_all(image.clone(), base, &patches) }
                     .map_err(|e| e.to_string())?;
-                for patch in &patches {
-                    // SAFETY: `image` is the host exe's mapped range from `base`, and `patch` is
-                    // what the structural locators found on this build; `apply` checks the
-                    // bytes first.
-                    unsafe { tweaks::apply(image.clone(), base, patch) }
-                        .map_err(|e| e.to_string())?;
-                }
                 Ok(patches)
             });
             match applied {
@@ -1790,8 +2041,9 @@ fn install_no_accidental_calls(log: &Logger) -> bool {
         let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
         let installed = match crate::hook::global().lock() {
             // SAFETY: the target is the unique match of its locator in this image.
-            Ok(mut set) => unsafe { calls::prepare(&mut set, base + target.func, target.video) }
-                .and_then(|()| set.install_all()),
+            Ok(mut set) => set.install_new(|set| unsafe {
+                calls::prepare(set, base + target.func, target.video)
+            }),
             Err(_) => {
                 log.log(&format!("{id}: off (hook set poisoned)"));
                 return false;
@@ -1882,10 +2134,9 @@ fn install_super_reaction(log: &Logger) -> bool {
         let installed = match crate::hook::global().lock() {
             // SAFETY: the target is the unique match of its locator in this image, and the
             // offsets come from the same function.
-            Ok(mut set) => unsafe {
-                super_reaction::prepare(&mut set, base + toggle.model, new_at.map(|n| base + n), at)
-            }
-            .and_then(|()| set.install_all()),
+            Ok(mut set) => set.install_new(|set| unsafe {
+                super_reaction::prepare(set, base + toggle.model, new_at.map(|n| base + n), at)
+            }),
             Err(_) => {
                 log.log(&format!("{id}: off (hook set poisoned)"));
                 return false;
@@ -1970,8 +2221,9 @@ fn install_no_server_emojis(log: &Logger) -> bool {
             // SAFETY: the target is the unique match of its locator in this image, the `:` collect
             // step under the autocomplete builder, and the offsets come from its own loop and the
             // emoji id helper its converter calls.
-            Ok(mut set) => unsafe { hook::prepare(&mut set, base + found.collect, at) }
-                .and_then(|()| set.install_all()),
+            Ok(mut set) => {
+                set.install_new(|set| unsafe { hook::prepare(set, base + found.collect, at) })
+            }
             Err(_) => {
                 log.log(&format!("{id}: off (hook set poisoned)"));
                 return false;
@@ -2027,8 +2279,7 @@ fn install_gif_paste(log: &Logger) -> bool {
         let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
         let installed = match crate::hook::global().lock() {
             // SAFETY: the target is the unique match of its locator in this image.
-            Ok(mut set) => unsafe { gif_paste::prepare(&mut set, base + send) }
-                .and_then(|()| set.install_all()),
+            Ok(mut set) => set.install_new(|set| unsafe { gif_paste::prepare(set, base + send) }),
             Err(_) => {
                 log.log(&format!("{id}: off (hook set poisoned)"));
                 return false;
@@ -2084,10 +2335,9 @@ fn install_gif_picker_start(log: &Logger) -> bool {
         let installed = match crate::hook::global().lock() {
             // SAFETY: the target is the unique match of its locator in this image, and the mode
             // byte comes from the picker's own render.
-            Ok(mut set) => unsafe {
-                gif_picker_start::prepare(&mut set, base + found.new, found.mode, found.favorites)
-            }
-            .and_then(|()| set.install_all()),
+            Ok(mut set) => set.install_new(|set| unsafe {
+                gif_picker_start::prepare(set, base + found.new, found.mode, found.favorites)
+            }),
             Err(_) => {
                 log.log(&format!("{id}: off (hook set poisoned)"));
                 return false;
@@ -2110,6 +2360,86 @@ fn install_gif_picker_start(log: &Logger) -> bool {
     #[cfg(not(all(windows, target_arch = "x86_64")))]
     {
         let _ = log;
+        false
+    }
+}
+
+/// BetterSearch's filters in the search box's menu (P.75), if the user switched it on, from the
+/// structural `search menu` layout. A miss leaves the client's own menu; the filters can still be
+/// typed. Returns whether the detours are in place.
+fn install_search_menu(
+    log: &Logger,
+    sigs: &[signatures::Signature],
+    text: &[u8],
+    v: &version::ClientVersion,
+) -> bool {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        use crate::hooks::search_menu;
+        use lunacord_transport::config::{Config, Paths};
+        let id = search_menu::ID;
+        let Ok(cfg) = Config::load(&Paths::resolve().config) else {
+            return false;
+        };
+        if !cfg.is_enabled(id) || crate::hooks::skip::skipped("search_menu") {
+            return false;
+        }
+        let off = |why: &str| {
+            log.log(&format!("{id}: its filters are not in the menu ({why})"));
+            false
+        };
+        let found = match crate::structural::layouts().map(|l| &l.search_menu) {
+            Some(Ok(v)) => *v,
+            Some(Err(e)) => return off(e),
+            None => return off("no structural locators on this build"),
+        };
+        let scan = crate::hooks::found::Scan {
+            sigs,
+            text,
+            text_rva: v.text_rva,
+            image_len: image_len(),
+            structural: structural(),
+            build: v.file_version.as_deref().unwrap_or(""),
+        };
+        let allocator = match scan.allocator() {
+            Ok(found) => found,
+            Err(e) => return off(&e.to_string()),
+        };
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let parts = search_menu::Parts {
+            rows: base + found.rows,
+            draw: base + found.draw,
+            choose: base + found.choose,
+            free: base + found.free,
+            allocator: (
+                base + allocator.rva as usize,
+                base + allocator.target.dealloc_rva as usize,
+            ),
+        };
+        let hook_log: crate::hooks::guard::LogFn =
+            std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
+        let installed = match crate::hook::global().lock() {
+            // SAFETY: every function is the unique match of its locator in this image.
+            Ok(mut set) => {
+                set.install_new(|set| unsafe { search_menu::prepare(set, parts, hook_log) })
+            }
+            Err(_) => return off("hook set poisoned"),
+        };
+        match installed {
+            Ok(()) => {
+                log.log(&format!(
+                    "{id}: its filters are in the search menu ({found:x?})"
+                ));
+                true
+            }
+            Err(e) => off(&e.to_string()),
+        }
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        let _ = (log, sigs, text, v);
         false
     }
 }
@@ -2157,8 +2487,9 @@ fn install_upload_button(log: &Logger) -> bool {
         let installed = match crate::hook::global().lock() {
             // SAFETY: the target is the unique match of its locator in this image; the opener is
             // 0 (unused) until it is located.
-            Ok(mut set) => unsafe { upload_button::prepare(&mut set, base + found.click, opener) }
-                .and_then(|()| set.install_all()),
+            Ok(mut set) => set.install_new(|set| unsafe {
+                upload_button::prepare(set, base + found.click, opener)
+            }),
             Err(_) => {
                 log.log(&format!("{id}: off (hook set poisoned)"));
                 return false;
@@ -2198,7 +2529,11 @@ fn install_stream_codecs(log: &Logger) -> bool {
         let Ok(cfg) = Config::load(&Paths::resolve().config) else {
             return false;
         };
-        let Some(preferences) = codecs::Preferences::from_table(cfg.plugins.get(codecs::ID)) else {
+        let Some(preferences) = codecs::Preferences::from_table(
+            cfg.plugins
+                .get(codecs::ID)
+                .filter(|_| cfg.is_enabled(codecs::ID)),
+        ) else {
             return false;
         };
         if crate::hooks::skip::skipped("stream_codecs") {
@@ -2225,8 +2560,7 @@ fn install_stream_codecs(log: &Logger) -> bool {
         let installed = match crate::hook::global().lock() {
             // SAFETY: the serializer is the unique match of its locator in this image, with the
             // codec layout the locator read from the client's own serializer.
-            Ok(mut set) => unsafe { codecs::prepare(&mut set, at, preferences) }
-                .and_then(|()| set.install_all()),
+            Ok(mut set) => set.install_new(|set| unsafe { codecs::prepare(set, at, preferences) }),
             Err(_) => {
                 log.log("stream codecs: off (hook set poisoned)");
                 return false;
@@ -2242,6 +2576,325 @@ fn install_stream_codecs(log: &Logger) -> bool {
             }
             Err(e) => {
                 log.log(&format!("stream codecs: not installed ({e})"));
+                false
+            }
+        }
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        let _ = log;
+        false
+    }
+}
+
+/// NotificationVolume (P.103) and SecretRingToneEnabler (P.71), if the user switched one on, from
+/// the structural `sounds` target: the detour over the sender of the client's sound commands. A
+/// miss, or a site the detour cannot take, turns off these two alone. Returns whether it is in
+/// place.
+fn install_sounds(log: &Logger) -> bool {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        use crate::hooks::sounds;
+        use lunacord_transport::config::{Config, Paths};
+        let Ok(config) = Config::load(&Paths::resolve().config) else {
+            return false;
+        };
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let Ok(mut set) = crate::hook::global().lock() else {
+            log.log("sounds: off (hook set poisoned)");
+            return false;
+        };
+        let before = set.len();
+        // SAFETY: the structural locators ran on the host exe's image, which is at `base`.
+        let Some(on) = (unsafe { sounds::prepare_configured(log, &mut set, base, &config) }) else {
+            return false;
+        };
+        match set.install_since(before) {
+            Ok(()) => {
+                log.log(&on);
+                true
+            }
+            Err(e) => {
+                log.log(&format!("sounds: not installed ({e})"));
+                false
+            }
+        }
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        let _ = log;
+        false
+    }
+}
+
+/// CollapsibleUI, if the user switched it on, from the structural `sidebar_widths` target: the
+/// detours on what Discord sizes the server and channel lists with. Returns whether they are in.
+fn install_sidebar_widths(log: &Logger) -> bool {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        use crate::hooks::collapsible_ui;
+        use lunacord_transport::config::{Config, Paths};
+        let Ok(config) = Config::load(&Paths::resolve().config) else {
+            return false;
+        };
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let Ok(mut set) = crate::hook::global().lock() else {
+            log.log("collapsible_ui: the lists cannot be hidden (hook set poisoned)");
+            return false;
+        };
+        let before = set.len();
+        // SAFETY: the structural locators ran on the host exe's image, which is at `base`.
+        let Some(on) =
+            (unsafe { collapsible_ui::prepare_configured(log, &mut set, base, &config) })
+        else {
+            return false;
+        };
+        match set.install_since(before) {
+            Ok(()) => {
+                collapsible_ui::widths_installed();
+                log.log(&on);
+                true
+            }
+            Err(e) => {
+                log.log(&format!(
+                    "collapsible_ui: the server and channel lists cannot be hidden ({e})"
+                ));
+                false
+            }
+        }
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        let _ = log;
+        false
+    }
+}
+
+/// The message box's plugins that are on: SplitLargeMessages' detours on the length check and
+/// FormattingBar's on the bar over selected text, from the structural `send limit` and
+/// `format bar` layouts. Each is put in by itself, so a miss turns off that one alone. Returns
+/// whether any is in place.
+fn install_message_box(
+    log: &Logger,
+    sigs: &[signatures::Signature],
+    text: &[u8],
+    v: &version::ClientVersion,
+) -> bool {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        use crate::hooks::{format_bar, send_limit};
+        use lunacord_transport::config::{Config, Paths};
+        let Ok(config) = Config::load(&Paths::resolve().config) else {
+            return false;
+        };
+        let scan = crate::hooks::found::Scan {
+            sigs,
+            text,
+            text_rva: v.text_rva,
+            image_len: image_len(),
+            structural: structural(),
+            build: v.file_version.as_deref().unwrap_or(""),
+        };
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let Ok(mut set) = crate::hook::global().lock() else {
+            log.log("split_large_messages, formatting_bar: off (hook set poisoned)");
+            return false;
+        };
+        let mut any = false;
+        let mut put = |id: &str, prepare: &dyn Fn(&mut crate::hook::HookSet) -> Option<String>| {
+            let before = set.len();
+            let Some(on) = prepare(&mut set) else {
+                return;
+            };
+            match set.install_since(before) {
+                Ok(()) => {
+                    log.log(&on);
+                    any = true;
+                }
+                Err(e) => log.log(&format!("{id}: not installed ({e})")),
+            }
+        };
+        // SAFETY (both): the structural locators ran on the host exe's image, which is at `base`,
+        // and the allocator is the unique match of its locator there.
+        put(send_limit::ID, &|set| unsafe {
+            send_limit::prepare_configured(log, set, base, &config)
+        });
+        put(format_bar::ID, &|set| unsafe {
+            let alloc = scan.allocator().map(|a| base + a.rva as usize);
+            let alloc = alloc.map_err(|e| e.to_string());
+            format_bar::prepare_configured(log, set, base, &config, alloc)
+        });
+        any
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        let _ = (log, sigs, text, v);
+        false
+    }
+}
+
+/// LoadingQuotes (P.78), if the user switched it on, from the structural `loading_tip` target: the
+/// detour over what gives the connecting screen its tip. Returns whether it is in place.
+fn install_loading_tip(log: &Logger) -> bool {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        use crate::hooks::loading_tip;
+        use lunacord_transport::config::{Config, Paths};
+        let Ok(config) = Config::load(&Paths::resolve().config) else {
+            return false;
+        };
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let Ok(mut set) = crate::hook::global().lock() else {
+            log.log("loading_quotes: off (hook set poisoned)");
+            return false;
+        };
+        let before = set.len();
+        // SAFETY: the structural locators ran on the host exe's image, which is at `base`.
+        let Some(on) = (unsafe { loading_tip::prepare_configured(log, &mut set, base, &config) })
+        else {
+            return false;
+        };
+        match set.install_since(before) {
+            Ok(()) => {
+                log.log(&on);
+                true
+            }
+            Err(e) => {
+                log.log(&format!("loading_quotes: not installed ({e})"));
+                false
+            }
+        }
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        let _ = log;
+        false
+    }
+}
+
+/// WebScreenShare (P.104), if the user switched it on, from the structural `stream_policy` layout:
+/// the detours on a stream's quality and sound. Returns whether they are in place.
+fn install_web_screen_share(log: &Logger) -> bool {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        use crate::hooks::web_screen_share;
+        use lunacord_transport::config::{Config, Paths};
+        let Ok(config) = Config::load(&Paths::resolve().config) else {
+            return false;
+        };
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let Ok(mut set) = crate::hook::global().lock() else {
+            log.log("web_screen_share: off (hook set poisoned)");
+            return false;
+        };
+        let before = set.len();
+        // SAFETY: the structural locators ran on the host exe's image, which is at `base`.
+        let Some(on) =
+            (unsafe { web_screen_share::prepare_configured(log, &mut set, base, &config) })
+        else {
+            return false;
+        };
+        match set.install_since(before) {
+            Ok(()) => {
+                log.log(&on);
+                true
+            }
+            Err(e) => {
+                log.log(&format!("web_screen_share: not installed ({e})"));
+                false
+            }
+        }
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        let _ = log;
+        false
+    }
+}
+
+/// QuickSwitcherFilter (P.108), if the user switched it on, from the structural `quick_switcher`
+/// target: the detour over the quick switcher's search. Returns whether it is in place.
+fn install_quick_switcher(log: &Logger) -> bool {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        use crate::hooks::quick_switcher;
+        use lunacord_transport::config::{Config, Paths};
+        let Ok(config) = Config::load(&Paths::resolve().config) else {
+            return false;
+        };
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let Ok(mut set) = crate::hook::global().lock() else {
+            log.log("quick_switcher_filter: off (hook set poisoned)");
+            return false;
+        };
+        let before = set.len();
+        // SAFETY: the structural locators ran on the host exe's image, which is at `base`.
+        let Some(on) =
+            (unsafe { quick_switcher::prepare_configured(log, &mut set, base, &config) })
+        else {
+            return false;
+        };
+        match set.install_since(before) {
+            Ok(()) => {
+                log.log(&on);
+                true
+            }
+            Err(e) => {
+                log.log(&format!("quick_switcher_filter: not installed ({e})"));
+                false
+            }
+        }
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        let _ = log;
+        false
+    }
+}
+
+/// BetterFriendList, if the user switched it on, from the structural `friends_page` target: the
+/// detours over the Friends page's list, its rows and its tabs' texts. Returns whether they are in
+/// place.
+fn install_friends_page(log: &Logger) -> bool {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        use crate::hooks::friends_page;
+        use lunacord_transport::config::{Config, Paths};
+        let Ok(config) = Config::load(&Paths::resolve().config) else {
+            return false;
+        };
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let Ok(mut set) = crate::hook::global().lock() else {
+            log.log("better_friend_list: off (hook set poisoned)");
+            return false;
+        };
+        let before = set.len();
+        // SAFETY: the structural locators ran on the host exe's image, which is at `base`.
+        let Some(on) = (unsafe { friends_page::prepare_configured(log, &mut set, base, &config) })
+        else {
+            return false;
+        };
+        match set.install_since(before) {
+            Ok(()) => {
+                log.log(&on);
+                true
+            }
+            Err(e) => {
+                log.log(&format!("better_friend_list: not installed ({e})"));
                 false
             }
         }
@@ -2405,8 +3058,9 @@ fn install_ctrl_enter_send(
         let installed = match crate::hook::global().lock() {
             // SAFETY: the targets are the unique matches of their locators in this image; the
             // allocator shim and the key-down destructor are the client's own.
-            Ok(mut set) => unsafe { ctrl_enter::prepare(&mut set, base, &found, enter, select) }
-                .and_then(|()| set.install_all()),
+            Ok(mut set) => set.install_new(|set| unsafe {
+                ctrl_enter::prepare(set, base, &found, enter, select)
+            }),
             Err(_) => {
                 log.log(&format!("{ids}: off (hook set poisoned)"));
                 return false;
@@ -2499,10 +3153,9 @@ fn install_voice_join(log: &Logger) -> bool {
         let installed = match crate::hook::global().lock() {
             // SAFETY: the targets are the joins the locator found in this image, with the
             // channel id at `channel_arg`.
-            Ok(mut set) => {
-                unsafe { voice_join::prepare(&mut set, &targets, found.channel_arg, window, hint) }
-                    .and_then(|()| set.install_all())
-            }
+            Ok(mut set) => set.install_new(|set| unsafe {
+                voice_join::prepare(set, &targets, found.channel_arg, window, hint)
+            }),
             Err(_) => {
                 log.log(&format!("{id}: off (hook set poisoned)"));
                 return false;
@@ -2601,10 +3254,9 @@ fn install_plain_folder_icon(log: &Logger) -> bool {
             // SAFETY: the grid, `BlobMask::layer` and `ImageSource::from` are the unique matches
             // of the structural locator in this image, checked for Win64's arguments, and the
             // layout is what it read for them (and fits the detour's buffers, above).
-            Ok(mut set) => {
-                unsafe { plain_folder_icon::prepare(&mut set, base + g.grid, fns, layout) }
-                    .and_then(|()| set.install_all())
-            }
+            Ok(mut set) => set.install_new(|set| unsafe {
+                plain_folder_icon::prepare(set, base + g.grid, fns, layout)
+            }),
             Err(_) => {
                 log.log(&format!("{id}: off (hook set poisoned)"));
                 return false;
@@ -2722,8 +3374,9 @@ fn install_no_system_badge(log: &Logger) -> bool {
         let installed = match crate::hook::global().lock() {
             // SAFETY: the overlay wrapper and the tray picker are the unique matches of the
             // structural locator in this image, the picker checked for reading its state in `dl`.
-            Ok(mut set) => unsafe { no_system_badge::prepare(&mut set, overlay, tray) }
-                .and_then(|()| set.install_all()),
+            Ok(mut set) => {
+                set.install_new(|set| unsafe { no_system_badge::prepare(set, overlay, tray) })
+            }
             Err(_) => {
                 log.log(&format!("{id}: off (hook set poisoned)"));
                 return false;
@@ -2749,6 +3402,44 @@ fn install_no_system_badge(log: &Logger) -> bool {
                 false
             }
         }
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        let _ = log;
+        false
+    }
+}
+
+/// Lets what lies under the frame show while the animated background does
+/// ([`crate::backdrop`]). Returns whether it is in place.
+fn install_frame_clear(log: &Logger) -> bool {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        let Some(found) = structural().map(|s| &s.targets.frame_draw) else {
+            return false;
+        };
+        let draw = match found {
+            Ok(rva) => *rva,
+            Err(e) => {
+                log.log(&format!("animated background: not on this build ({e})"));
+                return false;
+            }
+        };
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let installed = match crate::hook::global().lock() {
+            // SAFETY: the frame's drawing is the unique match of the structural locator in this
+            // image.
+            Ok(mut set) => set
+                .install_new(|set| unsafe { crate::backdrop::clear::prepare(set, base + draw) })
+                .map_err(|e| e.to_string()),
+            Err(_) => Err("hook set poisoned".into()),
+        };
+        if let Err(e) = &installed {
+            log.log(&format!("animated background: not installed ({e})"));
+        }
+        installed.is_ok()
     }
     #[cfg(not(all(windows, target_arch = "x86_64")))]
     {
@@ -2794,10 +3485,9 @@ fn install_no_mosaic(log: &Logger) -> bool {
         let installed = match crate::hook::global().lock() {
             // SAFETY: the mosaic function and its child function are the unique matches of the
             // structural locator in this image, and the layout is what it read for them.
-            Ok(mut set) => {
-                unsafe { no_mosaic::prepare(&mut set, base + m.func, base + m.child, layout) }
-                    .and_then(|()| set.install_all())
-            }
+            Ok(mut set) => set.install_new(|set| unsafe {
+                no_mosaic::prepare(set, base + m.func, base + m.child, layout)
+            }),
             Err(_) => {
                 log.log(&format!("{id}: off (hook set poisoned)"));
                 return false;
@@ -2824,6 +3514,62 @@ fn install_no_mosaic(log: &Logger) -> bool {
     }
 }
 
+/// BetterSettings' `organizeMenu` (P.76), if the user switched the plugin and the setting on, from
+/// the structural `settings_menu` target. Returns whether it is in place.
+fn install_settings_menu(log: &Logger) -> bool {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        use crate::hooks::settings_menu;
+        use lunacord_transport::config::{Config, Paths};
+        let id = "better_settings: organizeMenu";
+        let paths = Paths::resolve();
+        if !paths.config.is_file() {
+            return false;
+        }
+        let Some(cfg) = Config::load(&paths.config)
+            .ok()
+            .filter(settings_menu::wanted)
+        else {
+            return false;
+        };
+        let Some(found) = structural().map(|s| &s.targets.settings_menu) else {
+            log.log(&format!("{id} off (no structural locators on this build)"));
+            return false;
+        };
+        let found = match found {
+            Ok(found) => found,
+            Err(e) => {
+                log.log(&format!("{id} off (locator missed: {e})"));
+                return false;
+            }
+        };
+        let lang = crate::ui::settings::language(&cfg);
+        let name = lunacord_i18n::Localizer::new(&lang).t("phoenix-settings-menu-user");
+        let name = crate::hooks::element::intern(&name).unwrap_or("User Settings");
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let hook_log: crate::hooks::guard::LogFn =
+            std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
+        // SAFETY: what the structural locator found in this image.
+        match unsafe { settings_menu::install(base, found, name, hook_log) } {
+            Ok(()) => {
+                log.log(&format!("{id} on (rva {:#x})", found.finish_call));
+                true
+            }
+            Err(e) => {
+                log.log(&format!("{id} off ({e})"));
+                false
+            }
+        }
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        let _ = log;
+        false
+    }
+}
+
 /// ViewIcons' copy and save in the media viewer's avatars (P.1), if the user switched the
 /// plugin on, from the structural `avatar_viewer` target. Returns whether it is in place.
 fn install_avatar_viewer(log: &Logger) -> bool {
@@ -2836,7 +3582,11 @@ fn install_avatar_viewer(log: &Logger) -> bool {
         if !paths.config.is_file() {
             return false;
         }
-        if !Config::load(&paths.config).is_ok_and(|cfg| avatar_viewer::wanted(&cfg)) {
+        let Ok(cfg) = Config::load(&paths.config) else {
+            return false;
+        };
+        let unlock = avatar_viewer::wanted(&cfg);
+        if !unlock && !cfg.is_enabled(crate::hooks::role_menu::ID) {
             return false;
         }
         let Some(found) = structural().map(|s| &s.targets.avatar_viewer) else {
@@ -2855,6 +3605,7 @@ fn install_avatar_viewer(log: &Logger) -> bool {
             hide_options: v.hide_options,
             copy: v.copy,
             save: v.save,
+            size: v.size,
         };
         // SAFETY: a null module name returns the host exe's base, mapped for the life of the
         // process.
@@ -2862,8 +3613,10 @@ fn install_avatar_viewer(log: &Logger) -> bool {
         let installed = match crate::hook::global().lock() {
             // SAFETY: the builder is the unique match of the structural locator in this image,
             // and the layout is what it read for the `ViewerStart` it builds.
-            Ok(mut set) => unsafe { avatar_viewer::prepare(&mut set, base + v.build, layout) }
-                .and_then(|()| set.install_all()),
+            Ok(mut set) => set.install_new(|set| unsafe {
+                let open = v.open.map(|open| base + open);
+                avatar_viewer::prepare(set, base + v.build, layout, unlock, open)
+            }),
             Err(_) => {
                 log.log(&format!("{id}: off (hook set poisoned)"));
                 return false;
@@ -2872,8 +3625,8 @@ fn install_avatar_viewer(log: &Logger) -> bool {
         match installed {
             Ok(()) => {
                 log.log(&format!(
-                    "{id}: patched (items +{:#x}, hide options +{:#x}, copy +{:#x}, save +{:#x})",
-                    v.items, v.hide_options, v.copy, v.save
+                    "{id}: patched (items +{:#x}, hide options +{:#x}, copy +{:#x}, save +{:#x}, open {:x?}, size {:x?})",
+                    v.items, v.hide_options, v.copy, v.save, v.open, v.size
                 ));
                 true
             }
@@ -2930,8 +3683,9 @@ fn install_no_unblock_to_jump(
         let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
         let installed = match crate::hook::global().lock() {
             // SAFETY: the target is the unique match of its locator in this image.
-            Ok(mut set) => unsafe { behaviour::prepare_jump(&mut set, base + rva as usize) }
-                .and_then(|()| set.install_all()),
+            Ok(mut set) => {
+                set.install_new(|set| unsafe { behaviour::prepare_jump(set, base + rva as usize) })
+            }
             Err(_) => {
                 log.log(&format!("{id}: off (hook set poisoned)"));
                 return false;
@@ -2996,10 +3750,9 @@ fn install_edit_last_patch(
         let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
         let installed = match crate::hook::global().lock() {
             // SAFETY: the target is the unique match of its locator in this image.
-            Ok(mut set) => {
-                unsafe { deleted_messages::prepare_edit_last(&mut set, base + rva as usize) }
-                    .and_then(|()| set.install_all())
-            }
+            Ok(mut set) => set.install_new(|set| unsafe {
+                deleted_messages::prepare_edit_last(set, base + rva as usize)
+            }),
             Err(_) => {
                 log.log(&format!("{id}: edit-last patch off (hook set poisoned)"));
                 return false;
@@ -3063,15 +3816,14 @@ fn install_emoji_command_patch(
         let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
         let installed = match crate::hook::global().lock() {
             // SAFETY: both targets are the unique matches of their locators in this image.
-            Ok(mut set) => unsafe {
+            Ok(mut set) => set.install_new(|set| unsafe {
                 deleted_messages::prepare_emoji_command(
-                    &mut set,
+                    set,
                     base + found.target.command_step_rva as usize,
                     found.target.twin_step_rva.map(|rva| base + rva as usize),
                     base + found.rva as usize,
                 )
-            }
-            .and_then(|()| set.install_all()),
+            }),
             Err(_) => {
                 log.log(&format!("{id}: +:emoji: patch off (hook set poisoned)"));
                 return false;
@@ -3103,43 +3855,36 @@ fn install_emoji_command_patch(
     }
 }
 
-/// ShowAllMessageButtons (2.3.20), if the user switched it on. Returns whether it is.
-fn install_show_all_message_buttons(
-    log: &Logger,
-    sigs: &[signatures::Signature],
-    text: &[u8],
-    v: &version::ClientVersion,
-) -> bool {
-    #[cfg(target_arch = "x86_64")]
+/// Whether the user switched RoleColorEverywhere on with `voiceUsers` (P.97), and this launch does
+/// not leave it out (`LUNACORD_SKIP=voice_colours`).
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn voice_users_on() -> bool {
+    use lunacord_transport::config::{Config, Paths};
+    let paths = Paths::resolve();
+    !crate::hooks::skip::skipped("voice_colours")
+        && paths.config.is_file()
+        && Config::load(&paths.config).is_ok_and(|cfg| {
+            cfg.is_enabled("role_color_everywhere")
+                && crate::worker::plugin_flag(&cfg, "role_color_everywhere", "voiceUsers", true)
+        })
+}
+
+/// RoleColorEverywhere's voice users (P.97), if the user switched the plugin on with `voiceUsers`,
+/// from the structural `voice_user_row` target. Returns whether it is in place.
+fn install_voice_user_color(log: &Logger) -> bool {
+    #[cfg(all(windows, target_arch = "x86_64"))]
     {
-        use crate::hooks::behaviour;
-        let Some(shift_at) = behaviour::shift_offset_for_build(v.file_version.as_deref()) else {
-            log.log(&format!(
-                "show all message buttons: off (the Shift byte of build {} is not known, 2.5.1)",
-                v.file_version.as_deref().unwrap_or("unknown")
-            ));
-            return false;
-        };
-        use lunacord_transport::config::{Config, Paths};
-        let id = behaviour::SHOW_BUTTONS_ID;
-        let paths = Paths::resolve();
-        if !paths.config.is_file() {
+        use crate::hooks::voice_user_color;
+        let id = voice_user_color::ID;
+        if !voice_users_on() {
             return false;
         }
-        // An unreadable config is already reported by the patches before this one.
-        if !Config::load(&paths.config).is_ok_and(|cfg| behaviour::show_buttons_wanted(&cfg)) {
+        let Some(found) = structural().map(|s| &s.targets.voice_user_row) else {
+            log.log(&format!("{id}: off (no structural locators on this build)"));
             return false;
-        }
-        let scan = crate::hooks::found::Scan {
-            sigs,
-            text,
-            text_rva: v.text_rva,
-            image_len: image_len(),
-            structural: structural(),
-            build: v.file_version.as_deref().unwrap_or(""),
         };
-        let rva = match scan.modifier_update() {
-            Ok(found) => found.rva,
+        let v = match found {
+            Ok(v) => *v,
             Err(e) => {
                 log.log(&format!("{id}: off ({e})"));
                 return false;
@@ -3148,12 +3893,22 @@ fn install_show_all_message_buttons(
         // SAFETY: a null module name returns the host exe's base, mapped for the life of the
         // process.
         let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let hook_log: crate::hooks::guard::LogFn =
+            std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
         let installed = match crate::hook::global().lock() {
-            // SAFETY: the target is the unique match of its locator in this image.
-            Ok(mut set) => {
-                unsafe { behaviour::prepare_show_buttons(&mut set, base + rva as usize, shift_at) }
-                    .and_then(|()| set.install_all())
+            // SAFETY: the row builder and its theme lookup are the matches of the structural
+            // locator in this image, with the arguments and the palette offset it read.
+            Ok(mut set) => unsafe {
+                voice_user_color::prepare(
+                    &mut set,
+                    base + v.builder,
+                    base + v.theme,
+                    v.args,
+                    v.name_at,
+                    hook_log,
+                )
             }
+            .and_then(|()| set.install_all()),
             Err(_) => {
                 log.log(&format!("{id}: off (hook set poisoned)"));
                 return false;
@@ -3161,7 +3916,10 @@ fn install_show_all_message_buttons(
         };
         match installed {
             Ok(()) => {
-                log.log(&format!("{id}: patched"));
+                log.log(&format!(
+                    "{id}: patched (voice user row builder {:#x}, {} arguments, name colour at palette +{:#x})",
+                    v.builder, v.args, v.name_at
+                ));
                 true
             }
             Err(e) => {
@@ -3170,9 +3928,75 @@ fn install_show_all_message_buttons(
             }
         }
     }
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
     {
-        let _ = (log, sigs, text, v);
+        let _ = log;
+        false
+    }
+}
+
+/// The same in Discord's new channel list, whose voice names have a render of their own, from the
+/// structural `voice_name_view` target; the classic list's rows do not depend on it. Returns
+/// whether it is in place.
+fn install_voice_name_view(log: &Logger) -> bool {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        use crate::hooks::voice_name_view;
+        let id = voice_name_view::ID;
+        if !voice_users_on() {
+            return false;
+        }
+        let v = match structural().map(|s| &s.targets.voice_name_view) {
+            Some(Ok(v)) => *v,
+            Some(Err(e)) => {
+                log.log(&format!("{id}: off ({e})"));
+                return false;
+            }
+            None => {
+                log.log(&format!("{id}: off (no structural locators on this build)"));
+                return false;
+            }
+        };
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let hook_log: crate::hooks::guard::LogFn =
+            std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
+        let installed = match crate::hook::global().lock() {
+            // SAFETY: the render and its theme lookup are the matches of the structural locator in
+            // this image, which checked the arguments, the ids and the palette offset there.
+            Ok(mut set) => unsafe {
+                voice_name_view::prepare(
+                    &mut set,
+                    base + v.render,
+                    base + v.theme,
+                    v.name_at,
+                    hook_log,
+                )
+            }
+            .and_then(|()| set.install_all()),
+            Err(_) => {
+                log.log(&format!("{id}: off (hook set poisoned)"));
+                return false;
+            }
+        };
+        match installed {
+            Ok(()) => {
+                log.log(&format!(
+                    "{id}: patched (voice name view {:#x}, name colour at palette +{:#x})",
+                    v.render, v.name_at
+                ));
+                true
+            }
+            Err(e) => {
+                log.log(&format!("{id}: not installed ({e})"));
+                false
+            }
+        }
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        let _ = log;
         false
     }
 }
@@ -3196,6 +4020,10 @@ fn install_member_header(log: &Logger) -> bool {
         if !on {
             return false;
         }
+        if crate::hooks::skip::skipped("member_header") {
+            log.log(&format!("{id}: off (LUNACORD_SKIP)"));
+            return false;
+        }
         let Some(found) = structural().map(|s| &s.targets.member_header) else {
             log.log(&format!("{id}: off (no structural locators on this build)"));
             return false;
@@ -3215,10 +4043,9 @@ fn install_member_header(log: &Logger) -> bool {
         let installed = match crate::hook::global().lock() {
             // SAFETY: the header builder and its theme lookup are the matches of the structural
             // locator in this image, with the arguments it counted.
-            Ok(mut set) => unsafe {
-                member_header::prepare(&mut set, base + h.builder, base + h.theme, h.args, hook_log)
-            }
-            .and_then(|()| set.install_all()),
+            Ok(mut set) => set.install_new(|set| unsafe {
+                member_header::prepare(set, base + h.builder, base + h.theme, h.args, hook_log)
+            }),
             Err(_) => {
                 log.log(&format!("{id}: off (hook set poisoned)"));
                 return false;
@@ -3271,12 +4098,13 @@ fn install_mention_avatars(
             log.log("mention_avatars: off (hook set poisoned)");
             return false;
         };
+        let before = set.len();
         // SAFETY: `scan` and `base` are the running client's.
         let Some(m) = (unsafe { mention_avatars::prepare_configured(log, &mut set, &scan, base) })
         else {
             return false;
         };
-        match set.install_all() {
+        match set.install_since(before) {
             Ok(()) => {
                 mention_avatars::installed(log, m);
                 true
@@ -3334,11 +4162,15 @@ fn install_picture_hook(
                 filled.refused
             ));
         }
+        // EditUsers' pictures are in the settings; its observer copy follows them from here on.
+        crate::hooks::row_ui::start_edits(&cfg);
         // USRBG and Decor fill the model later, from their databases. AlwaysAnimate (P.46)
         // needs the hook without any picture to swap.
         let animate = cfg.is_enabled(cdn::ANIMATE_PLUGIN);
         let swap = !model.is_empty() || cdn::plugins_on(&cfg) || cfg.is_enabled("commands");
-        if !swap && !animate {
+        // StickerServerIcons needs the server icon's detour alone.
+        let icons = cfg.is_enabled(cdn::ICONS_PLUGIN);
+        if !swap && !animate && !icons {
             log.log(&format!("{}: off (no pictures to show)", cdn::ID));
             return false;
         }
@@ -3369,13 +4201,14 @@ fn install_picture_hook(
         if !cdn::attach(shims, model.clone(), hook_log) {
             return false;
         }
-        cdn::set_modes(animate, swap);
+        cdn::set_modes(animate, swap, icons);
         let Ok(mut set) = crate::hook::global().lock() else {
             log.log(&format!("{}: off (hook set poisoned)", cdn::ID));
             return false;
         };
+        let before = set.len();
         let mut on = Vec::new();
-        for builder in cdn::builders(swap, animate) {
+        for builder in cdn::builders(swap, cfg.is_enabled(cdn::EDIT_USERS), animate, icons) {
             let name = builder.name();
             let prepared = match builder.locate(&scan) {
                 // SAFETY: `attach` has the client's allocator; the target is the unique match
@@ -3392,7 +4225,7 @@ fn install_picture_hook(
         if on.is_empty() {
             return false;
         }
-        match set.install_all() {
+        match set.install_since(before) {
             Ok(()) => {
                 let names: Vec<&str> = on.iter().map(|b| b.name()).collect();
                 log.log(&format!("{}: hooked ({})", cdn::ID, names.join(", ")));
@@ -3401,9 +4234,9 @@ fn install_picture_hook(
                 if swap {
                     cdn::mark_hooked(&model, &on);
                     // On a proxy launch USRBG runs in the proxy: its banners come over the pipe
-                    // (#978).
+                    // (#978). The proxy also learns this way that EditUsers' banners can be shown.
                     if on.contains(&cdn::Builder::UserBanner)
-                        && cfg.is_enabled("usrbg")
+                        && (cfg.is_enabled("usrbg") || cfg.is_enabled(cdn::EDIT_USERS))
                         && crate::worker::in_process().is_none()
                     {
                         crate::hooks::picture_feed::start(&|l: &str| log.log(l));
@@ -3487,10 +4320,9 @@ fn install_attachment_size(
         let installed = match crate::hook::global().lock() {
             // SAFETY: the allocator shims and the target are the unique matches of their
             // locators in this image.
-            Ok(mut set) => unsafe {
-                attachment_size::prepare(&mut set, base + formatter.rva as usize, shims, hook_log)
-            }
-            .and_then(|()| set.install_all()),
+            Ok(mut set) => set.install_new(|set| unsafe {
+                attachment_size::prepare(set, base + formatter.rva as usize, shims, hook_log)
+            }),
             Err(_) => {
                 log.log(&format!("{id}: off (hook set poisoned)"));
                 return false;
@@ -3653,6 +4485,69 @@ fn install_volume_booster(
     }
 }
 
+/// VolumeBooster's menu entries follow the client's own sliders at once, if they are on. Returns
+/// whether the detours are in.
+fn install_volume_live(
+    log: &Logger,
+    sigs: &[signatures::Signature],
+    text: &[u8],
+    v: &version::ClientVersion,
+) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use crate::found::VolumeSite;
+        use crate::hooks::volume_live;
+        use crate::ui::voice::ID;
+        use lunacord_transport::config::{Config, Paths};
+        let Ok(cfg) = Config::load(&Paths::resolve().config) else {
+            return false;
+        };
+        let exact = lunacord_plugins::volume_booster::exact::SETTING;
+        let off = cfg.plugins.get(ID).and_then(|t| t.get(exact)?.as_bool()) == Some(false);
+        if !cfg.is_enabled(ID) || off {
+            return false;
+        }
+        let scan = crate::hooks::found::Scan {
+            sigs,
+            text,
+            text_rva: v.text_rva,
+            image_len: image_len(),
+            structural: structural(),
+            build: v.file_version.as_deref().unwrap_or(""),
+        };
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let setter = |site| -> Result<usize, String> {
+            let clamp = scan.volume_load(site).map_err(|e| e.to_string())?;
+            // SAFETY: the clamp is the unique match of its locator in this image.
+            unsafe { volume_live::setter_of(base + clamp.rva as usize) }
+                .ok_or_else(|| "the function of the clamp is not as expected".to_owned())
+        };
+        let installed = setter(VolumeSite::UserClamp).and_then(|user| {
+            let stream = setter(VolumeSite::StreamClamp)?;
+            let mut set = crate::hook::global()
+                .lock()
+                .map_err(|_| "hook set poisoned".to_owned())?;
+            // SAFETY: both are the entries `setter_of` checked.
+            set.install_new(|set| unsafe { volume_live::prepare(set, user, stream) })
+                .map_err(|e| e.to_string())
+        });
+        match &installed {
+            Ok(()) => log.log(&format!("{ID}: the menu entries follow the sliders")),
+            Err(e) => log.log(&format!(
+                "{ID}: a dragged slider shows in the menu entries only once Discord saves it ({e})"
+            )),
+        }
+        installed.is_ok()
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let _ = (log, sigs, text, v);
+        false
+    }
+}
+
 /// UnlockedAvatarZoom (P.56), if the user switched it on: the avatar crop slider's maximum load
 /// reads Lunacord's own value. Returns whether it did.
 fn install_avatar_zoom(
@@ -3799,16 +4694,14 @@ fn voice_user_card_surface(scan: &crate::hooks::found::Scan<'_>, base: usize, lo
     let Some(format) = crate::ui::call_timer::wanted(&config) else {
         return;
     };
-    let found = scan.voice_user_row().and_then(|row| {
-        scan.element_layout()?;
+    let found = scan.element_layout().and_then(|_| {
         Ok((
-            row,
             scan.element_builders()?,
             scan.element_text()?,
             scan.element_styling()?,
         ))
     });
-    let (row, builders, text, styling) = match found {
+    let (builders, text, styling) = match found {
         Ok(found) => found,
         Err(e) => {
             log.log(&format!("call timer: no hover card ({e})"));
@@ -3835,28 +4728,113 @@ fn voice_user_card_surface(scan: &crate::hooks::found::Scan<'_>, base: usize, lo
     let probe = std::env::var_os(voice_user_card::PROBE_VAR).is_some_and(|v| v == "1");
     let out: crate::hooks::guard::LogFn =
         std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
-    let Ok(mut set) = crate::hook::global().lock() else {
-        log.log("call timer: no hover card (hook set poisoned)");
-        return;
-    };
-    // SAFETY: the target is the unique match of its locator in this image, the builders are
-    // the client's own.
-    let placed = unsafe {
-        voice_user_card::prepare(
-            &mut set,
-            base + row.rva as usize,
-            builders,
-            format,
-            probe,
-            out,
-        )
-    }
-    .and_then(|()| set.install_all());
-    match placed {
-        Ok(()) if probe => log.log("call timer: hover card on, argument log on"),
-        Ok(()) => log.log("call timer: hover card on"),
+    match scan.voice_user_row() {
+        Ok(row) => {
+            // SAFETY: the builders are the client's own.
+            let card = unsafe { voice_user_card::Card::new(builders, format, probe, out.clone()) };
+            match voice_row_part(base + row.rva as usize, Box::new(card)) {
+                Ok(()) if probe => log.log("call timer: hover card on, argument log on"),
+                Ok(()) => log.log("call timer: hover card on"),
+                Err(e) => log.log(&format!("call timer: no hover card ({e})")),
+            }
+        }
         Err(e) => log.log(&format!("call timer: no hover card ({e})")),
     }
+    // Discord's new channel list draws its rows elsewhere: each list has its own hook.
+    // SAFETY: as above.
+    let card = unsafe { voice_user_card::Card::new(builders, format, false, out) };
+    log.log(&match voice_row_over(base, card) {
+        Ok(()) => "call timer: hover card in the new channel list on".to_owned(),
+        Err(why) => format!("call timer: no hover card in the new channel list ({why})"),
+    });
+}
+
+/// Places `card` on the layer over the voice rows of Discord's new channel list.
+#[cfg(target_arch = "x86_64")]
+fn voice_row_over(base: usize, card: crate::hooks::voice_user_card::Card) -> Result<(), String> {
+    let over = match crate::structural::layouts().map(|l| &l.voice_row_over) {
+        Some(Ok(over)) => *over,
+        Some(Err(why)) => return Err(why.clone()),
+        None => return Err("no structural layouts".to_owned()),
+    };
+    let mut set = crate::hook::global()
+        .lock()
+        .map_err(|_| "hook set poisoned".to_owned())?;
+    // SAFETY: the render is the unique match of its locator in this image, which read where it
+    // keeps the user there.
+    unsafe { crate::hooks::voice_row_over::prepare(&mut set, base + over.render, over.user, card) }
+        .and_then(|()| set.install_all())
+        .map_err(|e| e.to_string())
+}
+
+/// FakeDeafen's marks on your own voice row (P.98): placed wherever the row builder and the flags
+/// in its record are found, whether the plugin is on or not, as it is switched on without a
+/// restart.
+#[cfg(target_arch = "x86_64")]
+fn voice_mark_surface(scan: &crate::hooks::found::Scan<'_>, base: usize, log: &Logger) {
+    use crate::hooks::voice_mark;
+    if crate::hooks::skip::skipped("voice_mark") {
+        return;
+    }
+    let off = |why: &str| {
+        log.log(&format!(
+            "fake deafen: no marks on your own voice row ({why})"
+        ))
+    };
+    let (row, flags) = match voice_mark::locate(scan, base) {
+        Ok(found) => found,
+        Err(why) => return off(&why),
+    };
+    let out: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    match voice_row_part(row, Box::new(voice_mark::Marks::new(flags, out))) {
+        Ok(()) => log.log(&format!(
+            "fake deafen: marks on your own voice row on (mute +{:#x}, deafen +{:#x})",
+            flags.self_mute, flags.self_deaf
+        )),
+        Err(e) => return off(&e.to_string()),
+    }
+    // Discord's new channel list makes its rows elsewhere, out of the same record.
+    let list = match crate::structural::layouts().map(|l| &l.voice_list_row) {
+        Some(Ok(rva)) => base + rva,
+        miss => {
+            let why = miss.and_then(|m| m.as_ref().err());
+            let why = why.map_or("no structural layouts", String::as_str);
+            return log.log(&format!(
+                "fake deafen: no marks in the new channel list ({why})"
+            ));
+        }
+    };
+    let placed = match crate::hook::global().lock() {
+        // SAFETY: `list` is the unique match of that function's locator in this image.
+        Ok(mut set) => unsafe { crate::hooks::voice_user_row::install_list(&mut set, list) }
+            .and_then(|()| set.install_all())
+            .map_err(|e| e.to_string()),
+        Err(_) => Err("hook set poisoned".to_owned()),
+    };
+    log.log(&match placed {
+        Ok(()) => "fake deafen: marks in the new channel list on".to_owned(),
+        Err(why) => format!("fake deafen: no marks in the new channel list ({why})"),
+    });
+}
+
+/// Adds `part` to the hook on the voice row builder at `target`, placing the hook when it is the
+/// first.
+#[cfg(target_arch = "x86_64")]
+fn voice_row_part(
+    target: usize,
+    part: Box<dyn crate::hooks::voice_user_row::Part>,
+) -> Result<(), crate::hook::HookError> {
+    let failed = |why: &str| crate::hook::HookError::Detour(why.into());
+    let mut set = crate::hook::global()
+        .lock()
+        .map_err(|_| failed("hook set poisoned"))?;
+    // SAFETY: `target` is the unique match of the row builder's locator in this image.
+    unsafe { crate::hooks::voice_user_row::install(&mut set, target) }?;
+    if !crate::hooks::voice_user_row::add(part) {
+        return Err(failed("no room in the voice row's hook"));
+    }
+    set.install_all()
 }
 
 /// The marks after a name in the member list (2.3.13): ForceOwnerCrown's crown and
@@ -3871,6 +4849,7 @@ fn voice_user_card_surface(scan: &crate::hooks::found::Scan<'_>, base: usize, lo
 #[cfg(target_arch = "x86_64")]
 fn member_nodes_surface(base: usize, log: &Logger) -> bool {
     use crate::hooks::member_nodes;
+    use lunacord_plugins::staff_tags;
     use lunacord_transport::config::{Config, Paths};
     // Only where the member list's rows are UI nodes (Discord 2.0.x): 0.1.0.2498's rows are GPUI
     // views, drawn on by the member-row and name-icon surfaces.
@@ -3891,7 +4870,8 @@ fn member_nodes_surface(base: usize, log: &Logger) -> bool {
     let platforms = config.is_enabled("platform_indicators");
     let voice_on = config.is_enabled("user_voice_show")
         && crate::worker::plugin_flag(&config, "user_voice_show", "showInMemberList", true);
-    if !on.force_owner_crown && !on.show_hidden_things && !platforms && !voice_on {
+    let staff = config.is_enabled(staff_tags::PLUGIN_ID);
+    if !on.force_owner_crown && !on.show_hidden_things && !platforms && !voice_on && !staff {
         // Located, so a plugin switched on (after a restart) draws.
         return true;
     }
@@ -3918,6 +4898,9 @@ fn member_nodes_surface(base: usize, log: &Logger) -> bool {
                     },
                     voice_on,
                     in_voice: voice_on && voice.channel_of(user).is_some(),
+                    staff: guild
+                        .filter(|_| staff)
+                        .map(|guild| staff_tags::rank(&names, guild, user)),
                 },
             )
         })
@@ -3942,7 +4925,10 @@ fn member_nodes_surface(base: usize, log: &Logger) -> bool {
             Vec::new()
         };
         let badge = voice_on.then(|| voice.badge_of(user)).flatten();
-        member_nodes::pieces(badge, &marks, &indicators)
+        let tag = staff
+            .then(|| crate::ui::name::staff_tag(&names, staff_tags::Place::MemberList, guild, user))
+            .flatten();
+        member_nodes::pieces(badge, &marks, tag.as_ref(), &indicators)
     });
     let at = |rva: usize| base + rva;
     let fns = member_nodes::NodeFns {
@@ -3950,6 +4936,7 @@ fn member_nodes_surface(base: usize, log: &Logger) -> bool {
         node_new: at(nodes.node_new),
         text_color: at(nodes.text_color),
         push_text: at(nodes.push_text),
+        style: nodes.style.map(at),
         svg: nodes.svg.map(|svg| member_nodes::SvgFns {
             new: at(svg.new),
             push: at(svg.push),
@@ -3980,7 +4967,7 @@ fn member_nodes_surface(base: usize, log: &Logger) -> bool {
     match done {
         Ok(n) => {
             log.log(&format!(
-                "member nodes: on ({n} calls; crown: {}, timeouts: {}, platforms: {platforms}, voice: {voice_on}, icons: {icons})",
+                "member nodes: on ({n} calls; crown: {}, timeouts: {}, platforms: {platforms}, voice: {voice_on}, staff tags: {staff}, icons: {icons})",
                 on.force_owner_crown, on.show_hidden_things
             ));
             true
@@ -3989,100 +4976,6 @@ fn member_nodes_surface(base: usize, log: &Logger) -> bool {
             log.log(&format!("member nodes: off ({e})"));
             false
         }
-    }
-}
-
-/// UserVoiceShow's badge after the recipient's name in the DM list on Discord 2.0.x, where the DM
-/// row builds GPUI `Div`s ([`crate::hooks::dm_name`], Sunbird's voice-indicator on the DM list).
-/// Registered when `user_voice_show` and its `showInMemberList` are on at start, the DM row's name
-/// call is decoded (`dm name` layout) and the element functions (with text, styling and layout)
-/// are found; the `Svg` builders draw the client's icon, else the glyph.
-#[cfg(target_arch = "x86_64")]
-fn dm_name_surface(scan: &crate::hooks::found::Scan<'_>, base: usize, log: &Logger) {
-    use crate::hooks::{dm_name, element, name_marks::NameMark};
-    use lunacord_transport::config::{Config, Paths};
-    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
-    if !config.is_enabled("user_voice_show")
-        || !crate::worker::plugin_flag(&config, "user_voice_show", "showInMemberList", true)
-    {
-        return;
-    }
-    let Some(layouts) = crate::structural::layouts() else {
-        return log.log("dm name: off (no structural layouts)");
-    };
-    let found = match &layouts.dm_name {
-        Ok(found) => found,
-        Err(e) => return log.log(&format!("dm name: off ({e})")),
-    };
-    if found.children != element::CHILDREN {
-        return log.log(&format!(
-            "dm name: off (a Div keeps its children at +{:#x} on this build, not +{:#x})",
-            found.children,
-            element::CHILDREN
-        ));
-    }
-    let builders = scan.element_builders().and_then(|b| {
-        Ok((
-            b,
-            scan.element_text()?,
-            scan.element_styling()?,
-            scan.element_layout()?,
-        ))
-    });
-    let (div, text, styling) = match builders {
-        Ok((div, text, styling, _)) => (div, text, styling),
-        Err(e) => return log.log(&format!("dm name: off ({e})")),
-    };
-    // SAFETY: each address is the unique match of that function's locator in this image, and the
-    // style's layout was located in it.
-    let builders = unsafe {
-        element::Builders::at(
-            base + div.rva as usize,
-            base + div.target.push_child_rva as usize,
-            base + div.target.into_any_rva as usize,
-        )
-        .with_text(base + text.rva as usize)
-        .with_styling(element::Styling::at(
-            base + styling.rva as usize,
-            base + styling.target.interactivity_rva as usize,
-            base + styling.target.default_style_rva as usize,
-            base + styling.target.alloc_rva as usize,
-        ))
-        .with_layout()
-    };
-    let (builders, icons) = match crate::worker::located_icons(base) {
-        Ok(icons) => (builders.with_icons(icons), true),
-        Err(_) => (builders, false),
-    };
-    let voice = lunacord_plugins::user_voice_show::shared_voice();
-    let marks: dm_name::Marks = Box::new(move |user| {
-        voice
-            .badge_of(user)
-            .map(NameMark::from)
-            .into_iter()
-            .collect()
-    });
-    let hook_log: crate::hooks::guard::LogFn =
-        std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
-    // SAFETY: the site, the island and the frame offsets are `lunacord-sigs`' DM row locator's on
-    // this image (Win64 only), and the builders are the client's own.
-    let done = unsafe {
-        dm_name::install(
-            base + found.site,
-            &found.island,
-            found.some,
-            found.user,
-            builders,
-            marks,
-            hook_log,
-        )
-    };
-    match done {
-        Ok(()) => log.log(&format!(
-            "dm name: voice badge on (site +{:#x}, recipient at frame +{:#x}/+{:#x}, icons: {icons})",
-            found.site, found.some, found.user
-        )),
-        Err(e) => log.log(&format!("dm name: off ({e})")),
     }
 }
 
@@ -4200,6 +5093,7 @@ fn install_list_order(
             log.log("lists: order off (hook set poisoned)");
             return false;
         };
+        let before = set.len();
         // Each list: its early detour when this build's table has the signature it was placed
         // by, else a detour placed now.
         let mut placed_now = false;
@@ -4240,7 +5134,7 @@ fn install_list_order(
                 Err(e) => log.log(&format!("pin_dms: forced DM list sync off ({e})")),
             }
         }
-        if placed_now && let Err(e) = set.install_all() {
+        if placed_now && let Err(e) = set.install_since(before) {
             log.log(&format!("lists: order not installed ({e})"));
             return false;
         }
@@ -4287,6 +5181,9 @@ fn shortcut_surface(hooks: &mut crate::hooks::view_wrap::ViewHooks, log: &Logger
         }
     }
     typing::track(hooks, crate::hooks::ProcessMemory);
+    // VoiceMessages in the proxy ends a take when another channel is opened.
+    typing::on_shown(crate::hooks::shown_account::channel_teller());
+    lunacord_plugins::fix_embeds::shown_channel_with(typing::shown_channel);
     let keys = shortcut::Shortcuts::new(std::sync::Arc::new(LazyMenu), typing::shown_channel);
     if !keys.start() {
         return log.log("shortcuts: off, no thread for the keys");
@@ -4324,52 +5221,13 @@ fn restart_key(log: &Logger) {
     log.log("shortcuts: Ctrl+R restarts Phoenix through Lunacord");
 }
 
-/// ImageZoom on the client's media viewer (2.3.18): registered on `Viewer`'s render only when
-/// `image_zoom` is on at start, the build is checked and its viewer layout has something the
-/// callback may do (`hooks::image_zoom::wanted`: the zoom write, confirmed on 0.1.0.2498 by probe
-/// v7). The message menu's zoom window stays the plugin's other way in, on every build.
-#[cfg(target_arch = "x86_64")]
-fn image_zoom_surface(
-    hooks: &mut crate::hooks::view_wrap::ViewHooks,
-    v: &version::ClientVersion,
-    log: &Logger,
-) {
-    use crate::hooks::image_zoom;
-    use crate::ui::image_zoom::Settings;
-    use lunacord_transport::config::{Config, Paths};
-    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
-    let Some(settings) = Settings::from_config(&config) else {
-        return;
-    };
-    // A part left off is marked for the plugin list (#1205).
-    let off = |why: &str| {
-        lunacord_transport::parts::mark_off(lunacord_transport::parts::IMAGE_VIEWER);
-        log.log(&format!("image zoom: viewer off ({why})"));
-    };
-    if let Err(e) = build_checked(v) {
-        return off(&e);
-    }
-    let Some(layout) = image_zoom::for_build(v.file_version.as_deref()) else {
-        return off("no viewer layout for this build, 2.5.1");
-    };
-    if !image_zoom::wanted(&layout) {
-        return off("the zoom write is not confirmed for this build");
-    }
-    let out: crate::hooks::guard::LogFn =
-        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
-    hooks.add(
-        crate::found::View::MediaViewer,
-        image_zoom::ViewerZoom::new(crate::hooks::ProcessMemory, layout, settings, out),
-    );
-    log.log("image zoom: on the media viewer");
-}
-
 /// The built-in plugins whose member list marks need the server that is open.
 #[cfg(target_arch = "x86_64")]
 const OPEN_SERVER_PLUGINS: &[&str] = &[
     "account_panel_server_profile",
     "force_owner_crown",
     "show_hidden_things",
+    "staff_tags",
 ];
 
 /// Where the server list keeps the server that is open, when a plugin that marks the member list
@@ -4481,23 +5339,21 @@ fn install_theme_early(log: &Logger) -> Option<EarlyTheme> {
         crate::ui::themes::refresh_logged(&paths.data.join("themes"), &path, &mut |m| {
             log.log(&format!("{ID}: {m}"))
         });
-        let mut theme = match crate::theme::Theme::at_start(&path) {
-            Ok((theme, problems)) => {
-                for p in problems {
-                    log.log(&format!(
-                        "{ID}: {}: {}: {}",
-                        path.display(),
-                        p.key,
-                        p.reason
-                    ));
-                }
-                theme
-            }
-            Err(e) => {
-                log.log(&format!("{ID}: off ({}: {e})", path.display()));
-                return None;
-            }
-        };
+        // The theme of the hour, when the schedule is on.
+        let path = crate::ui::theme_schedule::path_at_start(
+            &paths.config,
+            &paths.data.join("themes"),
+            &mut |m| log.log(m),
+        );
+        let (mut theme, problems) = crate::theme::Theme::at_start(&path);
+        for p in problems {
+            log.log(&format!(
+                "{ID}: {}: {}: {}",
+                path.display(),
+                p.key,
+                p.reason
+            ));
+        }
         theme.tint = crate::worker::client_tint(&paths.config, log);
         if !path.is_file() {
             log.log(&format!(
@@ -4579,7 +5435,9 @@ fn install_theme_late(log: &Logger, early: Option<EarlyTheme>) -> bool {
                 false
             }
         };
-        crate::worker::apply_background(&theme, log);
+        // Nothing is on the screen of it yet: the live reload follows once something is.
+        let look = crate::backdrop::start(&config, theme.background.as_ref(), log);
+        crate::worker::apply_background(&theme, look.covers, log);
         let background = crate::worker::BACKGROUND_ON.load(std::sync::atomic::Ordering::Relaxed);
         if palette || remap || background {
             crate::worker::watch_theme(path, config, theme);
@@ -4647,8 +5505,9 @@ fn install_palette_accessor(
         std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
     let installed = match crate::hook::global().lock() {
         // SAFETY: the target is the unique match of the accessor's locator in this image.
-        Ok(mut set) => unsafe { prepare(&mut set, base + rva as usize, theme, hook_log) }
-            .and_then(|()| set.install_all()),
+        Ok(mut set) => {
+            set.install_new(|set| unsafe { prepare(set, base + rva as usize, theme, hook_log) })
+        }
         Err(_) => {
             log.log(&format!("{ID}: off (hook set poisoned)"));
             return false;
@@ -4701,7 +5560,7 @@ fn install_colour_remap(
     let installed = match crate::hook::global().lock() {
         // SAFETY: every target is a match of the builder's locator in this image (each starts a
         // function and calls a helper in .text), with the layout told from that helper.
-        Ok(mut set) => unsafe { prepare(&mut set, &targets) }.and_then(|()| set.install_all()),
+        Ok(mut set) => set.install_new(|set| unsafe { prepare(set, &targets) }),
         Err(_) => {
             log.log(&format!("{ID}: off (hook set poisoned)"));
             return false;
@@ -4831,14 +5690,21 @@ fn install_view_wraps(
             crate::worker::dm_pin_surface(&mut hooks, &scan, base, log);
             crate::worker::chat_bar_surface(&mut hooks, &scan, base, log);
             crate::worker::character_counter_surface(&mut hooks, &scan, base, log);
+            crate::worker::draft_surface(&mut hooks, log);
             crate::worker::typing_surface(&mut hooks, &scan, base, log);
             crate::worker::typing_row_surface(&mut hooks, &scan, base, log);
             crate::worker::streamer_mode_surface(&mut hooks, &scan, base, log);
+            crate::worker::go_live_surface(&scan, base, log);
         }
         crate::worker::startup_splash_surface(&scan, base, log);
         let member_nodes_on = member_nodes_surface(base, log);
-        dm_name_surface(&scan, base, log);
-        image_zoom_surface(&mut hooks, v, log);
+        crate::worker::dm_name_surface(&scan, base, log);
+        crate::worker::image_zoom_surface(
+            &mut hooks,
+            v.file_version.as_deref(),
+            build_checked(v),
+            log,
+        );
         shortcut_surface(&mut hooks, log);
         if avatar_known {
             avatar_surface(&mut hooks, &scan, base, log);
@@ -4875,11 +5741,13 @@ fn install_view_wraps(
         // (Stable 2.0.101989 started without one, and without the time on the voice panel).
         crate::worker::call_timer_surface(&mut hooks, &scan, base, log);
         crate::worker::account_profile_surface(&mut hooks, &scan, base, log);
+        crate::worker::shown_account_surface(&mut hooks, log);
         // The plugins' buttons beside mute and deafen (#1159): pinned onto the panel stack, which
         // needs no settings page either.
         crate::worker::panel_buttons_surface(&mut hooks, &scan, base, log);
         // Not a view: its own inline hook.
         voice_user_card_surface(&scan, base, log);
+        voice_mark_surface(&scan, base, log);
         let rail_wanted = crate::worker::rail_wanted();
         let open_server = open_server_target(log);
         if hooks.is_empty() && !rail_wanted && open_server.is_none() {
@@ -4889,6 +5757,7 @@ fn install_view_wraps(
             log.log("view wrap: off (hook set poisoned)");
             return false;
         };
+        let before = set.len();
         let locate = |view| match (&row, view) {
             (crate::hooks::message_row::RowTarget::Structural(layout), View::MessageRow)
                 if layout.render < image_len() as usize =>
@@ -4944,11 +5813,6 @@ fn install_view_wraps(
             &status,
         );
         lunacord_transport::parts::set_current(status);
-        // SAFETY: `scan` and `base` describe this running image.
-        #[cfg(all(windows, target_arch = "x86_64"))]
-        if unsafe { crate::hooks::hover_bar::prepare(log, &mut set, &scan, base) } {
-            on.push("hover_bar");
-        }
         // Before the detours go live: the chat bar is drawn beside the client's button row from
         // the first frame, and over the composer only on a build where that row is not hooked.
         if on.contains(&View::ComposerButtons.signature()) {
@@ -4969,12 +5833,25 @@ fn install_view_wraps(
         if on.is_empty() {
             return false;
         }
-        match set.install_all() {
+        match set.install_since(before) {
             Ok(()) => {
                 log.log(&format!("view wrap: on ({})", on.join(", ")));
-                if on.contains(&"hover_bar") {
-                    crate::ui::row_ui::set_native_translate(true);
-                    log.log("hover bar: Translate button on");
+                if rail_on {
+                    crate::hooks::server_row::installed(log);
+                }
+                // Install optional toolbar hooks separately. The verified row and menu
+                // hooks stay active even if the toolbar cannot be installed.
+                let before_toolbar = set.len();
+                if on.contains(&View::MessageRow.signature())
+                    // SAFETY: the scan describes the running image.
+                    && unsafe { crate::hooks::toolbar::prepare(log, &mut set, &scan, base) }
+                {
+                    match set.install_since(before_toolbar) {
+                        Ok(()) => crate::hooks::toolbar::activate(),
+                        Err(error) => {
+                            log.log(&format!("translate: toolbar install failed ({error})"));
+                        }
+                    }
                 }
                 // The rows now say what was deleted or edited, so the plugin running in this
                 // process stops writing it into the messages' text; and they show
@@ -5021,6 +5898,7 @@ fn install_view_wraps(
                     {
                         crate::hooks::timezones::start();
                     }
+                    crate::ui::restart::message_rows_are_in();
                     lunacord_plugins::message_logger::shared_marks().show_in_rows();
                     // In this process the plugin learns here that the client keeps your own
                     // deleted messages (on the proxy transport, with the marks' subscription).
@@ -5035,9 +5913,10 @@ fn install_view_wraps(
                     }
                     lunacord_plugins::translate::shared_translations().show_in_rows();
                     lunacord_plugins::message_link_embeds::shared_previews().show_in_rows();
-                    if crate::worker::ROW_IMAGES.load(std::sync::atomic::Ordering::Relaxed) {
-                        lunacord_plugins::fake_nitro_view::shared_view().show_images();
-                    }
+                    lunacord_plugins::message_link_embeds::shared_previews().redraw_with(|id| {
+                        crate::hooks::row_ui::redraw_at(id, std::time::Instant::now());
+                    });
+                    crate::hooks::fake_pictures::start();
                 }
                 true
             }
@@ -5114,7 +5993,7 @@ fn locate_structural(log: &Logger, v: &version::ClientVersion, pristine: Option<
     for line in s.report() {
         log.log(&line);
     }
-    crate::structural::set_current(s);
+    crate::structural::set_current(s, v.file_version.as_deref().unwrap_or(""));
 }
 
 /// `SizeOfImage` of the host exe, 0 when unreadable (every locator then fails as out of image).

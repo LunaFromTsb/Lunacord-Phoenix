@@ -4,11 +4,15 @@
 //! No setter of the client is called: a field is a tag and a value at a fixed place. The offsets
 //! and each field's unset tag come from the client's own `StyleRefinement::default`, which the
 //! `element_layout` signature matches whole, so a build that moves one misses
-//! ([`crate::found::ElementLayout`]); what each field means comes from the client's own
+//! ([`crate::found::ElementLayout`]). The structural locator finds that function wherever the
+//! fields sit, so a build it is found on must also decode to these offsets ([`moved`],
+//! `crate::div_layout`). What each field means comes from the client's own
 //! style-to-CSS function. On top of that [`write()`] writes nothing unless every field it is about
 //! to write still holds its unset tag.
 //!
 //! **Not run on Phoenix** (2.5.1).
+
+use lunacord_sigs::locate::gpui_layout::StyleOffsets;
 
 /// Size of a `StyleRefinement`; its alignment is 8.
 const SIZE: usize = 0x280;
@@ -57,7 +61,10 @@ impl Hsla {
 /// A width, a height or a margin.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Length {
+    /// Pixels at Discord's 100 % zoom, written as rems ([`ZOOM_REM`]).
     Px(f32),
+    /// Pixels as drawn, whatever the zoom: a size taken from the window itself.
+    Dpx(f32),
     /// A part of the parent's (`1.0` is all of it).
     Fraction(f32),
     Auto,
@@ -135,6 +142,11 @@ pub struct Border {
 }
 
 /// What to set on a `Div`; a `None` (or `false`) leaves the client's default.
+///
+/// Every length is in pixels at Discord's 100 % zoom and is written as rems, so it follows the
+/// zoom as the client's own sizes do (Stable 2.0.101989 and Canary 2.0.102113 multiply theirs by
+/// the zoom before they write them): pixels stayed as they were while everything around them grew
+/// or shrank. The exceptions are [`Length::Dpx`], [`Style::as_drawn`] and a hairline border.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Style {
     /// `display: flex` along this axis.
@@ -156,6 +168,7 @@ pub struct Style {
     pub min_width: Option<Length>,
     /// The least and the most height (2.4.10: a modal's panel and its scrolling body).
     pub min_height: Option<Length>,
+    pub max_width: Option<Length>,
     pub max_height: Option<Length>,
     /// What does not fit scrolls up and down (`overflow-y: scroll`); the wheel moves it only on a
     /// block with an id ([`crate::hooks::element::Block::id`]), else it is only cut off.
@@ -177,6 +190,10 @@ pub struct Style {
     pub text_color: Option<Hsla>,
     /// In pixels, inherited by the text inside.
     pub text_size: Option<f32>,
+    /// The height of each line of the text inside, in pixels, inherited by it.
+    pub text_line: Option<f32>,
+    /// The text's weight (400 regular, 600 semibold), inherited by the text inside.
+    pub text_weight: Option<f32>,
     /// From 0 (invisible) to 1; inherited by everything inside (2.4.9's motion fades with it).
     pub opacity: Option<f32>,
     /// A line through the text inside, in the text's colour, 1 px.
@@ -187,9 +204,16 @@ pub struct Style {
     /// interactivity, found live on 0.1.0.2208 (2.3.24 probe). Not a style field: it is set by
     /// `Builders::block`, which needs the style functions for it.
     pub blocks_hits: bool,
+    /// The lengths are pixels as drawn, not at 100 % zoom: they come from sizes the client has
+    /// already multiplied by the zoom.
+    pub as_drawn: bool,
 }
 
+/// `Option<FontWeight>`, a `f32` as GPUI keeps it.
+const FONT_WEIGHT: usize = 0x30;
 const FONT_SIZE: usize = 0x38;
+/// `Option<DefiniteLength>`: the height of a line (`StyleOffsets::line_height`).
+const LINE_HEIGHT: usize = 0x58;
 const TEXT_COLOR: usize = 0x88;
 const GROW: usize = 0xf0;
 const SHRINK: usize = 0xf8;
@@ -218,6 +242,7 @@ const HEIGHT: usize = 0x1f0;
 /// 0.1.0.2208 (ken, 2026-12-03: a panel's height capped by the one, its overflow cut by the
 /// other).
 const MIN_HEIGHT: usize = 0x200;
+const MAX_WIDTH: usize = 0x208;
 const MAX_HEIGHT: usize = 0x210;
 /// `min_size.width`: the word before `min_size.height`, as `size.width` is before `size.height`
 /// (`size` at 0x1e8, `min_size` at 0x1f8, `max_size` at 0x208, each `{ width, height }`).
@@ -245,13 +270,75 @@ const ALIGN: usize = 0x279;
 const JUSTIFY: usize = 0x27c;
 const CURSOR: usize = 0x27d;
 
+/// The first field a build lays out elsewhere than [`write`] writes it, from its decoded style
+/// ([`StyleOffsets`]). One the locators could not read there says nothing: its neighbours do.
+pub fn moved(at: &StyleOffsets) -> Option<String> {
+    let strike = at.strikethrough.map(|line| line.at);
+    let thickness = at.strikethrough.map(|line| line.at + line.thickness);
+    let single = [
+        ("whole size", Some(at.bytes), SIZE),
+        ("font size", Some(at.font_size), FONT_SIZE),
+        ("font weight", at.font_weight, FONT_WEIGHT),
+        ("text colour", Some(at.text_color), TEXT_COLOR),
+        ("flex grow", at.flex_grow, GROW),
+        ("flex shrink", Some(at.flex_shrink), SHRINK),
+        ("opacity", Some(at.opacity), OPACITY),
+        ("strike-through", strike, STRIKE),
+        ("strike thickness", thickness, STRIKE_THICKNESS),
+        ("background", Some(at.background), BACKGROUND),
+        ("overflow x", Some(at.overflow_x), OVERFLOW_X),
+        ("overflow y", Some(at.overflow_y), OVERFLOW_Y),
+        ("border colour", Some(at.border_color), BORDER_COLOR),
+        ("position", Some(at.position), POSITION),
+        ("flex wrap", Some(at.flex_wrap), WRAP),
+        ("display", Some(at.display), DISPLAY),
+        ("flex direction", Some(at.flex_direction), DIRECTION),
+        ("align items", Some(at.align_items), ALIGN),
+        ("justify content", Some(at.justify_content), JUSTIFY),
+        ("cursor", Some(at.mouse_cursor), CURSOR),
+    ];
+    let single = single
+        .into_iter()
+        .filter_map(|(name, at, ours)| Some((name, at?, ours)));
+    let groups: [(&str, &[usize], &[usize]); 9] = [
+        ("border widths", &at.border_widths, &BORDER_WIDTHS),
+        ("corner radii", &at.corner_radii, &RADII),
+        ("padding", &at.padding, &PADDING),
+        ("margin", &at.margin, &MARGIN),
+        ("insets", &at.inset, &INSETS),
+        ("gap", &at.gap, &GAPS),
+        ("size", &at.size, &[WIDTH, HEIGHT]),
+        ("min size", &at.min_size, &[MIN_WIDTH, MIN_HEIGHT]),
+        ("max size", &at.max_size, &[MAX_WIDTH, MAX_HEIGHT]),
+    ];
+    let groups = groups.into_iter().flat_map(|(name, at, ours)| {
+        let pairs = at.iter().zip(ours);
+        pairs.map(move |(&at, &ours)| (name, at, ours))
+    });
+    single
+        .chain(groups)
+        .find(|(_, at, ours)| at != ours)
+        .map(|(name, at, ours)| {
+            format!("the style's {name} is {at:#x}, Lunacord Phoenix's is {ours:#x}")
+        })
+}
+
+/// `Option<WhiteSpace>`, one byte (`StyleOffsets::white_space`); `Nowrap` is 1.
+const WHITE_SPACE: usize = 0xcd;
+const NOWRAP: u8 = 1;
 const FLEX: u8 = 1;
 const WRAPPING: u8 = 1;
 const POINTING: u8 = 5;
 /// The unset one-byte enum.
 const NO_ENUM: u8 = 0xff;
-/// Unit of every length written here, and "set" of an `Option<f32>` or `Option<Hsla>`.
+/// The units of a length: pixels as drawn, and rems.
 const PIXELS: u32 = 0;
+const REMS: u32 = 1;
+/// A rem at Discord's 100 % zoom, in pixels; the client's zoom changes the rem.
+pub const ZOOM_REM: f32 = 16.0;
+/// The widest border that stays as thin at every zoom: a hairline.
+const HAIRLINE: f32 = 1.0;
+/// "Set" of an `Option<f32>` or `Option<Hsla>`.
 const SOME: u32 = 1;
 const FRACTION: u32 = 2;
 const AUTO: u32 = u32::MAX;
@@ -298,7 +385,8 @@ fn words(at: usize, unset: u32, tag: u32, values: &[f32]) -> Field {
 
 fn length(at: usize, length: Length) -> Field {
     let (tag, value) = match length {
-        Length::Px(px) => (PIXELS, px),
+        Length::Px(px) => (REMS, px / ZOOM_REM),
+        Length::Dpx(px) => (PIXELS, px),
         Length::Fraction(part) => (FRACTION, part),
         Length::Auto => (AUTO, 0.0),
     };
@@ -312,6 +400,18 @@ fn parts(color: Hsla) -> [f32; 4] {
 impl Style {
     fn fields(&self) -> Vec<Field> {
         let mut fields = Vec::new();
+        let unit = |px: f32| match self.as_drawn {
+            true => (PIXELS, px),
+            false => (REMS, px / ZOOM_REM),
+        };
+        let absolute = |at: usize, unset: u32, px: f32| {
+            let (tag, value) = unit(px);
+            words(at, unset, tag, &[value])
+        };
+        let length = |at: usize, l: Length| match l {
+            Length::Px(px) if self.as_drawn => length(at, Length::Dpx(px)),
+            l => length(at, l),
+        };
         if let Some(direction) = self.flex {
             fields.push(byte(DISPLAY, FLEX));
             fields.push(byte(DIRECTION, direction as u8));
@@ -340,11 +440,11 @@ impl Style {
                 .map(|v| words(OPACITY, NONE, SOME, &[v.clamp(0.0, 1.0)])),
         );
         if let Some(gap) = self.gap {
-            fields.extend(GAPS.map(|at| words(at, NO_DEFINITE, PIXELS, &[gap])));
+            fields.extend(GAPS.map(|at| absolute(at, NO_DEFINITE, gap)));
         }
         if let Some(padding) = self.padding {
             let sides = PADDING.into_iter().zip(padding.sides());
-            fields.extend(sides.map(|(at, px)| words(at, NO_DEFINITE, PIXELS, &[px])));
+            fields.extend(sides.map(|(at, px)| absolute(at, NO_DEFINITE, px)));
         }
         if let Some(margin) = self.margin {
             let sides = MARGIN.into_iter().zip(margin.sides());
@@ -364,6 +464,7 @@ impl Style {
         fields.extend(self.width.map(|w| length(WIDTH, w)));
         fields.extend(self.min_width.map(|w| length(MIN_WIDTH, w)));
         fields.extend(self.min_height.map(|h| length(MIN_HEIGHT, h)));
+        fields.extend(self.max_width.map(|w| length(MAX_WIDTH, w)));
         fields.extend(self.max_height.map(|h| length(MAX_HEIGHT, h)));
         if self.scroll_y {
             fields.push(byte(OVERFLOW_Y, SCROLL));
@@ -390,16 +491,21 @@ impl Style {
             });
         }
         if let Some(border) = self.border {
-            fields.extend(BORDER_WIDTHS.map(|at| words(at, NO_ABSOLUTE, PIXELS, &[border.width])));
+            let (tag, width) = if border.width <= HAIRLINE {
+                (PIXELS, border.width)
+            } else {
+                unit(border.width)
+            };
+            fields.extend(BORDER_WIDTHS.map(|at| words(at, NO_ABSOLUTE, tag, &[width])));
             fields.push(words(BORDER_COLOR, NONE, SOME, &parts(border.color)));
         }
         if let Some(radius) = self.radius {
-            fields.extend(RADII.map(|at| words(at, NO_ABSOLUTE, PIXELS, &[radius])));
+            fields.extend(RADII.map(|at| absolute(at, NO_ABSOLUTE, radius)));
         }
         if let Some(corners) = self.corners {
             // GPUI's `Corners`: top left, top right, bottom right, bottom left.
             for (at, px) in RADII.into_iter().zip(corners) {
-                fields.push(words(at, NO_ABSOLUTE, PIXELS, &[px]));
+                fields.push(absolute(at, NO_ABSOLUTE, px));
             }
         }
         fields.extend(
@@ -408,7 +514,15 @@ impl Style {
         );
         fields.extend(
             self.text_size
-                .map(|px| words(FONT_SIZE, NO_ABSOLUTE, PIXELS, &[px])),
+                .map(|px| absolute(FONT_SIZE, NO_ABSOLUTE, px)),
+        );
+        fields.extend(
+            self.text_line
+                .map(|px| absolute(LINE_HEIGHT, NO_DEFINITE, px)),
+        );
+        fields.extend(
+            self.text_weight
+                .map(|w| words(FONT_WEIGHT, NONE, SOME, &[w])),
         );
         fields
     }
@@ -452,6 +566,16 @@ pub unsafe fn write(into: *mut u8, style: &Style) -> bool {
         }
     }
     true
+}
+
+/// Keeps the text inside on one line (`white-space: nowrap`). Apart from [`write()`]: what this
+/// client leaves in an unset one is not known, and a byte of plain data is safe to set over it.
+///
+/// # Safety
+/// As [`write()`].
+pub unsafe fn set_nowrap(into: *mut u8) {
+    // SAFETY: inside the style, by the caller's contract.
+    unsafe { into.add(WHITE_SPACE).write(NOWRAP) };
 }
 
 /// Whether the `StyleRefinement` at `from` sets a text colour of its own.
@@ -505,6 +629,7 @@ fn describe_length(bytes: &[u8], at: usize) -> String {
     let value = f32::from_le_bytes(value.try_into().unwrap_or_default());
     match tag {
         PIXELS => format!("{value}px"),
+        REMS => format!("{value}rem"),
         FRACTION => format!("{value} of parent"),
         AUTO => "auto".into(),
         NO_LENGTH => "unset".into(),
@@ -512,6 +637,16 @@ fn describe_length(bytes: &[u8], at: usize) -> String {
     }
 }
 
+/// The width a style sets in pixels; `None` for another unit or none.
+pub fn width_in(style: &[u8]) -> Option<f32> {
+    let word = |at: usize| Some(u32::from_le_bytes(style.get(at..at + 4)?.try_into().ok()?));
+    let value = f32::from_bits(word(WIDTH + 4)?);
+    match word(WIDTH)? {
+        PIXELS => Some(value),
+        REMS => Some(value * ZOOM_REM),
+        _ => None,
+    }
+}
 /// The layout fields of the `StyleRefinement` read into `bytes`, as one line for the log
 /// (SpotifyControls: which element the card went above): position, display and direction,
 /// insets (top right bottom left), width, height, margins and grow.
@@ -588,9 +723,16 @@ pub(crate) mod stand_in {
             .then(|| float_at(style, BACKGROUND_COLOR + 12))
     }
 
-    /// A style's left padding in pixels, if it is set.
+    /// A style's right padding in pixels at 100 % zoom, if it is set.
+    pub fn padding_right(style: &[u8]) -> Option<f32> {
+        (word_at(style, PADDING[1]) != NO_DEFINITE)
+            .then(|| float_at(style, PADDING[1] + 4) * ZOOM_REM)
+    }
+
+    /// A style's left padding in pixels at 100 % zoom, if it is set.
     pub fn padding_left(style: &[u8]) -> Option<f32> {
-        (word_at(style, PADDING[3]) != NO_DEFINITE).then(|| float_at(style, PADDING[3] + 4))
+        (word_at(style, PADDING[3]) != NO_DEFINITE)
+            .then(|| float_at(style, PADDING[3] + 4) * ZOOM_REM)
     }
 
     /// # Safety
@@ -600,13 +742,13 @@ pub(crate) mod stand_in {
             // SAFETY: every offset below is inside the style.
             unsafe { at.add(offset).cast::<u32>().write_unaligned(value) }
         };
-        for offset in PADDING.into_iter().chain(GAPS) {
+        for offset in PADDING.into_iter().chain(GAPS).chain([LINE_HEIGHT]) {
             word(offset, NO_DEFINITE);
         }
         for offset in MARGIN
             .into_iter()
             .chain(INSETS)
-            .chain([WIDTH, HEIGHT, MIN_WIDTH, MIN_HEIGHT, MAX_HEIGHT])
+            .chain([WIDTH, HEIGHT, MIN_WIDTH, MIN_HEIGHT, MAX_WIDTH, MAX_HEIGHT])
         {
             word(offset, NO_LENGTH);
         }
@@ -712,6 +854,7 @@ mod tests {
             height: Some(Length::Auto),
             min_width: Some(Length::Px(0.0)),
             min_height: Some(Length::Px(0.0)),
+            max_width: Some(Length::Fraction(0.8)),
             max_height: Some(Length::Fraction(0.9)),
             scroll_y: true,
             clip: false,
@@ -720,10 +863,66 @@ mod tests {
             radius: Some(12.0),
             text_color: Some(color),
             text_size: Some(14.0),
+            text_line: Some(16.0),
+            text_weight: Some(600.0),
             opacity: Some(0.25),
             strike: false,
             pointer: true,
             blocks_hits: false,
+            as_drawn: false,
+        }
+    }
+
+    #[test]
+    fn a_width_is_read_back_in_pixels_only() {
+        for (width, read) in [
+            (Some(Length::Px(406.0)), Some(406.0)),
+            (Some(Length::Dpx(406.0)), Some(406.0)),
+            (Some(Length::Fraction(1.0)), None),
+            (Some(Length::Auto), None),
+            (None, None),
+        ] {
+            let mut style = fresh();
+            let wide = Style {
+                width,
+                ..Style::default()
+            };
+            // SAFETY: a stand-in `StyleRefinement`.
+            assert!(unsafe { write(style.0.as_mut_ptr(), &wide) });
+            assert_eq!(width_in(&style.0), read, "{width:?}");
+        }
+        assert_eq!(width_in(&[]), None);
+    }
+    #[test]
+    fn a_hairline_and_sizes_as_drawn_do_not_follow_the_zoom() {
+        let color = Hsla::rgb(0, 1.0);
+        let mut style = fresh();
+        let hairline = Style {
+            border: Some(Border { width: 1.0, color }),
+            width: Some(Length::Dpx(40.0)),
+            height: Some(Length::Px(40.0)),
+            ..Style::default()
+        };
+        // SAFETY: a stand-in `StyleRefinement`.
+        assert!(unsafe { write(style.0.as_mut_ptr(), &hairline) });
+        for (at, tag, value) in [(0x110, 0, 1.0), (WIDTH, 0, 40.0), (HEIGHT, 1, 2.5)] {
+            assert_eq!(
+                (word(&style, at), float(&style, at + 4)),
+                (tag, value),
+                "{at:#x}"
+            );
+        }
+        let mut style = fresh();
+        let measured = Style {
+            radius: Some(8.0),
+            margin: Some(Edges::all(2.0)),
+            as_drawn: true,
+            ..Style::default()
+        };
+        // SAFETY: as above.
+        assert!(unsafe { write(style.0.as_mut_ptr(), &measured) });
+        for (at, value) in [(RADII[0], 8.0), (MARGIN[0], 2.0)] {
+            assert_eq!((word(&style, at), float(&style, at + 4)), (0, value));
         }
     }
 
@@ -751,24 +950,27 @@ mod tests {
             (GROW, 1, 1.0),
             (SHRINK, 1, 0.0),
             (OPACITY, 1, 0.25),
-            (0x1b8, 0, 8.0),
-            (0x1c0, 0, 8.0),
-            (0x198, 0, 1.0),
-            (0x1a0, 0, 2.0),
-            (0x1a8, 0, 3.0),
-            (0x1b0, 0, 4.0),
-            (0x218, 0, 6.0),
-            (0x220, 0, 5.0),
+            // Lengths in rems: a 16th of a pixel at 100 % zoom.
+            (0x1b8, 1, 0.5),
+            (0x1c0, 1, 0.5),
+            (0x198, 1, 1.0 / 16.0),
+            (0x1a0, 1, 2.0 / 16.0),
+            (0x1a8, 1, 3.0 / 16.0),
+            (0x1b0, 1, 4.0 / 16.0),
+            (0x218, 1, 6.0 / 16.0),
+            (0x220, 1, 5.0 / 16.0),
             (WIDTH, 2, 1.0),
             (HEIGHT, u32::MAX, 0.0),
-            (MIN_WIDTH, 0, 0.0),
-            (MIN_HEIGHT, 0, 0.0),
+            (MIN_WIDTH, 1, 0.0),
+            (MIN_HEIGHT, 1, 0.0),
+            (MAX_WIDTH, 2, 0.8),
             (MAX_HEIGHT, 2, 0.9),
-            (0x110, 0, 1.5),
-            (0x128, 0, 1.5),
-            (0x130, 0, 12.0),
-            (0x148, 0, 12.0),
-            (FONT_SIZE, 0, 14.0),
+            (0x110, 1, 1.5 / 16.0),
+            (0x128, 1, 1.5 / 16.0),
+            (0x130, 1, 0.75),
+            (0x148, 1, 0.75),
+            (FONT_SIZE, 1, 0.875),
+            (FONT_WEIGHT, 1, 600.0),
         ] {
             assert_eq!(
                 (word(&style, at), float(&style, at + 4)),
@@ -832,11 +1034,11 @@ mod tests {
         // SAFETY: a fresh refinement of `SIZE` bytes.
         assert!(unsafe { write(style.0.as_mut_ptr(), &s) });
         assert_eq!(style.0[POSITION], ABSOLUTE);
-        assert_eq!((word(&style, 0x1c8), float(&style, 0x1cc)), (0, 4.0));
+        assert_eq!((word(&style, 0x1c8), float(&style, 0x1cc)), (1, 0.25));
         assert_eq!(word(&style, 0x1d0), NO_LENGTH, "the right edge stays unset");
-        assert_eq!((word(&style, 0x1e0), float(&style, 0x1e4)), (0, -8.0));
+        assert_eq!((word(&style, 0x1e0), float(&style, 0x1e4)), (1, -0.5));
         assert_eq!(
-            RADII.map(|at| float(&style, at + 4)),
+            RADII.map(|at| float(&style, at + 4) * ZOOM_REM),
             [2.0, 30.0, 30.0, 30.0]
         );
         // A position the client set already is left alone, and so is the rest of the style.

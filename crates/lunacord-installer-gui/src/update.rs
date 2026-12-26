@@ -110,6 +110,14 @@ pub fn at_start(mode: &Mode) -> Vec<Note> {
             to: a.to,
         });
     }
+    // An update another start is putting in replaces this very program: wait for it and open the
+    // new window. One that takes too long does not keep the window closed.
+    if u.being_applied()
+        && u.wait_applied()
+        && std::process::Command::new(this_exe()).spawn().is_ok()
+    {
+        std::process::exit(0);
+    }
     if !auto_enabled(mode) {
         return notes;
     }
@@ -122,7 +130,7 @@ pub fn at_start(mode: &Mode) -> Vec<Note> {
 /// Install the downloaded, verified update if there is one: the setup or the new window takes
 /// over and this process exits. `Err`: why it could not be installed (the window stays open).
 fn apply_ready(u: &Updater<'_>) -> Result<(), String> {
-    let Ok(Some((_, file))) = u.ready() else {
+    let Ok(Some((p, file))) = u.ready() else {
         return Ok(());
     };
     let autostart = Env::system()
@@ -133,10 +141,14 @@ fn apply_ready(u: &Updater<'_>) -> Result<(), String> {
     };
     let restart = || {
         let env = Env::system()?;
-        lunacord_installer::uninstall::stop_proxies(&env, &RealSystem).map(|_| ())
+        lunacord_installer::uninstall::restart_proxies(&env, &RealSystem)
+    };
+    // Another start is installing it: this window waits for it or opens as it is ([`at_start`]).
+    let Some(lock) = u.lock(&p) else {
+        return Ok(());
     };
     let _ = u.begin_apply();
-    match update::execute(&actions, &restart) {
+    match update::execute(&actions, lock, &restart) {
         Ok(true) => std::process::exit(0),
         Ok(false) => Ok(()),
         Err(e) => {
@@ -156,17 +168,32 @@ pub fn install_now(mode: &Mode) -> Result<(), String> {
     apply_ready(&Updater::system(&mode.paths().data, &proxy_exe(), &fetch))
 }
 
+/// Lets a downloaded update read the client before it is put in ([`lunacord_installer::warm`]).
+fn read_ahead(u: &Updater<'_>, clients: &[std::path::PathBuf]) {
+    use lunacord_installer::{discover::discover_with, warm};
+    let exes = warm::clients(
+        &discover_with(clients),
+        &lunacord_loader::check::recent_exes(),
+    );
+    warm::before_update(u, &exes);
+}
+
 /// Once the window is open: check (at most once an hour) and download in the background.
 pub fn check_in_background(backend: &Backend) {
     if backend.mode.is_dry() || !auto_enabled(&backend.mode) {
         return;
     }
     let data = backend.mode.paths().data;
+    let clients =
+        Config::load(&backend.mode.paths().config).map_or_else(|_| Vec::new(), |c| c.clients);
     backend.spawn_job("update-check", move || {
         let fetch = HttpFetch;
         let u = Updater::system(&data, &proxy_exe(), &fetch);
         match u.check(update::now(), false) {
-            Ok(Checked::Ready(p)) => Some(Msg::Update(Note::Ready(p.version))),
+            Ok(Checked::Ready(p)) => {
+                read_ahead(&u, &clients);
+                Some(Msg::Update(Note::Ready(p.version)))
+            }
             Ok(Checked::Manual { version, page }) => {
                 Some(Msg::Update(Note::Manual { version, page }))
             }

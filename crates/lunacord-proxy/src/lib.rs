@@ -5,6 +5,8 @@
 //! the account state and the plugin [`lunacord_plugin_runtime::Chain`]. [`server`] accepts
 //! `CONNECT`, [`rest`] and [`gateway`] run Discord's traffic through the engine.
 
+pub mod bypass;
+pub mod bypass_voice;
 pub mod ca;
 pub mod codec;
 pub mod dev;
@@ -13,9 +15,13 @@ pub mod gateway;
 pub mod hostnet;
 pub mod ipc;
 pub mod live;
+#[cfg(windows)]
+mod media;
 pub mod message_relay;
+pub mod mic_relay;
 pub mod modal_relay;
 pub mod multipart;
+pub mod peer;
 pub mod pool;
 pub mod process;
 pub mod profile_cache;
@@ -25,6 +31,8 @@ pub mod server;
 pub mod timers;
 pub mod timing;
 pub mod trust;
+pub mod voice_record;
+pub mod voice_replay;
 
 pub use lunacord_transport::{DispatchResult, Effects, Engine, RequestOutcome, SendResult};
 pub use lunacord_transport::{account, config, host, queued_frame};
@@ -42,7 +50,7 @@ use lunacord_plugin_runtime::watch::{DebouncedWatcher, is_package_file};
 use std::ops::Deref;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 use tokio::sync::{broadcast, watch};
 
@@ -56,6 +64,31 @@ pub struct Stats {
     pub decoded: AtomicU64,
     pub undecodable: AtomicU64,
 }
+
+/// Local payloads kept for a gateway connection that is busy. A plugin may make a hundred at once
+/// (ReadAllNotificationsButton's acks, MessageLogger after a bulk deletion).
+const LOCALS: usize = 1024;
+
+/// A server → client payload made here, for the gateway connections.
+#[derive(Clone, Debug)]
+pub struct Local {
+    /// The account whose connections alone get it; `None`: every connection does.
+    pub account: Option<u64>,
+    pub payload: Val,
+}
+
+/// Whether a local payload may go to every account's connection. A changed or deleted message is
+/// the same one for all of them, and [`lunacord_plugins::late`] looks a message two accounts got up
+/// only once; anything else (a read mark, a DM, an answer to a command) is of the one account.
+fn for_every_account(payload: &Val) -> bool {
+    matches!(
+        payload.str_at(&["t"]),
+        Some("MESSAGE_UPDATE" | "MESSAGE_DELETE" | "MESSAGE_DELETE_BULK")
+    )
+}
+
+/// What Discord answered about a server, by the account that asked and the server.
+type Completed = std::collections::HashMap<(Option<u64>, u64), Option<Val>>;
 
 pub struct Proxy {
     pub paths: Paths,
@@ -74,10 +107,12 @@ pub struct Proxy {
     /// Bumped on every config reload.
     pub reloads: watch::Sender<u64>,
     /// Server → client payloads made locally (`Host::emit_dispatch` from a REST event); every
-    /// gateway connection sends what it receives to its client.
-    pub locals: broadcast::Sender<Val>,
+    /// gateway connection sends what it receives, and is for its account, to its client.
+    pub locals: broadcast::Sender<Local>,
     /// Bridged gateway connections, for payloads plugins queue outside a gateway frame.
     pub live: LiveGateways,
+    /// Client gateway connections open now, decoded or passed through ([`Proxy::gateways_open`]).
+    gateways: Arc<AtomicUsize>,
     /// Whether the timer driver runs (it is started once, by [`Proxy::spawn_timers`]).
     timers_started: AtomicBool,
     /// Woken by file-system notifications when `data/plugins/` changes (see [`Proxy::watch_packages`]).
@@ -90,8 +125,8 @@ pub struct Proxy {
     /// Set by `lunacord-phoenix dev record-fixtures` only (see [`Proxy::record_into`]).
     recorder: std::sync::OnceLock<record::Recorder>,
     /// Servers the gateway never carried that were fetched over REST ([`Proxy::complete_guild`]):
-    /// each is asked once, and the answer (`None` when it failed) is kept.
-    completed: std::sync::Mutex<std::collections::HashMap<u64, Option<Val>>>,
+    /// each is asked once per account, and the answer (`None` when it failed) is kept.
+    completed: std::sync::Mutex<Completed>,
     pub stats: Stats,
     /// The dev console's token for this start (also in `dev-token` in the data folder).
     pub dev_token: String,
@@ -142,6 +177,12 @@ impl Proxy {
         let mut shared = Shared::with_network(paths.data.join("plugins"), net.clone());
         shared.config_path = paths.config.clone();
         shared.modals = modal_relay::shared();
+        lunacord_plugins::outside::set_toaster(modal_relay::toast);
+        // Only Windows' clients were read for how they take a link.
+        if cfg!(windows) {
+            shared.client_links = modal_relay::shared();
+        }
+        shared.messages = lunacord_plugins::late::saw_frame;
         // MessageClickActions' reply and edit go back to the loader that asked (`message.click`).
         shared.message_commands = message_relay::shared();
         let dev_token = dev::new_token()?;
@@ -154,8 +195,9 @@ impl Proxy {
             upstream_tls: upstream_tls(None),
             pool: pool::Pool::default(),
             reloads: watch::channel(0).0,
-            locals: broadcast::channel(64).0,
+            locals: broadcast::channel(LOCALS).0,
             live: LiveGateways::default(),
+            gateways: Arc::default(),
             timers_started: AtomicBool::new(false),
             package_wake: Arc::new(tokio::sync::Notify::new()),
             package_watcher: std::sync::Mutex::new(None),
@@ -235,8 +277,9 @@ impl Proxy {
         }
     }
 
-    /// Re-read config.toml whenever it changes (checked every 2 s; `plugins/` is followed by file-system notifications, with a scan as fallback). A broken file keeps the old config.
+    /// Re-read config.toml whenever it changes (checked every 2 s; `plugins/` is followed by file-system notifications, with a scan as fallback). A broken file keeps the old config. Also starts the bypass, which follows the config (`bypass`).
     pub fn spawn_reloader(self: &Arc<Self>) {
+        bypass::spawn(self);
         let proxy = self.clone();
         tokio::spawn(async move {
             let mtime = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
@@ -285,15 +328,25 @@ impl Proxy {
 
     /// A due timer: what the plugin queues goes out at once (see [`Engine::fire_timer`]).
     pub fn fire_timer(&self, plugin: &str, tag: &str) {
-        let effects = self.engine.fire_timer(plugin, tag);
+        self.fire_timer_as(None, plugin, tag);
+    }
+
+    /// [`Proxy::fire_timer`] for a timer set by something the user did as `account`.
+    pub fn fire_timer_as(&self, account: Option<u64>, plugin: &str, tag: &str) {
+        let effects = self.engine.fire_timer_as(account, plugin, tag);
         self.deliver(effects);
     }
 
     /// Run sends plugins queued with `Host::emit_send` through the Send chain once and return
     /// the frames to send, in order (see [`Engine::chain_queued`]).
     pub fn chain_queued(&self, sends: Vec<(i64, Val)>) -> Vec<Val> {
-        let effects = self.engine.chain_queued(sends);
-        self.publish(effects.locals);
+        self.chain_queued_as(None, sends)
+    }
+
+    /// [`Proxy::chain_queued`] for the gateway connection of one account.
+    pub fn chain_queued_as(&self, account: Option<u64>, sends: Vec<(i64, Val)>) -> Vec<Val> {
+        let effects = self.engine.chain_queued_as(account, sends);
+        self.publish(account, effects.locals);
         effects.frames
     }
 
@@ -311,10 +364,17 @@ impl Proxy {
     }
 
     /// Hand what plugins queued outside a gateway frame to the connections: payloads to the
-    /// client, frames to the newest live gateway connection (none: dropped with a log line).
+    /// client, frames to the live gateway connection of the event's account (none: dropped with a
+    /// log line).
     fn deliver(&self, effects: Effects) {
-        self.publish(effects.locals);
-        self.live.push(effects.frames);
+        self.publish(effects.account, effects.locals);
+        self.live.push(effects.account, effects.frames);
+    }
+
+    /// How many gateway connections clients hold through this proxy now: every signed-in Discord
+    /// has one, and it closes the moment its process ends.
+    pub fn gateways_open(&self) -> usize {
+        self.gateways.load(Ordering::SeqCst)
     }
 
     pub fn gateway_active(&self) -> bool {
@@ -407,10 +467,14 @@ impl Proxy {
         changed
     }
 
-    /// Hand local server → client payloads to the gateway connections (none open: dropped).
-    fn publish(&self, locals: Vec<Val>) {
-        for v in locals {
-            let _ = self.locals.send(v);
+    /// Hand local server → client payloads, queued by an event of `account`, to the gateway
+    /// connections (none open: dropped): to that account's, or to all of them where the account is
+    /// unknown, has none, or the payload is [`for_every_account`].
+    fn publish(&self, account: Option<u64>, locals: Vec<Val>) {
+        let account = account.filter(|a| !locals.is_empty() && self.live.has(*a));
+        for payload in locals {
+            let account = account.filter(|_| !for_every_account(&payload));
+            let _ = self.locals.send(Local { account, payload });
         }
     }
 
@@ -432,14 +496,19 @@ impl Proxy {
     /// [`Proxy::on_send`] for the gateway connection of one account.
     pub fn on_send_as(&self, session: Option<u64>, payload: &mut Val) -> SendResult {
         let mut result = self.engine.on_send_as(session, payload);
-        self.publish(std::mem::take(&mut result.locals));
+        self.publish(session, std::mem::take(&mut result.locals));
         result
     }
 }
 
-/// Asks Discord for `route` as the client's own session; the JSON body of a 2xx answer.
-fn rest_body(net: &Net, guild: u64, route: &str) -> Option<Val> {
-    match net.rest("GET", route, None, None) {
+/// Asks Discord for `route` as the client's own session of `account`; the JSON body of a 2xx
+/// answer. Like every connection it goes through `upstream` when one is set, or not at all.
+fn rest_body(proxy: &Proxy, account: Option<u64>, guild: u64, route: &str) -> Option<Val> {
+    let answer = match proxy.upstream_route() {
+        Ok(upstream) => proxy.net.rest(account, "GET", route, None, upstream),
+        Err(e) => Err(format!("{e:#}")),
+    };
+    match answer {
         Ok(answer) if (200..300).contains(&answer.status) => answer.body,
         Ok(answer) => {
             tracing::info!(
@@ -460,25 +529,31 @@ impl Proxy {
     /// out and no `GUILD_CREATE` came): fetches it over REST (`/guilds/{id}`, `/guilds/{id}/channels`,
     /// and the account's own member) and lets the plugins learn it as a `GUILD_CREATE`, so
     /// PermissionsViewer, the menu gate (channel types) and the names model know it like any other.
-    /// Asked once per server; the answer is what the loader's names model needs (`id`,
+    /// Asked once per server and account, as the account that misses the server; the answer is what the loader's names model needs (`id`,
     /// `owner_id`, `roles`), `None` when Discord did not give the server.
     pub fn complete_guild(&self, guild: u64) -> Option<Val> {
-        if let Some(done) = self.completed.lock().ok()?.get(&guild) {
+        self.complete_guild_as(self.engine.account_of_guild(guild), guild)
+    }
+
+    fn complete_guild_as(&self, account: Option<u64>, guild: u64) -> Option<Val> {
+        let key = (account, guild);
+        if let Some(done) = self.completed.lock().ok()?.get(&key) {
             return done.clone();
         }
-        let done = self.fetch_guild(guild);
+        let done = self.fetch_guild(account, guild);
         if let Ok(mut all) = self.completed.lock() {
-            all.insert(guild, done.clone());
+            all.insert(key, done.clone());
         }
         done
     }
 
-    fn fetch_guild(&self, guild: u64) -> Option<Val> {
-        let mut d = rest_body(&self.net, guild, &format!("/guilds/{guild}"))?;
+    fn fetch_guild(&self, account: Option<u64>, guild: u64) -> Option<Val> {
+        let mut d = rest_body(self, account, guild, &format!("/guilds/{guild}"))?;
         d.get("id")?;
-        let channels = rest_body(&self.net, guild, &format!("/guilds/{guild}/channels"));
+        let channels = rest_body(self, account, guild, &format!("/guilds/{guild}/channels"));
         let me = rest_body(
-            &self.net,
+            self,
+            account,
             guild,
             &format!("/users/@me/guilds/{guild}/member"),
         );
@@ -499,7 +574,7 @@ impl Proxy {
         if let Some(roles) = d.get("roles") {
             short.set("roles", roles.clone());
         }
-        self.engine.learn("GUILD_CREATE", d);
+        self.engine.learn(account, "GUILD_CREATE", d);
         tracing::info!(
             "server {guild}: not in the gateway, fetched over REST: owner {}, {} role(s), \
              {channel_count} channel(s), own member {}; the plugins learnt it",
@@ -510,20 +585,21 @@ impl Proxy {
         Some(short)
     }
 
-    /// After a `READY`: the servers the client's cache held that neither it nor a `GUILD_CREATE`
+    /// After `account`'s `READY`: the servers the client's cache held for it that neither it nor a `GUILD_CREATE`
     /// within a few seconds carried are fetched ([`Proxy::complete_guild`]).
-    pub fn complete_missing_guilds(self: &Arc<Proxy>) {
+    pub fn complete_missing_guilds(self: &Arc<Proxy>, account: Option<u64>) {
         let proxy = self.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(6)).await;
             // A `GUILD_CREATE` after `READY` is the gateway's own answer: asked again here.
-            for guild in proxy.engine.missing_guilds() {
+            for guild in proxy.engine.missing_guilds(account) {
                 // A new `READY` reset the plugins' models: learn the server again.
                 if let Ok(mut done) = proxy.completed.lock() {
-                    done.remove(&guild);
+                    done.remove(&(account, guild));
                 }
                 let p = proxy.clone();
-                let _ = tokio::task::spawn_blocking(move || p.complete_guild(guild)).await;
+                let _ =
+                    tokio::task::spawn_blocking(move || p.complete_guild_as(account, guild)).await;
             }
         });
     }
@@ -533,21 +609,60 @@ impl Proxy {
 fn switch_state(plugin: &str, entry: &str) -> Option<bool> {
     use lunacord_plugins::{
         fake_deafen as deafen, silent_message_toggle as silent, silent_typing as typing,
-        spoiler_mode as spoiler,
+        spoiler_mode as spoiler, translate, voice_messages as voice,
     };
+    if (plugin, entry) == (voice::PLUGIN_ID, voice::BUTTON) {
+        return voice::can_record().then(voice::recording);
+    }
     let armed = match (plugin, entry) {
         ("silent_message_toggle", silent::BUTTON) => silent::shared_armed(),
         ("spoiler_mode", spoiler::BUTTON) => spoiler::shared_armed(),
         ("fake_deafen", deafen::BUTTON) => deafen::shared_on(),
         ("silent_typing", typing::BUTTON) => typing::shared_on(),
+        ("translate", translate::BUTTON) => translate::shared_auto(),
         _ => return None,
     };
     Some(armed.load(std::sync::atomic::Ordering::Relaxed))
 }
 
+/// Your account in the call, with FakeDeafen's button: the loader marks that account's voice row.
+fn call_state(plugin: &str, entry: &str) -> Option<lunacord_loader::ipc::OwnVoice> {
+    use lunacord_plugins::fake_deafen;
+    ((plugin, entry) == (fake_deafen::PLUGIN_ID, fake_deafen::BUTTON))
+        .then(fake_deafen::own_voice)?
+        .map(|own| lunacord_loader::ipc::OwnVoice {
+            user: own.user,
+            mute: own.mute,
+            deaf: own.deaf,
+        })
+}
+
+impl Proxy {
+    /// The client this thread serves clicked in `channel` or `guild`: the account that has it is
+    /// signed in there, which tells where a window goes that no click asked for.
+    fn learn_client(&self, channel: Option<u64>, guild: Option<u64>) {
+        let client = lunacord_loader::ipc::served_client();
+        if let (Some(client), Some(account)) =
+            (client, self.engine.account_of_place(channel, guild))
+        {
+            modal_relay::shared().signed_in(client, account);
+        }
+    }
+
+    /// Whether plugin `id` is on and has not crashed: what it keeps is then current.
+    fn runs(&self, id: &str) -> bool {
+        self.cfg().is_enabled(id) && !self.engine.chain.is_crashed(id)
+    }
+}
+
 impl ipc::UiHost for Proxy {
     fn account_id(&self) -> Option<u64> {
         self.engine.shared.account.lock().ok()?.user_id
+    }
+
+    fn accounts(&self) -> lunacord_transport::account::Told {
+        let account = self.engine.shared.account.lock();
+        account.map(|a| a.told_of()).unwrap_or_default()
     }
 
     fn guild_owner(&self, guild: u64) -> Option<u64> {
@@ -582,11 +697,53 @@ impl ipc::UiHost for Proxy {
     }
 
     fn reactions(&self, message: u64) -> Option<(Vec<lunacord_plugins::who_reacted::Shown>, bool)> {
-        use lunacord_plugins::who_reacted::{PLUGIN_ID, shared_reactors};
-        if !self.cfg().is_enabled(PLUGIN_ID) || self.engine.chain.is_crashed(PLUGIN_ID) {
-            return None;
+        use lunacord_plugins::who_reacted::{PLUGIN_ID, TICK_TAG, shared_reactors};
+        let reactors = shared_reactors();
+        let idle = !reactors.waiting();
+        let shown = self.runs(PLUGIN_ID).then(|| reactors.show(message))?;
+        // The first row to ask does not wait for the idle tick.
+        if idle && reactors.waiting() {
+            self.shared
+                .timers
+                .hasten(PLUGIN_ID, TICK_TAG, std::time::Instant::now());
         }
-        shared_reactors().show(message)
+        shown
+    }
+
+    fn rickroll(&self, message: u64) -> Option<lunacord_plugins::anti_rickroll::Rickroll> {
+        use lunacord_plugins::anti_rickroll::{PLUGIN_ID, rickroll_of};
+        self.runs(PLUGIN_ID).then(|| rickroll_of(message))?
+    }
+
+    fn zone(&self, message: u64) -> Option<lunacord_plugins::timezone_db::Clock> {
+        use lunacord_plugins::timezone_db::{PLUGIN_ID, shared_zones};
+        self.runs(PLUGIN_ID)
+            .then(|| shared_zones().clock_of(message))
+    }
+
+    fn user_zone(&self, user: u64) -> Option<lunacord_plugins::timezone_db::Clock> {
+        use lunacord_plugins::timezone_db::{PLUGIN_ID, shared_zones};
+        self.runs(PLUGIN_ID)
+            .then(|| shared_zones().clock_of_user(user))
+    }
+
+    fn fake_nitro(&self) -> Option<lunacord_plugins::fake_nitro_view::Rules> {
+        self.runs("fake_nitro").then(|| {
+            let config = self.cfg();
+            let settings = config.plugins.get("fake_nitro");
+            lunacord_plugins::fake_nitro_view::Rules::from_settings(|key| {
+                settings.and_then(|t| t.get(key))?.as_bool()
+            })
+        })
+    }
+
+    fn voice_replay(&self) -> Option<u32> {
+        use lunacord_plugins::voice_time_machine::{PLUGIN_ID, SECONDS, seconds_of};
+        self.runs(PLUGIN_ID).then(|| {
+            let config = self.cfg();
+            let table = config.plugins.get(PLUGIN_ID);
+            seconds_of(table.and_then(|t| t.get(SECONDS)).and_then(number))
+        })
     }
 
     fn menu_items(&self) -> Vec<lunacord_loader::ipc::MenuItem> {
@@ -595,6 +752,7 @@ impl ipc::UiHost for Proxy {
             .into_iter()
             .map(|m| lunacord_loader::ipc::MenuItem {
                 on: switch_state(&m.plugin, &m.entry),
+                voice: call_state(&m.plugin, &m.entry),
                 plugin: m.plugin,
                 entry: m.entry,
                 label: m.label,
@@ -611,6 +769,10 @@ impl ipc::UiHost for Proxy {
         entry: &str,
         click: &lunacord_loader::ipc::Click,
     ) -> std::result::Result<(), String> {
+        self.learn_client(click.channel_id, click.guild_id);
+        if let ("chat_bar", Some(channel)) = (click.menu.as_str(), click.channel_id) {
+            voice_record::clicked(lunacord_loader::ipc::served_client(), channel);
+        }
         Proxy::menu_action(self, plugin, entry, menu_click(click)?)
     }
 
@@ -619,7 +781,14 @@ impl ipc::UiHost for Proxy {
         plugin: &str,
         event: lunacord_core::UiEvent<'_>,
     ) -> std::result::Result<(), String> {
-        let effects = self.engine.modal_event(plugin, event)?;
+        let effects = match event {
+            lunacord_core::UiEvent::MessageClick { message_id, .. } => {
+                let channel = lunacord_plugins::message_click_actions::channel_of(message_id);
+                self.learn_client(channel, None);
+                self.engine.message_click(plugin, channel, event)?
+            }
+            _ => self.engine.modal_event(plugin, event)?,
+        };
         self.deliver(effects);
         Ok(())
     }
@@ -638,6 +807,14 @@ impl ipc::UiHost for Proxy {
                         Vec::new()
                     },
                     crashed: chain.is_crashed(&m.id),
+                    stopped: chain.stopped(&m.id).map(|s| s.kind.name().to_string()),
+                    layers: m
+                        .layers
+                        .iter()
+                        .filter_map(|l| lunacord_loader::ipc::layer_name(*l))
+                        .map(str::to_owned)
+                        .collect(),
+                    vencord: m.vencord.clone(),
                     settings: m
                         .settings
                         .iter()
@@ -674,6 +851,11 @@ impl ipc::UiHost for Proxy {
             })
             .collect()
     }
+}
+
+/// A whole number as the settings page or a hand writes it.
+fn number(v: &toml::Value) -> Option<i64> {
+    v.as_integer().or_else(|| v.as_float().map(|f| f as i64))
 }
 
 /// The rights in a package's `plugin.toml`; none when it is missing or broken (the runtime
@@ -952,7 +1134,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(local.get("d"), Some(&Val::Str("local".into())));
+        assert_eq!(local.payload.get("d"), Some(&Val::Str("local".into())));
         assert_eq!(ticker.1.load(Ordering::Relaxed), 1);
         assert_eq!(
             other.1.load(Ordering::Relaxed),
@@ -962,6 +1144,88 @@ mod tests {
         assert_eq!(p.shared.timers.pending("ticker"), 1, "the later one waits");
         p.shared.timers.cancel("ticker", "later");
         assert_eq!(p.shared.timers.pending("ticker"), 0);
+    }
+
+    /// A timer that waits for an answer, as a lookup does: `slow` takes `HOLD`, and cancels `next`.
+    struct Waits(Manifest, std::sync::Mutex<Vec<String>>);
+
+    const HOLD: Duration = Duration::from_millis(1500);
+
+    impl Plugin for Waits {
+        fn manifest(&self) -> &Manifest {
+            &self.0
+        }
+        fn wants(&self, e: &EventKind) -> bool {
+            matches!(e, EventKind::Dispatch { name } if *name == TIMER_EVENT)
+        }
+        fn on_event(&self, host: &mut dyn Host, e: Event<'_>) -> Verdict {
+            if let Event::Dispatch { payload, .. } = e {
+                let tag = payload.str_at(&["d", "tag"]).unwrap_or("").to_string();
+                let slow = tag == "slow" || tag == "late:1";
+                self.1.lock().unwrap().push(tag);
+                if slow {
+                    tokio::task::block_in_place(|| std::thread::sleep(HOLD));
+                    host.cancel_schedule("next");
+                    self.1.lock().unwrap().push("done".into());
+                }
+            }
+            Verdict::Pass
+        }
+    }
+
+    /// ValidUser's timer took 2.5 s for its lookups, and every other plugin's timers (a click's
+    /// answer, a clock) waited for it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_timer_that_waits_holds_up_only_its_own_plugin() {
+        let (p, _, _) = timer_proxy(&["ticker", "stamp"]);
+        let waits = Arc::new(Waits(manifest("other"), std::sync::Mutex::default()));
+        assert!(p.chain.swap_dynamic(waits.clone()));
+        let mut cfg = (*p.cfg()).clone();
+        cfg.set_enabled("other", true).unwrap();
+        p.apply(cfg);
+        let (_guard, mut rx) = p.live.register();
+        p.spawn_timers();
+        schedule_for(&p, "other", 0, "slow");
+        while waits.1.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        let started = std::time::Instant::now();
+        schedule_for(&p, "other", 200, "next");
+        schedule_for(&p, "other", 201, "last");
+        schedule_for(&p, "ticker", 100, "click");
+        assert_eq!(next(&mut rx).await.str_at(&["d", "tag"]), Some("click"));
+        let took = started.elapsed();
+        println!("another plugin's timer, due after 100 ms, fired after {took:?}");
+        assert_eq!(
+            *waits.1.lock().unwrap(),
+            ["slow"],
+            "it waited for the slow one"
+        );
+        // The plugin's own ones wait, and the slow one could still cancel what was due meanwhile.
+        while waits.1.lock().unwrap().len() < 3 {
+            assert!(started.elapsed() < HOLD * 10);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(*waits.1.lock().unwrap(), ["slow", "done", "last"]);
+    }
+
+    /// Two plugins' late updates of one message build on each other: the second one's timer waits
+    /// for the first one's, whose update goes out when it ends.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn late_updates_go_out_one_after_the_other() {
+        let (p, _, _) = timer_proxy(&["ticker", "stamp"]);
+        let waits = Arc::new(Waits(manifest("other"), std::sync::Mutex::default()));
+        assert!(p.chain.swap_dynamic(waits.clone()));
+        let mut cfg = (*p.cfg()).clone();
+        cfg.set_enabled("other", true).unwrap();
+        p.apply(cfg);
+        let (_guard, mut rx) = p.live.register();
+        p.spawn_timers();
+        let started = std::time::Instant::now();
+        schedule_for(&p, "other", 0, "late:1");
+        schedule_for(&p, "ticker", 150, "late:1");
+        assert_eq!(next(&mut rx).await.str_at(&["d", "tag"]), Some("late:1"));
+        assert!(started.elapsed() >= HOLD, "{:?}", started.elapsed());
     }
 
     #[tokio::test]

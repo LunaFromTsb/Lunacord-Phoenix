@@ -144,6 +144,7 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for LogsButtonHook<M> {
         let kit = KitDraw {
             builders: &self.builders,
             key_base: LOGS_KEYS,
+            secondary: None,
         };
         let node = Node::row(
             0.0,
@@ -297,6 +298,7 @@ impl<M: Memory + Send + Sync + 'static, S: ToolboxSource> ToolboxHook<M, S> {
         let kit = KitDraw {
             builders: &self.builders,
             key_base: TOOLBOX_KEYS,
+            secondary: None,
         };
         // SAFETY: forwarded from the caller's contract.
         let node = button(open);
@@ -534,10 +536,10 @@ mod tests {
             panic!("three divs: {looks:?}");
         };
         assert_eq!(holder.layout.position, 1);
-        assert_eq!(holder.layout.top, (0, 0.0));
+        assert_eq!(holder.layout.top, (1, 0.25));
         assert_eq!(
             holder.layout.left,
-            (0, 80.0),
+            (1, 5.0),
             "after the back and forward arrows"
         );
         assert_eq!(holder.layout.right, stand_in::Layout::default().right);
@@ -608,7 +610,7 @@ mod tests {
         surface.after(&call(at));
         let looks = stand_in::take_looks();
         let holder = looks.iter().find(|l| l.layout.position == 1).unwrap();
-        assert_eq!(holder.layout.right, (0, 220.0));
+        assert_eq!(holder.layout.right, (1, 220.0 / 16.0));
         assert_eq!(holder.layout.left, stand_in::Layout::default().left);
     }
 

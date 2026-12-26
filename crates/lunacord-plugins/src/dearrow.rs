@@ -8,14 +8,15 @@
 //! asked; the first title (if its votes are not negative) replaces `title`, and the first
 //! thumbnail (votes not negative, not the original) replaces `thumbnail.proxy_url`.
 //!
-//! Settings, with Vencord's names: `replaceElements` (`0` titles and thumbnails; `1` titles only,
-//! the default here; `2` thumbnails only) and `dearrowByDefault` (default `true`). Vencord's toggle
+//! Settings, with Vencord's names: `replaceElements` (`0` titles and thumbnails, `3` on the settings
+//! page; `1` titles only, the default here; `2` thumbnails only) and `dearrowByDefault` (default `true`). Vencord's toggle
 //! button is Phase 2, so with `dearrowByDefault = false` there is nothing to switch with and
 //! embeds are left alone. `hideButton` has nothing to hide.
 //!
 //! Privacy and cost: DeArrow learns the ids of the videos in the messages you receive. Answers are
 //! kept in memory, and at most [`MAX_LOOKUPS`] new videos are asked about per event, because the
-//! event waits for them. After a failed lookup DeArrow is not asked again for [`PAUSE`], so an
+//! event waits for them. A gateway message does not wait: it goes on as it is and gets its title in
+//! a `MESSAGE_UPDATE` once DeArrow has answered ([`crate::late`]). After a failed lookup DeArrow is not asked again for [`PAUSE`], so an
 //! unreachable service does not hold up every message with a YouTube link.
 //!
 //! Unlike Vencord, the default of `replaceElements` is `1`: thumbnails come from
@@ -23,9 +24,13 @@
 //! Lunacord does not, so they may not show. Unverified against a live client; set
 //! `replaceElements = 0` to try.
 
+use crate::late::{self, Late};
 use crate::state::{Shared, dispatch_data_mut};
+use lunacord_core::plugin::TIMER_EVENT;
+use lunacord_core::route::{is_preload, lists_messages};
 use lunacord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const API_HOST: &str = "sponsor.ajay.app";
@@ -33,6 +38,9 @@ const API_HOST: &str = "sponsor.ajay.app";
 const MAX_LOOKUPS: usize = 3;
 /// Videos whose answer is remembered.
 const CACHE_LIMIT: usize = 500;
+/// The pause between two rounds of [`MAX_LOOKUPS`] for the messages that wait.
+const NEXT_MS: u64 = 1000;
+const PLUGIN_ID: &str = "dearrow";
 /// How long DeArrow is left alone after a failed lookup.
 const PAUSE: Duration = Duration::from_secs(5 * 60);
 
@@ -67,6 +75,7 @@ impl Cache {
 pub struct Dearrow {
     manifest: Manifest,
     cache: Shared<Cache>,
+    late: Arc<Late>,
 }
 
 impl Dearrow {
@@ -74,7 +83,7 @@ impl Dearrow {
         Dearrow {
             manifest: {
                 let mut m = Manifest::new(
-                    "dearrow",
+                    PLUGIN_ID,
                     "Dearrow",
                     env!("CARGO_PKG_VERSION"),
                     "Less sensational YouTube embed titles and thumbnails (DeArrow)",
@@ -85,6 +94,7 @@ impl Dearrow {
                 m
             },
             cache: Shared::default(),
+            late: late::shared(),
         }
     }
 }
@@ -93,11 +103,6 @@ impl Default for Dearrow {
     fn default() -> Self {
         Self::new()
     }
-}
-
-fn is_history(method: &str, route: &str) -> bool {
-    let seg: Vec<&str> = route.trim_matches('/').split('/').collect();
-    method == "GET" && matches!(seg.as_slice(), ["channels", _, "messages"])
 }
 
 fn is_message_event(name: &str) -> bool {
@@ -133,6 +138,12 @@ fn video_id(embed: &Val) -> Option<String> {
         .take(11)
         .collect();
     (id.len() == 11).then_some(id)
+}
+
+/// The YouTube videos in the embeds of `message`.
+fn videos(message: &Val) -> impl Iterator<Item = String> + '_ {
+    let embeds = message.get("embeds").map(Val::as_list).unwrap_or_default();
+    embeds.iter().filter_map(video_id)
 }
 
 /// DeArrow marks words it must not re-capitalise with `>`; Vencord removes the mark:
@@ -174,6 +185,23 @@ fn branding(video: &str, answer: &Val) -> Branding {
     Branding { title, thumbnail }
 }
 
+/// What one event may ask DeArrow.
+struct Budget {
+    /// New videos.
+    left: usize,
+    /// This event may not ask, a timer may ([`late::asks_later`]).
+    refused: bool,
+}
+
+impl Budget {
+    fn of(left: usize) -> Budget {
+        Budget {
+            left,
+            refused: false,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Replace {
     titles: bool,
@@ -197,7 +225,7 @@ fn what_to_replace(host: &dyn Host) -> Option<Replace> {
 impl Dearrow {
     /// The cached or fetched branding; `None` when it could not be had (not remembered, but
     /// DeArrow is paused for [`PAUSE`]).
-    fn lookup(&self, host: &mut dyn Host, id: &str, budget: &mut usize) -> Option<Branding> {
+    fn lookup(&self, host: &mut dyn Host, id: &str, budget: &mut Budget) -> Option<Branding> {
         {
             let cache = self.cache.lock();
             if let Some(known) = cache.by_id.get(id) {
@@ -207,10 +235,10 @@ impl Dearrow {
                 return None;
             }
         }
-        if *budget == 0 {
+        if budget.left == 0 {
             return None;
         }
-        *budget -= 1;
+        budget.left -= 1;
         let url = format!("https://{API_HOST}/api/branding?videoID={id}");
         let found = match host.fetch("GET", &url, None) {
             Ok(r) if r.status == 200 => branding(id, r.body.as_ref()?),
@@ -219,14 +247,21 @@ impl Dearrow {
             Ok(r) => {
                 host.log(&format!("DeArrow answered {}", r.status));
                 self.pause();
-                *budget = 0;
+                budget.left = 0;
+                return None;
+            }
+            Err(e) if late::asks_later(&e) => {
+                *budget = Budget {
+                    left: 0,
+                    refused: true,
+                };
                 return None;
             }
             Err(e) => {
                 host.log(&format!("DeArrow: {e}"));
                 // Do not wait for an unreachable service once per video.
                 self.pause();
-                *budget = 0;
+                budget.left = 0;
                 return None;
             }
         };
@@ -238,13 +273,50 @@ impl Dearrow {
         self.cache.lock().paused_until = Some(Instant::now() + PAUSE);
     }
 
+    /// Whether DeArrow can be asked about a video of `message` now.
+    fn has_unknown(&self, message: &Val) -> bool {
+        let cache = self.cache.lock();
+        cache.paused_until.is_none_or(|t| Instant::now() >= t)
+            && videos(message).any(|id| !cache.by_id.contains_key(&id))
+    }
+
+    /// The timer: asks for the videos of the messages that wait, and gives the client what came.
+    fn look_up_late(&self, host: &mut dyn Host) {
+        let replace = what_to_replace(host);
+        let mut budget = Budget::of(MAX_LOOKUPS);
+        let mut left = false;
+        // All lookups first: what is sent leaves only after this whole round, and by then the
+        // client may have got a newer version of a message settled before a slow lookup.
+        let waiting = self.late.of(host, PLUGIN_ID);
+        if replace.is_some() {
+            for video in waiting.iter().flat_map(|(_, message)| videos(message)) {
+                self.lookup(host, &video, &mut budget);
+            }
+        }
+        for (id, _) in waiting {
+            self.late.settle(PLUGIN_ID, id, |message| {
+                let Some(replace) = replace else { return false };
+                // No budget: only what is known by now.
+                if self.message(host, message, replace, &mut Budget::of(0)) {
+                    host.emit_dispatch(late::update(message, &["embeds"]));
+                }
+                let more = self.has_unknown(message);
+                left |= more;
+                more
+            });
+        }
+        if left {
+            self.late.come_back(host, PLUGIN_ID, NEXT_MS);
+        }
+    }
+
     /// Rewrite the YouTube embeds of one message.
     fn message(
         &self,
         host: &mut dyn Host,
         message: &mut Val,
         replace: Replace,
-        budget: &mut usize,
+        budget: &mut Budget,
     ) -> bool {
         let Some(embeds) = message.get_mut("embeds").and_then(Val::as_list_mut) else {
             return false;
@@ -285,8 +357,8 @@ impl Plugin for Dearrow {
 
     fn wants(&self, event: &EventKind) -> bool {
         match event {
-            EventKind::Dispatch { name } => is_message_event(name),
-            EventKind::RestResponse { method, route } => is_history(method, route),
+            EventKind::Dispatch { name } => is_message_event(name) || *name == TIMER_EVENT,
+            EventKind::RestResponse { method, route } => lists_messages(method, route),
             _ => false,
         }
     }
@@ -296,26 +368,44 @@ impl Plugin for Dearrow {
     }
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
-        let mut budget = MAX_LOOKUPS;
+        let mut budget = Budget::of(MAX_LOOKUPS);
         let changed = match event {
+            Event::Dispatch { name, payload, .. } if name == TIMER_EVENT => {
+                if self.late.is_due(host, PLUGIN_ID, name, payload) {
+                    self.look_up_late(host);
+                }
+                false
+            }
             Event::Dispatch { name, payload, .. } if is_message_event(name) => {
                 let Some(replace) = what_to_replace(host) else {
                     return Verdict::Pass;
                 };
-                self.message(host, dispatch_data_mut(payload), replace, &mut budget)
+                let message = dispatch_data_mut(payload);
+                let changed = self.message(host, message, replace, &mut Budget::of(0));
+                if self.has_unknown(message) {
+                    self.late.wait(host, PLUGIN_ID, message, late::SOON_MS);
+                }
+                changed
             }
             Event::RestResponse {
                 method,
                 route,
                 status: 200,
                 body,
-            } if is_history(method, route) => {
+            } if lists_messages(method, route) => {
                 let Some(replace) = what_to_replace(host) else {
                     return Verdict::Pass;
                 };
+                if is_preload(method, route) {
+                    // Nobody has opened these channels: only what is known.
+                    budget.left = 0;
+                }
                 let mut any = false;
                 for message in body.as_list_mut().into_iter().flatten() {
                     any |= self.message(host, message, replace, &mut budget);
+                    if budget.refused && self.has_unknown(message) {
+                        self.late.wait(host, PLUGIN_ID, message, late::SOON_MS);
+                    }
                 }
                 any
             }
@@ -332,7 +422,7 @@ impl Plugin for Dearrow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testutil::{Cfg, j};
+    use crate::testutil::{Cfg, OnCall, j};
     use lunacord_core::plugin::HostResponse;
     use lunacord_plugin_runtime::{Chain, Outcome};
 
@@ -341,6 +431,10 @@ mod tests {
         cfg: Cfg,
         answer: Result<(u16, &'static str), &'static str>,
         urls: Vec<String>,
+        sent: Vec<Val>,
+        timers: Vec<u64>,
+        /// Called with the URL while the answer is awaited.
+        on_fetch: Option<OnCall>,
     }
 
     impl Net {
@@ -349,6 +443,9 @@ mod tests {
                 cfg: Cfg::default(),
                 answer,
                 urls: Vec::new(),
+                sent: Vec::new(),
+                timers: Vec::new(),
+                on_fetch: None,
             }
         }
     }
@@ -367,6 +464,13 @@ mod tests {
         fn notify(&mut self, _: &str, _: &str) {}
         fn log(&mut self, _: &str) {}
         fn emit_send(&mut self, _: i64, _: Val) {}
+        fn emit_dispatch(&mut self, payload: Val) {
+            self.sent.push(payload);
+        }
+        fn schedule(&mut self, after_ms: u64, _: &str) -> Result<(), String> {
+            self.timers.push(after_ms);
+            Ok(())
+        }
         fn guild_emojis(&self, _: u64) -> Vec<u64> {
             Vec::new()
         }
@@ -375,6 +479,9 @@ mod tests {
         }
         fn fetch(&mut self, _: &str, url: &str, _: Option<&Val>) -> Result<HostResponse, String> {
             self.urls.push(url.into());
+            if let Some(f) = &self.on_fetch {
+                f(url);
+            }
             let (status, body) = self.answer.map_err(str::to_string)?;
             Ok({
                 let mut r = HostResponse::new(status);
@@ -391,7 +498,7 @@ mod tests {
 
     fn message(id: &str) -> String {
         format!(
-            r#"{{"embeds":[{{"provider":{{"name":"YouTube"}},"title":"WOW",
+            r#"{{"id":"1","channel_id":"7","content":"look","embeds":[{{"provider":{{"name":"YouTube"}},"title":"WOW",
             "video":{{"url":"https://www.youtube.com/embed/{id}?x=1"}},
             "thumbnail":{{"url":"u","proxy_url":"p"}}}}]}}"#
         )
@@ -404,16 +511,35 @@ mod tests {
         ))
     }
 
-    fn dispatch(p: &Dearrow, h: &mut Net, payload: &mut Val) -> Verdict {
+    fn event(p: &Dearrow, h: &mut Net, name: &str, payload: &mut Val) -> Verdict {
         let mut extra = Vec::new();
         p.on_event(
             h,
             Event::Dispatch {
-                name: "MESSAGE_CREATE",
+                name,
                 payload,
                 extra: &mut extra,
             },
         )
+    }
+
+    fn tick(p: &Dearrow, h: &mut Net) {
+        event(p, h, TIMER_EVENT, &mut j(r#"{"d":{"tag":"late:0"}}"#));
+    }
+
+    /// The message as the client has it in the end: the event, then its late update.
+    fn dispatch(p: &Dearrow, h: &mut Net, payload: &mut Val) -> Verdict {
+        let asked = h.urls.len();
+        let verdict = event(p, h, "MESSAGE_CREATE", payload);
+        assert_eq!(h.urls.len(), asked, "the gateway does not wait for DeArrow");
+        tick(p, h);
+        let Some(update) = h.sent.pop() else {
+            return verdict;
+        };
+        let d = update.get("d").unwrap();
+        assert!(d.get("content").is_none(), "only the embeds");
+        dispatch_data_mut(payload).set("embeds", d.get("embeds").unwrap().clone());
+        Verdict::Changed
     }
 
     fn embed(frame: &Val) -> &Val {
@@ -429,9 +555,9 @@ mod tests {
         assert!(!p.wants(&EventKind::Dispatch {
             name: "MESSAGE_DELETE"
         }));
-        assert!(is_history("GET", "/channels/1/messages"));
-        assert!(!is_history("POST", "/channels/1/messages"));
-        assert!(!is_history("GET", "/channels/1/messages/2"));
+        assert!(lists_messages("GET", "/channels/1/messages"));
+        assert!(!lists_messages("POST", "/channels/1/messages"));
+        assert!(!lists_messages("GET", "/channels/1/messages/2"));
         assert_eq!(p.manifest().fetch, ["sponsor.ajay.app"]);
     }
 
@@ -466,8 +592,66 @@ mod tests {
     }
 
     #[test]
+    fn a_message_edited_or_deleted_meanwhile_keeps_its_newer_embeds() {
+        let p = Dearrow::new();
+        let mut h = Net::new(Ok((200, BRANDING)));
+        event(&p, &mut h, "MESSAGE_CREATE", &mut frame("dQw4w9WgXcQ"));
+        p.late
+            .saw("MESSAGE_UPDATE", &j(r#"{"id":"1","embeds":[]}"#));
+        tick(&p, &mut h);
+        assert!(h.sent.is_empty() && p.late.is_empty());
+        event(&p, &mut h, "MESSAGE_CREATE", &mut frame("dQw4w9WgXcX"));
+        p.late.saw("MESSAGE_DELETE", &j(r#"{"id":"1"}"#));
+        tick(&p, &mut h);
+        assert!(h.sent.is_empty());
+    }
+
+    #[test]
+    fn embeds_edited_while_another_message_is_looked_up_stay_as_edited() {
+        let p = Dearrow::new();
+        let mut h = Net::new(Ok((200, BRANDING)));
+        let late = p.late.clone();
+        h.on_fetch = Some(Box::new(move |url| {
+            if url.ends_with("video_____2") {
+                late.saw("MESSAGE_UPDATE", &j(r#"{"id":"1","embeds":[]}"#));
+            }
+        }));
+        for i in 1..3 {
+            let mut m = j(&message(&format!("video_____{i}")));
+            m.set("id", Val::Str(i.to_string()));
+            event(&p, &mut h, "MESSAGE_CREATE", &mut m);
+        }
+        tick(&p, &mut h);
+        assert_eq!((h.urls.len(), h.sent.len()), (2, 1));
+        assert_eq!(h.sent[0].str_at(&["d", "id"]), Some("2"));
+    }
+
+    #[test]
+    fn more_videos_than_one_round_asks_for_come_in_the_next() {
+        let p = Dearrow::new();
+        let mut h = Net::new(Ok((200, BRANDING)));
+        let many: Vec<String> = (0..5).map(|i| message(&format!("video_____{i}"))).collect();
+        for (i, m) in many.iter().enumerate() {
+            let mut m = j(m);
+            m.set("id", Val::Str((i + 1).to_string()));
+            event(&p, &mut h, "MESSAGE_CREATE", &mut m);
+        }
+        tick(&p, &mut h);
+        assert_eq!((h.urls.len(), h.sent.len()), (MAX_LOOKUPS, MAX_LOOKUPS));
+        assert_eq!(h.timers.last(), Some(&NEXT_MS));
+        tick(&p, &mut h);
+        assert_eq!((h.urls.len(), h.sent.len()), (5, 5));
+        assert!(p.late.is_empty());
+    }
+
+    #[test]
     fn settings_choose_what_changes() {
-        for (choice, title, thumb) in [(0, true, true), (1, true, false), (2, false, true)] {
+        for (choice, title, thumb) in [
+            (0, true, true),
+            (1, true, false),
+            (2, false, true),
+            (3, true, true),
+        ] {
             let p = Dearrow::new();
             let mut h = Net::new(Ok((200, BRANDING)));
             h.cfg = Cfg::default().with("replaceElements", Val::Int(choice));
@@ -484,6 +668,25 @@ mod tests {
         let v = dispatch(&Dearrow::new(), &mut h, &mut frame("dQw4w9WgXcQ"));
         assert_eq!(v, Verdict::Pass);
         assert!(h.urls.is_empty());
+    }
+
+    #[test]
+    fn the_settings_pages_choices_are_named_for_what_they_do() {
+        for (lang, titles) in [
+            ("en", "titles"),
+            ("ru", "названия"),
+            ("pl", "tytuły"),
+            ("es", "títulos"),
+            ("tr", "başlıklar"),
+        ] {
+            let name = |n: i64| {
+                let key = format!("setting-replace-elements-option-{n}");
+                crate::testutil::tr(lang, &key, &[]).to_lowercase()
+            };
+            assert!(name(1).contains(titles) && name(1).len() < name(3).len());
+            assert!(name(3).contains(titles), "{lang}");
+            assert!(!name(2).contains(titles), "{lang}");
+        }
     }
 
     #[test]
@@ -529,6 +732,36 @@ mod tests {
         let out = chain.rest_response(&mut h, "GET", "/channels/1/messages", 200, &mut body);
         assert_eq!(out, Outcome::Changed);
         assert_eq!(h.urls.len(), MAX_LOOKUPS);
+    }
+
+    #[test]
+    fn a_page_that_may_not_ask_gets_its_titles_later() {
+        let p = Dearrow::new();
+        let mut h = Net::new(Err("only a timer can wait for it"));
+        let mut body = j(&format!("[{}]", message("abcdefghijk")));
+        let before = body.clone();
+        let mut page = |h: &mut Net| {
+            p.on_event(
+                h,
+                Event::RestResponse {
+                    method: "GET",
+                    route: "/channels/7/messages",
+                    status: 200,
+                    body: &mut body,
+                },
+            )
+        };
+        assert_eq!(page(&mut h), Verdict::Pass);
+        assert_eq!(h.timers, [late::SOON_MS]);
+        // It is no failure: DeArrow is not left alone after it.
+        h.answer = Ok((200, BRANDING));
+        tick(&p, &mut h);
+        let update = h.sent.pop().unwrap();
+        assert_eq!(
+            embed(&update).str_at(&["title"]),
+            Some("iPhone is a phone > ok")
+        );
+        assert_eq!(body, before);
     }
 
     #[test]

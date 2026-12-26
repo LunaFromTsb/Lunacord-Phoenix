@@ -152,8 +152,8 @@ fn page_of(mem: &dyn Memory, this: usize, byte_at: usize) -> Option<u8> {
 struct State {
     page_byte: usize,
     /// Where `self`, the window and the context are in the render's captures, when the render
-    /// takes them so (Linux 2.0.101652, `lunacord_sigs`' `settings_render_captures`).
-    #[cfg_attr(windows, allow(dead_code))]
+    /// takes them so (Linux 2.0.101652, Windows Canary 2.0.102020, `lunacord_sigs`'
+    /// `settings_render_captures`).
     captures: Option<lunacord_sigs::locate::settings::RenderCaptures>,
     log: LogFn,
     breaker: Breaker,
@@ -202,11 +202,21 @@ pub unsafe fn prepare(
         .and_then(|layouts| layouts.settings_render_captures.as_ref().ok().copied())
         .flatten();
     #[cfg(windows)]
-    if captures.is_some() {
-        return Err(HookError::Detour(
-            "the settings render takes its captures struct; the Windows entry passes arguments"
-                .into(),
-        ));
+    if let Some(at) = captures {
+        if !understood(at) {
+            return Err(HookError::Detour(format!(
+                "the settings render's captures are not understood ({at:?})"
+            )));
+        }
+        // These builds (Canary since 2.0.102020) leave both pages Lunacord Phoenix's have been shown on to
+        // views of their own: without another one Lunacord Phoenix's rows would open a page of the client's.
+        if let Err(why) = super::settings_sidebar::carrier_known() {
+            return Err(HookError::Detour(format!(
+                "no client page to show Lunacord Phoenix's pages on ({why}); for a live test name one with \
+                 {} or `settings_carrier` under [phoenix]",
+                super::settings_sidebar::CARRIER_VAR
+            )));
+        }
     }
     let state = State {
         page_byte,
@@ -226,7 +236,12 @@ pub unsafe fn prepare(
     // through a thunk that moves it to `x8` again.
     #[cfg(target_os = "macos")]
     let detour = crate::macos::call::sret_entry(entry as *const () as usize)?;
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    let detour = match captures {
+        Some(_) => entry_captures as *const () as usize,
+        None => entry as *const () as usize,
+    };
+    #[cfg(not(any(windows, target_os = "macos")))]
     let detour = entry as *const () as usize;
     // SAFETY: forwarded from the caller's contract; `entry` calls the original with every
     // argument register and both stack arguments re-homed, then runs the hook.
@@ -285,6 +300,49 @@ unsafe extern "C" fn entry() {
     );
 }
 
+/// Whether `at` can be the render's captures: three words of their own in a small struct.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn understood(at: lunacord_sigs::locate::settings::RenderCaptures) -> bool {
+    let words = [at.this, at.window, at.cx];
+    words.iter().all(|&at| at % 8 == 0 && at < 0x80)
+        && at.this != at.window
+        && at.this != at.cx
+        && at.window != at.cx
+}
+
+/// `self`, the window and the context, read out of the render's captures struct at `captures`.
+fn captured(
+    mem: &dyn Memory,
+    captures: usize,
+    at: lunacord_sigs::locate::settings::RenderCaptures,
+) -> Option<[usize; 3]> {
+    let word = |offset: usize| mem.word(captures.checked_add(offset)?);
+    Some([word(at.this)?, word(at.window)?, word(at.cx)?])
+}
+
+/// The render on Windows Canary since 2.0.102020: `(sret, u16, &captures)`, all three in registers
+/// (`rcx`, `edx`, `r8`; its one caller sets no other and nothing on the stack), so a plain function
+/// takes them. The captures are read before the original, whose own they are.
+#[cfg(windows)]
+unsafe extern "C-unwind" fn entry_captures(sret: usize, second: usize, captures: usize) -> usize {
+    type Render = unsafe extern "C-unwind" fn(usize, usize, usize) -> usize;
+    on_enter();
+    let words = STATE
+        .get()
+        .and_then(|state| captured(&ProcessMemory, captures, state.captures?));
+    // SAFETY: `ORIGINAL` is the relocated render, stored before the hook was enabled; it takes
+    // what the client called this with.
+    let out = unsafe {
+        std::mem::transmute::<usize, Render>(ORIGINAL.load(Ordering::Acquire))(
+            sret, second, captures,
+        )
+    };
+    if let Some([this, window, cx]) = words {
+        on_entry(sret, this, window, cx);
+    }
+    out
+}
+
 /// The render on Linux (System V, 3.4.4): `(sret, self, _, _, window, cx)`, all six in registers
 /// (`rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`; Linux 2.0.101321 reads the page byte through `rsi` and
 /// the app through `[r9]`), so a plain function takes them, calls the original and then the hook.
@@ -312,11 +370,7 @@ unsafe extern "C-unwind" fn entry(
     // are words of the captures.
     match STATE.get().and_then(|state| state.captures) {
         Some(at) => {
-            let mem = ProcessMemory;
-            let word = |offset: usize| third.checked_add(offset).and_then(|at| mem.word(at));
-            if let (Some(this), Some(window), Some(cx)) =
-                (word(at.this), word(at.window), word(at.cx))
-            {
+            if let Some([this, window, cx]) = captured(&ProcessMemory, third, at) {
                 on_entry(sret, this, window, cx);
             }
         }
@@ -481,6 +535,7 @@ pub unsafe fn draw_lunacord_page(
         None => Vec::new(),
     };
     let (children, modal, typed) = {
+        let opening = page.host.opening();
         let mut presses = page.host.presses();
         let mut fields = page.fields.lock().unwrap_or_else(PoisonError::into_inner);
         let mut draw = Draw {
@@ -494,6 +549,7 @@ pub unsafe fn draw_lunacord_page(
                     mem,
                     at,
                     fields: &mut fields,
+                    opening,
                     typed: Vec::new(),
                 }),
         };
@@ -656,6 +712,30 @@ mod tests {
         );
     }
 
+    /// Canary 2.0.102113: `self` first, then a `&dyn` callback, the window and the context.
+    #[test]
+    fn the_render_captures_are_read_where_the_build_keeps_them() {
+        let at =
+            |this, window, cx| lunacord_sigs::locate::settings::RenderCaptures { this, window, cx };
+        let canary = at(0, 0x18, 0x20);
+        let held = [0xA0_usize, 0xB0, 0xC0, 0xD0, 0xE0];
+        let captures = (&raw const held) as usize;
+        assert!(understood(canary));
+        assert_eq!(
+            captured(&ProcessMemory, captures, canary),
+            Some([0xA0, 0xD0, 0xE0])
+        );
+        assert_eq!(captured(&ProcessMemory, 0, canary), None);
+        for wrong in [
+            at(0, 0, 8),
+            at(0, 0x18, 0x18),
+            at(4, 0x18, 0x20),
+            at(0, 0x18, 0x400),
+        ] {
+            assert!(!understood(wrong), "{wrong:?}");
+        }
+    }
+
     const ORIGINAL: [usize; 4] = [0x11, 0x22, 0x33, 0];
     /// What the stand-in `into_any` makes of any `Div`.
     const A_DIV: [u64; 4] = [0xA0, 0xD1, 0xA2, 0];
@@ -815,6 +895,38 @@ mod tests {
         assert!(dir.path().join("theme.toml").is_file());
         let after = host.section(SectionPage::Themes);
         assert!(!presses(&after).contains(&&light), "it is the active one");
+    }
+
+    /// With the theme schedule on, the page writes the schedule and leaves the user's own
+    /// `theme.toml` alone, a picked card included.
+    #[test]
+    fn a_theme_card_with_the_schedule_on_goes_into_the_schedule() {
+        use crate::ui::theme_schedule::{Edit, Mode, Slot};
+        let dir = tempfile::tempdir().unwrap();
+        let host = host_in(dir.path());
+        let own = "name = \"Mine, by hand\"\n";
+        std::fs::write(dir.path().join("theme.toml"), own).unwrap();
+        let press = |edit| Press::Schedule(edit);
+        host.section(SectionPage::Themes);
+        click(&host, &press(Edit::Mode(Mode::Time)));
+        // Both halves the same, so the hour of the test does not matter.
+        for slot in [Slot::Day, Slot::Night] {
+            host.section(SectionPage::Themes);
+            click(&host, &Press::ScheduleMenu(slot));
+            host.section(SectionPage::Themes);
+            click(&host, &press(Edit::Theme(slot, "midnight".into())));
+        }
+        let page = host.section(SectionPage::Themes);
+        let midnight = Press::Theme("midnight".into());
+        assert!(!presses(&page).contains(&&midnight), "the active one");
+        click(&host, &Press::Theme("system24".into()));
+        let text = std::fs::read_to_string(dir.path().join("config.toml")).unwrap();
+        assert!(
+            text.contains("\"system24\"") && text.contains("\"midnight\""),
+            "{text}"
+        );
+        let mine = std::fs::read_to_string(dir.path().join("theme.toml")).unwrap();
+        assert_eq!(mine, own);
     }
 
     #[test]

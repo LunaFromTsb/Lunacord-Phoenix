@@ -17,12 +17,13 @@
 //! plugin keeps the forced flag while the DM is unread (a restoring `MESSAGE_UPDATE` right after
 //! the create made Phoenix ping again), and only once the DM is read (the client acks it, a
 //! `MESSAGE_ACK` comes, or you write in it) gives the client one `MESSAGE_UPDATE` per quiet
-//! message with its original flags, so nothing can notify and the bell goes. Only the client's
+//! message with its original flags and nothing else (the text or the embeds may have changed since),
+//! so nothing can notify and the bell goes. Only the client's
 //! copy changes; nothing is sent to Discord, and the real `MESSAGE_UPDATE`s and REST history are
 //! Discord's own, without the forced flag. Unlike Vencord, the mobile push of a quiet message
 //! is Discord's, not the client's, so it is not affected.
 
-use crate::state::{dispatch_data, dispatch_data_mut, is_one_of};
+use crate::state::{dispatch_data, dispatch_data_mut, is_one_of, private_channels};
 use lunacord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -41,8 +42,28 @@ struct Track {
     types: HashMap<u64, i64>,
     /// DMs that have unread messages.
     unread: HashSet<u64>,
-    /// Per DM, the quiet messages as Discord sent them, to put back once the DM is read.
-    pending: HashMap<u64, Vec<Val>>,
+    /// Per DM, the quiet messages and the flags Discord gave them, to put back once the DM is read.
+    pending: HashMap<u64, Vec<(u64, i64)>>,
+    /// How far each channel was read as of `READY`, until the DMs that come after it are here.
+    read: HashMap<u64, u64>,
+}
+
+impl Track {
+    /// The DMs a login lists, and which of them already have unread messages.
+    fn learn(&mut self, d: &Val) {
+        for c in private_channels(d) {
+            let (Some(id), Some(kind)) = (c.id_at(&["id"]), c.get("type").and_then(Val::as_i64))
+            else {
+                continue;
+            };
+            self.types.insert(id, kind);
+            if let (Some(newest), Some(&read)) = (c.id_at(&["last_message_id"]), self.read.get(&id))
+                && newest > read
+            {
+                self.unread.insert(id);
+            }
+        }
+    }
 }
 
 /// The most quiet messages kept per DM (the oldest bells stay beyond it).
@@ -99,13 +120,18 @@ fn read_states(ready: &Val) -> &[Val] {
     }
 }
 
-/// The client-only `MESSAGE_UPDATE` that puts the message back as Discord sent it.
-fn restore_flags(original: Val) -> Val {
+/// The client-only `MESSAGE_UPDATE` that gives the message its flags back, and only them, as
+/// Discord's own partial updates carry only what they change.
+pub(crate) fn restore_flags(channel: u64, message: u64, flags: i64) -> Val {
+    let mut d = Val::map();
+    d.set("id", Val::Str(message.to_string()));
+    d.set("channel_id", Val::Str(channel.to_string()));
+    d.set("flags", Val::Int(flags));
     let mut p = Val::map();
     p.set("op", Val::Int(0));
     p.set("s", Val::Null);
     p.set("t", Val::Str("MESSAGE_UPDATE".into()));
-    p.set("d", original);
+    p.set("d", d);
     p
 }
 
@@ -134,28 +160,21 @@ impl OnePingPerDm {
         self.track.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// `READY`: the DMs, and which of them already have unread messages.
     fn ready(&self, d: &Val) {
         let mut t = self.track();
         *t = Track::default();
-        let mut last: HashMap<u64, u64> = HashMap::new();
-        for c in d.get("private_channels").map(Val::as_list).unwrap_or(&[]) {
-            let (Some(id), Some(kind)) = (c.id_at(&["id"]), c.get("type").and_then(Val::as_i64))
-            else {
-                continue;
-            };
-            t.types.insert(id, kind);
-            if let Some(m) = c.id_at(&["last_message_id"]) {
-                last.insert(id, m);
-            }
-        }
-        for r in read_states(d) {
-            if let (Some(id), Some(read)) = (r.id_at(&["id"]), r.id_at(&["last_message_id"]))
-                && last.get(&id).is_some_and(|&newest| newest > read)
-            {
-                t.unread.insert(id);
-            }
-        }
+        t.read = read_states(d)
+            .iter()
+            .filter_map(|r| Some((r.id_at(&["id"])?, r.id_at(&["last_message_id"])?)))
+            .collect();
+        t.learn(d);
+    }
+
+    /// `READY_SUPPLEMENTAL`: the DMs `READY` left out.
+    fn ready_rest(&self, d: &Val) {
+        let mut t = self.track();
+        t.learn(d);
+        t.read = HashMap::new();
     }
 
     /// The DM is read: the client gets the original flags of its quiet messages back.
@@ -163,6 +182,7 @@ impl OnePingPerDm {
         let originals = {
             let mut t = self.track();
             t.unread.remove(&channel);
+            t.read.remove(&channel);
             t.pending.remove(&channel)
         };
         let Some(originals) = originals else { return };
@@ -170,8 +190,40 @@ impl OnePingPerDm {
             "{PLUGIN_ID}: read {channel}, restoring {} messages",
             originals.len()
         ));
-        for original in originals {
-            host.emit_dispatch(restore_flags(original));
+        for (message, flags) in originals {
+            host.emit_dispatch(restore_flags(channel, message, flags));
+        }
+    }
+
+    /// An edit of a quiet message: the flags it carries are the ones to put back.
+    fn edited(&self, d: &Val) {
+        let (Some(channel), Some(id), Some(flags)) = (
+            d.id_at(&["channel_id"]),
+            d.id_at(&["id"]),
+            d.get("flags").and_then(Val::as_i64),
+        ) else {
+            return;
+        };
+        let mut t = self.track();
+        let kept = t.pending.get_mut(&channel).into_iter().flatten();
+        for message in kept.filter(|(kept, _)| *kept == id) {
+            message.1 = flags;
+        }
+    }
+
+    /// Deleted messages (`MESSAGE_DELETE`'s `id`, `MESSAGE_DELETE_BULK`'s `ids`) get nothing back.
+    fn deleted(&self, d: &Val) {
+        let Some(channel) = d.id_at(&["channel_id"]) else {
+            return;
+        };
+        let many = d.get("ids").map(Val::as_list).unwrap_or_default();
+        let gone: Vec<u64> = many
+            .iter()
+            .filter_map(Val::snowflake)
+            .chain(d.id_at(&["id"]))
+            .collect();
+        if let Some(kept) = self.track().pending.get_mut(&channel) {
+            kept.retain(|(id, _)| !gone.contains(id));
         }
     }
 
@@ -219,7 +271,6 @@ impl OnePingPerDm {
         if flags & SUPPRESS_NOTIFICATIONS != 0 {
             return None;
         }
-        let original = message.clone();
         message.set("flags", Val::Int(flags | SUPPRESS_NOTIFICATIONS));
         let id = message.id_at(&["id"]).unwrap_or(0);
         host.log(&format!("{PLUGIN_ID}: quiet {channel} {id}"));
@@ -228,7 +279,7 @@ impl OnePingPerDm {
         if list.len() >= PENDING_CAP {
             list.remove(0);
         }
-        list.push(original);
+        list.push((id, flags));
         Some(())
     }
 }
@@ -250,7 +301,11 @@ impl Plugin for OnePingPerDm {
                 name,
                 &[
                     "READY",
+                    "READY_SUPPLEMENTAL",
                     "MESSAGE_CREATE",
+                    "MESSAGE_UPDATE",
+                    "MESSAGE_DELETE",
+                    "MESSAGE_DELETE_BULK",
                     "MESSAGE_ACK",
                     "CHANNEL_CREATE",
                     "CHANNEL_DELETE",
@@ -278,11 +333,14 @@ impl Plugin for OnePingPerDm {
         };
         match name {
             "READY" => self.ready(dispatch_data(payload)),
+            "READY_SUPPLEMENTAL" => self.ready_rest(dispatch_data(payload)),
             "MESSAGE_CREATE" => {
                 if self.message(host, dispatch_data_mut(payload)).is_some() {
                     return Verdict::Changed;
                 }
             }
+            "MESSAGE_UPDATE" => self.edited(dispatch_data(payload)),
+            "MESSAGE_DELETE" | "MESSAGE_DELETE_BULK" => self.deleted(dispatch_data(payload)),
             "MESSAGE_ACK" => {
                 if let Some(c) = dispatch_data(payload).id_at(&["channel_id"]) {
                     self.flush(host, c);
@@ -476,6 +534,34 @@ mod tests {
     }
 
     #[test]
+    fn reading_the_dm_brings_back_only_flags_never_an_older_text_or_a_deleted_message() {
+        let p = OnePingPerDm::new();
+        let mut h = host();
+        for id in [10, 11, 12, 13, 14] {
+            dispatch(&p, &mut h, "MESSAGE_CREATE", &message(id, 5, DM, FRIEND));
+        }
+        // 11 was edited and its embeds hidden (flag 4); 12 and 13 were deleted.
+        let edit = r#"{"id":"11","channel_id":"5","content":"new","flags":4}"#;
+        dispatch(&p, &mut h, "MESSAGE_UPDATE", edit);
+        // An embed's update carries no flags: nothing to change.
+        let embed = r#"{"id":"14","channel_id":"5","embeds":[{"title":"x"}]}"#;
+        dispatch(&p, &mut h, "MESSAGE_UPDATE", embed);
+        let gone = r#"{"id":"12","channel_id":"5"}"#;
+        dispatch(&p, &mut h, "MESSAGE_DELETE", gone);
+        let gone = r#"{"ids":["13"],"channel_id":"5"}"#;
+        dispatch(&p, &mut h, "MESSAGE_DELETE_BULK", gone);
+        ack(&p, &mut h, "/channels/5/messages/14/ack");
+        let sent: Vec<&Val> = h.dispatched.iter().filter_map(|f| f.get("d")).collect();
+        assert_eq!(
+            sent,
+            [
+                &j(r#"{"id":"11","channel_id":"5","flags":4}"#),
+                &j(r#"{"id":"14","channel_id":"5","flags":0}"#),
+            ]
+        );
+    }
+
+    #[test]
     fn a_message_ack_or_writing_in_the_dm_restores_too() {
         let p = OnePingPerDm::new();
         let mut h = host();
@@ -583,6 +669,46 @@ mod tests {
         assert!(quiet(&five));
         let (_, six) = dispatch(&p, &mut h, "MESSAGE_CREATE", &no_type(21, 6));
         assert!(!quiet(&six));
+    }
+
+    #[test]
+    fn dms_that_come_after_ready_are_known_too() {
+        let p = OnePingPerDm::new();
+        let mut h = host();
+        dispatch(
+            &p,
+            &mut h,
+            "READY",
+            r#"{"private_channels":[],"read_state":{"entries":[{"id":"5","last_message_id":"25"},
+                {"id":"6","last_message_id":"20"},{"id":"7","last_message_id":"10"}]}}"#,
+        );
+        // DM 7 is read before the rest arrives.
+        dispatch(
+            &p,
+            &mut h,
+            "MESSAGE_ACK",
+            r#"{"channel_id":"7","message_id":"15"}"#,
+        );
+        assert!(p.wants(&EventKind::Dispatch {
+            name: "READY_SUPPLEMENTAL"
+        }));
+        dispatch(
+            &p,
+            &mut h,
+            "READY_SUPPLEMENTAL",
+            r#"{"lazy_private_channels":[{"id":"5","type":1,"last_message_id":"30"},
+                {"id":"6","type":1,"last_message_id":"20"},{"id":"7","type":1,"last_message_id":"15"}]}"#,
+        );
+        for (channel, unread) in [(5, true), (6, false), (7, false)] {
+            let message = format!(
+                r#"{{"id":"31","channel_id":"{channel}","author":{{"id":"2"}},"flags":0}}"#
+            );
+            let (_, first) = dispatch(&p, &mut h, "MESSAGE_CREATE", &message);
+            assert_eq!(quiet(&first), unread, "DM {channel}");
+            let message = message.replace("31", "32");
+            let (_, second) = dispatch(&p, &mut h, "MESSAGE_CREATE", &message);
+            assert!(quiet(&second), "DM {channel}: its kind is known");
+        }
     }
 
     #[test]

@@ -26,8 +26,8 @@
 //!   the themes directory ("Save to Lunacord Phoenix", task 3.1.3) without going through CSS at all.
 
 use crate::theme::{Hsla, Theme, import};
+use lunacord_core::atomic;
 use std::fmt;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 /// How many of a theme's colours [`page`] previews.
@@ -139,7 +139,7 @@ impl From<std::io::Error> for ThemeError {
 }
 
 /// Whether `id` is a bare file stem: not empty, no path separator, not `.` or `..`.
-fn is_bare_id(id: &str) -> bool {
+pub(crate) fn is_bare_id(id: &str) -> bool {
     !id.is_empty() && id != "." && id != ".." && !id.contains(['/', '\\', ':', '\0'])
 }
 
@@ -157,7 +157,7 @@ pub fn select(dir: &Path, id: &str, active_path: &Path) -> Result<(), ThemeError
         return Err(ThemeError::NotFound(id.to_string()));
     }
     let text = std::fs::read(&path)?;
-    std::fs::write(active_path, text)?;
+    atomic::write(active_path, &text)?;
     Ok(())
 }
 
@@ -171,7 +171,7 @@ const WINDOWS_RESERVED: &[&str] = &[
 /// script (so a Russian name stays readable), `_` and `-` kept, everything else turned into
 /// `-`; never empty (falls back to `"theme"`) and never a Windows device name (`"con"` becomes
 /// `"con-theme"`).
-fn slug(name: &str) -> String {
+pub(crate) fn slug(name: &str) -> String {
     let s: String = name
         .to_lowercase()
         .chars()
@@ -225,6 +225,8 @@ pub fn save_new(dir: &Path, name: &str, text: &str) -> Result<String, ThemeError
         id = format!("{base}-{n}");
         n += 1;
     }
+    // A deleted theme of this name may have come from a link; this one did not.
+    crate::theme::link::forget(dir, &id);
     Ok(id)
 }
 
@@ -235,7 +237,15 @@ fn create(path: &Path, text: &str) -> std::io::Result<bool> {
         .create_new(true)
         .open(path)
     {
-        Ok(mut file) => file.write_all(text.as_bytes()).map(|()| true),
+        // The name is taken; the text replaces the empty file whole.
+        Ok(file) => {
+            drop(file);
+            atomic::write(path, text.as_bytes())
+                .map(|()| true)
+                .inspect_err(|_| {
+                    let _ = std::fs::remove_file(path);
+                })
+        }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
         Err(e) => Err(e),
     }
@@ -279,6 +289,26 @@ pub const SHIPPED: &[(&str, &str)] = &[
     (
         "cyberpunk",
         include_str!("../../../../themes/cyberpunk.toml"),
+    ),
+    (
+        "modern-glass",
+        include_str!("../../../../themes/modern-glass.toml"),
+    ),
+    (
+        "modern-glass-light",
+        include_str!("../../../../themes/modern-glass-light.toml"),
+    ),
+    (
+        "dark-matter",
+        include_str!("../../../../themes/dark-matter.toml"),
+    ),
+    (
+        "discord-plus",
+        include_str!("../../../../themes/discord-plus.toml"),
+    ),
+    (
+        "not-another-anime-theme",
+        include_str!("../../../../themes/not-another-anime-theme.toml"),
     ),
 ];
 
@@ -390,7 +420,7 @@ pub fn write_shipped_files(dir: &Path) -> std::io::Result<Vec<&'static str>> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(&path, bytes)?;
+        atomic::write(&path, bytes)?;
         written.push(*name);
     }
     Ok(written)
@@ -424,6 +454,7 @@ const PREVIOUS: &[(&str, &[&str])] = &[
             "73876bbefa0d3dc23c5fa256553a4361e7320f84a49fed9bdc23a273c30c6bd0",
             "4f37ea0f746751780061fadac7edc0a95ae2b2b07e912362de6d2a04cbefdda3",
             "32cce3fce4341d7e8670ed45714f364782d8d74093bbe32b173f649faa3c51e9",
+            "d310c045063010b9d19c5bc60ac92ae8c4f41590862d19245274d65df0aabfba",
         ],
     ),
     (
@@ -433,6 +464,7 @@ const PREVIOUS: &[(&str, &[&str])] = &[
             "5690faba9cdf13dbb35315967bdcc1037438cb46e621c3070c65d304c3ba0cd6",
             "2fe0fc09f56e5f377cec10127e0235da0690fe5e093364a2b26d7edc6d19c35b",
             "b1c831e0cfa015b672d766e59689f5cd9ea40ecb7855faa2fbed9c412b6395f5",
+            "d40cd660ffec0d5086de924c8c90b1286be81e72294a05bf3965d1a6b26593c2",
         ],
     ),
     // New in the release after 1.1.1.
@@ -484,6 +516,11 @@ const PREVIOUS: &[(&str, &[&str])] = &[
             "82ac4269b76ed4f47a7014aef8e97d768117c2815d3598bcf7f71ae24ed1eb86",
             "99d1ea1c2b237f9f5c002e5763814d03adbdbbaebe1aefbdd9b9dd6b9fb16d68",
             "da517864749cfc92f3d19613472330de44a0fb83ddb0d62f44f684dcaf39bd9e",
+            "89ff44993928d2990c401972a3aefb6b7ad000ff7a518a0cf5dd0fba1e38be58",
+            "4b0dbe0a5d16f1961e0bb3413c6bae294e8bfa1c559a9ea791f43d9ecbc44051",
+            "a8e06ae9166dadf47f06953a267385386b64104f4ce57ce2249bd35fe9a6194a",
+            "b1b115694848060e29476297be7e2270d11d3b6ebad1556a2fbb5dd63a2ef926",
+            "b5f00c6cb6a1d0f9bb6fc3bc2dd5d025f10c1c8d70ce5ac4d227d8e9792ea6de",
         ],
     ),
     // Catppuccin, new in the release after 1.3.8.
@@ -499,6 +536,7 @@ const PREVIOUS: &[(&str, &[&str])] = &[
         &[
             "2aa29f58ee5f4cbbd7082350c5885e0e0f1f2fe3a8eac0c68c6cb38ccd0a54db",
             "e26c8c5725f8a4764e337dc41acbf43cd258ca34dcfc366aa9db00ed02a9748a",
+            "fbc5c39182727f067b0680f3238fb27cccd80f07364e20f67327dcaa7ab02128",
         ],
     ),
     (
@@ -506,6 +544,7 @@ const PREVIOUS: &[(&str, &[&str])] = &[
         &[
             "c2f092ed045e8e2a5db3e8b5b55536fa15d434a0c45eb2556086e81d3164c0f8",
             "7e9527e11f4f57afa1264936f4f7c927e4dfb9bf784fd2a6363651fd7774da21",
+            "362c8cfdc00411a78f9b0741aa35661b1e560ca11cba96b4df02f1c5f1603045",
         ],
     ),
     (
@@ -513,6 +552,7 @@ const PREVIOUS: &[(&str, &[&str])] = &[
         &[
             "0bc0aa4a5a54f435c14afd5696e6422bf183b0e432917c3eeef126486e17fcc7",
             "54eff37b432a0af65da918fd8fe6ed44f44c55af70e6cf2ac4ab4e99ade872bb",
+            "887a4dd3c553aedcf73adb591df39e9a4ffca84747b8deac4e3a230e58509132",
         ],
     ),
     // ClearVision, new in the release after 1.3.8.
@@ -523,6 +563,7 @@ const PREVIOUS: &[(&str, &[&str])] = &[
             "bb29fbcbf6c42dee757f563ca8377f9831118f8bc309aad00eab3c94378671e4",
             "b1fb06c95e229a58557e0b7965625db92aa2aac45507e49fb2cb8a1166b66e64",
             "b332bbeb67dc5ee096025fe141fd4b443788927cfc05ca586154eca0a8f1253f",
+            "f525dfab2e0729ba6eec1f9ea350bbf78e470f4ee0b27e02afaaf16c4606adae",
         ],
     ),
     // system24, new in the release after 1.3.8.
@@ -532,6 +573,9 @@ const PREVIOUS: &[(&str, &[&str])] = &[
             "c59d0af3d560c58cdeedb280e58ef3fd8883c930ec3d16216d2a4b313bc00e72",
             "514198b12c4b9f27da16d895ab5e339d4e6dbc02be206bee29ca7bcf5d11b804",
             "c788687bec10ff39861d10388e5a09db077750be4c439c00ab12004ffcf788bf",
+            "4660107d7fa73ef840dbb3eb8bcccba2562f362b6165491d5ce3b9eb2058dc91",
+            "3b2869cf4b23ed15ac715eb6169fa328a863f57eee3f2f6b778e807336129af1",
+            "22a4a3c496bed2eb0b51502e342b5474f64e2753818a1539fc503821b93db2be",
         ],
     ),
     // Cyberpunk, new in the release after 1.4.0.
@@ -541,7 +585,31 @@ const PREVIOUS: &[(&str, &[&str])] = &[
             "c7f406e48242765400261eae2680f584ac9c72f84815b6d56510870b210d4b7c",
             "7daefdfc2dbc5fa2f7c18dfc0d59da09a721ddea025b8f33707fabb0111ae508",
             "7b86c631636a37f337a52e3bba2e7bbd0de78685ba1cb1697fba28956382dbda",
+            "7b86c631636a37f337a52e3bba2e7bbd0de78685ba1cb1697fba28956382dbda",
+            "76720a236a25ebd1c844e3ac54d9176bd254275eb1c7191b18047b4ea0e91899",
         ],
+    ),
+    // Modern Glass, new in the release after 1.4.3.
+    (
+        "modern-glass",
+        &["d4d2a2568056f0e425a1755102f40e24845168dba6ee3e750030a18f0a2f54d9"],
+    ),
+    (
+        "modern-glass-light",
+        &["5913f8673fd0373908628b09acdb0ad30ce62dc384922f478f710abd52696773"],
+    ),
+    // Three BetterDiscord themes, new in 1.6.0.
+    (
+        "dark-matter",
+        &["169f90e6ba17838e257ab8c7a5d68311ad72450e72f424be81050bd9cab62b57"],
+    ),
+    (
+        "discord-plus",
+        &["d5c8e72716694ed563ddef097df59550e66ba75fd78908dcc1ad942f90929ec0"],
+    ),
+    (
+        "not-another-anime-theme",
+        &["92cf4a0259ab8739f48ec5a36686f2f00def2288166a4846d79899d46f6933ad"],
     ),
 ];
 
@@ -550,7 +618,7 @@ const PREVIOUS: &[(&str, &[&str])] = &[
 const RECORD_FILE: &str = ".shipped";
 
 /// SHA-256 of `bytes` with CR removed (so a CRLF checkout hashes like the LF one), as hex.
-fn digest(bytes: &[u8]) -> String {
+pub(crate) fn digest(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     let lf: Vec<u8> = bytes.iter().copied().filter(|b| *b != b'\r').collect();
     Sha256::digest(&lf)
@@ -592,7 +660,7 @@ fn write_record(dir: &Path, record: &std::collections::BTreeMap<String, Written>
         .iter()
         .map(|(id, w)| format!("{id} {} {}\n", w.hash, w.noted))
         .collect();
-    let _ = std::fs::write(dir.join(RECORD_FILE), text);
+    let _ = atomic::write(&dir.join(RECORD_FILE), text.as_bytes());
 }
 
 /// Writes every [`SHIPPED`] theme that `dir` has no file for, and returns their ids. A file that
@@ -630,10 +698,26 @@ pub struct Refreshed {
     pub kept: Vec<String>,
 }
 
+/// Whether `disk` can only be `text` cut off while it was written (a full disk, a power cut), not
+/// something a user saved: it is empty or zeros, or it is the beginning of `text`, stops in the
+/// middle of a line and is no longer a theme file. A file that ends at a line end may be `text`
+/// with its end deleted by hand, so it counts as edited.
+fn is_cut_copy(disk: &[u8], text: &str) -> bool {
+    if disk.iter().all(|b| *b == 0) {
+        return true;
+    }
+    let Some(rest) = text.as_bytes().strip_prefix(disk) else {
+        return false;
+    };
+    let mid_line = !disk.ends_with(b"\n") && !matches!(rest.first(), None | Some(b'\r' | b'\n'));
+    mid_line && std::str::from_utf8(disk).map_or(true, |t| t.parse::<toml::Table>().is_err())
+}
+
 /// Brings the shipped themes in `dir` up to date. A theme file that Lunacord Phoenix wrote and the user
 /// has not touched (it equals the record, or, with no record yet, an earlier shipped text) is
 /// overwritten with the current text; the active file (`active_path`) is refreshed too when it
-/// is still a byte-for-byte copy of that old file. An edited file is kept. A missing file stays
+/// is still a byte-for-byte copy of that old file. A copy that was cut off while it was written
+/// ([`is_cut_copy`]) is written again. An edited file is kept. A missing file stays
 /// missing (the user deleted it; [`load_missing`] brings it back on request).
 pub fn refresh(dir: &Path, active_path: &Path) -> Result<Refreshed, ThemeError> {
     let mut record = read_record(dir);
@@ -658,7 +742,7 @@ pub fn refresh(dir: &Path, active_path: &Path) -> Result<Refreshed, ThemeError> 
         } else {
             entry.hash == disk_hash
         };
-        if !unedited {
+        if !unedited && !is_cut_copy(&disk, text) {
             if entry.hash.is_empty() {
                 entry.hash = "-".into();
             }
@@ -669,11 +753,13 @@ pub fn refresh(dir: &Path, active_path: &Path) -> Result<Refreshed, ThemeError> 
             continue;
         }
         let active_old = std::fs::read(active_path).ok().filter(|a| *a == disk);
-        std::fs::write(&path, text)?;
+        // The active file first: with the folder's one new and this one not written (another
+        // program holds it), nothing would tell later that it is an unedited old copy.
         if active_old.is_some() {
-            std::fs::write(active_path, text)?;
+            atomic::write(active_path, text.as_bytes())?;
             out.active.push((*id).to_string());
         }
+        atomic::write(&path, text.as_bytes())?;
         entry.hash = new_hash;
         entry.noted = "-".into();
         out.updated.push((*id).to_string());
@@ -1115,6 +1201,32 @@ mod tests {
     }
 
     #[test]
+    fn refresh_repairs_a_cut_copy_but_never_an_edit() {
+        let (id, text) = SHIPPED.iter().find(|(id, _)| *id == "midnight").unwrap();
+        let dir = temp_dir("refresh-cut");
+        load_missing(&dir).unwrap();
+        let path = dir.join(format!("{id}.toml"));
+        let active = dir.join("active");
+        // In the middle of a value.
+        let cut = text.rfind(" = \"").unwrap() + 5;
+        for broken in [&text.as_bytes()[..cut], b"", &[0u8; 64]] {
+            std::fs::write(&path, broken).unwrap();
+            let done = refresh(&dir, &active).unwrap();
+            assert_eq!(done.updated, [id.to_string()]);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), *text);
+        }
+        // The end deleted by hand, at a line end; and a cut that has another word in it.
+        let line = text[..cut].rfind('\n').unwrap();
+        let word = text[..cut].replacen("Midnight", "Mine", 1);
+        for edited in [&text[..=line], &text[..line], &word] {
+            std::fs::write(&path, edited).unwrap();
+            assert!(refresh(&dir, &active).unwrap().updated.is_empty());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn refresh_keeps_an_edited_theme_and_reports_it_once() {
         let dir = temp_dir("rf-edited");
         let active = dir.join("active.toml");
@@ -1138,6 +1250,30 @@ mod tests {
             std::fs::read_to_string(dir.join("light.toml")).unwrap(),
             "edited after the write"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_active_theme_that_could_not_be_written_is_refreshed_the_next_time() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        let dir = temp_dir("rf-held");
+        let active = dir.join("active.toml");
+        write_theme(&dir, "light.toml", OLD_LIGHT);
+        with_record(&dir, "light", OLD_LIGHT);
+        std::fs::write(&active, OLD_LIGHT).unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&active)
+            .unwrap();
+        assert!(refresh(&dir, &active).is_err());
+        drop(held);
+        refresh(&dir, &active).unwrap();
+        for file in [&active, &dir.join("light.toml")] {
+            assert_eq!(std::fs::read_to_string(file).unwrap(), shipped("light"));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

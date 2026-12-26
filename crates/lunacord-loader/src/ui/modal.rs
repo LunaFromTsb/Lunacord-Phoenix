@@ -6,6 +6,10 @@
 //! **Stack.** Modals are kept in the order they were opened; the last is on top and the only one
 //! that takes clicks, Escape and a click outside. Closing the top shows the one below.
 //!
+//! **Cards** ([`Modal::card`]) stand in the window's corner beside that stack: the newest one is
+//! drawn and takes clicks on its buttons whatever modal is open, and neither Escape nor a click
+//! elsewhere closes it.
+//!
 //! **What the plugin hears** ([`Outgoing`], collected by [`Modals::take_outgoing`] for the
 //! transport to deliver off the UI thread): for each non-empty text field a
 //! [`Outgoing::Field`], then a [`Outgoing::Action`] (a button) or [`Outgoing::Closed`] (Escape,
@@ -25,8 +29,8 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 pub const MAX_OPEN: usize = 8;
 /// Modals open at once for one plugin.
 pub const MAX_PER_PLUGIN: usize = 3;
-/// The most field states the client's text input keeps (`hooks::input::STATES`); a field past
-/// that is drawn as its label only.
+/// The most fields open at once in all modals; a field past that is drawn as its label only. The
+/// numbers of a closed modal's fields are given out again ([`FieldKey`]).
 pub const MAX_FIELDS: usize = 200;
 
 /// What the click key's low bits hold: `0` the area outside the panel, `1 + n` the n-th button
@@ -35,8 +39,13 @@ pub const MAX_FIELDS: usize = 200;
 const SLOTS: usize = 1024;
 /// How many buttons a click key can name.
 const BUTTON_SLOTS: usize = 64;
-/// Modal numbers wrap here so a key stays small.
-const SEQ_WRAP: u64 = 1 << 20;
+/// Modal numbers wrap here in a key. Two things follow: a key never leaves the range the click
+/// route keeps for the modals ([`KEY_SPAN`]), and a session's modals share few keys, each of
+/// which has a box for the life of the process (`hooks::click::CALLBACKS`). Far more than
+/// [`MAX_OPEN`], so no two open modals share one.
+const SEQ_WRAP: u64 = 64;
+/// Every [`click_key`] is below this.
+pub const KEY_SPAN: usize = SEQ_WRAP as usize * SLOTS;
 
 /// The key a click on `slot` of the modal numbered `seq` reports ([`Slot`]).
 pub fn click_key(seq: u64, slot: Slot) -> usize {
@@ -54,7 +63,7 @@ pub enum Slot {
     Outside,
     Button(usize),
     /// The n-th line that takes clicks, side pane first ([`Modal::item_actions`]): an entry, a
-    /// flag's ⓘ.
+    /// flag's ⓘ, a choice's bar or one of its options.
     Item(usize),
 }
 
@@ -82,11 +91,25 @@ pub enum Outgoing {
 struct Open {
     plugin: String,
     modal: Modal,
-    /// Its number: new for every opening, never reused (until [`SEQ_WRAP`]).
+    /// Its number: new for every opening, but kept by a modal that replaces one of the same
+    /// plugin and id, so a window drawn again and again takes no new click keys.
     seq: u64,
+    /// Whether [`Modals::top`] gave out this content. Until then what is on screen under this
+    /// number is what the modal replaced: a click there, or text typed there, is not for it.
+    shown: bool,
     /// The key of each field's state in the client's text input, by field id.
-    field_keys: HashMap<String, usize>,
+    field_keys: HashMap<String, FieldKey>,
     typed: HashMap<String, String>,
+}
+
+/// Which state of the client's text input a field uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FieldKey {
+    /// The state's number, given out again once its modal is gone.
+    pub state: usize,
+    /// The opening it is for: a state whose opening changed has to start blank
+    /// (`hooks::input::Fields::opened`).
+    pub opening: u64,
 }
 
 /// One part of the top modal's body, ready to draw.
@@ -96,7 +119,7 @@ pub struct DrawnItem {
     /// For a field: what the user has typed so far.
     pub typed: String,
     /// For a field: its state's number in the text input; `None` past [`MAX_FIELDS`].
-    pub field_key: Option<usize>,
+    pub field_key: Option<FieldKey>,
 }
 
 /// What the top modal looks like now.
@@ -108,6 +131,8 @@ pub struct ModalView {
     /// The left pane (P.1); empty for a modal of one pane.
     pub side: Vec<DrawnItem>,
     pub buttons: Vec<ModalButton>,
+    /// Drawn in the corner ([`Modal::card`]).
+    pub card: bool,
 }
 
 /// The open modals of the process.
@@ -118,6 +143,10 @@ pub struct Modals {
     out: Vec<Outgoing>,
     next_seq: u64,
     next_field: usize,
+    /// Field numbers of modals that are gone.
+    free_fields: Vec<usize>,
+    /// Counts the openings, replacing ones too ([`FieldKey::opening`]).
+    openings: u64,
     /// Counts every change, so a hook can tell whether it has to draw again.
     version: u64,
 }
@@ -150,7 +179,9 @@ impl Modals {
             }
         }
 
+        let mut replaced = None;
         if let Some(at) = self.find(plugin, &modal.id) {
+            replaced = Some(self.open[at].seq);
             self.finish(at, Some(CloseReason::Replaced));
         }
         let mine = self.open.iter().filter(|o| o.plugin == plugin).count();
@@ -160,25 +191,49 @@ impl Modals {
         if self.open.len() >= MAX_OPEN {
             return Err(format!("{MAX_OPEN} modals are open already"));
         }
+        self.openings += 1;
         let mut field_keys = HashMap::new();
         for item in modal.side.iter().chain(&modal.body) {
             if let ModalItem::Field { id, .. } = item
-                && self.next_field < MAX_FIELDS
+                && !field_keys.contains_key(id)
+                && let Some(state) = self.field_state()
             {
-                self.next_field += 1;
-                field_keys.insert(id.clone(), self.next_field);
+                let opening = self.openings;
+                field_keys.insert(id.clone(), FieldKey { state, opening });
             }
         }
-        self.next_seq += 1;
+        let seq = replaced.unwrap_or_else(|| {
+            self.next_seq += 1;
+            self.next_seq
+        });
         self.open.push(Open {
             plugin: plugin.to_string(),
             modal,
-            seq: self.next_seq,
+            seq,
+            shown: false,
             field_keys,
             typed: HashMap::new(),
         });
         self.version += 1;
         Ok(())
+    }
+
+    /// A field number no open modal uses.
+    fn field_state(&mut self) -> Option<usize> {
+        self.free_fields.pop().or_else(|| {
+            (self.next_field < MAX_FIELDS).then(|| {
+                self.next_field += 1;
+                self.next_field
+            })
+        })
+    }
+
+    /// Takes the modal at `at` out of the stack; its field numbers are free again.
+    fn take(&mut self, at: usize) -> Open {
+        let open = self.open.remove(at);
+        self.free_fields
+            .extend(open.field_keys.values().map(|k| k.state));
+        open
     }
 
     /// Closes the plugin's modal `id` without telling the plugin; `false` if it is not open.
@@ -194,7 +249,7 @@ impl Modals {
 
     /// Closes the top modal as the user did (`Escape` or `Outside`); `false` when none is open.
     pub fn dismiss_top(&mut self, reason: CloseReason) -> bool {
-        match self.open.len().checked_sub(1) {
+        match self.last(false) {
             Some(at) => {
                 self.finish(at, Some(reason));
                 true
@@ -203,26 +258,38 @@ impl Modals {
         }
     }
 
+    /// Where the modal on top (`card`: the newest card) is.
+    fn last(&self, card: bool) -> Option<usize> {
+        self.open.iter().rposition(|o| o.modal.card == card)
+    }
+
     /// A click reported with `key` ([`click_key`]). Does nothing, and says so with `false`, for a
-    /// key of a modal that is not on top any more. A button tells the plugin and closes the modal
+    /// key of a modal that is not on top any more, and until the content that is there now was
+    /// drawn ([`Modals::top`]). A button tells the plugin and closes the modal
     /// unless it keeps it open; the outside of the panel closes it.
     pub fn click(&mut self, key: usize) -> bool {
-        let Some(top) = self.open.last() else {
+        let shown = |at: &usize| {
+            let one = &self.open[*at];
+            one.shown && (one.seq % SEQ_WRAP) as usize == key / SLOTS
+        };
+        let Some(at) = [false, true]
+            .into_iter()
+            .filter_map(|card| self.last(card))
+            .find(shown)
+        else {
             return false;
         };
-        if (top.seq % SEQ_WRAP) as usize != key / SLOTS {
-            return false;
-        }
+        let top = &self.open[at];
         match key % SLOTS {
+            0 if top.modal.card => false,
             0 => self.dismiss_top(CloseReason::Outside),
             slot if slot > BUTTON_SLOTS => {
                 // A list line (an entry, a flag's ⓘ): the plugin hears its action and the
                 // modal stays; the plugin draws it again as it wants.
                 let n = slot - 1 - BUTTON_SLOTS;
-                let Some(action) = top.modal.item_actions().get(n).map(|a| a.to_string()) else {
+                let Some(action) = top.modal.item_actions().get(n).cloned() else {
                     return false;
                 };
-                let top = self.open.last().expect("checked above");
                 self.out.push(Outgoing::Action {
                     plugin: top.plugin.clone(),
                     modal: top.modal.id.clone(),
@@ -236,7 +303,6 @@ impl Modals {
                     return false;
                 };
                 let (action, keep) = (button.id.clone(), button.keep_open);
-                let at = self.open.len() - 1;
                 self.say_fields(at);
                 let top = &self.open[at];
                 self.out.push(Outgoing::Action {
@@ -254,32 +320,41 @@ impl Modals {
         }
     }
 
-    /// What the user typed into a field of the modal numbered `seq`. A modal that is gone is ignored.
+    /// What the user typed into a field of the modal numbered `seq`. A modal that is gone, or
+    /// was replaced since it was drawn, is ignored.
     pub fn typed(&mut self, seq: u64, field: &str, text: &str) {
-        if let Some(open) = self.open.iter_mut().find(|o| o.seq == seq) {
+        if let Some(open) = self.open.iter_mut().find(|o| o.shown && o.seq == seq) {
             open.typed.insert(field.to_string(), text.to_string());
         }
     }
 
-    /// The top modal as it is drawn, or `None` when none is open.
-    pub fn top(&self) -> Option<ModalView> {
-        Self::view(self.open.last()?)
+    /// The top blocking modal as drawn, with stale callbacks rejected.
+    pub fn top(&mut self) -> Option<ModalView> {
+        let at = self.last(false)?;
+        Some(self.view(at))
     }
-
-    /// Keep the archive's element tree and its native scroll state alive while hidden.
-    pub fn retained_archive(&self) -> Option<ModalView> {
-        let archive = self
-            .open
-            .iter()
-            .find(|open| {
-                open.plugin == crate::ui::message_archive::OWNER
-                    && open.modal.id == crate::ui::message_archive::ID
-            })
-            .or(self.parked_archive.as_ref())?;
-        Self::view(archive)
+    pub fn card(&mut self) -> Option<ModalView> {
+        let at = self.last(true)?;
+        Some(self.view(at))
     }
-
-    fn view(top: &Open) -> Option<ModalView> {
+    /// Keep the custom archive's tree and scroll state while a profile or image overlays it.
+    pub fn retained_archive(&mut self) -> Option<ModalView> {
+        if let Some(at) = self.find(
+            crate::ui::message_archive::OWNER,
+            crate::ui::message_archive::ID,
+        ) {
+            return Some(self.view(at));
+        }
+        let saved = self.parked_archive.as_mut()?;
+        saved.shown = true;
+        Some(Self::view_open(saved))
+    }
+    fn view(&mut self, at: usize) -> ModalView {
+        let top = &mut self.open[at];
+        top.shown = true;
+        Self::view_open(top)
+    }
+    fn view_open(top: &Open) -> ModalView {
         let drawn = |item: &ModalItem| DrawnItem {
             typed: match item {
                 ModalItem::Field { id, .. } => top.typed.get(id).cloned().unwrap_or_default(),
@@ -291,13 +366,14 @@ impl Modals {
             },
             item: item.clone(),
         };
-        Some(ModalView {
+        ModalView {
+            card: top.modal.card,
             seq: top.seq,
             title: top.modal.title.clone(),
             body: top.modal.body.iter().map(drawn).collect(),
             side: top.modal.side.iter().map(drawn).collect(),
             buttons: top.modal.buttons.clone(),
-        })
+        }
     }
 
     pub fn top_matches(&self, plugin: &str, id: &str) -> bool {
@@ -359,7 +435,7 @@ impl Modals {
                 self.finish_quiet(at, reason);
             }
             None => {
-                let open = self.open.remove(at);
+                let open = self.take(at);
                 self.park_archive(open);
                 self.version += 1;
             }
@@ -369,7 +445,7 @@ impl Modals {
     /// Removes the modal at `at` and tells the plugin it closed, without its fields (a button
     /// already said them).
     fn finish_quiet(&mut self, at: usize, reason: CloseReason) {
-        let open = self.open.remove(at);
+        let open = self.take(at);
         self.out.push(Outgoing::Closed {
             plugin: open.plugin.clone(),
             modal: open.modal.id.clone(),
@@ -452,8 +528,12 @@ impl ModalSink for SharedSink {
         if !AVAILABLE.load(Ordering::Relaxed) {
             return Err("modals are off in this client (the root view is not hooked)".into());
         }
+        let call = (modal.card && modal.calls).then(|| crate::card_call::text_of(&modal));
         with_shared(|m| m.open(plugin, modal))?;
         REDRAW.store(true, Ordering::Relaxed);
+        if let Some((title, text)) = call {
+            crate::card_call::call(&title, &text);
+        }
         Ok(())
     }
 
@@ -593,6 +673,31 @@ mod tests {
     }
 
     #[test]
+    fn a_card_stands_beside_the_modals_and_only_its_buttons_close_it() {
+        let mut m = Modals::new();
+        let card = |id: &str| form(id).as_card(false);
+        m.open("wait", card("room")).unwrap();
+        assert!(m.top().is_none());
+        assert!(!m.dismiss_top(CloseReason::Escape));
+        m.open("raw", form("a")).unwrap();
+        let (modal, view) = (m.top().unwrap(), m.card().unwrap());
+        assert!(view.card && !modal.card);
+        assert!(!m.click(click_key(view.seq, Slot::Outside)));
+        assert!(m.click(click_key(view.seq, Slot::Button(0))));
+        assert_eq!(names(&m.take_outgoing()), ["action ok", "closed button"]);
+        assert!(m.top().is_some() && m.card().is_none());
+        // One opened after a modal does not take the modal's Escape.
+        m.open("wait", card("room")).unwrap();
+        assert!(m.dismiss_top(CloseReason::Escape));
+        assert_eq!(names(&m.take_outgoing()), ["closed escape"]);
+        // The newest is the one shown.
+        m.open("wait", card("other")).unwrap();
+        let newest = m.card().unwrap().seq;
+        assert!(m.close("wait", "other"));
+        assert_ne!(m.card().unwrap().seq, newest);
+    }
+
+    #[test]
     fn a_button_that_keeps_the_modal_open_leaves_it_and_an_empty_field_says_nothing() {
         let mut m = Modals::new();
         m.open("raw", form("a")).unwrap();
@@ -612,11 +717,64 @@ mod tests {
         let first = m.top().unwrap().seq;
         m.open("raw", form("a")).unwrap();
         assert_eq!(m.len(), 1);
-        assert_ne!(m.top().unwrap().seq, first);
+        assert_eq!(
+            m.top().unwrap().seq,
+            first,
+            "the same number, so no new keys"
+        );
         assert_eq!(names(&m.take_outgoing()), ["closed replaced"]);
         // Another plugin's modal of the same id is its own.
         m.open("other", form("a")).unwrap();
         assert_eq!(m.len(), 2);
+    }
+
+    #[test]
+    fn a_click_or_text_from_before_a_replacement_is_not_for_the_new_content() {
+        let mut m = Modals::new();
+        m.open("raw", form("a")).unwrap();
+        let seq = m.top().unwrap().seq;
+        let danger = Modal::new("a", "Sure?")
+            .field("note", "Note")
+            .button(ModalButton::new("delete", "Delete"));
+        m.open("raw", danger).unwrap();
+        m.take_outgoing();
+        // The old content is still on screen: its OK is in the place of the new Delete.
+        m.typed(seq, "note", "old");
+        for slot in [Slot::Button(0), Slot::Outside, Slot::Item(0)] {
+            assert!(!m.click(click_key(seq, slot)), "{slot:?}");
+        }
+        assert!(m.take_outgoing().is_empty());
+        let view = m.top().unwrap();
+        assert_eq!((view.seq, view.body[0].typed.as_str()), (seq, ""));
+        assert!(m.click(click_key(seq, Slot::Button(0))));
+        assert_eq!(
+            names(&m.take_outgoing()),
+            ["action delete", "closed button"]
+        );
+    }
+
+    #[test]
+    fn a_long_session_of_modals_keeps_to_few_keys_in_the_modals_range() {
+        let mut m = Modals::new();
+        let mut keys = std::collections::HashSet::new();
+        for i in 0..5000 {
+            // Redrawn under one id, and now and then another one opened and closed.
+            m.open("quests", form("window")).unwrap();
+            if i % 2 == 0 {
+                m.open("raw", form("a")).unwrap();
+            }
+            let view = m.top().unwrap();
+            for slot in [Slot::Outside, Slot::Button(0), Slot::Button(1)] {
+                keys.insert(click_key(view.seq, slot));
+            }
+            assert!(view.body[1].field_key.is_some(), "opening {i}");
+            m.close("raw", "a");
+            m.take_outgoing();
+        }
+        assert!(keys.len() <= 3 * SEQ_WRAP as usize, "{}", keys.len());
+        assert!(keys.iter().all(|&k| k < KEY_SPAN));
+        let last = click_key(u64::MAX, Slot::Item(usize::MAX));
+        assert!(last < KEY_SPAN, "{last}");
     }
 
     #[test]

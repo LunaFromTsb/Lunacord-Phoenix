@@ -19,14 +19,17 @@ use crate::ui::kit::ICON_BUTTON;
 /// What is shown over the element.
 #[derive(Clone, Copy, Debug)]
 pub struct Card<'a> {
-    /// The hover group. Every element of a surface may share one name: the client keeps a stack
-    /// for each.
+    /// The hover group. Each element drawn at the same time needs a name of its own: those that
+    /// share one share the client's hover state.
     pub group: &'static str,
     /// The card's own style. `opacity` is not used: the hover owns it.
     pub style: Style,
     pub children: &'a [Child],
     /// Where the card is pinned over the element.
     pub at: Placement,
+    /// The element is as high as its slot (`size_full`), so what is put around it has to be too:
+    /// inside a wrapper of no height of its own it would have none left.
+    pub fill: bool,
 }
 
 /// Puts `card` over the element at `out`. `Ok(false)`, with the element left as it was, when the
@@ -68,6 +71,7 @@ pub unsafe fn show(
             &Composed {
                 group: Some(card.group),
                 pinned: Some((&[built.element], card.at)),
+                fill: card.fill,
                 ..Composed::default()
             },
         )
@@ -123,6 +127,7 @@ pub unsafe fn tipped(
             from_bottom: false,
             from_left: false,
         },
+        fill: false,
     };
     // SAFETY: the caller's contract; `words` is the element just built.
     let shown = unsafe { show(builders, mem, words.as_mut_ptr() as usize, &card) };
@@ -187,6 +192,7 @@ mod tests {
             style: Style::default(),
             children: &[Child::Text("1:00")],
             at: AT,
+            fill: false,
         };
         // SAFETY: the stand-in builders over this test's buffer.
         let result = unsafe { show(&builders, &Words(at), at, &card) };

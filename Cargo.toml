@@ -5,7 +5,7 @@ exclude = ["research", "examples"]
 default-members = ["crates/lunacord-cli"]
 
 [workspace.package]
-version = "1.4.20"
+version = "1.6.0"
 edition = "2024"
 rust-version = "1.88"
 license = "GPL-3.0-or-later"
@@ -14,6 +14,8 @@ authors = ["LunaRBX"]
 
 [workspace.dependencies]
 # Internal crates
+lunacord-bypass = { path = "crates/lunacord-bypass" }
+lunacord-flow = { path = "crates/lunacord-flow" }
 lunacord-core = { path = "crates/lunacord-core" }
 lunacord-proxy = { path = "crates/lunacord-proxy" }
 lunacord-transport = { path = "crates/lunacord-transport" }
@@ -31,7 +33,7 @@ regex = { version = "1", default-features = false, features = ["std", "unicode",
 rcgen = { version = "0.14", features = ["x509-parser"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 time = "0.3"
 tracing = "0.1"
 # Icon and version resources in the Windows .exe files (build scripts only).

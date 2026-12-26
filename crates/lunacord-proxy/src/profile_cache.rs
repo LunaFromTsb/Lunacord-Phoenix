@@ -8,7 +8,11 @@ use std::sync::{Mutex, PoisonError};
 /// The most users kept; the one answered longest ago goes first.
 const MAX_USERS: usize = 64;
 /// What of an answer the loader's sections use.
-const KEPT: [&str; 3] = ["user", "connected_accounts", "badges"];
+const KEPT: [&str; 3] = [
+    "user",
+    "connected_accounts",
+    lunacord_plugins::global_badges::KEY,
+];
 
 struct Entry {
     user: u64,
@@ -37,6 +41,14 @@ pub fn remember(path: &str, query: Option<&str>, answer: &Val) {
     for key in KEPT {
         if let Some(value) = answer.get(key) {
             kept.set(key, value.clone());
+        }
+    }
+    // The Nitro theme's colours, which the sections' text is made readable on.
+    for key in ["user_profile", "guild_member_profile"] {
+        if let Some(colors) = answer.at(&[key, "theme_colors"]) {
+            let mut only_colors = Val::map();
+            only_colors.set("theme_colors", colors.clone());
+            kept.set(key, only_colors);
         }
     }
     // Preserve public identity fields for the archive profile card as well as section IDs.
@@ -97,6 +109,17 @@ mod tests {
         assert_eq!(
             val(&kept),
             val(r#"{"user":{"id":"918273","username":"x"},"connected_accounts":[1]}"#)
+        );
+        // The profile's own colours stay, without the bio beside them.
+        let themed = val(
+            r#"{"user":{"id":"918275"},"user_profile":{"bio":"b","theme_colors":[1,2]},"guild_member_profile":{"theme_colors":null}}"#,
+        );
+        remember("/api/v9/users/918275/profile", None, &themed);
+        assert_eq!(
+            val(&get(918275).unwrap().1),
+            val(
+                r#"{"user":{"id":"918275"},"user_profile":{"theme_colors":[1,2]},"guild_member_profile":{"theme_colors":null}}"#
+            )
         );
         remember("/api/v9/users/918274/notes", None, &body);
         assert_eq!(get(918274), None);

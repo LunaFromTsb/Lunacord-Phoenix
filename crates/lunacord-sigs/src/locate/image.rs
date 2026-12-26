@@ -56,6 +56,10 @@ pub struct ImgBuilders {
     /// Optional so a change in the emoji path never disables ordinary image builders.
     #[serde(default)]
     pub inline_media: Option<usize>,
+    /// The prepaint entry of the `Img` vtable `into_any` uses, for MentionAvatars' highlight in
+    /// the previews: the compiler may give them a copy of the code apart from the bodies'.
+    #[serde(default)]
+    pub inline_prepaint: Option<usize>,
 }
 
 /// Finds `img(&str)` and `Img::into_any_element`. `interactivity` is the size
@@ -193,6 +197,12 @@ pub fn img_builders(ix: &Index<'_>, interactivity: usize) -> Found<ImgBuilders> 
         size,
         style_box,
         takes_cx: takes_cx(ix, new)?,
+        inline_prepaint: ix.func(into_any).ok().and_then(|f| {
+            let &[arena] = f.calls().as_slice() else {
+                return None;
+            };
+            super::mention_avatars::highlight::image_prepaint(ix, size, &ix.func(arena).ok()?)
+        }),
         inline_media: inline_media(ix, into_any, size, style_box),
     })
 }
@@ -432,7 +442,7 @@ fn img_new(ix: &Index<'_>, interactivity: usize) -> Found<(usize, Vec<usize>)> {
             })
         })
     };
-    path_sites
+    let builders = path_sites
         .into_iter()
         .map(|(callee, mut callers)| {
             callers.sort_unstable();
@@ -442,8 +452,8 @@ fn img_new(ix: &Index<'_>, interactivity: usize) -> Found<(usize, Vec<usize>)> {
         .filter(|(callee, callers)| {
             callers.len() >= MIN_PATH_SITES && copies_interactivity(*callee)
         })
-        .max_by_key(|(_, callers)| callers.len())
-        .ok_or_else(|| "no element builder takes asset paths".to_owned())
+        .map(|(callee, callers)| (callers.len(), (callee, callers)));
+    super::busiest("the element builder that takes asset paths", builders)
 }
 
 /// The type name the image element's `into_any_element` loads (#438).

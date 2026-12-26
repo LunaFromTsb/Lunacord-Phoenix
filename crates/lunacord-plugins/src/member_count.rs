@@ -31,7 +31,8 @@ use crate::state::{Guilds, Shared, VoiceStates, dispatch_data, is_one_of};
 use lunacord_core::plugin::TIMER_EVENT;
 use lunacord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 const PLUGIN_ID: &str = "member_count";
 const EXTRA_EVENTS: &[&str] = &["PRESENCE_UPDATE"];
@@ -42,6 +43,8 @@ const ONLINE_CAP: usize = 50_000;
 const TICK_TAG: &str = "member_count_counts";
 const FIRST_MS: u64 = 5_000;
 const EVERY_MS: u64 = 5 * 60_000;
+/// A timer this late does not come any more: the plugin was off when it was due.
+const LOST: Duration = Duration::from_secs(30);
 /// The most servers `/users/@me/guilds` returns at once.
 const PAGE: usize = 200;
 /// Pages asked for at most per run (4000 servers; the client allows far fewer).
@@ -237,10 +240,9 @@ pub fn shared_counts() -> Tooltips {
 pub struct MemberCount {
     manifest: Manifest,
     state: Shared<State>,
-    /// Whether the timer that asks for the counts is set.
-    ticking: AtomicBool,
-    /// Set when the host has no network: the counts stay the gateway's.
-    offline: AtomicBool,
+    /// When the timer that asks for the counts of an account's servers is due; each account knows
+    /// only its own.
+    due: Mutex<HashMap<Option<u64>, Instant>>,
 }
 
 impl MemberCount {
@@ -262,13 +264,13 @@ impl MemberCount {
                     env!("CARGO_PKG_VERSION"),
                     "Online, total and voice member counts",
                 );
+                m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
                 m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("MemberCount".into());
                 m
             },
             state,
-            ticking: AtomicBool::new(false),
-            offline: AtomicBool::new(false),
+            due: Mutex::default(),
         }
     }
 
@@ -279,12 +281,9 @@ impl MemberCount {
             let route = format!("/users/@me/guilds?with_counts=true&limit={PAGE}{after}");
             let answer = match host.rest("GET", &route, None) {
                 Ok(answer) => answer,
-                Err(_) => {
-                    // No network on this host (or the rate limiter said no): the gateway's
-                    // counts stay, and nothing is asked again.
-                    self.offline.store(true, Ordering::Relaxed);
-                    return;
-                }
+                // No network now, or the rate limiter said no: the counts stay as they are until
+                // the next tick asks again.
+                Err(_) => return,
             };
             let Some(body) = answer.body.as_ref().filter(|_| answer.status == 200) else {
                 return;
@@ -342,20 +341,18 @@ impl Plugin for MemberCount {
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
         if let Event::Dispatch { name, payload, .. } = event {
             if name == TIMER_EVENT {
-                self.ticking.store(false, Ordering::Relaxed);
                 self.fetch(host);
             } else if wanted(name) {
                 self.state.lock().observe(name, dispatch_data(payload));
             }
-            if !self.offline.load(Ordering::Relaxed) && !self.ticking.swap(true, Ordering::Relaxed)
-            {
-                let after = if name == TIMER_EVENT {
-                    EVERY_MS
-                } else {
-                    FIRST_MS
-                };
-                if host.schedule(after, TICK_TAG).is_err() {
-                    self.ticking.store(false, Ordering::Relaxed);
+            let ticked = name == TIMER_EVENT;
+            let mut due = self.due.lock().unwrap_or_else(PoisonError::into_inner);
+            let me = host.self_id();
+            if ticked || due.get(&me).is_none_or(|d| d.elapsed() > LOST) {
+                let after = if ticked { EVERY_MS } else { FIRST_MS };
+                due.remove(&me);
+                if host.schedule_as_event(after, TICK_TAG).is_ok() {
+                    due.insert(me, Instant::now() + Duration::from_millis(after));
                 }
             }
         }
@@ -490,6 +487,31 @@ mod tests {
         Tooltips(plugin.state.clone()).of(guild)
     }
 
+    /// The timer came due while the plugin was off, so it was dropped: the counts are asked for
+    /// again once the plugin is on.
+    #[test]
+    fn a_timer_lost_while_the_plugin_was_off_is_set_again() {
+        let p = MemberCount::new();
+        let mut h = Rec::default();
+        let event = |h: &mut Rec| {
+            p.on_event(
+                h,
+                Event::Dispatch {
+                    name: "PRESENCE_UPDATE",
+                    payload: &mut j("{}"),
+                    extra: &mut Vec::new(),
+                },
+            );
+        };
+        event(&mut h);
+        event(&mut h);
+        assert_eq!(h.scheduled.len(), 1);
+        let past = Instant::now().checked_sub(LOST * 2).unwrap();
+        p.due.lock().unwrap().insert(None, past);
+        event(&mut h);
+        assert_eq!(h.scheduled.len(), 2);
+    }
+
     #[test]
     fn the_gateway_counts_a_small_server_for_the_tooltip() {
         let plugin = MemberCount::new();
@@ -606,18 +628,22 @@ mod tests {
     }
 
     #[test]
-    fn a_host_without_network_keeps_the_gateways_counts_and_stops_asking() {
+    fn a_failed_request_keeps_the_counts_and_waits_for_the_next_tick() {
         let plugin = MemberCount::new();
-        let mut h = Cfg::default();
-        // `Cfg` has no `rest`, as a host without network: the plugin stops asking.
-        plugin.fetch(&mut h);
-        assert!(plugin.offline.load(Ordering::Relaxed));
+        // `Cfg` has no `rest`: the request fails.
+        plugin.fetch(&mut Cfg::default());
+        let state = plugin.state.clone();
         let chain = Chain::new(vec![Box::new(plugin)]);
-        let mut frame = j(r#"{"id":"1","member_count":3}"#);
-        assert_eq!(
-            chain.dispatch(&mut h, "GUILD_CREATE", &mut frame, &mut Vec::new()),
-            Outcome::Untouched
-        );
+        let mut h = Rec::default();
+        for _ in 0..2 {
+            let mut frame = j(r#"{"id":"1","member_count":3}"#);
+            chain.dispatch(&mut h, "GUILD_CREATE", &mut frame, &mut Vec::new());
+        }
+        assert!(h.rest_calls.is_empty(), "only a tick asks");
+        assert_eq!(h.scheduled, [(FIRST_MS, TICK_TAG.to_string())]);
+        tick(&chain, &mut h);
+        assert_eq!(h.rest_calls.len(), 1);
+        assert_eq!(Tooltips(state).of(1).unwrap().members, Some(3));
     }
 
     #[test]
@@ -630,7 +656,6 @@ mod tests {
             "{}",
         );
         plugin.fetch(&mut h);
-        assert!(!plugin.offline.load(Ordering::Relaxed));
         assert_eq!(shown(&plugin, 1), None);
     }
 
@@ -640,5 +665,15 @@ mod tests {
         let mut h = Cfg::default();
         h.plugins.insert(PLUGIN_ID.into(), false);
         assert!(cmd.run(&mut h, &args(None)).contains("is off"));
+    }
+    #[test]
+    fn every_account_asks_for_the_counts_of_its_own_servers() {
+        let p = MemberCount::new();
+        for me in [1, 2] {
+            let h = crate::testutil::as_account(&p, me, "READY", r#"{"guilds":[]}"#);
+            assert_eq!(h.scheduled.len(), 1, "account {me}");
+            let h = crate::testutil::as_account(&p, me, "READY", r#"{"guilds":[]}"#);
+            assert!(h.scheduled.is_empty(), "one timer for each");
+        }
     }
 }

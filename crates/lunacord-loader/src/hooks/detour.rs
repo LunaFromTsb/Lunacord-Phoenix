@@ -82,19 +82,37 @@ pub trait SendSink: Send + Sync {
     /// Whether any plugin looks at this request; when not, the body is never read.
     fn wants(&self, method: &str, url: &str) -> bool;
     /// The plugin chain's verdict on the request.
-    fn request(&self, method: &str, url: &str, body: Option<&[u8]>) -> HttpAction;
+    fn request(
+        &self,
+        account: Option<u64>,
+        method: &str,
+        url: &str,
+        body: Option<&[u8]>,
+    ) -> HttpAction;
     /// Whether any plugin looks at the answer to this request; when not, its future is not
     /// remembered and `poll` passes it untouched.
     fn wants_response(&self, method: &str, url: &str) -> bool;
     /// The plugin chain's verdict on the answer.
-    fn response(&self, method: &str, url: &str, status: u16, body: &[u8]) -> HttpAction;
+    fn response(&self, asked: &Asked, status: u16, body: &[u8]) -> HttpAction;
     /// Whether the headers of this request should be read for the plugins' network session
     /// (a Discord API URL, and no session yet or one due for a refresh); when not, they never are.
     fn wants_session(&self, _url: &str) -> bool {
         false
     }
-    /// The headers of a request [`SendSink::wants_session`] asked for.
-    fn session(&self, _url: &str, _headers: &[abi::Header]) {}
+    /// The headers of a request [`SendSink::wants_session`] asked for; returns the account its
+    /// token names.
+    fn session(&self, _url: &str, _headers: &[abi::Header]) -> Option<u64> {
+        None
+    }
+}
+
+/// A request whose answer is waited for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asked {
+    /// The account whose request it is, when its headers were read.
+    pub account: Option<u64>,
+    pub method: String,
+    pub url: String,
 }
 
 /// Absolute addresses of what the detours use, from the locators of this build.
@@ -122,7 +140,7 @@ struct State {
     allocator: Option<(usize, usize)>,
     layout: abi::HttpLayout,
     /// Response future (data pointer) → the request it answers.
-    futures: Mutex<HashMap<usize, (String, String)>>,
+    futures: Mutex<HashMap<usize, Asked>>,
 }
 
 /// The most futures remembered at once; past it the map is cleared (futures dropped before their
@@ -143,7 +161,7 @@ thread_local! {
     /// re-enter the chain.
     static INSIDE: Cell<bool> = const { Cell::new(false) };
     /// The request `on_send` read, for `on_sent` on the same thread.
-    static PENDING: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+    static PENDING: RefCell<Option<Asked>> = const { RefCell::new(None) };
     /// A local reply's state (client memory, [`REPLY_SIZE`] bytes) `on_send` prepared, for
     /// `on_sent` on the same thread to return in place of `send`'s future; `0` for none.
     static REPLY: Cell<usize> = const { Cell::new(0) };
@@ -408,6 +426,7 @@ extern "C" fn on_send(_transport: usize, request: usize) {
 /// here, unpolled), or `0` to return the future.
 extern "C" fn on_sent(future: usize, vtable: usize) -> usize {
     let Some(state) = STATE.get() else { return 0 };
+    forget(&state.futures, future);
     let reply = REPLY.with(|r| r.replace(0));
     if reply != 0 {
         PENDING.with(|p| p.borrow_mut().take());
@@ -434,6 +453,14 @@ extern "C" fn on_sent(future: usize, vtable: usize) -> usize {
     }
     map.insert(future, pending);
     0
+}
+
+/// A new future at `future`: whatever was remembered there was dropped before its answer came, and
+/// its request must not be taken for this one's.
+fn forget(futures: &Mutex<HashMap<usize, Asked>>, future: usize) {
+    if let Ok(mut map) = futures.lock() {
+        map.remove(&future);
+    }
 }
 
 /// Drops the boxed future `send` returned for a request answered locally, as the client's
@@ -593,9 +620,10 @@ fn observe_request(state: &State, request: usize) {
         Err(e) => return abi_error(state, &e),
     };
     let route = super::http::route_of(&head.url);
+    let mut account = None;
     if state.sink.wants_session(&head.url) {
         match abi::read_headers(&mem, request, state.image.clone()) {
-            Ok(headers) => state.sink.session(&head.url, &headers),
+            Ok(headers) => account = state.sink.session(&head.url, &headers),
             Err(e) => once(state, LOG_HEADERS, || {
                 format!(
                     "http_send: request headers not readable ({e}); plugins' rest stays signed out"
@@ -604,7 +632,12 @@ fn observe_request(state: &State, request: usize) {
         }
     }
     if state.poll_vtable.is_some() && state.sink.wants_response(&head.method, &head.url) {
-        PENDING.with(|p| *p.borrow_mut() = Some((head.method.clone(), head.url.clone())));
+        let asked = Asked {
+            account,
+            method: head.method.clone(),
+            url: head.url.clone(),
+        };
+        PENDING.with(|p| *p.borrow_mut() = Some(asked));
     }
     if !state.sink.wants(&head.method, &head.url) {
         return;
@@ -622,7 +655,10 @@ fn observe_request(state: &State, request: usize) {
             None
         }
     };
-    match state.sink.request(&head.method, &head.url, body.as_deref()) {
+    match state
+        .sink
+        .request(account, &head.method, &head.url, body.as_deref())
+    {
         HttpAction::Pass => {}
         HttpAction::ReplaceBody(new) => {
             if body.is_none() {
@@ -703,7 +739,7 @@ fn observe_response(state: &State, out: usize, future: usize) {
     let Some(read) = abi::read_response(&mem, out, &state.layout) else {
         return;
     };
-    let Some((method, url)) = state
+    let Some(asked) = state
         .futures
         .lock()
         .ok()
@@ -711,7 +747,8 @@ fn observe_response(state: &State, out: usize, future: usize) {
     else {
         return;
     };
-    let route = super::http::route_of(&url);
+    let method = &asked.method;
+    let route = super::http::route_of(&asked.url);
     let resp = match read {
         Ok(r) => r,
         Err(e) => {
@@ -720,10 +757,10 @@ fn observe_response(state: &State, out: usize, future: usize) {
             });
         }
     };
-    match state.sink.response(&method, &url, resp.status, &resp.body) {
+    match state.sink.response(&asked, resp.status, &resp.body) {
         HttpAction::Pass => {}
         HttpAction::ReplaceBody(new) => {
-            replace_response_body(state, out, &resp, new, &method, &route)
+            replace_response_body(state, out, &resp, new, method, &route)
         }
         HttpAction::Reply { .. } => once(state, LOG_REPLY, || {
             format!(
@@ -785,4 +822,22 @@ fn abi_error(state: &State, e: &AbiError) {
     once(state, LOG_ABI, || {
         format!("http_send: {e}; requests pass untouched (layout of this build differs?)")
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_future_at_a_dropped_ones_address_is_not_taken_for_it() {
+        let asked = Asked {
+            account: None,
+            method: "GET".into(),
+            url: "https://discord.com/api/v9/users/1/profile".into(),
+        };
+        let futures = Mutex::new(HashMap::from([(0x10, asked.clone()), (0x20, asked)]));
+        forget(&futures, 0x10);
+        let left: Vec<usize> = futures.lock().unwrap().keys().copied().collect();
+        assert_eq!(left, [0x20]);
+    }
 }

@@ -2,6 +2,7 @@
 //!
 //! Every user-facing string comes from the `.ftl` bundles of `lunacord-i18n` through one `Localizer`.
 
+mod app_icon;
 mod catalog;
 mod check;
 mod client_watch;
@@ -15,6 +16,7 @@ mod log;
 mod phoenix_release;
 mod plugin_list;
 mod portable_proxy;
+mod safe_start;
 mod selftest;
 mod signatures;
 mod sigs;
@@ -152,6 +154,11 @@ struct Launch {
     also_inject: Vec<std::path::PathBuf>,
     /// `--gate-only` (`Some(true)`) or `--full` (`Some(false)`); `None`: `[phoenix] gate_only`.
     gate_only: Option<bool>,
+    /// `--safe`: every plugin off for this start.
+    safe: bool,
+    /// How safe mode sees this start; set once the client is known, for a full start with the
+    /// loader.
+    start: std::sync::OnceLock<safe_start::Plan>,
     /// `--build`: `latest`, `installed` or a version kept beside it; `None`: `[phoenix] build`.
     build: Option<String>,
     /// `--release`; `None`: `[phoenix] release`.
@@ -216,6 +223,9 @@ enum Cmd {
         /// Start Discord Phoenix with every hook even on a build Lunacord Phoenix has no table for.
         #[arg(long, conflicts_with = "command")]
         full: bool,
+        /// Start Discord Phoenix with every plugin off, for this start only.
+        #[arg(long, conflicts_with = "command")]
+        safe: bool,
         /// Which Discord Phoenix build to start: `latest`, `installed`, or a version kept beside it.
         #[arg(long, value_name = "VERSION", conflicts_with = "command")]
         build: Option<String>,
@@ -256,6 +266,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: AutostartCmd,
     },
+    /// Safe mode on or off (`[phoenix] safe_mode`).
+    SafeMode {
+        #[arg(value_enum)]
+        state: OnOff,
+    },
     /// Discord Phoenix on this PC.
     Phoenix {
         #[command(subcommand)]
@@ -270,6 +285,12 @@ enum Cmd {
     /// Starts the launch that handed over to a Lunacord Phoenix update again (the setup runs it).
     #[command(hide = true)]
     ResumeLaunch,
+    /// Reads Discord Phoenix ahead of its next start, in the background: the given exes, else the
+    /// ones the next start may open.
+    #[command(hide = true)]
+    WarmClient {
+        exe: Vec<std::path::PathBuf>,
+    },
     Uninstall,
     Stop,
     Upgrade,
@@ -425,10 +446,25 @@ fn main() {
     }
     let matches = help::localize(Cli::command(), &l10n).get_matches();
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    // Whether nobody sees what a failed start prints; asked before the command runs.
+    let unseen = matches!(cli.cmd, Some(Cmd::Run | Cmd::Launch { .. })) && detach::is_hidden_copy();
+    let background = matches!(cli.cmd, Some(Cmd::Run));
+    let (config, log) = (paths.config.clone(), paths.data.join("lunacord.log"));
     if let Err(e) = dispatch(cli, paths, &resolved, &l10n) {
         if lunacord_core::portable::current().is_some() {
             tracing::error!("portable: stopped with an error: {e:#}");
             portable_error_box(&describe_error(&e, &l10n));
+        } else if unseen && !(background && another_proxy_runs(&config)) {
+            let log = tf(
+                &l10n,
+                "cli-start-failed-log",
+                &[("path", &log.display().to_string())],
+            );
+            message_box(
+                "Lunacord Phoenix",
+                &format!("{}\n\n{log}", describe_error(&e, &l10n)),
+                true,
+            );
         }
         eprintln!(
             "{}: {}",
@@ -437,6 +473,18 @@ fn main() {
         );
         std::process::exit(1);
     }
+}
+
+/// Whether a Lunacord Phoenix proxy answers on the configured address: a `lunacord run` that failed at
+/// sign-in because a launch was faster is no failure to the user.
+fn another_proxy_runs(config: &std::path::Path) -> bool {
+    let listen = Config::load(config)
+        .unwrap_or_else(|_| Config::default())
+        .listen;
+    matches!(
+        lunacord_installer::launch::probe_proxy(&listen),
+        Occupant::Lunacord(_)
+    )
 }
 
 /// Portable mode: a launch that fails says so in a window (there is no console to read), and
@@ -456,9 +504,6 @@ fn portable_error_box(text: &str) {
 
 #[cfg(windows)]
 fn notice_box(text: &str, error: bool) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MessageBoxW,
-    };
     // A terminal reads the error itself; a window is only for a process nobody watches.
     if error && std::env::var_os(detach::ENV).is_none() {
         return;
@@ -470,12 +515,21 @@ fn notice_box(text: &str, error: bool) {
     } else {
         text.to_string()
     };
+    message_box("Lunacord Phoenix Portable", &body, error);
+}
+
+/// A plain message box; returns when it is closed.
+#[cfg(windows)]
+fn message_box(title: &str, body: &str, error: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MessageBoxW,
+    };
     let wide = |s: &str| {
         s.encode_utf16()
             .chain(std::iter::once(0))
             .collect::<Vec<u16>>()
     };
-    let (b, t) = (wide(&body), wide("Lunacord Phoenix Portable"));
+    let (b, t) = (wide(body), wide(title));
     // SAFETY: both buffers are NUL-terminated and live for the call; no owner window.
     unsafe {
         MessageBoxW(
@@ -495,6 +549,9 @@ fn notice_box(text: &str, error: bool) {
 
 #[cfg(not(windows))]
 fn portable_error_box(_: &str) {}
+
+#[cfg(not(windows))]
+fn message_box(_: &str, _: &str, _: bool) {}
 
 /// The error chain as one line; a few known errors get their localized text.
 fn describe_error(e: &anyhow::Error, l10n: &Localizer) -> String {
@@ -599,6 +656,7 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
             also_inject,
             gate_only,
             full,
+            safe,
             build,
             release,
             after_exit,
@@ -621,6 +679,8 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
                     (_, true) => Some(false),
                     _ => None,
                 },
+                safe,
+                start: Default::default(),
                 build,
                 release: release.map(Into::into),
                 // A restart of a client picked by its folder comes back to that folder.
@@ -657,6 +717,7 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
         Cmd::Autostart {
             cmd: AutostartCmd::Discord { state, channel },
         } => autostart_discord(&paths, l10n, state == OnOff::On, channel.map(Into::into)),
+        Cmd::SafeMode { state } => safe_mode(&paths, l10n, state == OnOff::On),
         Cmd::Phoenix {
             cmd:
                 PhoenixCmd::Install {
@@ -683,6 +744,9 @@ fn dispatch(cli: Cli, paths: Paths, resolved: &Resolved, l10n: &Localizer) -> Re
             phoenix_release::update_command(&paths, release.map(Into::into), l10n)
         }
         Cmd::ResumeLaunch => upgrade::resume_launch(&paths, l10n),
+        Cmd::WarmClient { exe } => {
+            std::process::exit(warm_client(&paths, exe).exit_code());
+        }
         Cmd::Uninstall => uninstall(l10n),
         Cmd::Stop => upgrade::stop(l10n),
         Cmd::Upgrade => upgrade::run(&paths, l10n),
@@ -976,7 +1040,7 @@ async fn run(
     let cfg = Config::load_or_init(&paths.config)?;
     // Early-access Phoenix (ordinary Discord's own): Lunacord Phoenix's own Phoenix install into `clients`
     // once, and the "Discord Phoenix (Lunacord Phoenix)" shortcut for it.
-    let cfg = early_access::startup(&paths, &cfg, l10n).unwrap_or(cfg);
+    let mut cfg = early_access::startup(&paths, &cfg, l10n).unwrap_or(cfg);
     timing::step("config and early-access shortcuts");
     // Portable mode (M7): a launch never goes through a proxy this folder did not start (the
     // installed Lunacord Phoenix's, with the PC's config and plugins). It reuses its own recorded proxy
@@ -1034,25 +1098,41 @@ async fn run(
                     return Ok(());
                 }
                 let dir_guard = begin_phoenix_dir(portable, &paths);
+                let plan = l.start.get();
+                if let Some(plan) = plan {
+                    plan.begin();
+                }
                 let r = start_injected(s, l10n);
                 timing::step("client started (in-process)");
                 upgrade::splash_done(&check_paths);
+                let followed = r.as_ref().ok().map(|pid| follow(plan, *pid));
                 let _ = upgrade::spawn_launch_check(&check_paths).join();
-                // Portable: this process stays until the client is gone, to take back the folder
-                // the client made on the PC (M9).
-                if let (Ok(pid), Some(g)) = (&r, dir_guard)
-                    && wait_exit(*pid).is_ok()
-                {
-                    end_phoenix_dir(g);
+                if let Some((watch, exited)) = followed {
+                    // Portable: this process stays until the client is gone, to take back the
+                    // folder the client made on the PC (M9).
+                    if let Some(g) = dir_guard
+                        && exited.join().is_ok_and(|e| e.is_ok())
+                    {
+                        end_phoenix_dir(g);
+                    }
+                    if let Some(watch) = watch {
+                        watch.wait();
+                    }
                 }
                 return r.map(drop);
             }
             // Phoenix on the proxy trusts only the OS store: with Lunacord Phoenix's CA not in it, every
             // connection fails and the client never gets past its start. Say so instead.
-            if let ClientStart::Injected(_) = &start {
+            if let ClientStart::Injected(s) = &start {
                 let ca_pem = paths.data.join("ca.pem");
-                // Portable: trusted below, once this launch owns the proxy, and only for it.
+                // A CA that is missing or half written is made now, so the check sees the new one.
+                if !portable {
+                    ca::Authority::load_or_create(&paths.data)?;
+                }
+                // Portable: trusted below, once this launch owns the proxy, and only for it. A Linux
+                // Phoenix that got the CA in a file of its own needs no store.
                 if !portable
+                    && !trusts_by_file(s)
                     && lunacord_installer::ca::is_untrusted(
                         &lunacord_installer::system::RealSystem,
                         &ca_pem,
@@ -1071,6 +1151,19 @@ async fn run(
         }
         None => None,
     };
+    // Safe mode: this process runs no plugin, and serves nobody else.
+    let plan = launch.as_ref().and_then(|l| l.start.get());
+    let safe = plan.is_some_and(safe_start::Plan::is_safe);
+    let listen = match plan.and_then(|p| p.listen.clone()) {
+        Some(own) if safe => {
+            if let Some(plan) = plan {
+                plan.enter();
+            }
+            cfg.held = true;
+            own
+        }
+        _ => listen,
+    };
     if client_start.is_some() {
         let occupant = lunacord_installer::launch::probe_proxy(&listen);
         timing::step("proxy probe");
@@ -1083,12 +1176,21 @@ async fn run(
                         );
                         return Ok(());
                     }
+                    if let Some(plan) = plan {
+                        plan.begin();
+                    }
                     let r = reuse_proxy(start, &listen, &version, l10n);
                     timing::step("client started (proxy reused)");
                     upgrade::splash_done(&check_paths);
-                    // The client is up: only now look for a newer Lunacord Phoenix, then exit.
+                    let pid = r.as_ref().ok().copied().flatten();
+                    let watch = pid.and_then(|pid| follow(plan, pid).0);
+                    // The client is up: only now look for a newer Lunacord Phoenix, then exit once it is
+                    // known how the start went.
                     let _ = upgrade::spawn_launch_check(&check_paths).join();
-                    return r;
+                    if let Some(watch) = watch {
+                        watch.wait();
+                    }
+                    return r.map(drop);
                 }
             }
             Occupant::Other => {
@@ -1102,7 +1204,10 @@ async fn run(
     let ca_dir = ca_dir(&paths)?;
     let proxy = Proxy::with_ca_dir(paths, cfg, chain(), false, &ca_dir)?;
     timing::step("proxy: plugin chain built");
-    proxy.publish_dev_token()?;
+    // A safe start's proxy leaves the token to the one on the usual port.
+    if !safe {
+        proxy.publish_dev_token()?;
+    }
     proxy.shared.set_language_flag(lang_flag);
     lunacord_plugins::register_strings(&proxy.shared.strings);
     // On the proxy transport the client's menus run plugins here, so this process opens links,
@@ -1123,6 +1228,9 @@ async fn run(
     }
     timing::step("proxy: WASM runtime and packages");
     proxy.spawn_reloader();
+    // VoiceMessages runs in this process, so it records here; the device opens only for a take.
+    #[cfg(windows)]
+    lunacord_proxy::voice_record::lend(&proxy, lunacord_loader::microphone::WaveIn::new);
     // The loader inside the client reports here (Windows only; elsewhere this does nothing).
     // Its message-menu hook (2.3.5) lists and runs plugin entries through this proxy's chain.
     lunacord_proxy::ipc::set_ui(proxy.clone());
@@ -1132,7 +1240,7 @@ async fn run(
         .with_context(|| tf(l10n, "cli-err-listen", &[("listen", &listen)]))?;
     timing::step("proxy: listener bound");
     // Portable: say where this folder's proxy listens, so a second launch from it reuses it.
-    let _portable_record = if portable && client_start.is_some() {
+    let _portable_record = if portable && client_start.is_some() && !safe {
         let port = listener.local_addr()?.port();
         match portable_proxy::Published::write(&paths_data, port) {
             Ok(p) => Some(p),
@@ -1205,7 +1313,11 @@ async fn run(
             s.exe.display(),
             s.dll.display()
         );
+        if let Some(plan) = plan {
+            plan.begin();
+        }
         let pid = start_injected(s, l10n)?;
+        let watch = plan.map(|p| p.watch(pid));
         tracing::info!("portable: the client started as process {pid}; waiting for it");
         if portable {
             // A client that runs but never talks to the proxy is the "nothing shows" case: say so.
@@ -1239,13 +1351,19 @@ async fn run(
         tokio::select! {
             r = &mut server => return r?,
             _ = interrupted() => return Ok(()),
-            w = exited => match w.map_err(anyhow::Error::from).and_then(|r| r) {
+            w = exited => match w.map_err(anyhow::Error::from).and_then(|r| r).inspect(|code| {
+                if let Some(watch) = watch {
+                    watch.ended(*code);
+                }
+            }) {
                 Ok(code) if started.elapsed() >= Duration::from_secs(15) => {
                     tracing::info!(
                         "{}",
                         tf(l10n, "cli-client-exited", &[("status", &format!("exit code: {code}"))])
                     );
-                    if let Some(g) = _dir_guard.take() {
+                    if serve_others(&proxy, &mut server, cfg!(windows).then_some(pid)).await?
+                        && let Some(g) = _dir_guard.take()
+                    {
                         end_phoenix_dir(g);
                     }
                     return Ok(());
@@ -1262,11 +1380,13 @@ async fn run(
         // any process of that folder runs, then end like a normal exit (cleanup included).
         let dir = s.exe.parent().map(std::path::Path::to_path_buf);
         tokio::select! {
-            r = server => r??,
+            r = &mut server => r??,
             _ = interrupted() => {}
             () = watch_dir(dir) => {
                 tracing::info!("no Discord of the launched folder is left; stopping");
-                if let Some(g) = _dir_guard.take() {
+                if serve_others(&proxy, &mut server, None).await?
+                    && let Some(g) = _dir_guard.take()
+                {
                     end_phoenix_dir(g);
                 }
             }
@@ -1300,14 +1420,16 @@ async fn run(
                 if started.elapsed() < Duration::from_secs(15) {
                     tracing::info!("{}", tf(l10n, "cli-launcher-exited", &[("status", &status)]));
                     tokio::select! {
-                        r = server => r??,
+                        r = &mut server => r??,
                         _ = interrupted() => {}
                         () = watch_dir(dir) => {
                             tracing::info!("no Discord of the launched folder is left; stopping");
+                            serve_others(&proxy, &mut server, None).await?;
                         }
                     }
                 } else {
                     tracing::info!("{}", tf(l10n, "cli-client-exited", &[("status", &status)]));
+                    serve_others(&proxy, &mut server, None).await?;
                 }
             }
             _ = interrupted() => {}
@@ -1319,6 +1441,30 @@ async fn run(
         _ = interrupted() => {}
     }
     Ok(())
+}
+
+/// The client of this launch is gone: serves on while another Discord that a later launch started
+/// through this proxy ([`reuse_proxy`]) is connected. `true` when nobody is left (at once with no
+/// other client), `false` when it was interrupted before. `own` is the client's process, where that
+/// is surely the one the loader is in (on Linux it may be a wrapper's).
+async fn serve_others(
+    proxy: &Proxy,
+    server: &mut tokio::task::JoinHandle<Result<()>>,
+    own: Option<u32>,
+) -> Result<bool> {
+    use lunacord_proxy::ipc;
+    let loaders = || own.map_or_else(ipc::loader_connections, ipc::loader_connections_beside);
+    tokio::select! {
+        r = server => r?.map(|()| false),
+        _ = interrupted() => Ok(false),
+        () = client_watch::others_gone(|| proxy.gateways_open(), loaders, own.is_some()) => Ok(true),
+    }
+}
+
+/// Whether `start` hands the client Lunacord Phoenix's CA in a file ([`linux_trust`]), so no store of the
+/// system has to hold it.
+fn trusts_by_file(start: &lunacord_installer::phoenix::Injected) -> bool {
+    cfg!(target_os = "linux") && start.env.iter().any(|(name, _)| name == "SSL_CERT_FILE")
 }
 
 /// Resolves when no process of the launched client folder is left (see [`client_watch`]); never
@@ -1415,7 +1561,13 @@ async fn interrupted() {
 }
 
 /// A Lunacord Phoenix proxy already serves `listen` (autostart, another `launch`): only start the client.
-fn reuse_proxy(start: ClientStart, listen: &str, version: &str, l10n: &Localizer) -> Result<()> {
+/// Returns the client's process id when it runs the loader.
+fn reuse_proxy(
+    start: ClientStart,
+    listen: &str,
+    version: &str,
+    l10n: &Localizer,
+) -> Result<Option<u32>> {
     println!(
         "{}",
         tf(
@@ -1428,11 +1580,51 @@ fn reuse_proxy(start: ClientStart, listen: &str, version: &str, l10n: &Localizer
         ClientStart::Command(mut cmd) => {
             cmd.spawn()
                 .with_context(|| l10n.t("cli-err-start-discord"))?;
-            Ok(())
+            Ok(None)
         }
-        ClientStart::Injected(s) | ClientStart::InProcess(s) => start_injected(&s, l10n).map(drop),
+        ClientStart::Injected(s) | ClientStart::InProcess(s) => start_injected(&s, l10n).map(Some),
     }
 }
+
+/// Watches the client `pid` for safe mode, and the thread that waits for its end.
+fn follow(
+    plan: Option<&safe_start::Plan>,
+    pid: u32,
+) -> (
+    Option<safe_start::Watch>,
+    std::thread::JoinHandle<Result<u32>>,
+) {
+    let watch = plan.map(|p| p.watch(pid));
+    let ended = watch.as_ref().map(safe_start::Watch::sender);
+    let exited = std::thread::spawn(move || {
+        let exit = wait_exit(pid);
+        if let (Ok(code), Some(ended)) = (&exit, ended) {
+            let _ = ended.send(*code);
+        }
+        exit
+    });
+    (watch, exited)
+}
+
+/// How safe mode sees the start of `client`, for a start with every hook. Said in the launch's
+/// output, and kept in `l`.
+fn plan_start(
+    l: &Launch,
+    cfg: &Config,
+    client: &lunacord_installer::discover::Client,
+    paths: &Paths,
+    l10n: &Localizer,
+) -> Result<safe_start::Plan> {
+    use lunacord_loader::safe_mode::Why;
+    let plan = safe_start::Plan::make(paths, cfg, client, l.safe)?;
+    match plan.why {
+        Some(Why::Asked) => println!("{}", l10n.t("cli-safe-asked")),
+        Some(Why::Failed) => println!("{}", l10n.t("cli-safe-failed")),
+        None => {}
+    }
+    Ok(l.start.get_or_init(|| plan).clone())
+}
+
 /// How `launch` starts the client. On macOS every start is a `Command` until the loader goes in
 /// (P.89).
 #[cfg_attr(target_os = "macos", allow(dead_code))]
@@ -1461,7 +1653,8 @@ fn client_start(
     Ok(start)
 }
 
-/// The variables a portable start gets (`Portable::child_env`), and the folders they name, made.
+/// The variables a portable start gets (`Portable::child_env`, and the PC's own values of what it
+/// replaces, `Portable::pc_env`), and the folders they name, made.
 fn portable_env(
     portable: &lunacord_core::portable::Portable,
     paths: &Paths,
@@ -1469,7 +1662,8 @@ fn portable_env(
     if let Err(e) = portable.create_dirs() {
         tracing::warn!("portable: cannot create the data folders: {e}");
     }
-    let vars = portable.child_env(&paths.config, &paths.data);
+    let mut vars = portable.child_env(&paths.config, &paths.data);
+    vars.extend(portable.pc_env(|name| std::env::var(name).ok()));
     for (name, value) in &vars {
         println!("portable: client gets {name}={value}");
     }
@@ -1513,6 +1707,17 @@ fn client_start_for(
         if l.transport == Some(PhoenixTransport::InProcess) {
             anyhow::bail!(l10n.t("cli-err-transport-phoenix-only"));
         }
+        if let Some(release) = l.release.filter(|_| l.command.is_empty()) {
+            let name = release.name();
+            eprintln!(
+                "{}",
+                tf(
+                    l10n,
+                    "cli-phoenix-release-phoenix-only",
+                    &[("release", name)]
+                )
+            );
+        }
         return Ok(ClientStart::Command(lunacord_installer::launch::command(
             &l.command, l.channel, &clients, listen,
         )?));
@@ -1538,18 +1743,14 @@ fn client_start_for(
         (None, None) => choose_in(&clients, want, l.restart_client.as_deref())?,
     };
     if is_early_access(&client) {
-        return early_access_start(l, cfg, &client, listen, paths, l10n);
+        let start = early_access_start(l, cfg, &client, listen, paths, l10n)?;
+        return Ok(keep_picked(start, l, &client.root));
     }
     if apply_staged_build(&paths.data, &client.root, l10n) {
         // The executable may have a new name or version: find it again.
         let clients = lunacord_installer::discover::discover_with(&cfg.clients);
         client = choose_in(&clients, want, Some(&client.root))?;
     }
-    let picked_root = l
-        .client
-        .as_ref()
-        .or(l.restart_client.as_ref())
-        .map(|_| client.root.clone());
     let migrated = phoenix_release::migrate(cfg, &client, paths, l10n);
     let cfg = migrated.as_ref().unwrap_or(cfg);
     let installed = client.clone();
@@ -1557,17 +1758,18 @@ fn client_start_for(
     restore_moved_data(&client, l10n);
     let asked = l.gate_only.or(picked.gate_only.then_some(true));
     let start = phoenix_start(l, asked, cfg, &client, listen, paths, l10n)?;
-    let mut start = with_build_env(start, &picked.build, cfg, &installed, &client);
-    if let Some(root) = picked_root {
+    let start = with_build_env(start, &picked.build, cfg, &installed, &client);
+    Ok(keep_picked(start, l, &installed.root))
+}
+
+/// Tells a client picked by its folder which folder that was ([`ENV_CLIENT`]), so its restart
+/// starts it again.
+fn keep_picked(mut start: ClientStart, l: &Launch, root: &Path) -> ClientStart {
+    if l.client.is_some() || l.restart_client.is_some() {
         let var = (ENV_CLIENT.to_string(), root.display().to_string());
-        match &mut start {
-            ClientStart::Injected(s) | ClientStart::InProcess(s) => s.env.push(var),
-            ClientStart::Command(cmd) => {
-                cmd.env(var.0, var.1);
-            }
-        }
+        add_env(&mut start, vec![var]);
     }
-    Ok(start)
+    start
 }
 
 /// The early-access Phoenix that ordinary Discord installs (`Discord\phoenix-x.y.z`), started in
@@ -1593,6 +1795,7 @@ fn early_access_start(
             "Discord Phoenix: its boot count was {was} (runs that did not end cleanly); reset so it does not fall back to the ordinary Discord"
         );
     }
+    phoenix_release::say_not_followed(l, client, l10n);
     phoenix_start(l, l.gate_only, cfg, client, listen, paths, l10n)
 }
 
@@ -1643,6 +1846,44 @@ fn build_env(build: Option<&str>, data: Option<&Path>) -> Vec<(String, String)> 
     vars
 }
 
+/// The transport asked for; the bypass (`docs/BYPASS.md`) lives in the proxy, so with it on `auto`
+/// is the proxy, and a forced in-process says what is missing.
+fn launch_transport(l: &Launch, cfg: &Config) -> PhoenixTransport {
+    let transport = cfg.launch_transport(l.transport);
+    if cfg.bypass.may_go_light() {
+        match transport {
+            PhoenixTransport::InProcess => tracing::warn!(
+                "[bypass] is on but does nothing on this start: the in-process transport was asked for, and the bypass needs the proxy"
+            ),
+            _ => tracing::info!("[bypass] is on: Discord goes through the proxy"),
+        }
+    }
+    transport
+}
+
+/// `lunacord warm-client` ([`lunacord_installer::warm`]).
+fn warm_client(paths: &Paths, exes: Vec<std::path::PathBuf>) -> lunacord_installer::warm::Outcome {
+    use lunacord_installer::{update, warm};
+    if !exes.is_empty() {
+        return warm::warm(&exes);
+    }
+    let outcome = warm::warm(&warmable(paths));
+    warm::finish(&paths.data.join(update::DIR), outcome);
+    outcome
+}
+
+/// The client exes the next start may open; none on a system where nothing is read ahead.
+fn warmable(paths: &Paths) -> Vec<std::path::PathBuf> {
+    if !cfg!(windows) {
+        return Vec::new();
+    }
+    let clients = Config::load(&paths.config).map_or_else(|_| Vec::new(), |c| c.clients);
+    lunacord_installer::warm::clients(
+        &lunacord_installer::discover::discover_with(&clients),
+        &lunacord_loader::check::recent_exes(),
+    )
+}
+
 /// The start of the Phoenix in `client`: gate-only, or the transport [`phoenix::choose`] picks.
 #[cfg(not(unix))]
 fn phoenix_start(
@@ -1667,6 +1908,9 @@ fn phoenix_start(
     if let Some(start) =
         gate_only_start(l, asked, cfg, client, &loader, signatures.as_deref(), l10n)?
     {
+        if l.safe {
+            println!("{}", l10n.t("cli-safe-gate-only"));
+        }
         return Ok(start);
     }
     // A build without a signature table (Discord 2.0.x): locate now, so the loader's early hooks
@@ -1684,7 +1928,7 @@ fn phoenix_start(
     let cache = paths.data.join(phoenix::CACHE_FILE);
     let inputs = phoenix::Inputs {
         os: env.os,
-        requested: l.transport.unwrap_or(cfg.phoenix.transport),
+        requested: launch_transport(l, cfg),
         exe: &client.exe,
         loader: &loader,
         signatures: signatures.as_deref(),
@@ -1698,6 +1942,15 @@ fn phoenix_start(
         eprintln!("{}", tf(l10n, "cli-phoenix-cache-failed", &[("why", e)]));
     }
     let in_process = choice.mode == lunacord_loader::choice::Mode::InProcess;
+    // Without the loader there are no client patches to turn off and nobody to tell the user.
+    let plan = match &choice.loader {
+        Some(_) => Some(plan_start(l, cfg, client, paths, l10n)?),
+        None => None,
+    };
+    let listen = plan
+        .as_ref()
+        .and_then(|p| p.listen.as_deref())
+        .unwrap_or(listen);
     let proxy = (!in_process).then_some(listen);
     let also = if l.also_inject.is_empty() {
         &cfg.phoenix.also_inject
@@ -1712,18 +1965,17 @@ fn phoenix_start(
             &[("path", &missing.display().to_string())]
         ));
     }
-    Ok(
-        match (
-            phoenix::injected(client, &choice, proxy, &cache, also),
-            in_process,
-        ) {
-            (Some(s), true) => ClientStart::InProcess(s),
-            (Some(s), false) => ClientStart::Injected(s),
-            (None, _) => {
-                ClientStart::Command(lunacord_installer::launch::client_command(client, listen))
-            }
-        },
-    )
+    let mut start = phoenix::injected(client, &choice, proxy, &cache, also);
+    if let (Some(start), Some(plan)) = (&mut start, &plan) {
+        start.env.push(plan.env());
+    }
+    Ok(match (start, in_process) {
+        (Some(s), true) => ClientStart::InProcess(s),
+        (Some(s), false) => ClientStart::Injected(s),
+        (None, _) => {
+            ClientStart::Command(lunacord_installer::launch::client_command(client, listen))
+        }
+    })
 }
 
 /// The start of the Phoenix in `client` on Linux (3.4.3): the loader preloaded with the transport
@@ -1779,7 +2031,7 @@ fn phoenix_start(
     if gate_only {
         println!("{}", l10n.t(unix_key("no-gate")));
     }
-    let requested = l.transport.unwrap_or(cfg.phoenix.transport);
+    let requested = launch_transport(l, cfg);
     let Some(mode) = linux_launch::mode(requested, has_loader) else {
         anyhow::bail!(tf(
             l10n,
@@ -1796,10 +2048,19 @@ fn phoenix_start(
                 &[("path", &loader.display().to_string())]
             )
         );
-        return Ok(ClientStart::Command(
-            lunacord_installer::launch::client_command(client, listen),
-        ));
+        #[allow(unused_mut)]
+        let mut cmd = lunacord_installer::launch::client_command(client, listen);
+        // A Flatpak's sandbox does not see the file.
+        #[cfg(target_os = "linux")]
+        if client.source == lunacord_installer::discover::Source::Native
+            && let Some((name, file)) = linux_trust(paths)
+        {
+            cmd.env(name, file);
+        }
+        return Ok(ClientStart::Command(cmd));
     }
+    let plan = plan_start(l, cfg, client, paths, l10n)?;
+    let listen = plan.listen.as_deref().unwrap_or(listen);
     #[cfg(target_os = "linux")]
     warm_linux_locators(client, paths, l10n);
     // macOS (P.89): Discord's own Phoenix keeps the hardened runtime, which ignores
@@ -1851,13 +2112,47 @@ fn phoenix_start(
     );
     let cache = paths.data.join(lunacord_installer::phoenix::CACHE_FILE);
     let proxy = (!in_process).then_some(listen);
-    let start = linux_launch::full(client, mode, &loader, proxy, &cache, also)
+    #[cfg(target_os = "linux")]
+    let loader = linux_launch::preloadable(&loader, &paths.data);
+    let mut start = linux_launch::full(client, mode, &loader, proxy, &cache, also)
         .context("no loader to preload")?;
+    start.env.push(plan.env());
+    #[cfg(target_os = "linux")]
+    if !in_process {
+        start.env.extend(linux_trust(paths));
+    }
     Ok(if in_process {
         ClientStart::InProcess(start)
     } else {
         ClientStart::Injected(start)
     })
+}
+
+/// The variable that makes a Linux Phoenix trust Lunacord Phoenix's CA
+/// ([`lunacord_proxy::trust::client_bundle`]); `None`, with a line about it, when the file cannot
+/// be made: then the CA has to be in the system's store.
+#[cfg(target_os = "linux")]
+fn linux_trust(paths: &Paths) -> Option<(String, String)> {
+    use lunacord_proxy::trust;
+    let made = ca::Authority::load_or_create(&paths.data).and_then(|ca| {
+        let current = std::env::var_os(linux_launch::CERT_FILE_VAR).map(std::path::PathBuf::from);
+        trust::client_bundle(
+            &ca.ca_pem_path,
+            &paths.data,
+            current.as_deref(),
+            &trust::SYSTEM_BUNDLES.map(Path::new),
+        )
+    });
+    match made {
+        Ok(file) => Some((
+            linux_launch::CERT_FILE_VAR.to_string(),
+            file.display().to_string(),
+        )),
+        Err(e) => {
+            tracing::warn!("Discord Phoenix trusts the system's certificates only: {e:#}");
+            None
+        }
+    }
 }
 
 /// The message id of a Linux or macOS Phoenix start: `cli-phoenix-linux-<what>` or
@@ -2228,7 +2523,8 @@ fn ask_terms(l10n: &Localizer, lang: &str, flag: bool) -> Result<()> {
         if !(a == "yes"
             || (lang == "ru" && a == "да")
             || (lang == "pl" && a == "tak")
-            || (lang == "es" && matches!(a.as_str(), "sí" | "si" | "s")))
+            || (lang == "es" && matches!(a.as_str(), "sí" | "si" | "s"))
+            || (lang == "tr" && matches!(a.as_str(), "evet" | "e")))
         {
             anyhow::bail!(l10n.t("terms-declined"));
         }
@@ -2540,6 +2836,18 @@ fn parts_note(l10n: &Localizer, state: &lunacord_transport::parts::State) -> Str
     }
 }
 
+/// `lunacord safe-mode on|off`.
+fn safe_mode(paths: &Paths, l10n: &Localizer, on: bool) -> Result<()> {
+    let mut cfg = Config::load_or_init(&paths.config)?;
+    cfg.phoenix.safe_mode = on;
+    cfg.save(&paths.config)?;
+    println!(
+        "{}",
+        l10n.t(if on { "cli-safe-on" } else { "cli-safe-off" })
+    );
+    Ok(())
+}
+
 fn plugins(paths: &Paths, l10n: &Localizer) -> Result<()> {
     let cfg = Config::load_or_init(&paths.config)?;
     let (on_text, off_text) = (l10n.t("cli-plugin-on"), l10n.t("cli-plugin-off"));
@@ -2632,6 +2940,16 @@ fn import_vencord(paths: &Paths, path: Option<std::path::PathBuf>, l10n: &Locali
             ]
         )
     );
+    if plan.skipped_text_replace_rules > 0 {
+        println!(
+            "{}",
+            tf(
+                l10n,
+                "cli-import-text-replace-skipped",
+                &[("count", &plan.skipped_text_replace_rules.to_string())]
+            )
+        );
+    }
     Ok(())
 }
 
@@ -2897,6 +3215,8 @@ mod tests {
             transport: Some(PhoenixTransport::InProcess),
             also_inject: Vec::new(),
             gate_only: None,
+            safe: false,
+            start: Default::default(),
             build: None,
             release: None,
             client: None,
@@ -2908,6 +3228,56 @@ mod tests {
             Ok(_) => panic!("in-process accepted for Canary"),
         };
         assert_eq!(e.to_string(), l10n.t("cli-err-transport-phoenix-only"));
+    }
+
+    /// Discord names Canary's early-access folders `phoenix-<version>` too, and a copy of one is
+    /// picked with `--client`: the restart has to be told about it (only the environment is looked
+    /// at here, nothing starts).
+    #[cfg(windows)]
+    #[test]
+    fn a_restart_comes_back_to_the_early_access_folder_picked_by_hand() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("Copy").join("phoenix-2.0.1");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("DiscordCanary.exe"), b"").unwrap();
+        let paths = Paths {
+            config: t.path().join("config.toml"),
+            data: t.path().to_path_buf(),
+        };
+        let l10n = Localizer::new("en");
+        let mut launch = Launch {
+            command: Vec::new(),
+            channel: Some(lunacord_installer::Channel::Phoenix),
+            transport: Some(PhoenixTransport::Proxy),
+            also_inject: Vec::new(),
+            gate_only: Some(false),
+            safe: false,
+            start: Default::default(),
+            build: None,
+            release: None,
+            client: Some(root.clone()),
+            restart_client: None,
+            dry_run: true,
+        };
+        // The first launch, and the one "Restart Discord" makes from its environment.
+        for which in ["--client", "restart"] {
+            let start = client_start_for(&launch, &Config::default(), &paths, "127.0.0.1:1", &l10n)
+                .unwrap_or_else(|e| panic!("{which}: {e:#}"));
+            let kept = match &start {
+                ClientStart::Injected(s) | ClientStart::InProcess(s) => s
+                    .env
+                    .iter()
+                    .find(|(k, _)| k == ENV_CLIENT)
+                    .map(|(_, v)| v.into()),
+                ClientStart::Command(cmd) => cmd
+                    .get_envs()
+                    .find(|(k, _)| *k == ENV_CLIENT)
+                    .and_then(|(_, v)| v.map(std::path::PathBuf::from)),
+            };
+            assert_eq!(kept.as_deref(), Some(root.as_path()), "{which}");
+            launch.client = None;
+            launch.restart_client = kept;
+        }
     }
 
     #[test]

@@ -5,7 +5,7 @@
 //! away; MessageLogger's earlier versions right under the message's content, its body in the row,
 //! or right above it with `editStyle = "above"` (else first under the row); what goes under the message (the translation, the other
 //! plugins' lines) in the message text's column ([`RowSettings::text_column`]), drawn with the
-//! UI kit ([`super::kit_draw`]); a "Translate" button over its top right while it is hovered.
+//! UI kit ([`super::kit_draw`]); an optional Translate action in its native hover strip.
 //!
 //! While something on the row is still moving, the hook asks the client for one more frame of
 //! that row ([`Frames::request`]). A click ([`RowClicks`]) reports a key from [`ROW_KEYS`] up; it
@@ -32,6 +32,7 @@ use super::header_nodes;
 use super::kit_draw::KitDraw;
 use super::message_body;
 use super::message_row::row_message;
+use super::pending_redraw::PendingRedraws;
 use super::style::{Hsla, Style};
 use super::view_wrap::{RenderCall, ViewHook, ViewHooks};
 use crate::found::View;
@@ -48,8 +49,10 @@ use lunacord_plugins::fake_nitro_view::Transformed;
 use lunacord_plugins::header_marks::HeaderMark;
 use lunacord_plugins::message_logger::Mark;
 use lunacord_plugins::shiki_codeblocks::{Block as CodeBlock, Look, highlight};
+use lunacord_plugins::timezone_db::Clock;
 use lunacord_plugins::translate::MessageTranslation;
 use lunacord_plugins::user_messages_pronouns::Header;
+use lunacord_plugins::who_reacted::Shown;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -58,7 +61,7 @@ use std::time::{Duration, Instant};
 /// The click keys of the message rows: [`crate::hooks::click::ROUTED_KEYS`] and up.
 pub const ROW_KEYS: usize = crate::hooks::click::ROUTED_KEYS;
 
-/// Where the "Translate" button sits over the row: at its bottom-right, on the message's last
+/// Where the remove-deleted button sits over the row: at its bottom-right, on the message's last
 /// line. Not from the top: a row's top can hold a date divider or the channel's opening header,
 /// and a button placed from there floated over them (seen live on 0.1.0.2208, 2026-12-03).
 pub const BUTTON_AT: Placement = Placement {
@@ -120,6 +123,10 @@ pub trait RowSource: Send + Sync + 'static {
     fn timestamp_suffix(&self, _author: u64, _message: u64) -> Option<String> {
         None
     }
+    /// StaffTags' tag of the author, which goes before the marks.
+    fn staff_tag(&self, _message: &header_nodes::Message) -> Option<HeaderMark> {
+        None
+    }
 }
 
 pub use lunacord_plugins::show_timeout_duration::Timeout;
@@ -133,6 +140,63 @@ pub fn set_remote_timeouts(timeouts: RemoteTimeouts) {
     let _ = REMOTE_TIMEOUTS.set(timeouts);
 }
 
+/// What the proxy's plugins know of a drawn message on a proxy launch, asked by id. Each is read
+/// only where this process's own copy of the plugin has nothing, so nothing is drawn twice.
+pub struct RemoteMarks {
+    /// AntiRickroll: the message's channel, and whether one of the user's own filters matched.
+    pub rickroll: Box<dyn Fn(u64) -> Option<(u64, bool)> + Send + Sync>,
+    /// TimezoneDB: the author's clock.
+    pub zone: Box<dyn Fn(u64) -> Option<Clock> + Send + Sync>,
+    /// WhoReacted: the reactions with who reacted.
+    pub reactions: Box<dyn Fn(u64) -> Option<Vec<Shown>> + Send + Sync>,
+}
+
+static REMOTE_MARKS: OnceLock<RemoteMarks> = OnceLock::new();
+
+pub fn set_remote_marks(marks: RemoteMarks) {
+    let _ = REMOTE_MARKS.set(marks);
+}
+
+/// Rows to draw again, when, and whether the new data was already there when queued (else the
+/// row only has to look again later): an answer of the proxy came after its row was drawn.
+static REDRAW: Mutex<Vec<(u64, Instant, bool)>> = Mutex::new(Vec::new());
+const REDRAW_MAX: usize = 256;
+
+/// Has `message`'s row drawn again at the first frame after `at` ([`repaint_marked`]).
+pub fn redraw_at(message: u64, at: Instant) {
+    queue_redraw(message, at, at <= Instant::now());
+}
+
+fn queue_redraw(message: u64, at: Instant, landed: bool) {
+    let mut queue = REDRAW.lock().unwrap_or_else(PoisonError::into_inner);
+    if !queue.contains(&(message, at, landed)) {
+        if queue.len() >= REDRAW_MAX {
+            queue.remove(0);
+        }
+        queue.push((message, at, landed));
+    }
+}
+
+/// The queued rows whose time has come: those with new data, and those that only look again,
+/// each once.
+fn take_redraws(now: Instant) -> (Vec<u64>, Vec<u64>) {
+    let (mut landed, mut later) = (Vec::new(), Vec::new());
+    REDRAW
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .retain(|&(id, at, new_data)| {
+            if at <= now {
+                let due = if new_data { &mut landed } else { &mut later };
+                if !due.contains(&id) {
+                    due.push(id);
+                }
+            }
+            at > now
+        });
+    later.retain(|id| !landed.contains(id));
+    (landed, later)
+}
+
 /// The built-in plugins of this process, with the header marks switched on at start.
 #[derive(Clone, Copy, Debug)]
 pub struct Plugins {
@@ -144,6 +208,20 @@ pub struct Plugins {
     pub role_colors: bool,
     /// `irc_colors` is on.
     pub irc_colors: bool,
+    /// `edit_users` is on.
+    pub edit_users: bool,
+    /// `staff_tags` is on.
+    pub staff_tags: bool,
+}
+
+impl Plugins {
+    /// The colour EditUsers gives `user`'s name, and whether it goes over a role's.
+    fn edited_color(&self, user: u64) -> Option<(u32, bool)> {
+        if !self.edit_users {
+            return None;
+        }
+        lunacord_plugins::edit_users::shared_edits().color(user)
+    }
 }
 
 impl RowSource for Plugins {
@@ -164,7 +242,15 @@ impl RowSource for Plugins {
     }
 
     fn rickroll(&self, id: u64) -> Option<Rickroll> {
-        lunacord_plugins::anti_rickroll::rickroll_of(id)
+        lunacord_plugins::anti_rickroll::rickroll_of(id).or_else(|| {
+            let (channel, custom) = (REMOTE_MARKS.get()?.rickroll)(id)?;
+            Some(Rickroll {
+                channel,
+                // The row does not show the link; the window the proxy opens does.
+                url: String::new(),
+                custom,
+            })
+        })
     }
 
     fn role_color(&self, id: u64) -> Option<u32> {
@@ -182,16 +268,24 @@ impl RowSource for Plugins {
     }
 
     fn name_color(&self, id: u64) -> Option<(u32, Vec<String>)> {
-        if !self.irc_colors {
+        if !self.irc_colors && !self.edit_users {
             return None;
         }
         let names = lunacord_plugins::names::shared_names();
-        let color = lunacord_plugins::irc_colors::message_color(
-            &names,
-            lunacord_plugins::irc_colors::shared_options().options(),
-            id,
-        )?;
         let (guild, author) = names.author_of(id)?;
+        let edited = self.edited_color(author).filter(|&(_, over_role)| {
+            over_role
+                || lunacord_plugins::role_colors::member_color(&names, guild, author).is_none()
+        });
+        let color = match edited {
+            Some((color, _)) => color,
+            None if self.irc_colors => lunacord_plugins::irc_colors::message_color(
+                &names,
+                lunacord_plugins::irc_colors::shared_options().options(),
+                id,
+            )?,
+            None => return None,
+        };
         let who = names.who(guild, author)?;
         let mut shown: Vec<String> = Vec::new();
         for name in [
@@ -215,16 +309,27 @@ impl RowSource for Plugins {
     /// own say ([`HeaderColor::keep_client_color`]), not the model's.
     fn header_color(&self, message: &header_nodes::Message) -> HeaderColor {
         use lunacord_plugins::irc_colors;
-        if !self.irc_colors {
+        if !self.irc_colors && !self.edit_users {
             return HeaderColor::default();
         }
         let names = lunacord_plugins::names::shared_names();
-        let options = irc_colors::shared_options().options();
         let known = names.author_of(message.id);
         let Some(author) = message.author.or(known.map(|(_, author)| author)) else {
             return HeaderColor::default();
         };
-        let guild = message.guild.or(known.map(|(guild, _)| guild));
+        // The colour given to this one user (EditUsers) goes before everyone's.
+        if let Some((color, over_role)) = self.edited_color(author) {
+            return HeaderColor {
+                tint: Some(color),
+                keep_client_color: !over_role,
+                author: Some(author),
+            };
+        }
+        if !self.irc_colors {
+            return HeaderColor::default();
+        }
+        let options = irc_colors::shared_options().options();
+        let guild = server_of(message, &names, known.map(|(guild, _)| guild));
         let asked = irc_colors::Options {
             only_without_color: false,
             ..options
@@ -258,7 +363,10 @@ impl RowSource for Plugins {
             #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
             reactions: None,
             #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-            reactions: lunacord_plugins::who_reacted::shared_reactors().show(id),
+            reactions: lunacord_plugins::who_reacted::shared_reactors()
+                .show(id)
+                .or_else(|| (REMOTE_MARKS.get()?.reactions)(id).map(|shown| (shown, false))),
+            receipt: lunacord_plugins::read_receipts::shared_receipts().of_message(id),
         }
     }
 
@@ -274,6 +382,25 @@ impl RowSource for Plugins {
             }
         }
         Some(header)
+    }
+
+    /// The author and server read off the message win, as in [`Self::header_color`].
+    fn staff_tag(&self, message: &header_nodes::Message) -> Option<HeaderMark> {
+        if !self.staff_tags {
+            return None;
+        }
+        let names = lunacord_plugins::names::shared_names();
+        let known = names.author_of(message.id);
+        let author = message.author.or(known.map(|(_, author)| author))?;
+        let guild = server_of(message, &names, known.map(|(guild, _)| guild))?;
+        let place = lunacord_plugins::staff_tags::Place::Message;
+        let mark = crate::ui::name::staff_tag(&names, place, guild, author)?;
+        let who = names.who(guild, author)?;
+        let shown = [who.nick, who.user.global_name, Some(who.user.username)];
+        Some(HeaderMark {
+            names: shown.into_iter().flatten().collect(),
+            mark,
+        })
     }
 
     fn marks(&self, id: u64) -> Vec<HeaderMark> {
@@ -295,7 +422,23 @@ impl RowSource for Plugins {
     }
 }
 
-/// IrcColors' colour for a header's name ([`RowSource::header_color`]).
+/// The server `message` is on: `Some(None)` for a DM, `None` where nothing tells. A message of a
+/// server's history names no server, as one of a DM does: its channel says which it is. `known` is
+/// what the model noted for the message.
+fn server_of(
+    message: &header_nodes::Message,
+    names: &lunacord_plugins::names::Names,
+    known: Option<Option<u64>>,
+) -> Option<Option<u64>> {
+    let named = message.guild.flatten();
+    named
+        .or_else(|| message.channel.and_then(|channel| names.server_of(channel)))
+        .map(Some)
+        .or(message.guild)
+        .or(known)
+}
+
+/// IrcColors' or EditUsers' colour for a header's name ([`RowSource::header_color`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HeaderColor {
     /// `0xRRGGBB`.
@@ -306,15 +449,35 @@ pub struct HeaderColor {
     pub author: Option<u64>,
 }
 
+/// EditUsers' settings as `config` has them, for the hooks put in at start: the plugin's own copy in
+/// this process keeps them up to date from its first event on.
+pub fn start_edits(config: &lunacord_transport::config::Config) {
+    let id = lunacord_plugins::edit_users::PLUGIN_ID;
+    if !config.is_enabled(id) {
+        return;
+    }
+    let users = config
+        .plugins
+        .get(id)
+        .and_then(|table| table.get(lunacord_plugins::edit_users::SETTING))
+        .and_then(|users| serde_json::to_value(users).ok())
+        .map(lunacord_core::Val::from_json);
+    lunacord_plugins::edit_users::shared_edits().start_with(users.as_ref());
+}
+
 /// What `message`'s header gets on a build whose headers are UI nodes ([`header_nodes`]):
-/// IrcColors' colour for the name, then the header marks and the pronouns after it.
+/// IrcColors' colour for the name, then StaffTags' tag, the header marks and the pronouns after it.
 pub fn header_decor<S: RowSource>(
     source: &S,
     message: &header_nodes::Message,
 ) -> header_nodes::Decor {
     let id = message.id;
     let header = source.header(id);
-    let marks = source.marks(id);
+    let marks = source
+        .staff_tag(message)
+        .into_iter()
+        .chain(source.marks(id));
+    let marks: Vec<HeaderMark> = marks.collect();
     let timestamp_suffix = source.timestamp_suffix(
         message
             .author
@@ -397,7 +560,7 @@ static ROW_FRAMES: OnceLock<Frames> = OnceLock::new();
 /// Messages whose translation was just asked for, with the time it was asked ([`frames::now_ms`]):
 /// until their translation arrives the window is refreshed now and then, so the row draws
 /// "Translating…" (pulse included) and then the answer within a frame or two.
-static PENDING_WAKE: std::sync::Mutex<Vec<(u64, u32)>> = std::sync::Mutex::new(Vec::new());
+static PENDING_WAKE: std::sync::Mutex<Vec<(u64, u32, bool)>> = std::sync::Mutex::new(Vec::new());
 /// When [`wake_on_frame`] last refreshed the window.
 static WAKE_REFRESHED: AtomicU32 = AtomicU32::new(0);
 /// How long to keep refreshing while waiting for a translation.
@@ -413,6 +576,13 @@ const WAKE_EVERY_MS: u32 = 80;
 /// On the client's UI thread, outside a draw, with the client's live window.
 pub unsafe fn wake_on_frame(window: usize) {
     use lunacord_plugins::translate::MessageTranslation;
+    // A timeout's countdown on a row with no view of its own ([`Ticks`]).
+    let tick = LIVE
+        .get()
+        .is_some_and(|shared| shared.lock().ticks.due(Instant::now()));
+    if tick && window_shown() {
+        crate::hooks::element_rules::refresh::want_frame();
+    }
     let now = frames::now_ms();
     let mut pending = match PENDING_WAKE.try_lock() {
         Ok(pending) => pending,
@@ -424,10 +594,16 @@ pub unsafe fn wake_on_frame(window: usize) {
     let model = lunacord_plugins::translate::shared_translations();
     let mut waiting = false;
     let mut landed = false;
-    pending.retain(|&(id, asked)| {
+    pending.retain(|&(id, asked, dismiss)| {
         let expired = frames::has_come(now, asked.wrapping_add(WAKE_LIMIT_MS));
         if expired {
             return false;
+        }
+        if dismiss {
+            let visible = model.offers(lunacord_plugins::translate::MENU_DISMISS, id);
+            waiting |= visible;
+            landed |= !visible;
+            return visible;
         }
         match model.get(id) {
             Some(MessageTranslation::Translating) | None => {
@@ -440,6 +616,8 @@ pub unsafe fn wake_on_frame(window: usize) {
             }
         }
     });
+    // Refresh can call back into the UI, so do not hold the wake queue lock.
+    drop(pending);
     if !waiting && !landed {
         return;
     }
@@ -457,21 +635,27 @@ pub unsafe fn wake_on_frame(window: usize) {
 /// start (P.96): a click in the client's hover bar runs outside the row's draw, so without
 /// this its "Translating…" and its pulse are not drawn until the next natural frame.
 ///
+/// `clicked` is the window the client gave a listener that is not one of [`crate::hooks::click`]'s
+/// (a menu item's), `0` for one that is.
+///
 /// # Safety
-/// On the client's UI thread with its own `app`, outside a draw.
-pub unsafe fn wake_row(app: usize, message: u64) -> bool {
-    if let Ok(mut pending) = PENDING_WAKE.lock()
-        && !pending.iter().any(|&(id, _)| id == message)
-        && pending.len() < 32
-    {
-        pending.push((message, frames::now_ms()));
+/// On the client's UI thread with its own `app` and live `clicked`, outside a draw.
+pub unsafe fn wake_row(clicked: usize, app: usize, message: u64, dismiss: bool) -> bool {
+    if let Ok(mut pending) = PENDING_WAKE.lock() {
+        pending.retain(|&(id, ..)| id != message);
+        if pending.len() < 32 {
+            pending.push((message, frames::now_ms(), dismiss));
+        }
     }
-    // The click listener was given the client's window: refresh it now, so every view (the
-    // cached message rows too) draws again at the next frame, without an entity id.
-    let live_window = crate::hooks::click::last_context().map(|(window, _)| window);
-    if let Some(window) = live_window.filter(|&w| w != 0) {
+    // A native menu runs outside the plugin click router. Use its own
+    // window synchronously and never retain the pointer for future frames.
+    let live_window = match clicked {
+        0 => crate::hooks::click::window_or(0),
+        clicked => clicked,
+    };
+    if live_window != 0 {
         // SAFETY: a click runs on the client's UI thread, outside a draw.
-        unsafe { crate::hooks::element_rules::refresh::refresh_window(window) };
+        unsafe { crate::hooks::element_rules::refresh::refresh_window(live_window) };
     }
     // The row's view entity is not always readable: the window refresh above is the fallback.
     let Some(shared) = LIVE.get() else {
@@ -479,7 +663,11 @@ pub unsafe fn wake_row(app: usize, message: u64) -> bool {
     };
     let (entity, window) = {
         let inner = shared.lock();
-        (inner.entities.get(&message).copied(), inner.window)
+        let window = match live_window {
+            0 => inner.window,
+            live => live,
+        };
+        (inner.entities.get(&message).copied(), window)
     };
     let Some(entity) = entity else {
         return false;
@@ -487,7 +675,7 @@ pub unsafe fn wake_row(app: usize, message: u64) -> bool {
     // SAFETY: the caller's contract; `entity` is an id the client gave this hook's renders.
     let notified = unsafe { frames::notify(app, entity) };
     if let Some(frames) = ROW_FRAMES.get() {
-        // SAFETY: on the UI thread, `window` the one the row was drawn in; the delayed asks
+        // SAFETY: on the UI thread, `window` the clicked one, live now; the delayed asks
         // redraw the row while Translate's answer is on its way (a few frames each, not a frame
         // per millisecond: each is a callback per frame until its time comes).
         for delay in [0, 150, 400, 1000, 2500, 5000, 9000] {
@@ -513,39 +701,50 @@ pub unsafe fn wake_row(app: usize, message: u64) -> bool {
 
 /// Asks the client to draw again the rows of the messages whose marks a push just made deleted
 /// or edited ([`super::logger_marks::take_dirty`]), so a deletion is red within a frame instead
-/// of after `MessageLogger`'s delayed bare update (which stays as the fallback). A message
-/// whose row was never drawn has no entity here and is skipped: it draws with its mark when it
-/// scrolls in. Returns how many views were asked.
+/// of after `MessageLogger`'s delayed bare update (which stays as the fallback), and the rows of
+/// translations, pictures and other answers that landed. A message whose row was never drawn
+/// is skipped: it draws with its mark when it scrolls in. A row drawn lately with no view entity
+/// (on 2.0.x the row is an element, not a view) has the whole window refreshed once, for new
+/// data and for at most [`TRIES`] "look again"s until new data comes. Returns how many views
+/// were asked.
 ///
 /// # Safety
 /// On the client's UI thread with its own `app`, outside a draw (a frame callback).
 pub unsafe fn repaint_marked(app: usize) -> usize {
-    let mut ids = super::logger_marks::take_dirty();
-    ids.extend(super::translations::take_dirty());
-    ids.extend(super::timezones::take_dirty());
+    let mut changed = super::logger_marks::take_dirty();
+    changed.extend(super::translations::take_dirty());
+    changed.extend(lunacord_plugins::read_receipts::shared_receipts().take_dirty());
+    changed.extend(super::timezones::take_dirty());
     let authors_changed = super::timezones::take_authors_dirty();
+    let (landed, later) = take_redraws(Instant::now());
+    changed.extend(landed);
     let Some(shared) = LIVE.get() else {
         return 0;
     };
-    if ids.is_empty() && !authors_changed {
+    if authors_changed {
+        changed.extend(shared.lock().entities.keys().copied());
+    }
+    if changed.is_empty() && later.is_empty() {
         return 0;
     }
-    let entities: Vec<u64> = {
-        let inner = shared.lock();
-        if authors_changed {
-            inner.entities.values().copied().collect()
-        } else {
-            ids.iter()
-                .filter_map(|id| inner.entities.get(id).copied())
-                .collect()
-        }
-    };
+    let Repaint {
+        entities,
+        window,
+        again,
+    } = shared.lock().repaint_plan(&changed, &later, Instant::now());
+    if window {
+        crate::hooks::element_rules::refresh::want_frame();
+    }
+    for (message, at) in again {
+        queue_redraw(message, at, false);
+    }
     let repaints = REPAINTS.fetch_add(1, Ordering::Relaxed);
     if repaints < 20 {
         Logger::from_env().log(&format!(
-            "message rows: repaint: {} marked, {} with an entity",
-            ids.len(),
-            entities.len()
+            "message rows: repaint: {} marked, {} with an entity{}",
+            changed.len() + later.len(),
+            entities.len(),
+            if window { ", the window refreshed" } else { "" }
         ));
     }
     for &entity in &entities {
@@ -570,6 +769,12 @@ struct Inner {
     state: RowState,
     entities: HashMap<u64, u64>,
     order: VecDeque<u64>,
+    /// The messages of the rows drawn last, with or without an entity, the latest last: those
+    /// taken to be on screen.
+    drawn: VecDeque<u64>,
+    /// The "look again"s spent on a drawn row without an entity, and when the next may be.
+    retries: HashMap<u64, (usize, Instant)>,
+    ticks: Ticks,
     /// The window of the last row drawn: a click asks it for a frame (0 before any).
     window: usize,
 }
@@ -584,9 +789,17 @@ impl Shared {
                 state: RowState::default(),
                 entities: HashMap::new(),
                 order: VecDeque::new(),
+                drawn: VecDeque::new(),
+                retries: HashMap::new(),
+                ticks: Ticks::default(),
                 window: 0,
             }),
         })
+    }
+
+    /// For a row no frame can be asked for ([`Motions::end_entrances_at_once`]).
+    pub fn end_entrances_at_once(&self) {
+        self.lock().motions.end_entrances_at_once();
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -594,7 +807,153 @@ impl Shared {
     }
 }
 
+/// What [`Inner::repaint_plan`] found to do.
+#[derive(Debug, Default, PartialEq)]
+struct Repaint {
+    /// Views to notify.
+    entities: Vec<u64>,
+    /// Refresh the window: a row without an entity needs it.
+    window: bool,
+    /// "Look again"s that came too soon, and when to take them.
+    again: Vec<(u64, Instant)>,
+}
+
+/// The countdown of a row without a view: one window refresh each time its text changes (every
+/// second at most), while the row goes on being drawn.
+#[derive(Default)]
+struct Ticks {
+    drawn: Option<Instant>,
+    due: Option<Instant>,
+    refreshed: Option<Instant>,
+}
+
+/// How long after its last draw a countdown's row is taken to be on screen.
+const LINGER: Duration = Duration::from_secs(2);
+
+impl Ticks {
+    /// A row with a countdown was drawn; its text changes `to_next` from `now`.
+    fn drawn(&mut self, now: Instant, to_next: Duration) {
+        self.drawn = Some(now);
+        self.due = Some(now + to_next);
+    }
+
+    /// Whether the window is to be refreshed now. Asked once per draw of the row: a row that
+    /// left the screen, or whose timeout ended, is not drawn and asks for nothing more.
+    fn due(&mut self, now: Instant) -> bool {
+        let on_screen = self
+            .drawn
+            .is_some_and(|at| now.saturating_duration_since(at) <= LINGER);
+        let soon = self
+            .refreshed
+            .is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(1));
+        if !on_screen || soon || self.due.is_none_or(|due| now < due) {
+            return false;
+        }
+        self.due = None;
+        self.refreshed = Some(now);
+        true
+    }
+}
+
+/// Whether a window of the client is visible and not minimized.
+#[cfg(windows)]
+fn window_shown() -> bool {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GWL_EXSTYLE, GetWindowLongW, GetWindowThreadProcessId, IsIconic,
+        IsWindowVisible, WS_EX_TOOLWINDOW,
+    };
+    unsafe extern "system" fn visit(hwnd: HWND, found: LPARAM) -> i32 {
+        let mut pid = 0;
+        // SAFETY: plain Win32 calls on a handle `EnumWindows` gave; `found` is the `bool`
+        // `window_shown` passed.
+        unsafe {
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid == GetCurrentProcessId()
+                && IsWindowVisible(hwnd) != 0
+                && IsIconic(hwnd) == 0
+                && GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW == 0
+            {
+                *(found as *mut bool) = true;
+                return 0;
+            }
+        }
+        1
+    }
+    let mut found = false;
+    // SAFETY: `visit` only uses its `LPARAM` as the `bool` that outlives this call.
+    unsafe { EnumWindows(Some(visit), &mut found as *mut bool as LPARAM) };
+    found
+}
+
+/// Not told on this system, so no countdown ticks by itself there.
+#[cfg(not(windows))]
+fn window_shown() -> bool {
+    false
+}
+
+/// The rows drawn last that count as on screen.
+const LATELY: usize = 128;
+/// The window refreshes a row's "look again"s may make until new data comes.
+const TRIES: usize = 5;
+/// The pause after each of them but the last.
+const PAUSES: [Duration; TRIES - 1] = [
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+];
+
 impl Inner {
+    fn note_drawn(&mut self, message: u64) {
+        if let Some(at) = self.drawn.iter().position(|&id| id == message) {
+            self.drawn.remove(at);
+        }
+        self.drawn.push_back(message);
+        if self.drawn.len() > LATELY
+            && let Some(old) = self.drawn.pop_front()
+        {
+            self.retries.remove(&old);
+        }
+    }
+
+    /// What to do for `changed` (new data) and `later` (look again). A row with an entity is
+    /// notified. A row without one that was drawn lately refreshes the window: for new data at
+    /// once, for a "look again" [`TRIES`] times with growing pauses until new data comes, so
+    /// rows that ask again and again do not keep an idle window drawing.
+    fn repaint_plan(&mut self, changed: &[u64], later: &[u64], now: Instant) -> Repaint {
+        let mut out = Repaint::default();
+        for id in changed {
+            self.retries.remove(id);
+            match self.entities.get(id) {
+                Some(&entity) => out.entities.push(entity),
+                None => out.window |= self.drawn.contains(id),
+            }
+        }
+        for &id in later {
+            if let Some(&entity) = self.entities.get(&id) {
+                out.entities.push(entity);
+                continue;
+            }
+            if !self.drawn.contains(&id) {
+                continue;
+            }
+            let (used, ready) = self.retries.get(&id).copied().unwrap_or((0, now));
+            if used >= TRIES {
+                continue;
+            }
+            if now < ready {
+                out.again.push((id, ready));
+                continue;
+            }
+            let pause = PAUSES.get(used).copied().unwrap_or_default();
+            self.retries.insert(id, (used + 1, now + pause));
+            out.window = true;
+        }
+        out
+    }
+
     fn note_entity(&mut self, message: u64, entity: u64) {
         if self.entities.insert(message, entity).is_none() {
             self.order.push_back(message);
@@ -616,6 +975,8 @@ pub struct RowUiHook<M, S> {
     settings: RowSettings,
     source: S,
     shared: Arc<Shared>,
+    /// The rows with a countdown that are to be drawn at the next second.
+    counting: PendingRedraws,
 }
 
 impl<M: Memory + Send + Sync + 'static, S: RowSource> RowUiHook<M, S> {
@@ -640,6 +1001,7 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> RowUiHook<M, S> {
             settings,
             source,
             shared,
+            counting: PendingRedraws::new(),
         }
     }
 }
@@ -649,7 +1011,12 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> RowUiHook<M, S> {
     /// at `out`, and gives the name IrcColors' colour; whether the pronouns went in.
     fn place_header(&self, id: u64, out: usize) -> bool {
         let header = self.source.header(id);
-        let marks = self.source.marks(id);
+        let message = header_nodes::Message {
+            id,
+            ..header_nodes::Message::default()
+        };
+        let tag = self.source.staff_tag(&message).into_iter();
+        let marks: Vec<HeaderMark> = tag.chain(self.source.marks(id)).collect();
         let tint = self.source.name_color(id);
         if header.is_none() && marks.is_empty() && tint.is_none() {
             return false;
@@ -679,6 +1046,7 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> RowUiHook<M, S> {
         let kit = KitDraw {
             builders: &self.builders,
             key_base: ROW_KEYS,
+            secondary: None,
         };
         let nodes: Vec<Node> = marks
             .iter()
@@ -857,6 +1225,7 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> RowUiHook<M, S> {
         let kit = KitDraw {
             builders: &self.builders,
             key_base: ROW_KEYS,
+            secondary: None,
         };
         let mut before = Vec::new();
         let mut after = Vec::new();
@@ -1063,9 +1432,19 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
         };
         let mark = self.source.mark(id);
         let translation = self.source.translation(id);
-        let fake = self.source.fake_nitro(id);
+        let ready = matches!(translation, Some(MessageTranslation::Translated { .. }));
+        if ready {
+            static SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            log_once(&SEEN, "translate: message row received translated text");
+        }
+        // Only its pictures are drawn: nothing without the client's image element.
+        let fake = (self.builders.images.is_some())
+            .then(|| self.source.fake_nitro(id))
+            .flatten();
         let rickroll = self.source.rickroll(id);
         let role_color = self.source.role_color(id);
+        // Before the time is read: a second that turns in between is drawn at once, not skipped.
+        let next_second = Duration::from_millis(u64::from(1000 - clock::subsec_ms()));
         let now_ms = clock::now() * 1000;
         let mut extras = self.source.extras(id, now_ms);
         // The pronouns go after the name in the header; once that worked, a row whose header
@@ -1099,31 +1478,27 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
             LAST_CHANNEL.store(channel, Ordering::Relaxed);
         }
         let now = Instant::now();
+        // The 2.0.x row (the one with a text column) is an element, not a view: its `cx` is
+        // the app, which holds no entity id.
+        let view = super::message_row::text_column() == 0.0;
         let (mut plan, moving) = {
             let mut inner = self.shared.lock();
-            match frames::entity_of(&self.memory, call.cx)
-                .or_else(|| frames::entity_of(&self.memory, call.window))
+            inner.note_drawn(id);
+            match view
+                .then(|| {
+                    frames::entity_of(&self.memory, call.cx)
+                        .or_else(|| frames::entity_of(&self.memory, call.window))
+                })
+                .flatten()
             {
                 Some(entity) => {
                     if inner.entities.get(&id) != Some(&entity) {
-                        log_once(
-                            &ENTITY_LOGGED,
-                            &format!(
-                                "message rows: entity {entity:#x} recorded for message {id} (cx {:#x})",
-                                call.cx
-                            ),
-                        );
+                        log_once(&ENTITY_LOGGED, "message rows: entity recorded");
                     }
                     inner.note_entity(id, entity);
                 }
                 None => {
-                    log_once(
-                        &NO_ENTITY_LOGGED,
-                        &format!(
-                            "message rows: no entity for message {id} (cx {:#x})",
-                            call.cx
-                        ),
-                    );
+                    log_once(&NO_ENTITY_LOGGED, "message rows: no entity for row");
                 }
             }
             if call.window != 0 {
@@ -1161,7 +1536,7 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
                     tr,
                     now,
                     now_ms,
-                    clock::local_offset(),
+                    &clock::local_offset_at,
                     ctx.motions,
                     &mut plan,
                 );
@@ -1176,7 +1551,12 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
         // body (which the closures lay out later) they grew it over the header instead (live on
         // 2.0.101321, 2026-12-13).
         let edits = plan.edits.take();
+        let native = matches!(
+            translation,
+            Some(MessageTranslation::Translated { native: true, .. })
+        );
         let translation = plan.translation.take();
+        let has_result = ready && translation.is_some();
         // A deleted message's pictures are under the row's cover ([`Composed::cover`], pushed
         // into Lunacord Phoenix's own root below): none is wrapped where the client keeps it. A picture
         // wrapped in its slot here crashed the client ("must call prepaint before paint",
@@ -1224,6 +1604,7 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
         let kit = KitDraw {
             builders: &self.builders,
             key_base: ROW_KEYS,
+            secondary: None,
         };
         // Under the message's content (or above its body), else first under the row (in the
         // text's column, as the lines below are): never above the row. When `plan.hide` hides the
@@ -1255,12 +1636,45 @@ impl<M: Memory + Send + Sync + 'static, S: RowSource> ViewHook for RowUiHook<M, 
             above: &[],
             below: &below,
             pinned: (!pinned.is_empty()).then_some((&pinned[..], BUTTON_AT)),
+            fill: false,
         };
         // SAFETY: as above. A refusal leaves the row as the client drew it.
-        let _ = unsafe { self.builders.compose(&self.memory, call.out, &composed) };
-        if moving && let Some(frames) = self.frames {
+        let composed = unsafe { self.builders.compose(&self.memory, call.out, &composed) };
+        if has_result {
+            if native {
+                static MARK: AtomicBool = AtomicBool::new(false);
+                log_once(&MARK, "translate: native caption planned");
+            }
+            static PLACED: AtomicBool = AtomicBool::new(false);
+            static FALLBACK: AtomicBool = AtomicBool::new(false);
+            static MISSED: AtomicBool = AtomicBool::new(false);
+            if translation.is_none() {
+                log_once(&PLACED, "translate: result inserted after body");
+            } else if matches!(composed, Ok(true))
+                && below.len() == usize::from(edits.is_some()) + 1 + plan.below.len()
+            {
+                log_once(&FALLBACK, "translate: result composed below row");
+            } else {
+                log_once(&MISSED, "translate: result placement unconfirmed");
+            }
+        }
+        // `view`: a frame can be asked for this row's `cx`.
+        if moving
+            && view
+            && let Some(frames) = self.frames
+        {
             // SAFETY: the client's own functions, with this render's window and context.
             let _ = unsafe { frames.request(&self.memory, call.window, call.cx) };
+        } else if plan.counts && !view {
+            self.shared.lock().ticks.drawn(now, next_second);
+        } else if plan.counts
+            && let Some(frames) = &self.frames
+        {
+            // SAFETY: as above.
+            let _ = unsafe {
+                self.counting
+                    .request_in(frames, &self.memory, call.window, call.cx, next_second)
+            };
         }
     }
 }
@@ -1323,9 +1737,9 @@ impl RowClicks {
         self
     }
 
-    /// The window of the last row drawn.
+    /// The window to ask for a frame: the clicked one, else that of the last row drawn.
     fn window(&self) -> usize {
-        self.shared.lock().window
+        crate::hooks::click::window_or(self.shared.lock().window)
     }
 
     /// Where the "Details" link under a rickroll goes (channel, message).
@@ -1346,8 +1760,22 @@ impl RowClicks {
     /// The click of `key` (less [`ROW_KEYS`]). Returns the view entity to notify, if the message
     /// was drawn.
     pub fn press(&self, key: usize) -> Option<u64> {
+        self.press_waking(key)?.0
+    }
+
+    /// [`Self::press`], with the message whose translation the click asked for (`false`) or
+    /// dismissed (`true`): its answer comes after the click's own frame ([`wake_row`]).
+    #[allow(clippy::type_complexity)]
+    fn press_waking(&self, key: usize) -> Option<(Option<u64>, Option<(u64, bool)>)> {
         let (action, entity) = {
             let mut inner = self.shared.lock();
+            #[cfg(native_hooks)]
+            let action = if key >= super::toolbar::KEY_BASE {
+                super::toolbar::action(key)?
+            } else {
+                inner.actions.get(key).cloned()?
+            };
+            #[cfg(not(native_hooks))]
             let action = inner.actions.get(key).cloned()?;
             match action {
                 RowAction::History(id) => inner.state.toggle_history(id),
@@ -1367,25 +1795,49 @@ impl RowClicks {
             };
             (action, inner.entities.get(&id).copied())
         };
+        let wake = match action {
+            RowAction::Translate { message, .. } => Some((message, false)),
+            RowAction::Dismiss(id) => Some((id, true)),
+            _ => None,
+        };
         match action {
-            RowAction::Dismiss(id) => (self.dismiss)(id),
-            RowAction::Translate { message, channel } => (self.translate)(channel, message),
+            RowAction::Dismiss(id) => {
+                static DISMISS: AtomicBool = AtomicBool::new(false);
+                log_once(&DISMISS, "translate: row dismiss clicked");
+                (self.dismiss)(id)
+            }
+            RowAction::Translate { message, channel } => {
+                static QUICK: AtomicBool = AtomicBool::new(false);
+                log_once(&QUICK, "translate: row translate clicked");
+                (self.translate)(channel, message)
+            }
             RowAction::Rickroll { message, channel } => (self.rickroll)(channel, message),
             RowAction::RemoveDeleted { message, channel } => {
                 (self.remove_deleted)(channel, message)
             }
             RowAction::CopyTranslation { text, .. } => {
-                crate::ui::clipboard::copy_text(&text);
+                crate::ui::clipboard::copy_later(&text);
             }
             RowAction::History(_) | RowAction::Reveal(_) => {}
         }
-        entity
+        Some((entity, wake))
     }
 
     /// Routes the row keys' clicks here: each acts, then notifies the row's view.
     pub fn route(self) -> bool {
         crate::hooks::click::route(ROW_KEYS, move |key, app| {
-            if let Some(entity) = self.press(key) {
+            let Some((entity, wake)) = self.press_waking(key) else {
+                return;
+            };
+            if let Some((message, dismiss)) = wake {
+                // The proxy answers after this click's frame: without the later frames the
+                // translation stayed undrawn until the next mouse move.
+                // SAFETY: a click runs on the UI thread with the client's own app, outside a
+                // draw.
+                unsafe { wake_row(0, app, message, dismiss) };
+                return;
+            }
+            if let Some(entity) = entity {
                 // SAFETY: a click runs on the UI thread with the client's own app, outside a
                 // draw.
                 let notified = unsafe { frames::notify(app, entity) };
@@ -1397,7 +1849,7 @@ impl RowClicks {
                 if let Some(frames) = self.frames {
                     let window = self.window();
                     // SAFETY: the client's own functions; a click runs on the UI thread, and
-                    // `window` is the one the row was drawn in.
+                    // `window` is the clicked one, live while its handler runs.
                     let pushed = unsafe {
                         frames.request_entity(&crate::hooks::ProcessMemory, window, entity)
                     };
@@ -1408,6 +1860,9 @@ impl RowClicks {
                         );
                     }
                 }
+            } else {
+                // A row without a view (2.0.x) has nothing to notify: the next frame draws it.
+                crate::hooks::element_rules::refresh::want_frame();
             }
         })
     }
@@ -1428,6 +1883,14 @@ pub unsafe fn add<M: Memory + Send + Sync + 'static, S: RowSource>(
     source: S,
     shared: Arc<Shared>,
 ) {
+    #[cfg(native_hooks)]
+    if settings.translate_button
+        && builders.clicks.is_some()
+        && builders.layout
+        && builders.styling.is_some()
+    {
+        super::toolbar::provide(builders);
+    }
     let _ = LIVE.set(shared.clone());
     if let Some(frames) = frames {
         let _ = ROW_FRAMES.set(frames);
@@ -1568,6 +2031,78 @@ mod tests {
             .collect()
     }
 
+    /// ShowTimeoutDuration's countdown: one request a row until the next second, however often
+    /// the row is rendered, and none while the text is hidden.
+    #[test]
+    fn a_countdown_asks_for_the_next_second_once_per_row() {
+        use crate::hooks::frames::tests::{Direct, frames, setup};
+        struct TimedOut(bool);
+        impl RowSource for TimedOut {
+            fn mark(&self, _: u64) -> Option<Mark> {
+                None
+            }
+            fn translation(&self, _: u64) -> Option<MessageTranslation> {
+                None
+            }
+            fn channel(&self, _: u64) -> Option<u64> {
+                None
+            }
+            fn extras(&self, _: u64, now_ms: i64) -> Extras {
+                Extras {
+                    timeout: Some(Timeout {
+                        until_ms: now_ms + 60_000,
+                        hover_only: self.0,
+                    }),
+                    ..Extras::default()
+                }
+            }
+        }
+        /// The row's words, and the window's list where it really is.
+        struct Both(Words);
+        impl Memory for Both {
+            fn read(&self, addr: usize, buf: &mut [u8]) -> bool {
+                self.0.read(addr, buf) || (addr >= 0x1_0000 && Direct.read(addr, buf))
+            }
+        }
+        // Not across a second, where a new request is right.
+        while clock::subsec_ms() > 500 {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        for (hover_only, asked) in [(false, 2), (true, 0)] {
+            let (window, list, _items) = setup();
+            let mut words = Words::default();
+            words.0.insert(STATE + ROW_MESSAGE_ID, ID);
+            words.0.insert(CX + 8, (5u64 << 32) | 42);
+            words.0.insert(CX + 0x108, (5u64 << 32) | 43);
+            // SAFETY: the stand-ins over buffers of this test.
+            let hook = unsafe {
+                RowUiHook::new(
+                    Both(words),
+                    stand_in::BUILDERS,
+                    Some(frames()),
+                    Localizer::new("en"),
+                    RowSettings::default(),
+                    TimedOut(hover_only),
+                    Shared::new(true),
+                )
+            };
+            for _ in 0..10 {
+                for cx in [CX, CX + 0x100] {
+                    let mut out = ORIGINAL;
+                    hook.after(&RenderCall {
+                        view: View::MessageRow,
+                        out: (&raw mut out) as usize,
+                        state: STATE,
+                        window: window.0.as_ptr() as usize,
+                        cx,
+                    });
+                    assert_ne!(out, ORIGINAL, "the text is drawn");
+                }
+            }
+            assert_eq!(list.len, asked, "hover_only: {hover_only}");
+        }
+    }
+
     #[test]
     fn a_row_with_nothing_logged_or_translated_is_left_alone() {
         let shared = Shared::new(false);
@@ -1702,6 +2237,7 @@ mod tests {
     fn a_translated_row_gets_its_quote_and_a_dismiss_that_notifies_the_row() {
         let shared = Shared::new(false);
         let shown = MessageTranslation::Translated {
+            native: false,
             text: "Hello".into(),
             source_language: "French".into(),
         };
@@ -2010,6 +2546,100 @@ mod tests {
         assert_ne!(root[0xe0 / 8..0xe0 / 8 + 4], leaf_words);
     }
 
+    #[test]
+    fn a_late_answer_draws_its_row_again_once_and_not_before_its_time() {
+        let now = Instant::now();
+        let later = now + Duration::from_secs(60);
+        for (id, at) in [(71, now), (71, now), (72, later), (71, later)] {
+            redraw_at(id, at);
+        }
+        // (new data, look again)
+        let due = |at| {
+            let (mut landed, mut again) = take_redraws(at);
+            landed.retain(|id| [71, 72].contains(id));
+            again.retain(|id| [71, 72].contains(id));
+            (landed, again)
+        };
+        assert_eq!(due(now), (vec![71], vec![]));
+        assert_eq!(due(now), (vec![], vec![]));
+        assert_eq!(due(later), (vec![], vec![72, 71]));
+        for id in 0..2 * REDRAW_MAX as u64 {
+            redraw_at(1_000 + id, later);
+        }
+        assert!(REDRAW.lock().unwrap().len() <= REDRAW_MAX);
+        take_redraws(later);
+    }
+
+    #[test]
+    fn a_drawn_row_without_an_entity_refreshes_the_window_for_new_data() {
+        let shared = Shared::new(false);
+        let mut inner = shared.lock();
+        let now = Instant::now();
+        inner.note_drawn(1);
+        inner.note_drawn(2);
+        inner.note_entity(2, 22);
+        let done = inner.repaint_plan(&[2], &[], now);
+        assert_eq!((done.entities, done.window), (vec![22], false));
+        assert!(inner.repaint_plan(&[1], &[], now).window);
+        assert_eq!(inner.repaint_plan(&[3], &[3], now), Repaint::default());
+        // Rows drawn since push the oldest off the screen; a row drawn again stays.
+        inner.note_drawn(1);
+        for id in 10..10 + LATELY as u64 - 1 {
+            inner.note_drawn(id);
+        }
+        assert_eq!(inner.drawn.len(), LATELY);
+        assert!(inner.repaint_plan(&[1], &[], now).window);
+        inner.note_drawn(9);
+        assert!(!inner.repaint_plan(&[1], &[], now).window);
+    }
+
+    #[test]
+    fn a_rows_look_again_is_taken_five_times_with_growing_pauses() {
+        let shared = Shared::new(false);
+        let mut inner = shared.lock();
+        inner.note_drawn(1);
+        let start = Instant::now();
+        // Asked every second for two minutes, as a row that stays pending would.
+        let refreshed: Vec<u64> = (0..120)
+            .filter(|&s| {
+                inner
+                    .repaint_plan(&[], &[1], start + Duration::from_secs(s))
+                    .window
+            })
+            .collect();
+        assert_eq!(refreshed, [0, 2, 7, 17, 47]);
+        // Too soon: asked again when the pause is over, not dropped.
+        inner.retries.clear();
+        inner.repaint_plan(&[], &[1], start);
+        let soon = inner.repaint_plan(&[], &[1], start + Duration::from_secs(1));
+        assert_eq!(soon.again, [(1, start + Duration::from_secs(2))]);
+        // New data starts over.
+        inner.retries.insert(1, (TRIES, start));
+        assert!(!inner.repaint_plan(&[], &[1], start).window);
+        inner.repaint_plan(&[1], &[], start);
+        assert!(inner.repaint_plan(&[], &[1], start).window);
+    }
+
+    #[test]
+    fn a_countdown_refreshes_once_a_second_only_while_its_row_is_drawn() {
+        let mut ticks = Ticks::default();
+        let start = Instant::now();
+        let ms = |n| start + Duration::from_millis(n);
+        assert!(!ticks.due(start), "no row drawn");
+        ticks.drawn(start, Duration::from_millis(400));
+        assert!(!ticks.due(ms(399)));
+        assert!(ticks.due(ms(400)));
+        assert!(
+            !ticks.due(ms(5_000)),
+            "not drawn since: off the screen or over"
+        );
+        ticks.drawn(ms(400), Duration::from_millis(10));
+        assert!(!ticks.due(ms(500)), "at most one a second");
+        assert!(ticks.due(ms(1_400)));
+        ticks.drawn(ms(1_400), Duration::from_secs(1));
+        assert!(!ticks.due(ms(4_000)), "drawn too long ago");
+    }
+
     /// On 2.0.x the header is built of nodes during the row's render: the render says which
     /// message it is before the client's code runs, and the header gets IrcColors' colour and
     /// the pronouns of that message only.
@@ -2179,6 +2809,27 @@ mod tests {
         assert_eq!(clicks.window(), 0x1234);
     }
 
+    /// The window of the last row drawn may be closed by the time a row in another is clicked:
+    /// the frame is asked of the clicked one.
+    #[cfg(native_hooks)]
+    #[test]
+    fn a_click_asks_the_window_it_was_made_in() {
+        use crate::hooks::frames::tests::{frames, kept_window};
+        let (last_drawn, last_drawn_asked) = kept_window();
+        let (clicked, clicked_asked) = kept_window();
+        let shared = Shared::new(false);
+        let key = shared.lock().actions.key(&RowAction::History(ID));
+        {
+            let mut inner = shared.lock();
+            inner.note_entity(ID, 5 << 32 | 3);
+            inner.window = last_drawn;
+        }
+        let clicks = RowClicks::new(shared, |_, _| (), |_| ()).with_frames(Some(frames()));
+        assert!(clicks.route());
+        crate::hooks::click::stand_in::press(ROW_KEYS + key, clicked, 0xA9);
+        assert_eq!((clicked_asked(), last_drawn_asked()), (1, 0));
+    }
+
     /// P.8: the "Details" link under a rickroll opens AntiRickroll's window for that message.
     #[test]
     fn a_rickroll_details_click_goes_to_the_plugin() {
@@ -2256,6 +2907,7 @@ mod tests {
             clickable: true,
         };
         let shown = MessageTranslation::Translated {
+            native: false,
             text: "Hello".into(),
             source_language: "Portuguese".into(),
         };
@@ -2317,5 +2969,92 @@ mod tests {
                 .count()
                 >= 2
         );
+    }
+
+    #[test]
+    fn a_colour_given_to_one_user_goes_before_everyones() {
+        use lunacord_plugins::edit_users::{SETTING, shared_edits};
+        const PLAIN: u64 = 900_000_000_000_000_101;
+        const OVER: u64 = 900_000_000_000_000_102;
+        const OTHER: u64 = 900_000_000_000_000_103;
+        let mut config = lunacord_transport::config::Config::default();
+        let line = |id: u64, over: bool| {
+            format!(r#"{{"id":"{id}","color":"123456","overrideRoleColor":{over}}}"#)
+        };
+        let users = vec![line(PLAIN, false), line(OVER, true)];
+        config
+            .set_plugin_setting("edit_users", SETTING, users.into())
+            .unwrap();
+        start_edits(&config);
+        assert_eq!(shared_edits().color(PLAIN), None, "off: nothing is read");
+        config.set_enabled("edit_users", true).unwrap();
+        start_edits(&config);
+        let color = |edit_users: bool, irc_colors: bool, author: u64| {
+            let plugins = Plugins {
+                voice: false,
+                latency: false,
+                role_colors: false,
+                irc_colors,
+                edit_users,
+                staff_tags: false,
+            };
+            plugins.header_color(&header_nodes::Message {
+                id: 5,
+                author: Some(author),
+                guild: Some(Some(6)),
+                ..Default::default()
+            })
+        };
+        let plain = color(true, true, PLAIN);
+        assert_eq!(
+            (plain.tint, plain.keep_client_color),
+            (Some(0x12_3456), true)
+        );
+        let over = color(true, false, OVER);
+        assert_eq!(
+            (over.tint, over.keep_client_color),
+            (Some(0x12_3456), false)
+        );
+        assert_eq!(color(true, false, OTHER), HeaderColor::default());
+        assert!(color(true, true, OTHER).tint.is_some(), "IrcColors' own");
+        assert_eq!(color(false, false, OVER), HeaderColor::default());
+    }
+    /// The author and server read off a history's message are enough: the gateway never told it.
+    #[test]
+    fn a_staff_tag_comes_first_after_the_name() {
+        const SERVER: u64 = 1_410_000_000_000_000_001;
+        const OWNER: u64 = 1_410_000_000_000_000_002;
+        const CHANNEL: u64 = 1_410_000_000_000_000_003;
+        let json = serde_json::json!({
+            "id": SERVER.to_string(), "owner_id": OWNER.to_string(), "roles": [],
+            "channels": [{ "id": CHANNEL.to_string() }],
+            "members": [{ "user": { "id": OWNER.to_string(), "username": "o" }, "roles": [] }],
+        });
+        lunacord_plugins::names::shared_names()
+            .observe("GUILD_CREATE", &lunacord_core::Val::from_json(json));
+        let texts = |staff_tags: bool, guild: Option<u64>, channel: Option<u64>| {
+            let plugins = Plugins {
+                voice: false,
+                latency: false,
+                role_colors: false,
+                irc_colors: false,
+                edit_users: false,
+                staff_tags,
+            };
+            let message = header_nodes::Message {
+                id: SERVER + 5,
+                author: Some(OWNER),
+                guild: Some(guild),
+                channel,
+                ..Default::default()
+            };
+            let decor = header_decor(&plugins, &message);
+            decor.pieces.into_iter().map(|p| p.text).collect::<Vec<_>>()
+        };
+        assert_eq!(texts(true, Some(SERVER), None), [" [Owner]"]);
+        assert_eq!(texts(true, None, Some(CHANNEL)), [" [Owner]"], "history");
+        assert!(texts(true, None, Some(CHANNEL + 1)).is_empty(), "a DM");
+        assert!(texts(true, None, None).is_empty(), "nothing tells");
+        assert!(texts(false, Some(SERVER), None).is_empty(), "off");
     }
 }

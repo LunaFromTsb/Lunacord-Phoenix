@@ -31,6 +31,7 @@ impl NoMosaic {
             env!("CARGO_PKG_VERSION"),
             "Removes Discord image mosaic",
         );
+        m.layers = vec![lunacord_core::Layer::Ui];
         m.authors = vec!["LunaRBX".into()];
         m.vencord = Some("NoMosaic".into());
         NoMosaic { manifest: m }

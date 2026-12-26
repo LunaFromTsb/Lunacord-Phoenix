@@ -53,6 +53,15 @@ fn migrate_legacy_log(data: &Path) {
     }
 }
 
+/// The log, emptied and opened for appending: the proxy and `launch` may both write to it, and
+/// without that the older one went on at its old place in the file the newer one had emptied (a
+/// hole of zero bytes, and lines of one over the other's).
+#[cfg(any(windows, test))]
+fn open_log(file: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::create(file)?;
+    std::fs::OpenOptions::new().append(true).open(file)
+}
+
 /// How many processes use this process's console (`None`: it has none, or Windows cannot say).
 #[cfg(windows)]
 fn console_processes() -> Option<u32> {
@@ -77,6 +86,28 @@ pub fn opened_by_double_click() -> bool {
 #[cfg(not(windows))]
 pub fn opened_by_double_click() -> bool {
     false
+}
+
+/// Whether this is the copy without a window ([`relaunch_hidden`]), or was started by it the same
+/// way: nobody sees what it prints. Not when the mark was only inherited into a terminal, which
+/// may have no window of its own (Windows Terminal) but shares its console with the shell.
+#[cfg(windows)]
+pub fn is_hidden_copy() -> bool {
+    hidden_copy(
+        std::env::var_os(ENV).is_some(),
+        console_visible(),
+        console_processes(),
+    )
+}
+
+#[cfg(not(windows))]
+pub fn is_hidden_copy() -> bool {
+    false
+}
+
+#[cfg(any(windows, test))]
+fn hidden_copy(marked: bool, console_visible: bool, console_processes: Option<u32>) -> bool {
+    already_hidden(marked, console_visible) && console_processes.is_none_or(|n| n == 1)
 }
 
 /// Whether this process's console has a window the user can see.
@@ -106,7 +137,7 @@ pub fn relaunch_hidden(data: &Path) -> bool {
     };
     migrate_legacy_log(data);
     let file = log_path(data);
-    let Ok(out) = std::fs::create_dir_all(data).and_then(|()| std::fs::File::create(&file)) else {
+    let Ok(out) = std::fs::create_dir_all(data).and_then(|()| open_log(&file)) else {
         return false;
     };
     let Ok(err) = out.try_clone() else {
@@ -135,6 +166,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn two_copies_writing_one_log_do_not_break_it() {
+        use std::io::Write;
+        let t = tempfile::tempdir().unwrap();
+        let file = log_path(t.path());
+        let mut run = open_log(&file).unwrap();
+        run.write_all(b"run: started, a long first line\n").unwrap();
+        let mut launch = open_log(&file).unwrap();
+        launch.write_all(b"launch\n").unwrap();
+        run.write_all(b"run: again\n").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"launch\nrun: again\n");
+    }
+
+    #[test]
     fn only_a_window_of_its_own_is_left() {
         assert!(wanted(Some(1), false), "shortcut, autostart, double click");
         assert!(!wanted(Some(2), false), "a terminal shares the console");
@@ -149,6 +193,14 @@ mod tests {
             "a mark inherited into a visible console"
         );
         assert!(!already_hidden(false, false));
+        assert!(hidden_copy(true, false, Some(1)), "the copy");
+        assert!(hidden_copy(true, false, None), "no console at all");
+        assert!(
+            !hidden_copy(true, false, Some(2)),
+            "a mark inherited into a terminal"
+        );
+        assert!(!hidden_copy(true, true, Some(1)));
+        assert!(!hidden_copy(false, false, Some(1)), "a terminal, a script");
         assert_eq!(
             log_path(Path::new("d")),
             Path::new("d").join("lunacord-phoenix.log")

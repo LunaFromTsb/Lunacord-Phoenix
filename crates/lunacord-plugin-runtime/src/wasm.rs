@@ -7,18 +7,18 @@
 //! every `host` import the guest makes to the caller, who answers it with the real [`Host`].
 
 use crate::package::{EventFilter, PackageManifest};
+use crate::{StopKind, Stopped};
 use lunacord_core::{
     Event, EventKind, FilePart, Host, HostResponse, Layer, Manifest, Plugin, Val, Verdict,
     plugin::API_VERSION,
 };
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use wasmtime::component::{Component, HasSelf, Linker};
-use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder, Trap, UpdateDeadline};
+use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap, UpdateDeadline};
 
 mod bindings {
     wasmtime::component::bindgen!({
@@ -26,7 +26,8 @@ mod bindings {
         world: "plugin",
     });
 }
-use bindings::lunacord::plugin::{host as wit_host, types as wit};
+use bindings::lunacord::plugin::host as wit_host;
+pub(crate) use bindings::lunacord::plugin::types as wit;
 
 type Error = wasmtime::Error;
 
@@ -202,6 +203,18 @@ fn event_to_wit(event: &Event<'_>) -> Option<wit::Event> {
     })
 }
 
+/// Takes the user's session secrets out of `event` ([`crate::secrets`]).
+fn hide_secrets(event: &mut wit::Event) -> Vec<wit::Node> {
+    let tree = match event {
+        wit::Event::RestRequest(r) => r.body.as_mut(),
+        wit::Event::RestResponse(r) => Some(&mut r.body),
+        wit::Event::Dispatch(d) => Some(&mut d.payload),
+        wit::Event::Send(s) => Some(&mut s.payload),
+        wit::Event::Ui(_) => None,
+    };
+    tree.map(crate::secrets::hide).unwrap_or_default()
+}
+
 /// What a guest's [`wit::Outcome`] means, with its trees already decoded.
 struct Decoded {
     verdict: Verdict,
@@ -277,7 +290,7 @@ enum Down {
 enum Up {
     Host(HostCall),
     /// The outcome and how long the guest itself ran (host calls excluded).
-    Done(Result<wit::Outcome, String>, Duration),
+    Done(Result<wit::Outcome, Fault>, Duration),
 }
 
 struct Job {
@@ -285,11 +298,71 @@ struct Job {
     event: wit::Event,
 }
 
+/// Most table elements (function pointers) a guest may have in all its tables.
+const MAX_TABLE_ELEMENTS: usize = 1 << 20;
+
+/// What a guest may take of the host's memory: all its linear memories together, and all its
+/// tables together (a component can declare many of each). Past a limit the guest traps.
+struct Limits {
+    memory: usize,
+    memory_used: usize,
+    elements_used: usize,
+}
+
+impl Limits {
+    fn new(memory: usize) -> Limits {
+        Limits {
+            memory,
+            memory_used: 0,
+            elements_used: 0,
+        }
+    }
+}
+
+impl ResourceLimiter for Limits {
+    fn memory_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        _: Option<usize>,
+    ) -> Result<bool, Error> {
+        let used = self
+            .memory_used
+            .saturating_add(desired.saturating_sub(current));
+        if used > self.memory {
+            return Err(Error::msg(format!(
+                "over the limit of {} bytes of memory",
+                self.memory
+            )));
+        }
+        self.memory_used = used;
+        Ok(true)
+    }
+
+    fn table_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        _: Option<usize>,
+    ) -> Result<bool, Error> {
+        let used = self
+            .elements_used
+            .saturating_add(desired.saturating_sub(current));
+        if used > MAX_TABLE_ELEMENTS {
+            return Err(Error::msg(format!(
+                "over the limit of {MAX_TABLE_ELEMENTS} table elements"
+            )));
+        }
+        self.elements_used = used;
+        Ok(true)
+    }
+}
+
 /// The data of one plugin's `Store`.
 struct State {
     up: Sender<Up>,
     down: Receiver<Down>,
-    limits: StoreLimits,
+    limits: Limits,
     /// When the current job started, and how long it has spent waiting for the host since.
     started: Instant,
     host_wait: Duration,
@@ -298,12 +371,26 @@ struct State {
     rights: Vec<Right>,
     /// Rights a call was refused for, so each is logged once.
     refused: Vec<Right>,
+    /// Whether there is a caller to answer host calls: not while the guest is instantiated and
+    /// asked for its manifest, where waiting for an answer would never end.
+    serving: bool,
+    /// The guest called the host before `serving`; said once at its first event.
+    called_early: bool,
+    /// The last line it logged before `serving`: where it panicked, if it does not start.
+    early_log: Option<String>,
 }
+
+/// What a host call answers while the plugin starts, and the log line about it.
+const TOO_EARLY: &str = "the host answers no calls while the plugin starts (its `new` and `manifest`): call it from `on_event`";
 
 impl State {
     /// Ask the caller to run a host call and wait for its answer.
     fn call(&mut self, call: HostCall) -> Result<HostReply, String> {
         const GONE: &str = "the host went away";
+        if !self.serving {
+            self.called_early = true;
+            return Err(TOO_EARLY.into());
+        }
         let asked = Instant::now();
         self.up.send(Up::Host(call)).map_err(|_| GONE)?;
         let reply = self.down.recv();
@@ -324,7 +411,7 @@ impl State {
             "this plugin has no `{}` right (add it to `rights` in plugin.toml)",
             right.name()
         );
-        if !self.refused.contains(&right) {
+        if self.serving && !self.refused.contains(&right) {
             self.refused.push(right);
             let _ = self.call_unit(HostCall::Log(msg.clone()));
         }
@@ -374,10 +461,10 @@ impl wit_host::Host for State {
     }
     fn kv_get(&mut self, key: String) -> Result<Option<wit::Tree>, String> {
         self.allow(Right::Kv)?;
-        Ok(self
-            .call_val(HostCall::KvGet(key))
-            .as_ref()
-            .map(val_to_tree))
+        match self.call(HostCall::KvGet(key))? {
+            HostReply::Val(v) => Ok(v.as_ref().map(val_to_tree)),
+            _ => Err("unexpected host reply".into()),
+        }
     }
     fn kv_set(&mut self, key: String, value: wit::Tree) -> Result<(), String> {
         self.allow(Right::Kv)?;
@@ -394,6 +481,9 @@ impl wit_host::Host for State {
         self.call_unit(HostCall::Notify(title, body))
     }
     fn log(&mut self, message: String) {
+        if !self.serving {
+            self.early_log = Some(message.clone());
+        }
         let _ = self.call_unit(HostCall::Log(message));
     }
     fn emit_send(&mut self, op: i64, payload: wit::Tree) -> Result<(), String> {
@@ -507,6 +597,61 @@ impl wit_host::Host for State {
     }
 }
 
+/// What every guest's `HashMap` and `HashSet` are seeded with: the same in every run, so it is no
+/// source of randomness and nothing secret may come from it.
+const HASH_SEED: (u64, u64) = (0x70_686f_6563_6f72, 0x6420_706c_7567_696e);
+
+/// `wasi:random/insecure-seed`, the one WASI call a guest gets: without it the first `HashMap` of
+/// a Rust plugin would stop it. The component names the version of WASI it was built for.
+fn define_hash_seed(linker: &mut Linker<State>, component: &Component) -> Result<(), Error> {
+    let ty = component.component_type();
+    for (name, _) in ty.imports(component.engine()) {
+        if name.starts_with("wasi:random/insecure-seed@0.2.") {
+            linker
+                .instance(name)?
+                .func_wrap("insecure-seed", |_, ()| Ok((HASH_SEED,)))?;
+        }
+    }
+    Ok(())
+}
+
+/// The [`Stopped`] of an error the guest's call ended with.
+fn stopped_by(e: &Error) -> Stopped {
+    let cause = e.root_cause().to_string();
+    let kind = if matches!(e.downcast_ref::<Trap>(), Some(Trap::Interrupt)) {
+        StopKind::Endless
+    } else if ["forcing trap when growing", "over the limit of"]
+        .iter()
+        .any(|limit| cause.starts_with(limit))
+    {
+        StopKind::Memory
+    } else {
+        StopKind::Trap
+    };
+    Stopped {
+        kind,
+        detail: cause.lines().next().unwrap_or_default().to_string(),
+    }
+}
+
+/// Why a job has no outcome: what the user is told, and the whole text for the log.
+struct Fault {
+    stopped: Stopped,
+    log: String,
+}
+
+impl Fault {
+    fn new(kind: StopKind, why: String) -> Fault {
+        Fault {
+            stopped: Stopped {
+                kind,
+                detail: why.clone(),
+            },
+            log: why,
+        }
+    }
+}
+
 /// Start the clock for one guest call.
 fn begin_job(store: &mut Store<State>) {
     let s = store.data_mut();
@@ -588,7 +733,7 @@ pub struct WasmLimits {
     pub max_overruns: usize,
     /// How far back overruns count.
     pub overrun_window: Duration,
-    /// Most linear memory a guest may grow to, in bytes.
+    /// Most linear memory a guest may grow to, in bytes, all its memories together.
     pub memory: usize,
 }
 
@@ -604,14 +749,86 @@ impl Default for WasmLimits {
     }
 }
 
-/// How often the engine's epoch advances. The event timeout is checked on every tick.
+/// How often the engine's epoch advances while a guest runs. The event timeout is checked on every
+/// tick.
 const TICK: Duration = Duration::from_millis(1);
+
+/// What the epoch clock follows: it ticks only while a guest runs, so a Lunacord Phoenix without WASM
+/// packages (or with ones that have nothing to do) does not wake up a thousand times a second.
+#[derive(Default)]
+struct Clock {
+    state: Mutex<ClockState>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct ClockState {
+    /// Guests running now.
+    running: usize,
+    stop: bool,
+    ticks: u64,
+}
+
+impl Clock {
+    /// Keeps the clock ticking until the guard is dropped.
+    fn run(self: &Arc<Self>) -> Running {
+        let mut s = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        s.running += 1;
+        let first = s.running == 1;
+        drop(s);
+        if first {
+            self.changed.notify_one();
+        }
+        Running(self.clone())
+    }
+
+    fn stop(&self) {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .stop = true;
+        self.changed.notify_one();
+    }
+
+    /// The clock's thread: one `tick` every [`TICK`] while a guest runs.
+    fn drive(&self, tick: impl Fn()) {
+        loop {
+            let mut s = self
+                .changed
+                .wait_while(
+                    self.state.lock().unwrap_or_else(PoisonError::into_inner),
+                    |s| s.running == 0 && !s.stop,
+                )
+                .unwrap_or_else(PoisonError::into_inner);
+            if s.stop {
+                return;
+            }
+            s.ticks += 1;
+            drop(s);
+            std::thread::sleep(TICK);
+            tick();
+        }
+    }
+}
+
+/// A guest is running (see [`Clock::run`]).
+struct Running(Arc<Clock>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .running -= 1;
+    }
+}
 
 /// One wasmtime engine shared by all WASM plugins, and the clock that drives epoch interruption.
 pub struct WasmRuntime {
     engine: Engine,
     limits: WasmLimits,
-    stop: Arc<AtomicBool>,
+    clock: Arc<Clock>,
 }
 
 impl WasmRuntime {
@@ -624,22 +841,17 @@ impl WasmRuntime {
         config.wasm_component_model(true);
         config.epoch_interruption(true);
         let engine = Engine::new(&config)?;
-        let stop = Arc::new(AtomicBool::new(false));
+        let clock = Arc::new(Clock::default());
         {
-            let (engine, stop) = (engine.clone(), stop.clone());
+            let (engine, clock) = (engine.clone(), clock.clone());
             std::thread::Builder::new()
                 .name("lunacord-wasm-clock".into())
-                .spawn(move || {
-                    while !stop.load(Ordering::Relaxed) {
-                        std::thread::sleep(TICK);
-                        engine.increment_epoch();
-                    }
-                })?;
+                .spawn(move || clock.drive(|| engine.increment_epoch()))?;
         }
         Ok(Arc::new(WasmRuntime {
             engine,
             limits,
-            stop,
+            clock,
         }))
     }
 
@@ -650,7 +862,7 @@ impl WasmRuntime {
 
 impl Drop for WasmRuntime {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.clock.stop();
     }
 }
 
@@ -780,12 +992,13 @@ impl Setup {
 
 /// A plugin that is a WASM component.
 pub struct WasmPlugin {
-    /// Keeps the epoch clock running for as long as the plugin lives.
+    /// Keeps the epoch clock's thread for as long as the plugin lives.
     _runtime: Arc<WasmRuntime>,
     manifest: Manifest,
     events: EventFilter,
     worker: Mutex<Worker>,
-    disabled: AtomicBool,
+    /// Set once a fault switched the plugin off.
+    stopped: OnceLock<Stopped>,
     limits: WasmLimits,
     /// When recent overruns happened.
     overruns: Mutex<VecDeque<Instant>>,
@@ -802,10 +1015,12 @@ impl WasmPlugin {
         let wasm = normalize_legacy_namespace(wasm);
         let component = Component::new(&runtime.engine, wasm.as_ref())?;
         let mut linker: Linker<State> = Linker::new(&runtime.engine);
-        // The guest links `std`, which imports WASI. No WASI is provided: any call traps. These
+        // The guest links `std`, which imports WASI. No WASI is provided but the seed of `std`'s
+        // hash maps ([`define_hash_seed`]): any other call traps. These
         // stubs go in first and the real `host` interface shadows its own entry.
         linker.allow_shadowing(true);
         linker.define_unknown_imports_as_traps(&component)?;
+        define_hash_seed(&mut linker, &component)?;
         wit_host::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)?;
         // A component built against another WIT (a package for Lunacord 0.5 or earlier, before
         // the v1 freeze added the `ui` event) fails these type checks.
@@ -818,6 +1033,7 @@ impl WasmPlugin {
                 )
             })?;
         let engine = runtime.engine.clone();
+        let clock = runtime.clock.clone();
         let limits = runtime.limits;
         let rights = setup.rights.clone();
 
@@ -832,15 +1048,15 @@ impl WasmPlugin {
                     State {
                         up: up_tx,
                         down: down_rx,
-                        limits: StoreLimitsBuilder::new()
-                            .memory_size(limits.memory)
-                            .trap_on_grow_failure(true)
-                            .build(),
+                        limits: Limits::new(limits.memory),
                         started: Instant::now(),
                         host_wait: Duration::ZERO,
                         hard_timeout: limits.hard_timeout,
                         rights,
                         refused: Vec::new(),
+                        serving: false,
+                        called_early: false,
+                        early_log: None,
                     },
                 );
                 store.limiter(|s| &mut s.limits);
@@ -854,6 +1070,7 @@ impl WasmPlugin {
                         Ok(UpdateDeadline::Continue(1))
                     }
                 });
+                let running = clock.run();
                 begin_job(&mut store);
                 let instance = match pre.instantiate(&mut store) {
                     Ok(i) => i,
@@ -868,12 +1085,20 @@ impl WasmPlugin {
                         let _ = ready_tx.send(Ok(m));
                     }
                     Err(e) => {
-                        let _ = ready_tx.send(Err(format!("{e:#}")));
+                        let said = store.data_mut().early_log.take();
+                        let said = said.map(|s| format!("{s}: ")).unwrap_or_default();
+                        let _ = ready_tx.send(Err(format!("{said}{e:#}")));
                         return;
                     }
                 }
+                drop(running);
+                store.data_mut().serving = true;
                 while let Ok(Down::Job(job)) = store.data().down.recv() {
+                    let running = clock.run();
                     begin_job(&mut store);
+                    if std::mem::take(&mut store.data_mut().called_early) {
+                        let _ = store.data_mut().call_unit(HostCall::Log(TOO_EARLY.into()));
+                    }
                     let result = instance
                         .call_wants(&mut store, &job.kind)
                         .and_then(|wanted| {
@@ -887,7 +1112,11 @@ impl WasmPlugin {
                                 })
                             }
                         })
-                        .map_err(|e| format!("{e:#}"));
+                        .map_err(|e| Fault {
+                            stopped: stopped_by(&e),
+                            log: format!("{e:#}"),
+                        });
+                    drop(running);
                     let failed = result.is_err();
                     let s = store.data();
                     let guest_time = s.started.elapsed().saturating_sub(s.host_wait);
@@ -917,7 +1146,7 @@ impl WasmPlugin {
                 up: up_rx,
                 thread: Some(thread),
             }),
-            disabled: AtomicBool::new(false),
+            stopped: OnceLock::new(),
             limits,
             overruns: Mutex::new(VecDeque::new()),
         })
@@ -925,14 +1154,20 @@ impl WasmPlugin {
 
     /// Whether a fault (trap, limit, bad answer) switched this plugin off.
     pub fn is_disabled(&self) -> bool {
-        self.disabled.load(Ordering::Relaxed)
+        self.stopped.get().is_some()
+    }
+
+    /// Why it is switched off, if it is.
+    pub fn stopped(&self) -> Option<Stopped> {
+        self.stopped.get().cloned()
     }
 
     /// Send one job to the worker and serve its host calls until it answers.
-    fn run_job(&self, host: &mut dyn Host, job: Job) -> Result<wit::Outcome, String> {
+    fn run_job(&self, host: &mut dyn Host, job: Job) -> Result<wit::Outcome, Fault> {
         let (outcome, guest_time) = self.run_timed(host, job)?;
         if guest_time > self.limits.event_timeout {
-            self.overrun(host, guest_time)?;
+            self.overrun(host, guest_time)
+                .map_err(|why| Fault::new(StopKind::Slow, why))?;
         }
         Ok(outcome)
     }
@@ -963,26 +1198,27 @@ impl WasmPlugin {
         }
     }
 
-    fn run_timed(&self, host: &mut dyn Host, job: Job) -> Result<(wit::Outcome, Duration), String> {
+    fn run_timed(&self, host: &mut dyn Host, job: Job) -> Result<(wit::Outcome, Duration), Fault> {
+        let gone = |why: String| Fault::new(StopKind::Trap, why);
         let worker = self
             .worker
             .lock()
-            .map_err(|_| "worker lock poisoned".to_string())?;
-        worker.send(Down::Job(Box::new(job)))?;
+            .map_err(|_| gone("worker lock poisoned".to_string()))?;
+        worker.send(Down::Job(Box::new(job))).map_err(gone)?;
         loop {
             match worker.up.recv() {
-                Ok(Up::Host(call)) => worker.send(Down::Reply(serve(host, call)))?,
+                Ok(Up::Host(call)) => worker.send(Down::Reply(serve(host, call))).map_err(gone)?,
                 Ok(Up::Done(result, took)) => return result.map(|o| (o, took)),
-                Err(_) => return Err("the plugin worker is gone".into()),
+                Err(_) => return Err(gone("the plugin worker is gone".into())),
             }
         }
     }
 
-    fn disable(&self, host: &mut dyn Host, why: &str) {
-        self.disabled.store(true, Ordering::Relaxed);
+    fn disable(&self, host: &mut dyn Host, fault: Fault) {
+        let _ = self.stopped.set(fault.stopped);
         host.log(&format!(
-            "plugin {} is disabled until restart: {why}",
-            self.manifest.id
+            "plugin {} is disabled until restart: {}",
+            self.manifest.id, fault.log
         ));
     }
 }
@@ -1008,17 +1244,26 @@ impl Plugin for WasmPlugin {
         if !self.events.matches(&kind) {
             return Verdict::Pass;
         }
-        let (Some(kind), Some(wit_event)) = (kind_to_wit(&kind), event_to_wit(&event)) else {
+        let (Some(kind), Some(mut wit_event)) = (kind_to_wit(&kind), event_to_wit(&event)) else {
             return Verdict::Pass;
         };
+        let hidden = hide_secrets(&mut wit_event);
         let job = Job {
             kind,
             event: wit_event,
         };
-        let decoded = match self.run_job(host, job).and_then(decode_outcome) {
+        let answer = self.run_job(host, job).map(|mut outcome| {
+            if let Some(payload) = &mut outcome.payload {
+                crate::secrets::restore(payload, &hidden);
+            }
+            outcome
+        });
+        let decoded = match answer
+            .and_then(|o| decode_outcome(o).map_err(|why| Fault::new(StopKind::BadAnswer, why)))
+        {
             Ok(d) => d,
-            Err(why) => {
-                self.disable(host, &why);
+            Err(fault) => {
+                self.disable(host, fault);
                 return Verdict::Pass;
             }
         };
@@ -1067,6 +1312,49 @@ mod tests {
             (Val::Bin(vec![1, 2]), Val::Charlist(vec![104, 105])),
         ]);
         assert_eq!(tree_to_val(&val_to_tree(&v)).unwrap(), v);
+    }
+
+    /// Instantiates the module `wat` under a 32 MiB limit.
+    fn instantiate(wat: &str) -> Result<(), String> {
+        let engine = Engine::default();
+        let module = wasmtime::Module::new(&engine, wat).map_err(|e| format!("{e:#}"))?;
+        let mut store = Store::new(&engine, Limits::new(32 << 20));
+        store.limiter(|l| l);
+        wasmtime::Instance::new(&mut store, &module, &[])
+            .map(drop)
+            .map_err(|e| format!("{e:#}"))
+    }
+
+    #[test]
+    fn the_memory_limit_is_for_all_memories_and_tables_together() {
+        // 20 MiB is 320 pages.
+        assert_eq!(instantiate("(module (memory 320))"), Ok(()));
+        let two = instantiate("(module (memory 320) (memory 320))").unwrap_err();
+        assert!(two.contains("bytes of memory"), "{two}");
+        assert_eq!(instantiate("(module (table 1000 funcref))"), Ok(()));
+        let table = instantiate("(module (table 5000000 funcref))").unwrap_err();
+        assert!(table.contains("table elements"), "{table}");
+    }
+
+    /// The clock used to tick a thousand times a second for the life of the process, WASM plugins
+    /// or not: 2.4 s of CPU in the first 12 minutes of a real proxy without one.
+    #[test]
+    fn the_clock_ticks_only_while_a_guest_runs() {
+        let ticks = |rt: &WasmRuntime| rt.clock.state.lock().unwrap().ticks;
+        let rt = WasmRuntime::new().unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(ticks(&rt), 0, "nothing runs");
+        let running = rt.clock.run();
+        let started = Instant::now();
+        while ticks(&rt) < 5 {
+            assert!(started.elapsed() < Duration::from_secs(10), "no ticks");
+            std::thread::sleep(TICK);
+        }
+        drop(running);
+        std::thread::sleep(Duration::from_millis(100));
+        let after = ticks(&rt);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(ticks(&rt), after, "nothing runs any more");
     }
 
     #[test]

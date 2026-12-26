@@ -10,6 +10,7 @@ use lunacord_installer::discover;
 use lunacord_installer::early_access;
 use lunacord_installer::log::{InstallLog, Step};
 use lunacord_installer::system::{Env, RealSystem};
+use lunacord_plugins::app_icon::Applied;
 use lunacord_proxy::config::{Config, Paths};
 use std::path::{Path, PathBuf};
 
@@ -108,17 +109,30 @@ fn linux_startup(cfg: &Config) {
 
 /// Phoenix shortcuts of an earlier build get the client's icon and Lunacord Phoenix's AppUserModel ID, so
 /// the running window's taskbar button shows Discord's icon, not a blank page. Only a shortcut
-/// that lacks them is touched.
+/// that lacks them is touched. With the AppIcon plugin on they get its icon, and the client's
+/// again once it is off; what was applied is kept for the next start and for the loader, which
+/// gives the window the same icon.
 fn shortcut_icons(env: &Env, cfg: &Config) {
     let clients = discover::discover_with(&cfg.clients);
+    let before = Applied::load(&env.data_dir);
+    let mut applied = before.clone();
+    applied.clients = crate::app_icon::icons(&env.data_dir, cfg, &clients);
     let files = early_access::repair_shortcut_icons(
         env,
         &RealSystem,
         early_access::desktop_dir_if_enabled(&cfg.extra).as_deref(),
         &clients,
+        &applied.clients,
+        !before.clients.is_empty(),
+        &mut applied.shortcuts,
     );
     if !files.is_empty() {
         tracing::info!("Phoenix shortcuts got their icon: {files:?}");
+    }
+    if applied != before
+        && let Err(e) = applied.save(&env.data_dir)
+    {
+        tracing::warn!("app icon: {e}");
     }
 }
 

@@ -182,6 +182,38 @@ fn rest_reuses_the_clients_headers_and_follows_changes() {
     assert!(e.contains("not signed in"), "{e}");
 }
 
+/// Two accounts in one client: a plugin's call leaves with the token of the account its event
+/// belongs to, or not at all.
+#[test]
+fn rest_goes_out_with_the_token_of_the_events_account() {
+    // base64 of 101 and 202: what a user token starts with.
+    let (first, second) = ("MTAx.a.b", "MjAy.a.b");
+    let (addr, seen) = fake(Box::new(|_| json(200, "{}")));
+    let s = shared(addr);
+    let cfg = Config::default();
+    sign_in(&s, first);
+    let call = |account: Option<u64>| {
+        let mut h = ProxyHost::new(&s, &cfg).with_session(account);
+        h.begin_plugin("p");
+        h.rest("DELETE", "/channels/11/messages/50", None).map(|_| {
+            let v = seen.lock().unwrap();
+            v.last()
+                .unwrap()
+                .header("authorization")
+                .map(str::to_string)
+        })
+    };
+    let e = call(Some(202)).unwrap_err();
+    assert!(e.contains("as this account"), "{e}");
+    assert!(seen.lock().unwrap().is_empty(), "nothing left");
+    sign_in(&s, second);
+    assert_eq!(call(Some(101)).unwrap().as_deref(), Some(first));
+    assert_eq!(call(Some(202)).unwrap().as_deref(), Some(second));
+    // An event of no known account: the newest READY's account, not the newest request's.
+    s.account.lock().unwrap().user_id = Some(101);
+    assert_eq!(call(None).unwrap().as_deref(), Some(first));
+}
+
 #[test]
 fn rest_only_talks_to_the_clients_discord_host() {
     let (addr, seen) = fake(Box::new(|_| json(200, "{}")));
@@ -646,4 +678,63 @@ fn plugin_calls_reuse_one_kept_alive_connection() {
         200
     );
     assert_eq!(*conns.lock().unwrap(), 1, "every call opened a connection");
+}
+
+/// Two accounts in one client: a server `READY` left out is asked for as the account that holds
+/// it, though the other one connected (and made a request) last.
+#[test]
+fn a_server_missing_from_ready_is_fetched_with_its_accounts_token() {
+    let (addr, seen) = fake(Box::new(|_| {
+        json(200, r#"{"id":"5","owner_id":"9","roles":[]}"#)
+    }));
+    let dir = std::env::temp_dir().join(format!("lunacord-missing-{}", std::process::id()));
+    let paths = lunacord_proxy::config::Paths {
+        config: dir.join("config.toml"),
+        data: dir,
+    };
+    let proxy = lunacord_proxy::Proxy::new(paths, Config::default(), Chain::new(Vec::new()), false)
+        .unwrap();
+    proxy.net.set_test_target(Target::Test { addr, tls: None });
+    // base64 of 101 and 202: what a user token starts with.
+    for (account, token, cached) in [("101", "MTAx.a.b", "5"), ("202", "MjAy.a.b", "6")] {
+        let j = |s: String| Val::from_json(serde_json::from_str(&s).unwrap());
+        let headers = client_headers(token);
+        proxy.net.observe("discord.com", "/api/v9/x", &headers);
+        proxy.on_send(&mut j(format!(
+            r#"{{"op":2,"d":{{"token":"{token}","client_state":{{"guild_versions":{{"{cached}":1}}}}}}}}"#
+        )));
+        proxy.on_dispatch(j(format!(
+            r#"{{"op":0,"t":"READY","d":{{"user":{{"id":"{account}"}},"guilds":[]}}}}"#
+        )));
+    }
+    assert!(proxy.complete_guild(5).is_some());
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 3, "the server, its channels, the own member");
+    for request in seen.iter() {
+        assert_eq!(request.header("authorization"), Some("MTAx.a.b"));
+    }
+}
+
+/// A server `READY` left out is asked for through `upstream`: with one that cannot be used it is
+/// not fetched at all, never around it.
+#[test]
+fn a_missing_server_is_never_fetched_around_the_upstream_proxy() {
+    let (addr, seen) = fake(Box::new(|_| {
+        json(200, r#"{"id":"5","owner_id":"9","roles":[]}"#)
+    }));
+    let dir = std::env::temp_dir().join(format!("lunacord-missing-up-{}", std::process::id()));
+    let paths = lunacord_proxy::config::Paths {
+        config: dir.join("config.toml"),
+        data: dir,
+    };
+    let cfg = Config {
+        upstream: Some("socks5://no-port".into()),
+        ..Config::default()
+    };
+    let proxy = lunacord_proxy::Proxy::new(paths, cfg, Chain::new(Vec::new()), false).unwrap();
+    proxy.net.set_test_target(Target::Test { addr, tls: None });
+    let headers = client_headers("MTAx.a.b");
+    proxy.net.observe("discord.com", "/api/v9/x", &headers);
+    assert!(proxy.complete_guild(5).is_none());
+    assert!(seen.lock().unwrap().is_empty());
 }

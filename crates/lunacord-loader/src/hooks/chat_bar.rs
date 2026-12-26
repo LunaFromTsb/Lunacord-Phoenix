@@ -22,18 +22,21 @@
 //! REST hook (`POST /channels/{id}/messages`), as SilentMessageToggle's flag does.
 //!
 //! Needs the style functions (to pin and colour) and the click functions; without either nothing
-//! is drawn. Translate has no button here since 2026-12-13 (owner's ruling): its entry is in the
-//! message's right-click menu only.
+//! is drawn. Translate's button ([`crate::hooks::chat_bar::TRANSLATE`]) is Vencord's chat bar
+//! button: its left click opens Translate's window, a Shift+click or right click flips
+//! `autoTranslate` (the channel menu's entry), and it is green while on, the client's icon colour
+//! while off. The right click comes through a mouse-down listener ([`super::secondary`]).
 
 use crate::found::View;
 use crate::hooks::abi::Memory;
 use crate::hooks::element::{Builders, Child, Composed, Placement};
 use crate::hooks::hover_card::{self, Tip};
+use crate::hooks::icon_colour;
 use crate::hooks::kit_draw::KitDraw;
 use crate::hooks::menu_sink::MenuSink;
 use crate::hooks::view_wrap::{RenderCall, ViewHook, ViewHooks};
 use crate::ui::chat_buttons::{self, ChatButton};
-use crate::ui::kit::{ICON_BUTTON, Node, Press, Tone};
+use crate::ui::kit::{Hover, ICON_BUTTON, Node, Press, Tone};
 use lunacord_core::MenuKind;
 use lunacord_transport::menu::MenuClick;
 use std::collections::HashMap;
@@ -43,6 +46,9 @@ use std::time::{Duration, Instant};
 
 /// The click keys of the chat bar: past the modals'.
 pub const CHAT_BAR_KEYS: usize = crate::hooks::click::ROUTED_KEYS + (3 << 20);
+
+/// The routed keys of a right press on a plugin button ([`ChatBar::right_press`]).
+pub const CHAT_BAR_RIGHT_KEYS: usize = crate::hooks::click::ROUTED_KEYS + (19 << 20);
 
 /// The prefix of an icon's tooltip hover group (the icon's key follows).
 const TIP_GROUP: &str = "lunacord-chat-bar-tip";
@@ -81,8 +87,9 @@ pub unsafe fn redraw(app: usize) {
 /// The plugin buttons row's element ID (element rules: `#lunacord-chat-bar-buttons`).
 const ID: &str = "lunacord-chat-bar-buttons";
 
-/// Pixels between the buttons.
-const GAP: f32 = 6.0;
+/// Pixels between the buttons: the client's own, 40 px from one to the next at 100 % zoom (Stable
+/// 2.0.101989 and Canary 2.0.102113: a 32 px box with a 20 px icon, [`ICON_SIZE`]).
+const GAP: f32 = 8.0;
 
 /// The bell's tooltip.
 const TIP_WIDTH: f32 = 176.0;
@@ -90,8 +97,13 @@ const TIP_WIDTH: f32 = 176.0;
 /// HideComposerButtons left the gift button out: the buttons move into its slot.
 pub static GIFT_HIDDEN: AtomicBool = AtomicBool::new(false);
 
-/// One of the client's input buttons: the width of its slot.
-const SLOT: f32 = 32.0;
+/// One of the client's input buttons with its gap: the width of its slot.
+const SLOT: f32 = ICON_BUTTON + GAP;
+
+/// The zoom the two lengths below were measured at, on the screen; places are at 100 %.
+const SEEN_ZOOM: f32 = 0.8;
+/// The client's first button's left edge from the composer's right edge.
+const FIRST: f32 = 172.0 / SEEN_ZOOM;
 
 /// Where the plugin buttons go when the client's button row is not hooked ([`ROW_WRAPPED`]): over
 /// the chat input's right side, next to the client's own (gift, GIF, stickers, emoji, apps;
@@ -101,15 +113,26 @@ const SLOT: f32 = 32.0;
 pub fn placement(gift_hidden: bool) -> Placement {
     Placement {
         top: BOTTOM,
-        right: 172.0 - if gift_hidden { SLOT } else { 0.0 },
+        right: FIRST - if gift_hidden { SLOT } else { 0.0 },
         from_bottom: true,
         from_left: false,
     }
 }
 
 /// The buttons' bottom edge above the composer's (measured live on Stable 2.0.101321: the
-/// client's own input buttons sit 14 px above it, with or without a "Replying to" bar).
-const BOTTOM: f32 = 14.0;
+/// client's own input buttons sit 14 px above it at 80 % zoom, with or without a "Replying to" bar).
+const BOTTOM: f32 = 14.0 / SEEN_ZOOM;
+
+/// Where a right press on a plugin button goes (the mouse-down listener), set once before the
+/// first draw; `None` without the press functions.
+static SECONDARY: std::sync::OnceLock<crate::hooks::secondary::Secondary> =
+    std::sync::OnceLock::new();
+
+/// Sets where a right press on the bar's buttons goes; before the first draw.
+pub fn set_secondary(secondary: crate::hooks::secondary::Secondary) {
+    crate::hooks::secondary::set_press(secondary.press);
+    let _ = SECONDARY.set(secondary);
+}
 
 /// A button's tone: accent when on, muted when off, the text colour when the state is unknown.
 fn tone(on: Option<bool>) -> Tone {
@@ -136,14 +159,16 @@ pub struct Button {
 
 /// SilentMessageToggle's plugin id: its button is an icon, as in Vencord.
 const SILENT: &str = "silent_message_toggle";
-/// FakeDeafen's plugin id: an icon too, with a red slash over it while on.
+/// FakeDeafen's plugin id: headphones, with a red slash over them while on.
 const DEAFEN: &str = "fake_deafen";
 /// SilentTyping's plugin id: a keyboard, with a red slash over it while on.
 const SILENT_TYPING: &str = "silent_typing";
-/// The client's own input icons' colour.
-const ICON_GREY: u32 = 0x00b5_bac1;
-/// The size of a plugin icon, and so of the slash over it.
-const ICON_SIZE: f32 = 18.0;
+/// Translate's plugin id: the Language icon, green while `autoTranslate` is on.
+pub const TRANSLATE: &str = "translate";
+/// Translate's icon while auto-translate is on: Discord's green (Vencord's `--green-360`).
+const TRANSLATE_ON: u32 = 0x23A55A;
+/// The size of a plugin icon, and so of the slash over it: the client's own.
+const ICON_SIZE: f32 = 20.0;
 /// A plugin's icon while its state is on (the blurple, lightened for the dark background).
 const ICON_ON: u32 = 0x0094_9cf7;
 
@@ -166,30 +191,27 @@ pub fn plugin_button(index: usize, b: &Button, on: Option<bool>) -> Node {
         key: KEY_PLUGIN + index,
     };
     if b.plugin == DEAFEN {
-        let glyph = Node::text("\u{1F576}", Tone::Text, crate::ui::kit::Size::Body);
-        return struck(glyph, on == Some(true)).press(press);
+        let icon = glyph(index, "icons/Headphones.svg", "\u{1F576}".into());
+        return struck(icon, on == Some(true)).press(press);
     }
     if b.plugin == SILENT_TYPING {
-        let icon = Node::Icon {
-            path: "icons/Keyboard.svg",
-            size: ICON_SIZE,
-            color: ICON_GREY,
-            text: "\u{2328}".into(),
-        };
+        let icon = glyph(index, "icons/Keyboard.svg", "\u{2328}".into());
         return struck(icon, on == Some(true)).press(press);
     }
     if b.plugin != SILENT {
         // A plugin's own icon, drawn as the client's: the label is its tooltip.
         if let Some(path) = b.icon.as_deref().and_then(crate::ui::kit::icon_path) {
-            let color = match on {
-                Some(true) => ICON_ON,
-                _ => ICON_GREY,
+            let text = crate::ui::kit::icon_fallback(&b.label);
+            // Translate is green while auto-translate is on (Vencord's colour), the client's
+            // icon colour while off; the other plugins keep the blurple.
+            let lit = if b.plugin == TRANSLATE {
+                TRANSLATE_ON
+            } else {
+                ICON_ON
             };
-            let icon = Node::Icon {
-                path,
-                size: ICON_SIZE,
-                color,
-                text: crate::ui::kit::icon_fallback(&b.label),
+            let icon = match on {
+                Some(true) => icon(path, lit, text),
+                _ => glyph(index, path, text),
             };
             return Node::stack(crate::ui::kit::Axis::Row, 0.0, vec![icon])
                 .surface(crate::ui::kit::Surface::IconButton)
@@ -200,18 +222,42 @@ pub fn plugin_button(index: usize, b: &Button, on: Option<bool>) -> Node {
     // The client's own bell and struck bell, both in its icons' grey, so the button looks like
     // the ones beside it in either state.
     let silent = on == Some(true);
-    let icon = Node::Icon {
-        path: if silent {
-            "icons/BellSlash.svg"
-        } else {
-            "icons/Bell.svg"
-        },
-        size: ICON_SIZE,
-        color: ICON_GREY,
-        // Never the plugin's label: without the client's icons it is still a lone bell.
-        text: if silent { "\u{1F515}" } else { "\u{1F514}" }.into(),
+    // Never the plugin's label: without the client's icons it is still a lone bell.
+    let icon = if silent {
+        glyph(index, "icons/BellSlash.svg", "\u{1F515}".into())
+    } else {
+        glyph(index, "icons/Bell.svg", "\u{1F514}".into())
     };
     struck(icon, false).press(press)
+}
+
+fn icon(path: &'static str, color: u32, text: String) -> Node {
+    Node::Icon {
+        path,
+        size: ICON_SIZE,
+        color,
+        text,
+    }
+}
+
+/// The icon of the `index`th button as the client draws its own: the theme's icon colour, and
+/// the brighter hover colour (no background) while the pointer is on the button.
+fn glyph(index: usize, path: &'static str, text: String) -> Node {
+    let rest = icon(path, icon_colour::rest(), text.clone());
+    let Some(group) = tip_group(KEY_PLUGIN + index) else {
+        return rest;
+    };
+    let lit = Node::row(0.0, vec![icon(path, icon_colour::hover(), text)])
+        .surface(crate::ui::kit::Surface::Over)
+        .hover(Hover::Reveal { group, until: 0.0 });
+    Node::row(0.0, vec![rest, lit])
+}
+
+/// The hover group of the button `key`, its tooltip's and its bright icon's. One each: icons
+/// sharing a name share the client's hover state, and the tooltip (and the pointer) of one icon
+/// answered for its neighbour.
+fn tip_group(key: usize) -> Option<&'static str> {
+    crate::hooks::element::intern(&format!("{TIP_GROUP}-{key}"))
 }
 
 /// An icon button holding `glyph`; with `slash` a red diagonal line over it, as Vencord draws a
@@ -334,6 +380,7 @@ impl ChatBar {
         let Some(items) = sink.try_items() else {
             return;
         };
+        crate::hooks::edit_box::offer(&items);
         let buttons = buttons_of(items);
         chat_buttons::offer(
             buttons
@@ -391,10 +438,15 @@ impl ChatBar {
     /// [`ChatBar::now`] with the icon buttons apart, as they stand next to the client's icons and
     /// have tooltips: each as `(plugin button, its label, on)`, then the row of the others.
     pub fn split(&self) -> (Vec<Icon>, Option<Node>) {
-        let (mut icons, rest): (Vec<_>, Vec<_>) = self
-            .buttons_now()
-            .into_iter()
-            .partition(|(i, b, _)| is_icon(b) && *i < MAX_BUTTONS);
+        // Counted among the shown ones: a hidden button (`showButton`) takes no other's place.
+        let (mut icons, mut rest) = (Vec::new(), Vec::new());
+        for (place, button) in self.buttons_now().into_iter().enumerate() {
+            if is_icon(&button.1) && place < MAX_BUTTONS {
+                icons.push(button);
+            } else {
+                rest.push(button);
+            }
+        }
         // The bell stays nearest the client's icons.
         icons.sort_by_key(|(_, b, _)| b.plugin != SILENT);
         self.log_drawn(&icons, &rest);
@@ -461,6 +513,12 @@ impl ChatBar {
 
     /// The click of `key` (less [`CHAT_BAR_KEYS`]); the entity to notify.
     pub fn press(&self, key: usize) -> Option<u64> {
+        self.press_with(key, false)
+    }
+
+    /// As [`ChatBar::press`], with whether Shift was held on the click. Shift on Translate's
+    /// button flips `autoTranslate` (Vencord's Shift+click), as a right press does.
+    pub fn press_with(&self, key: usize, shift: bool) -> Option<u64> {
         let index = key.checked_sub(KEY_PLUGIN)?;
         let button = self
             .buttons
@@ -469,9 +527,15 @@ impl ChatBar {
             .get(index)?
             .clone();
         let sink = self.sink.clone()?;
+        let translate = is_translate(&button);
+        let flip = shift && translate;
         let read = (self.states)(&button.plugin, &button.entry);
         let showing = self.state(key, read);
-        if let Some(on) = showing {
+        // Every other button flips its shown state at once; Translate's left click sits on its
+        // button opens its window and changes nothing.
+        if !(translate && !shift)
+            && let Some(on) = showing
+        {
             self.shown
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -495,26 +559,53 @@ impl ChatBar {
             None => "-",
         };
         crate::log::Logger::from_env().log(&format!(
-            "chat bar: click {} {} (key {key}, at {at}, plugin read {}, shown {} -> {})",
+            "chat bar: click {} {} (key {key}, at {at}, plugin read {}, shown {} -> {}{})",
             button.plugin,
             button.entry,
             state(read),
             state(showing),
             state(showing.map(|on| !on)),
+            if flip { ", toggle" } else { "" },
         ));
+        let (entry, click) = if flip {
+            (
+                lunacord_plugins::translate::MENU_AUTO_TRANSLATE.to_string(),
+                MenuClick::Channel {
+                    channel_id: 0,
+                    guild_id: None,
+                },
+            )
+        } else {
+            (button.entry.clone(), MenuClick::ChatBar)
+        };
+        let plugin = button.plugin.clone();
         // The plugin may take its time (kv store, IPC): never on the UI thread.
         let _ = std::thread::Builder::new()
             .name("lunacord-chat-bar-click".into())
-            .spawn(move || sink.click(&button.plugin, &button.entry, MenuClick::ChatBar));
+            .spawn(move || sink.click(&plugin, &entry, click));
         let entity = self.entity.load(Ordering::Acquire);
         (entity != 0).then_some(entity)
     }
 
-    /// Routes the chat bar's clicks here.
+    /// A right press on the button of `key` (less [`KEY_PLUGIN`]): only Translate's button takes
+    /// one, flipping `autoTranslate`; the entity to notify.
+    pub fn right_press(&self, key: usize) -> Option<u64> {
+        let index = key.checked_sub(KEY_PLUGIN)?;
+        let translate = self
+            .buttons
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(index)
+            .is_some_and(is_translate);
+        translate.then(|| self.press_with(key, true)).flatten()
+    }
+
+    /// Routes the chat bar's clicks (and right presses) here.
     pub fn route(self: &Arc<ChatBar>) -> bool {
         let bar = self.clone();
         crate::hooks::click::route(CHAT_BAR_KEYS, move |key, app| {
-            if let Some(entity) = bar.press(key) {
+            let shift = crate::hooks::click::last_click().is_some_and(|d| d.shift);
+            if let Some(entity) = bar.press_with(key, shift) {
                 // SAFETY: a click runs on the UI thread with the client's own app, outside a
                 // draw.
                 unsafe { crate::hooks::frames::notify(app, entity) };
@@ -522,8 +613,23 @@ impl ChatBar {
             // The plugin may open a window from its own thread or from the proxy.
             // SAFETY: as above.
             unsafe { crate::hooks::modal::watch(0) };
-        })
+        });
+        let bar = self.clone();
+        crate::hooks::click::route(CHAT_BAR_RIGHT_KEYS, move |key, app| {
+            if let Some(entity) = bar.right_press(key) {
+                // SAFETY: as above; a mouse-down listener runs on the UI thread with the app.
+                unsafe { crate::hooks::frames::notify(app, entity) };
+            }
+            // SAFETY: as above.
+            unsafe { crate::hooks::modal::watch(0) };
+        });
+        true
     }
+}
+
+/// Whether `b` is Translate's composer button.
+fn is_translate(b: &Button) -> bool {
+    b.plugin == TRANSLATE && b.entry == lunacord_plugins::translate::BUTTON
 }
 
 /// The chat bar surface.
@@ -590,6 +696,7 @@ impl<M: Memory + Send + Sync + 'static> ChatBarHook<M> {
         let kit = KitDraw {
             builders: &self.builders,
             key_base: CHAT_BAR_KEYS,
+            secondary: SECONDARY.get().copied(),
         };
         let (icons, rest) = self.bar.split();
         let mut elements = Vec::with_capacity(icons.len() + 1);
@@ -602,10 +709,7 @@ impl<M: Memory + Send + Sync + 'static> ChatBarHook<M> {
             let Some(element) = (unsafe { kit.draw(&icon.node) }) else {
                 continue;
             };
-            // A hover group of its own: icons sharing one name share the client's hover state, and
-            // the tooltip (and the pointer) of one icon answered for its neighbour.
-            let Some(group) = crate::hooks::element::intern(&format!("{TIP_GROUP}-{}", icon.key))
-            else {
+            let Some(group) = tip_group(icon.key) else {
                 continue;
             };
             let tip = icon
@@ -916,7 +1020,7 @@ mod tests {
     }
 
     #[test]
-    fn there_is_no_translate_button() {
+    fn without_plugin_buttons_nothing_is_drawn_or_pressed() {
         let _guard = shared();
         let bar = ChatBar::new(None, no_states());
         assert_eq!(bar.now(), None);
@@ -1004,6 +1108,28 @@ mod tests {
     }
 
     #[test]
+    fn a_hidden_button_takes_no_other_ones_place() {
+        let _guard = shared();
+        let items = (0..=MAX_BUTTONS)
+            .map(|i| {
+                let mut one = item(&format!("p{i}"), "x", "L", "chat_bar");
+                one.icon = Some("Eye".into());
+                one
+            })
+            .collect();
+        let (tx, _rx) = mpsc::channel();
+        let sink: Arc<dyn MenuSink> = Arc::new(Sink {
+            items,
+            clicks: Mutex::new(tx),
+        });
+        let texts: Texts = Box::new(|plugin, _| (plugin == "p0").then_some(None));
+        let bar = ChatBar::with_texts(Some(sink), no_states(), texts);
+        bar.refresh();
+        let keys: Vec<usize> = bar.split().0.iter().map(|icon| icon.key).collect();
+        assert_eq!(keys, (1..=MAX_BUTTONS).collect::<Vec<_>>());
+    }
+
+    #[test]
     fn a_plugin_click_goes_to_its_plugin_and_shows_the_flip_at_once() {
         let _guard = shared();
         let silent = Arc::new(AtomicBool::new(false));
@@ -1034,6 +1160,97 @@ mod tests {
         // A key past the buttons does nothing.
         assert_eq!(bar.press(KEY_PLUGIN + 2), None);
         assert!(clicks.recv_timeout(Duration::from_millis(100)).is_err());
+    }
+
+    #[test]
+    fn translate_button_is_green_while_auto_translate_is_on() {
+        let b = Button {
+            plugin: TRANSLATE.into(),
+            entry: lunacord_plugins::translate::BUTTON.into(),
+            label: "Translate".into(),
+            icon: Some("Language".into()),
+        };
+        let off = format!("{:?}", plugin_button(0, &b, Some(false)));
+        let on = format!("{:?}", plugin_button(0, &b, Some(true)));
+        for shown in [&off, &on] {
+            assert!(shown.contains("icons/Language.svg"), "{shown}");
+            assert!(shown.contains("IconButton"), "{shown}");
+        }
+        assert!(
+            off.contains(&format!("color: {},", icon_colour::rest())),
+            "{off}"
+        );
+        assert!(!off.contains(&format!("color: {},", TRANSLATE_ON)), "{off}");
+        assert!(on.contains(&format!("color: {},", TRANSLATE_ON)), "{on}");
+        assert!(!on.contains(&format!("color: {},", ICON_ON)), "{on}");
+    }
+
+    #[test]
+    fn translate_button_opens_its_window_and_shift_or_right_flips_auto_translate() {
+        let _guard = shared();
+        let auto = Arc::new(AtomicBool::new(false));
+        let (tx, clicks) = mpsc::channel();
+        let mut button = item(
+            TRANSLATE,
+            lunacord_plugins::translate::BUTTON,
+            "Translate",
+            "chat_bar",
+        );
+        button.icon = Some("Language".into());
+        let sink: Arc<dyn MenuSink> = Arc::new(Sink {
+            items: vec![button],
+            clicks: Mutex::new(tx),
+        });
+        let flag = auto.clone();
+        let states: States = Box::new(move |p, e| {
+            (p == TRANSLATE && e == lunacord_plugins::translate::BUTTON)
+                .then(|| flag.load(Ordering::SeqCst))
+        });
+        let bar = ChatBar::new(Some(sink), states);
+        bar.refresh();
+        bar.entity.store(9, Ordering::SeqCst);
+
+        // A left click sends the chat bar entry (the plugin opens its window) and changes no state.
+        assert_eq!(bar.press(KEY_PLUGIN), Some(9));
+        let got = clicks.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            got,
+            (
+                TRANSLATE.into(),
+                lunacord_plugins::translate::BUTTON.into(),
+                MenuClick::ChatBar
+            )
+        );
+        assert_eq!(
+            bar.state(KEY_PLUGIN, Some(false)),
+            Some(false),
+            "opening the window does not flip auto-translate"
+        );
+
+        // Shift+click is Vencord's toggle: the channel menu's auto_translate entry, flipped at once.
+        let auto_click = (
+            TRANSLATE.to_string(),
+            lunacord_plugins::translate::MENU_AUTO_TRANSLATE.to_string(),
+            MenuClick::Channel {
+                channel_id: 0,
+                guild_id: None,
+            },
+        );
+        assert_eq!(bar.press_with(KEY_PLUGIN, true), Some(9));
+        assert_eq!(
+            clicks.recv_timeout(Duration::from_secs(5)).unwrap(),
+            auto_click
+        );
+        assert_eq!(bar.state(KEY_PLUGIN, Some(false)), Some(true));
+
+        // A right press does the same.
+        assert_eq!(bar.right_press(KEY_PLUGIN), Some(9));
+        assert_eq!(
+            clicks.recv_timeout(Duration::from_secs(5)).unwrap(),
+            auto_click
+        );
+        // Only Translate's button takes a right press.
+        assert_eq!(bar.right_press(KEY_PLUGIN + 1), None);
     }
 
     #[test]
@@ -1106,7 +1323,9 @@ mod tests {
         assert!(
             looks
                 .iter()
-                .all(|l| l.layout.position != crate::hooks::element::ABSOLUTE),
+                .filter(|l| l.layout.position == crate::hooks::element::ABSOLUTE)
+                // Only an icon's bright copy, right over the icon.
+                .all(|l| (l.layout.top, l.layout.left) == ((1, 0.0), (1, 0.0))),
             "the bar is in the row's flow, taking width (the text field wraps before it)"
         );
         assert!(
@@ -1296,7 +1515,11 @@ mod tests {
         assert!(bell(false).contains("icons/Bell.svg"), "{}", bell(false));
         assert!(bell(true).contains("icons/BellSlash.svg"), "{}", bell(true));
         for on in [false, true] {
-            assert!(bell(on).contains(&format!("{ICON_GREY}")), "{}", bell(on));
+            assert!(
+                bell(on).contains(&format!("color: {},", icon_colour::rest())),
+                "{}",
+                bell(on)
+            );
             assert!(!bell(on).contains("Danger"), "{}", bell(on));
         }
         for (plugin, icon) in [(SILENT_TYPING, "icons/Keyboard.svg")] {
@@ -1305,7 +1528,10 @@ mod tests {
             for shown in [&off, &on] {
                 assert!(shown.contains(icon), "{shown}");
                 assert!(shown.contains("IconButton"), "{shown}");
-                assert!(shown.contains(&format!("{ICON_GREY}")), "{shown}");
+                assert!(
+                    shown.contains(&format!("color: {},", icon_colour::rest())),
+                    "{shown}"
+                );
                 assert!(
                     !shown.contains("IconSwitch") && !shown.contains("Border"),
                     "{shown}"
@@ -1314,8 +1540,36 @@ mod tests {
             assert!(!off.contains("Slash"), "{off}");
             assert!(on.contains("Slash") && on.contains("Danger"), "{on}");
             // Only the slash is red: the glyph keeps its grey while on.
-            assert_eq!(on.matches(&format!("{ICON_GREY}")).count(), 1, "{on}");
+            assert_eq!(
+                on.matches(&format!("color: {},", icon_colour::rest()))
+                    .count(),
+                1,
+                "{on}"
+            );
         }
+    }
+
+    #[test]
+    fn an_icon_has_the_clients_size_and_gap_and_brightens_under_the_pointer() {
+        let b = Button {
+            plugin: SILENT.into(),
+            entry: "toggle".into(),
+            label: "Silent".into(),
+            icon: None,
+        };
+        let shown = format!("{:?}", plugin_button(1, &b, Some(false)));
+        assert_eq!(shown.matches("size: 20.0").count(), 2, "{shown}");
+        assert!(
+            shown.contains(&format!("color: {},", icon_colour::hover())),
+            "{shown}"
+        );
+        // The bright icon waits for the group the button's tooltip names.
+        let group = tip_group(1).unwrap();
+        assert!(
+            shown.contains(&format!("Reveal {{ group: {group:?}")),
+            "{shown}"
+        );
+        assert_eq!(ICON_BUTTON + GAP, 40.0);
     }
 
     #[test]
@@ -1371,6 +1625,14 @@ mod tests {
             let shown = format!("{:?}", plugin_button(0, &button, Some(on)));
             assert!(!shown.contains("Turn it"), "{shown}");
             assert_eq!(shown.contains("Danger"), on, "{shown}");
+            assert_eq!(shown.contains("Slash {"), on, "{shown}");
+            assert!(shown.contains("icons/Headphones.svg"), "{shown}");
+            assert!(
+                shown.contains(&format!("color: {},", icon_colour::rest())),
+                "grey: {shown}"
+            );
+            // The old glyph only where the client's icon cannot be built.
+            assert!(shown.contains("text: \"\u{1F576}\""), "{shown}");
         }
         let (bar, _clicks) = plugin_bar(
             vec![item(DEAFEN, "toggle", "Turn it", "chat_bar")],
@@ -1397,7 +1659,10 @@ mod tests {
         for shown in [&off, &on] {
             assert!(shown.contains("IconButton"), "{shown}");
             assert!(!shown.contains("IconSwitch"), "no fill: {shown}");
-            assert!(shown.contains("11909825"), "grey glyph: {shown}");
+            assert!(
+                shown.contains(&format!("color: {},", icon_colour::rest())),
+                "grey glyph: {shown}"
+            );
         }
         let shown = format!("{:?}", plugin_button(0, &keys, Some(true)));
         assert!(shown.contains("icons/Keyboard.svg"), "{shown}");

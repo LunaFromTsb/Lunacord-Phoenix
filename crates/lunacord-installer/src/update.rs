@@ -2,7 +2,7 @@
 //!
 //! Three moments, never in the middle of a session:
 //!
-//! 1. **Check** ([`Updater::check`], at most once a day, in the background of the installer window
+//! 1. **Check** ([`Updater::check`], at most once an hour, in the background of the installer window
 //!    and of `lunacord run`): read the release list, take the newest release that is not a draft,
 //!    not marked prerelease and has no `-` in its tag; if it is newer than this build, download the
 //!    installer that matches how Lunacord Phoenix was installed ([`Kind`]), the release's `SHA256SUMS` and
@@ -25,6 +25,7 @@
 //!
 //! Network access goes through [`Fetch`], so tests use a fake and never touch the network.
 
+use crate::apply_lock::{self, ApplyLock};
 use crate::system::Os;
 use anyhow::{Context, Result, anyhow, bail};
 use semver::Version;
@@ -43,7 +44,7 @@ pub fn releases_url() -> String {
     let repo = env!("CARGO_PKG_REPOSITORY").trim_end_matches('/');
     let path = repo
         .strip_prefix("https://github.com/")
-        .unwrap_or("nanda070/lunacord-phoenix");
+        .unwrap_or("LunaFromTsb/Lunacord-Phoenix");
     format!("https://api.github.com/repos/{path}/releases?per_page=20")
 }
 
@@ -330,28 +331,61 @@ impl Fetch for LaunchFetch {
     }
 }
 
-fn http_get(url: &str, limit: u64, timeout: std::time::Duration) -> Result<Vec<u8>> {
+pub(crate) fn http_get(url: &str, limit: u64, timeout: std::time::Duration) -> Result<Vec<u8>> {
+    http_get_told(url, limit, timeout, &|_, _| {})
+}
+
+fn small_agent(url: &str, timeout: std::time::Duration) -> Result<ureq::Agent> {
     let local = is_loopback_http(url);
     if !local && !url.starts_with("https://") {
         bail!("not an https:// link: {url}");
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let agent = ureq::Agent::config_builder()
         .https_only(!local)
         .max_redirects(if local { 0 } else { 5 })
         .timeout_global(Some(timeout))
         .user_agent(concat!("Lunacord Phoenix/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .into();
-    let mut resp = agent
+        .build();
+    Ok(agent.into())
+}
+
+/// [`http_get`] that tells how many bytes are there, and of how many if the server says.
+pub(crate) fn http_get_told(
+    url: &str,
+    limit: u64,
+    timeout: std::time::Duration,
+    told: &dyn Fn(u64, Option<u64>),
+) -> Result<Vec<u8>> {
+    use std::io::Read as _;
+    let resp = small_agent(url, timeout)?
         .get(url)
         .header("Accept", "application/vnd.github+json")
         .call()
         .map_err(|e| anyhow!("{url}: {}", describe(&e)))?;
-    resp.body_mut()
-        .with_config()
-        .limit(limit)
-        .read_to_vec()
-        .map_err(|e| anyhow!("{url}: {e}"))
+    let total = resp.body().content_length();
+    let mut from = resp.into_body().into_with_config().limit(limit).reader();
+    let (mut bytes, mut buf) = (Vec::new(), vec![0; 32 << 10]);
+    loop {
+        match from.read(&mut buf) {
+            Ok(0) => return Ok(bytes),
+            Ok(n) => bytes.extend_from_slice(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(anyhow!("{url}: {e}")),
+        }
+        told(bytes.len() as u64, total);
+    }
+}
+
+/// How big the file at `url` is, without fetching it.
+pub(crate) fn http_size(url: &str, timeout: std::time::Duration) -> Result<u64> {
+    let resp = small_agent(url, timeout)?
+        .head(url)
+        .call()
+        .map_err(|e| anyhow!("{url}: {}", describe(&e)))?;
+    resp.headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok()?.parse().ok())
+        .with_context(|| format!("{url}: the server does not say how big it is"))
 }
 
 /// No byte for this long fails a big download (it is then tried once more, from where it was).
@@ -617,10 +651,7 @@ impl<'a> Updater<'a> {
             return Ok(Checked::Portable);
         }
         let mut s = self.state();
-        if !force
-            && s.last_check
-                .is_some_and(|t| now.saturating_sub(t) < CHECK_EVERY)
-        {
+        if !force && s.last_check.is_some_and(|t| !check_is_old(t, now)) {
             return Ok(match s.pending {
                 Some(p) if self.is_newer(&p.version) => Checked::Ready(p),
                 _ => Checked::NotDue,
@@ -687,7 +718,9 @@ impl<'a> Updater<'a> {
         };
         if let Some(p) = &s.pending
             && p.version == version
-            && self.file_ok(p)
+            // One that failed to install is not downloaded again on its own, whatever became of
+            // its file: only a newer release replaces it.
+            && (p.attempts >= MAX_ATTEMPTS || self.file_ok(p))
         {
             return Ok(Checked::Ready(p.clone()));
         }
@@ -736,7 +769,7 @@ impl<'a> Updater<'a> {
         }
         let tmp = self.dir.join(format!("{name}.part"));
         std::fs::write(&tmp, &bytes).with_context(|| format!("writing {}", tmp.display()))?;
-        std::fs::rename(&tmp, self.dir.join(&name))?;
+        crate::discord_build::rename_held(&tmp, &self.dir.join(&name))?;
         let p = Pending {
             version,
             from: self.current.to_string(),
@@ -856,6 +889,32 @@ impl<'a> Updater<'a> {
         }
     }
 
+    /// The lock to install `p`, the download [`Self::ready`] gave; `None` when another process is
+    /// installing it, or did so since. Hand it to [`execute`].
+    pub fn lock(&self, p: &Pending) -> Option<ApplyLock> {
+        let lock = ApplyLock::take(&self.dir)
+            .inspect_err(|e| tracing::warn!("cannot lock the update: {e}"))
+            .ok()
+            .flatten()?;
+        (self.state().pending.as_ref() == Some(p)).then_some(lock)
+    }
+
+    /// Whether another process is installing a newer Lunacord Phoenix than this one right now. The new
+    /// build, started by the setup while it still runs, is not newer than itself: `false`.
+    pub fn being_applied(&self) -> bool {
+        !self.portable
+            && self
+                .state()
+                .pending
+                .is_some_and(|p| self.is_newer(&p.version))
+            && ApplyLock::is_held(&self.dir)
+    }
+
+    /// Waits for that install, at most [`apply_lock::WAIT`]. `false`: it still runs.
+    pub fn wait_applied(&self) -> bool {
+        ApplyLock::wait(&self.dir, apply_lock::WAIT)
+    }
+
     /// Count one try to install the pending update; call it right before [`execute`].
     pub fn begin_apply(&self) -> Result<()> {
         let mut s = self.state();
@@ -923,6 +982,10 @@ pub const NSIS_RUN_PROXY: &str = "/LAUNCHPROXY";
 /// Start `lunacord resume-launch` afterwards (and after a failed install too): the launch that
 /// handed over to the setup, with the arguments [`save_relaunch`] kept.
 pub const NSIS_RUN_CLIENT: &str = "/LAUNCHCLIENT";
+/// Install nothing: unpack this setup's `lunacord-phoenix.exe` into a temporary folder and run its
+/// `warm-client` ([`crate::warm`]). Every later setup must know it, since the release before
+/// starts the setup it downloaded with it while Discord runs.
+pub const NSIS_WARM: &str = "/WARMCLIENT";
 /// Do not create the desktop shortcut (#1137): an update never puts back one the user removed.
 pub const NSIS_NO_DESKTOP: &str = "/NODESKTOP";
 
@@ -944,7 +1007,7 @@ pub fn plan(
     window: &Path,
     autostart: bool,
 ) -> Option<Vec<Action>> {
-    // NSIS `/D=` must be the last argument and is not quoted. It pins the setup to the folder
+    // NSIS `/D=` must be the last argument and is not quoted ([`add_args`]). It pins the setup to the folder
     // of the running install: without it the setup takes the folder from the registry, and a
     // stale entry (an install that was moved or removed) sends the update to the wrong place.
     let spawn = |args: &[&str]| Action::Spawn {
@@ -1013,19 +1076,45 @@ pub fn plan(
     })
 }
 
-/// Carry out [`plan`]'s actions. `restart_proxy` stops Lunacord Phoenix's proxies (the autostart service
+/// Adds `args` to `cmd`, `/D=<folder>` as it stands. NSIS takes that switch only right after a space
+/// and reads it to the end of the line, "must not contain any quotes, even if the path contains
+/// spaces" (its manual, 3.2.1; `exehead/Main.c`); `Command::args` puts an argument with a space in
+/// quotes, and the setup then went to the folder in the registry instead.
+fn add_args(cmd: &mut Command, args: &[String]) {
+    for a in args {
+        #[cfg(windows)]
+        if a.starts_with("/D=") {
+            std::os::windows::process::CommandExt::raw_arg(cmd, a);
+            continue;
+        }
+        cmd.arg(a);
+    }
+}
+
+/// Carry out [`plan`]'s actions, holding `lock` ([`Updater::lock`]); a spawned setup keeps it until
+/// it is done. `restart_proxy` stops Lunacord Phoenix's proxies (the autostart service
 /// starts them again). Returns `true` when the caller must exit now (a spawned installer or a
 /// relaunched window takes over).
-pub fn execute(actions: &[Action], restart_proxy: &dyn Fn() -> Result<()>) -> Result<bool> {
+pub fn execute(
+    actions: &[Action],
+    lock: ApplyLock,
+    restart_proxy: &dyn Fn() -> Result<()>,
+) -> Result<bool> {
     let mut exit = false;
+    let mut lock = Some(lock);
     for a in actions {
         match a {
             Action::Spawn { program, args } => {
                 // The setup must not inherit the "this is the copy without a window" mark of a
                 // `lunacord launch` that started it: what it starts has to decide for itself
                 // (`lunacord-cli`'s `detach`).
-                Command::new(program)
-                    .args(args)
+                let mut setup = Command::new(program);
+                add_args(&mut setup, args);
+                #[cfg(windows)]
+                if let Some(lock) = lock.take() {
+                    setup.stdin(lock.into_stdin());
+                }
+                setup
                     .env_remove("LUNACORD_DETACHED")
                     .spawn()
                     .with_context(|| format!("starting {}", program.display()))?;
@@ -1047,6 +1136,7 @@ pub fn execute(actions: &[Action], restart_proxy: &dyn Fn() -> Result<()>) -> Re
                 }
             }
             Action::Relaunch { program } => {
+                lock = None;
                 Command::new(program)
                     .spawn()
                     .with_context(|| format!("starting {}", program.display()))?;
@@ -1054,6 +1144,7 @@ pub fn execute(actions: &[Action], restart_proxy: &dyn Fn() -> Result<()>) -> Re
             }
         }
     }
+    drop(lock);
     Ok(exit)
 }
 
@@ -1132,14 +1223,23 @@ pub fn now() -> u64 {
 pub const RECHECK_EVERY: u64 = CHECK_EVERY;
 
 /// Whether `lunacord launch` looks for a release before it starts the client (owner,
-/// 2026-12-12): automatic updates on, nothing downloaded yet (a download is installed by
-/// [`apply_at_launch`] without a lookup), and the last check at least [`CHECK_EVERY`] ago or
+/// 2026-12-12): automatic updates on, no download waiting to be installed (that is done by
+/// [`apply_at_launch`] without a lookup; one that failed [`MAX_ATTEMPTS`] times is not waiting,
+/// and a newer release may be out), and the last check at least [`CHECK_EVERY`] ago or
 /// never. `now` and `State::last_check` are Unix seconds.
 pub fn launch_check_due(auto: bool, state: &State, now: u64) -> bool {
-    auto && state.pending.is_none()
-        && state
-            .last_check
-            .is_none_or(|t| now.saturating_sub(t) >= CHECK_EVERY)
+    auto && state
+        .pending
+        .as_ref()
+        .is_none_or(|p| p.attempts >= MAX_ATTEMPTS)
+        && state.last_check.is_none_or(|t| check_is_old(t, now))
+}
+
+/// Whether the check at `last` is [`CHECK_EVERY`] away from `now`, in either direction: a check
+/// far in the future was made while the clock was wrong, and would stop every later one until
+/// the clock gets there.
+fn check_is_old(last: u64, now: u64) -> bool {
+    now.abs_diff(last) >= CHECK_EVERY
 }
 
 /// The file in `<data>/updates/` with the arguments of the launch that handed over to the setup.
@@ -1163,7 +1263,7 @@ pub fn save_relaunch(data_dir: &Path, r: &Relaunch) -> Result<()> {
     let dir = data_dir.join(DIR);
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     let file = dir.join(RELAUNCH_FILE);
-    std::fs::write(&file, serde_json::to_vec_pretty(r)?)
+    lunacord_core::atomic::write(&file, &serde_json::to_vec_pretty(r)?)
         .with_context(|| format!("writing {}", file.display()))
 }
 
@@ -1220,9 +1320,10 @@ pub fn discord_in(listing: &str) -> bool {
         };
         let name = first.rsplit(['/', '\\']).next().unwrap_or_default();
         let name = name.to_ascii_lowercase();
-        let name = name.strip_suffix(".exe").unwrap_or(&name);
+        // macOS names the others with a space: `Discord Canary`.
+        let name = name.strip_suffix(".exe").unwrap_or(&name).replace(' ', "");
         matches!(
-            name,
+            name.as_str(),
             "discord" | "discordptb" | "discordcanary" | "discorddevelopment"
         )
     })
@@ -1958,7 +2059,7 @@ mod tests {
         assert_eq!(e.downcast_ref::<Refused>(), Some(&Refused::NoIntelMac));
         let text = format!("{e:#}");
         assert!(text.contains("Intel") && text.contains("from source"));
-        // Kept for the Settings line, and not asked again before the next daily check.
+        // Kept for the Settings line, and not asked again before the next hourly check.
         assert_eq!(u.state().error.as_deref(), Some(text.as_str()));
         assert!(matches!(u.check(2, false), Ok(Checked::NotDue)));
     }
@@ -2022,6 +2123,20 @@ mod tests {
             &state_at(Some(now + 100), false),
             now
         ));
+        // One that was a year ahead at the last check does not stop updates for a year.
+        let ahead = now + 365 * 86400;
+        assert!(launch_check_due(true, &state_at(Some(ahead), false), now));
+    }
+
+    #[test]
+    fn a_check_made_while_the_clock_was_ahead_does_not_stop_the_next_ones() {
+        let t = tempfile::tempdir().unwrap();
+        let f = github(b"setup", None);
+        let u = updater(t.path(), Kind::Nsis, &f);
+        let now = 1_000_000;
+        u.save(&state_at(Some(now + 365 * 86400), false)).unwrap();
+        assert!(matches!(u.check(now, false), Ok(Checked::Ready(_))));
+        assert_eq!(u.state().last_check, Some(now));
     }
 
     #[test]
@@ -2040,6 +2155,59 @@ mod tests {
             now
         ));
         assert!(!launch_check_due(true, &state_at(None, true), now));
+    }
+
+    #[test]
+    fn a_launch_looks_again_after_an_update_that_kept_failing() {
+        let now = 1_000_000;
+        let failed = |last_check, attempts| {
+            let mut s = state_at(Some(last_check), true);
+            s.pending.as_mut().unwrap().attempts = attempts;
+            s
+        };
+        let old = now - CHECK_EVERY;
+        assert!(launch_check_due(true, &failed(old, MAX_ATTEMPTS), now));
+        assert!(!launch_check_due(true, &failed(old, MAX_ATTEMPTS - 1), now));
+        assert!(!launch_check_due(true, &failed(old + 1, MAX_ATTEMPTS), now));
+        assert!(!launch_check_due(false, &failed(old, MAX_ATTEMPTS), now));
+    }
+
+    #[test]
+    fn a_version_that_kept_failing_is_not_downloaded_again_but_a_newer_one_is() {
+        let t = tempfile::tempdir().unwrap();
+        let f = github(b"setup", None);
+        let u = updater(t.path(), Kind::Nsis, &f);
+        u.check(1, false).unwrap();
+        for _ in 0..MAX_ATTEMPTS {
+            u.begin_apply().unwrap();
+        }
+        // Even with its file gone (an antivirus took it): only the list is asked for.
+        let file = t
+            .path()
+            .join(DIR)
+            .join("Lunacord Phoenix_0.6.0_x64-setup.exe");
+        std::fs::remove_file(&file).unwrap();
+        let before = f.asked.borrow().len();
+        u.check(1 + CHECK_EVERY, false).unwrap();
+        assert_eq!(f.asked.borrow().len(), before + 1);
+        assert!(!file.exists());
+        assert!(u.ready().unwrap().is_none(), "not offered again");
+        assert!(u.state().error.unwrap().contains("lunacord upgrade"));
+        // The failed one is an older version now: 0.6.0 is the newer one, with fresh tries.
+        let mut s = u.state();
+        s.pending.as_mut().unwrap().version = "0.5.1".into();
+        u.save(&s).unwrap();
+        u.check(1 + 2 * CHECK_EVERY, false).unwrap();
+        let (p, _) = u.ready().unwrap().expect("the newer release installs");
+        assert_eq!((p.version.as_str(), p.attempts), ("0.6.0", 0));
+        assert_eq!(u.state().error, None);
+        // `lunacord upgrade` downloads a failed one again when its file is gone.
+        for _ in 0..MAX_ATTEMPTS {
+            u.begin_apply().unwrap();
+        }
+        std::fs::remove_file(&file).unwrap();
+        u.check(2 + 2 * CHECK_EVERY, true).unwrap();
+        assert!(u.ready().unwrap().is_some());
     }
 
     #[test]
@@ -2111,6 +2279,50 @@ mod tests {
                 .join("lunacord-phoenix-installer_0.6.0_x64-setup.exe")
                 .exists()
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_install_folder_reaches_the_setup_without_quotes() {
+        // `echo` prints the rest of its command line as it is.
+        let line = |dir: &str| {
+            let mut c = Command::new("cmd");
+            let args = ["/C", "echo", NSIS_SILENT, NSIS_NO_DESKTOP].map(String::from);
+            add_args(&mut c, &args);
+            add_args(&mut c, &[format!("/D={dir}")]);
+            let out = c.output().unwrap();
+            String::from_utf8_lossy(&out.stdout).trim_end().to_string()
+        };
+        let spaced = r"C:\Users\John Smith\AppData\Local\Lunacord Phoenix";
+        assert_eq!(line(spaced), format!("/S /NODESKTOP /D={spaced}"));
+        let plain = r"C:\Users\john\AppData\Local\Lunacord Phoenix";
+        assert_eq!(line(plain), format!("/S /NODESKTOP /D={plain}"));
+    }
+
+    #[test]
+    fn a_second_start_sees_the_install_and_does_not_start_another() {
+        let t = tempfile::tempdir().unwrap();
+        let f = github(b"setup", None);
+        let first = updater(t.path(), Kind::Nsis, &f);
+        first.check(1, false).unwrap();
+        let second = updater(t.path(), Kind::Nsis, &f);
+        // Both found the download ready.
+        let (p, _) = first.ready().unwrap().unwrap();
+        let (q, _) = second.ready().unwrap().unwrap();
+        assert!(!second.being_applied());
+        let lock = first.lock(&p).unwrap();
+        first.begin_apply().unwrap();
+        assert!(second.being_applied());
+        assert!(second.lock(&q).is_none());
+        // What the setup starts is the new build: nothing to wait for.
+        let mut new = updater(t.path(), Kind::Nsis, &f);
+        new.current = Version::new(0, 6, 0);
+        assert!(!new.being_applied());
+        // Over, and it did not go in: what was ready before that try is not installed blindly.
+        drop(lock);
+        assert!(second.lock(&q).is_none(), "a try was counted since");
+        let (q, _) = second.ready().unwrap().unwrap();
+        assert!(second.lock(&q).is_some());
     }
 
     #[test]
@@ -2234,6 +2446,7 @@ mod tests {
             NSIS_RELAUNCH,
             NSIS_RUN_PROXY,
             NSIS_RUN_CLIENT,
+            NSIS_WARM,
             NSIS_NO_DESKTOP,
         ];
         for a in all {
@@ -2250,6 +2463,7 @@ mod tests {
             NSIS_RELAUNCH,
             NSIS_RUN_PROXY,
             NSIS_RUN_CLIENT,
+            NSIS_WARM,
             NSIS_NO_DESKTOP,
         ] {
             assert!(
@@ -2260,6 +2474,12 @@ mod tests {
         // The console programs are started hidden (a plain `Exec` opens a visible console).
         assert!(nsi.contains("lunacord-phoenix.exe' 'resume-launch' SW_HIDE"));
         assert!(nsi.contains("lunacord-phoenix.exe' 'run' SW_HIDE"));
+        assert!(nsi.contains("lunacord-phoenix.exe' 'warm-client' SW_HIDE"));
+        // Reading ahead ends the setup before anything else of it runs, the lock of a setup too.
+        let init = &nsi[nsi.find("Function .onInit").unwrap()..];
+        let warm = init.find("!insertmacro LunacordWarmClient").unwrap();
+        assert!(warm < init.find("!insertmacro LunacordOneSetup").unwrap());
+        assert!(warm < init.find("!insertmacro SetContext").unwrap());
         assert!(nsi.contains("Function .onInstFailed"));
     }
 

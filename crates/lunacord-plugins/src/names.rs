@@ -15,7 +15,9 @@
 
 use crate::state::{Bounded, Members, dispatch_data, is_one_of};
 use lunacord_core::Val;
-use std::collections::HashMap;
+use lunacord_core::route::is_preload;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 /// The most users kept.
@@ -43,8 +45,10 @@ pub const EVENTS: &[&str] = &[
     "GUILD_MEMBER_LIST_UPDATE",
     "CHANNEL_CREATE",
     "CHANNEL_UPDATE",
+    "CHANNEL_DELETE",
     "THREAD_CREATE",
     "THREAD_UPDATE",
+    "THREAD_DELETE",
     "MESSAGE_CREATE",
     "MESSAGE_UPDATE",
     "TYPING_START",
@@ -91,11 +95,40 @@ impl Who {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Role {
     /// `0xRRGGBB`; `0` is no colour of its own.
     color: u32,
     position: i64,
+    /// The hash of the role's own picture.
+    icon: Option<String>,
+    /// The permissions it gives; `None` until the gateway said.
+    permissions: Option<u64>,
+}
+
+impl Role {
+    /// Whether it lets its members manage roles.
+    fn manages(&self) -> bool {
+        self.permissions
+            .is_some_and(|mask| mask & MANAGE_ROLES != 0)
+    }
+}
+
+/// The permissions that let a member manage roles: Administrator and Manage Roles.
+const MANAGE_ROLES: u64 = 1 << 3 | 1 << 28;
+
+/// What a role's menu says of it ([`Names::role`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoleFacts {
+    pub guild: u64,
+    /// `0xRRGGBB`; `0` is no colour of its own.
+    pub color: u32,
+    /// The hash of its own picture.
+    pub icon: Option<String>,
+    /// Whether the signed-in user may manage the server's roles.
+    pub can_edit: bool,
+    /// The signed-in user.
+    pub me: Option<u64>,
 }
 
 #[derive(Debug, Default)]
@@ -111,15 +144,64 @@ struct Member {
     roles: Option<Vec<u64>>,
 }
 
+/// One thing a model knows, as the proxy tells it to a loader whose observer went in after the
+/// `READY`s ([`Names::facts`], [`Names::learn`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fact {
+    /// A signed-in account and the servers its newest `READY` named; `me`: the newest login.
+    Account {
+        id: u64,
+        servers: Vec<u64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        me: bool,
+    },
+    Server {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owner: Option<u64>,
+        /// Id, colour and position of each role.
+        roles: Vec<(u64, u32, i64)>,
+        /// The picture's hash of each role that has one.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        icons: Vec<(u64, String)>,
+        /// The permissions of each role whose permissions are known.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        permissions: Vec<(u64, u64)>,
+    },
+    Member {
+        server: u64,
+        user: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        nick: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        roles: Option<Vec<u64>>,
+    },
+    User {
+        id: u64,
+        username: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        global_name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        avatar: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        bot: bool,
+    },
+}
+
 struct State {
     users: Bounded<u64, User>,
     /// Each user's avatar hash, for the typing line's avatars (TypingTweaks, 2.3.15).
     avatars: Bounded<u64, String>,
+    /// The users that are bots.
+    bots: Bounded<u64, ()>,
     members: Bounded<(u64, u64), Member>,
     /// Who wrote each message seen (id to server and author), for the message colouring
     /// (RoleColorEverywhere, P.57).
     authors: Bounded<u64, (Option<u64>, u64)>,
     servers: HashMap<u64, Server>,
+    /// The servers each account's newest `READY` named (the account switcher connects several).
+    accounts: HashMap<u64, HashSet<u64>>,
     /// The server of each channel seen in a server's object or a channel dispatch, to place the
     /// messages of a REST history (P.57).
     channels: HashMap<u64, u64>,
@@ -127,6 +209,10 @@ struct State {
     me: Option<u64>,
     /// The nicknames ShowMeYourName wrote into the traffic, by [`ours`]: not the users' own.
     ours: Bounded<u64, ()>,
+    /// The server of the voice channel each user is in (`VOICE_STATE_UPDATE`, a server's
+    /// `voice_states`), for the channel list's voice users (RoleColorEverywhere's `voiceUsers`,
+    /// P.97).
+    voice: Bounded<u64, u64>,
 }
 
 impl Default for State {
@@ -134,12 +220,15 @@ impl Default for State {
         State {
             users: Bounded::new(USERS),
             avatars: Bounded::new(USERS),
+            bots: Bounded::new(USERS),
             members: Bounded::new(MEMBERS),
             authors: Bounded::new(AUTHORS),
             servers: HashMap::new(),
+            accounts: HashMap::new(),
             channels: HashMap::new(),
             me: None,
             ours: Bounded::new(USERS),
+            voice: Bounded::new(USERS),
         }
     }
 }
@@ -161,6 +250,10 @@ impl State {
                 self.avatars.remove(&id);
             }
             None => {}
+        }
+        // An object without the field is a person's; nobody turns from a bot into one.
+        if u.get("bot").and_then(Val::as_bool) == Some(true) {
+            self.bots.insert(id, ());
         }
         self.users.insert(
             id,
@@ -197,11 +290,23 @@ impl State {
             .and_then(|c| u32::try_from(c).ok())
             .unwrap_or(0);
         let position = r.get("position").and_then(Val::as_i64).unwrap_or(0);
-        self.servers
-            .entry(guild)
-            .or_default()
-            .roles
-            .insert(id, Role { color, position });
+        let icon = r
+            .str_at(&["icon"])
+            .filter(|h| plausible_hash(h))
+            .map(str::to_string);
+        // A string, as every permission mask Discord sends.
+        let permissions = r
+            .str_at(&["permissions"])
+            .and_then(|mask| mask.parse::<u64>().ok());
+        self.servers.entry(guild).or_default().roles.insert(
+            id,
+            Role {
+                color,
+                position,
+                icon,
+                permissions,
+            },
+        );
     }
 
     /// A server from `READY`, `GUILD_CREATE`, `GUILD_UPDATE` or a REST answer. The owner is
@@ -221,6 +326,10 @@ impl State {
                     .then_some(self.me)
                     .flatten()
             });
+        // First: `READY_SUPPLEMENTAL`'s servers have these, but neither an owner nor roles.
+        for v in g.get("voice_states").map(Val::as_list).unwrap_or(&[]) {
+            self.voice_state(Some(id), v);
+        }
         // An unavailable server says nothing about itself.
         if owner.is_none() && g.get("roles").is_none() {
             return;
@@ -249,12 +358,132 @@ impl State {
 
     fn forget_server(&mut self, id: u64) {
         self.servers.remove(&id);
+        // A voice entry of this server stays: it finds no roles and colours nothing.
         self.members.retain(|&(guild, _)| guild != id);
+        self.channels.retain(|_, guild| *guild != id);
+    }
+
+    /// A new `READY` of `account`: what was known of it goes. With no other account seen that is
+    /// everything; else its own servers only, but for those another account has too.
+    fn restart(&mut self, account: Option<u64>) {
+        let several = account.filter(|a| self.accounts.keys().any(|k| k != a));
+        let Some(account) = several else {
+            *self = State::default();
+            return;
+        };
+        let mut gone = self.accounts.remove(&account).unwrap_or_default();
+        gone.retain(|id| !self.accounts.values().any(|held| held.contains(id)));
+        for id in gone {
+            self.forget_server(id);
+        }
+    }
+
+    fn learn(&mut self, fact: &Fact) {
+        match fact {
+            Fact::Account { id, servers, me } => {
+                self.accounts
+                    .entry(*id)
+                    .or_insert_with(|| servers.iter().copied().collect());
+                if *me {
+                    self.me.get_or_insert(*id);
+                }
+            }
+            Fact::Server {
+                id,
+                owner,
+                roles,
+                icons,
+                permissions,
+            } => {
+                let server = self.servers.entry(*id).or_default();
+                server.owner = server.owner.or(*owner);
+                let icons: HashMap<_, _> = icons.iter().map(|(role, hash)| (*role, hash)).collect();
+                let permissions: HashMap<_, _> = permissions.iter().copied().collect();
+                for &(role, color, position) in roles {
+                    server.roles.entry(role).or_insert_with(|| Role {
+                        color,
+                        position,
+                        icon: icons
+                            .get(&role)
+                            .filter(|h| plausible_hash(h))
+                            .map(|h| (*h).clone()),
+                        permissions: permissions.get(&role).copied(),
+                    });
+                }
+            }
+            Fact::Member {
+                server,
+                user,
+                nick,
+                roles,
+            } => {
+                let key = (*server, *user);
+                // What the dispatches told is never pushed out by what is told here.
+                if self.members.get(&key).is_none() && self.members.is_full() {
+                    return;
+                }
+                let member = self.members.or_default(key);
+                // With its roles known the member was read whole, its nickname too.
+                if member.roles.is_none() {
+                    member.roles.clone_from(roles);
+                    if member.nick.is_none() {
+                        member.nick.clone_from(nick);
+                    }
+                }
+            }
+            Fact::User {
+                id,
+                username,
+                global_name,
+                avatar,
+                bot,
+            } => {
+                if self.users.get(id).is_some() || self.users.is_full() {
+                    return;
+                }
+                self.users.insert(
+                    *id,
+                    User {
+                        username: username.clone(),
+                        global_name: global_name.clone(),
+                    },
+                );
+                if let Some(hash) = avatar.as_ref().filter(|h| plausible_hash(h)) {
+                    self.avatars.insert(*id, hash.clone());
+                }
+                if *bot {
+                    self.bots.insert(*id, ());
+                }
+            }
+        }
+    }
+
+    /// One voice state: `user_id` is in a channel of `guild` (the state's own `guild_id` first),
+    /// or left voice there when its `channel_id` is null: a server they joined since stays. A
+    /// state of a call (no server) says nothing about servers.
+    fn voice_state(&mut self, guild: Option<u64>, v: &Val) {
+        let Some(user) = v.id_at(&["user_id"]) else {
+            return;
+        };
+        let Some(guild) = v.id_at(&["guild_id"]).or(guild) else {
+            return;
+        };
+        if v.id_at(&["channel_id"]).is_some() {
+            self.voice.insert(user, guild);
+        } else if self.voice.get(&user) == Some(&guild) {
+            self.voice.remove(&user);
+        }
     }
 
     fn observe(&mut self, name: &str, d: &Val) {
         if name == "READY" {
-            *self = State::default();
+            let account = d.id_at(&["user", "id"]);
+            self.restart(account);
+            if let Some(account) = account {
+                let guilds = d.get("guilds").map(Val::as_list).unwrap_or(&[]);
+                let ids = guilds.iter().filter_map(|g| g.id_at(&["id"])).collect();
+                self.accounts.insert(account, ids);
+            }
             if let Some(u) = d.get("user") {
                 self.user(u);
                 self.me = u.id_at(&["id"]);
@@ -279,6 +508,8 @@ impl State {
                 // `unavailable` is an outage, not a leave: keep what is known.
                 if d.get("unavailable").and_then(Val::as_bool) != Some(true)
                     && let Some(id) = d.id_at(&["id"])
+                    // Where two accounts have it, one of them left: the other's stays.
+                    && self.accounts.values().filter(|held| held.contains(&id)).count() < 2
                 {
                     self.forget_server(id);
                 }
@@ -286,6 +517,11 @@ impl State {
             "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "THREAD_CREATE" | "THREAD_UPDATE" => {
                 if let (Some(channel), Some(guild)) = (d.id_at(&["id"]), d.id_at(&["guild_id"])) {
                     self.channels.insert(channel, guild);
+                }
+            }
+            "CHANNEL_DELETE" | "THREAD_DELETE" => {
+                if let Some(channel) = d.id_at(&["id"]) {
+                    self.channels.remove(&channel);
                 }
             }
             "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" => {
@@ -298,6 +534,12 @@ impl State {
                     && let Some(server) = self.servers.get_mut(&guild)
                 {
                     server.roles.remove(&role);
+                    // Its members lose it too, and no dispatch says so for each of them.
+                    for (&(of, _), member) in self.members.iter_mut() {
+                        if let Some(roles) = member.roles.as_mut().filter(|_| of == guild) {
+                            roles.retain(|&own| own != role);
+                        }
+                    }
                 }
             }
             "GUILD_MEMBER_REMOVE" => {
@@ -326,6 +568,7 @@ impl State {
                     }
                 }
             }
+            "VOICE_STATE_UPDATE" => self.voice_state(None, d),
             "PRESENCE_UPDATE" | "RELATIONSHIP_ADD" => {
                 // A presence's user is often only an id; `user` learns nothing then.
                 if let Some(u) = d.get("user") {
@@ -377,6 +620,67 @@ impl Names {
         }
     }
 
+    /// Everything known of accounts, servers, members and users, for another process's model
+    /// ([`Names::learn`]): the accounts first, so that a `READY` coming in between clears only its
+    /// own account's servers there. Nicknames are the users' own, not ShowMeYourName's.
+    pub fn facts(&self) -> Vec<Fact> {
+        let state = self.lock();
+        let accounts = state.accounts.iter().map(|(&id, servers)| Fact::Account {
+            id,
+            servers: servers.iter().copied().collect(),
+            me: state.me == Some(id),
+        });
+        let servers = state.servers.iter().map(|(&id, server)| Fact::Server {
+            id,
+            owner: server.owner,
+            roles: server
+                .roles
+                .iter()
+                .map(|(&role, r)| (role, r.color, r.position))
+                .collect(),
+            icons: server
+                .roles
+                .iter()
+                .filter_map(|(&role, r)| Some((role, r.icon.clone()?)))
+                .collect(),
+            permissions: server
+                .roles
+                .iter()
+                .filter_map(|(&role, r)| Some((role, r.permissions?)))
+                .collect(),
+        });
+        let members = state
+            .members
+            .oldest_first()
+            .map(|(&(server, user), m)| Fact::Member {
+                server,
+                user,
+                nick: m.nick.clone(),
+                roles: m.roles.clone(),
+            });
+        let users = state.users.oldest_first().map(|(&id, u)| Fact::User {
+            id,
+            username: u.username.clone(),
+            global_name: u.global_name.clone(),
+            avatar: state.avatars.get(&id).cloned(),
+            bot: state.bots.get(&id).is_some(),
+        });
+        accounts
+            .chain(servers)
+            .chain(members)
+            .chain(users)
+            .collect()
+    }
+
+    /// Takes [`Names::facts`] of another process's model. It only fills gaps: what the dispatches
+    /// told here stays.
+    pub fn learn(&self, facts: &[Fact]) {
+        let mut state = self.lock();
+        for fact in facts {
+            state.learn(fact);
+        }
+    }
+
     /// What `user` is called, on server `guild` (its nickname there) or anywhere (`None`).
     /// `None` when the user was never seen.
     pub fn who(&self, guild: Option<u64>, user: u64) -> Option<Who> {
@@ -394,6 +698,36 @@ impl Names {
         self.lock().avatars.get(&user).cloned()
     }
 
+    /// Whether `user` has any of `roles` on `guild`; `false` while their roles are not known.
+    pub fn has_any_role(&self, guild: u64, user: u64, roles: &[u64]) -> bool {
+        let state = self.lock();
+        let own = state.members.get(&(guild, user));
+        own.and_then(|m| m.roles.as_ref())
+            .is_some_and(|own| own.iter().any(|role| roles.contains(role)))
+    }
+
+    /// Everything `user`'s own roles on `guild` permit together (not `@everyone`'s, nor an
+    /// owner's rights). `None` while their roles, or what one of the roles permits, are not known.
+    pub fn permissions(&self, guild: u64, user: u64) -> Option<u64> {
+        let state = self.lock();
+        let roles = state.members.get(&(guild, user))?.roles.as_ref()?;
+        let server = state.servers.get(&guild)?;
+        roles
+            .iter()
+            // The server's id is its `@everyone` role.
+            .filter(|&&id| id != guild)
+            .try_fold(0, |all, id| Some(all | server.roles.get(id)?.permissions?))
+    }
+
+    /// Whether `user` is a bot; `None` for a user never seen.
+    pub fn is_bot(&self, user: u64) -> Option<bool> {
+        let state = self.lock();
+        state
+            .users
+            .get(&user)
+            .map(|_| state.bots.get(&user).is_some())
+    }
+
     /// The colour of `user`'s highest role on `guild` that has one, as `0xRRGGBB`; `None` when
     /// none of their roles has a colour, or their roles are not known.
     pub fn role_color(&self, guild: u64, user: u64) -> Option<u32> {
@@ -407,6 +741,12 @@ impl Names {
             // Highest position first; equal positions: the lower id is higher, as Discord sorts.
             .max_by_key(|&(position, id, _)| (position, std::cmp::Reverse(id)))
             .map(|(_, _, color)| color)
+    }
+
+    /// The server of the voice channel `user` is in; `None` when they are in none, in a call, or
+    /// were never seen in voice (P.97).
+    pub fn voice_guild(&self, user: u64) -> Option<u64> {
+        self.lock().voice.get(&user).copied()
     }
 
     /// The colour of role `role` on server `guild`, as `0xRRGGBB`; `None` for a role with no
@@ -428,6 +768,45 @@ impl Names {
             .find_map(|server| server.roles.get(&role))
             .map(|r| r.color)
             .filter(|&color| color != 0)
+    }
+
+    /// What a menu on role `role` needs to know, whichever server it belongs to; `None` for a role
+    /// never seen (BetterRoleContext). `shown` picks the accounts on screen from the signed-in
+    /// ones; it is asked only with several, and an empty answer is the newest login's.
+    pub fn role(
+        &self,
+        role: u64,
+        shown: impl FnOnce(&BTreeSet<u64>) -> Vec<u64>,
+    ) -> Option<RoleFacts> {
+        let known: BTreeSet<u64> = self.lock().accounts.keys().copied().collect();
+        let on_screen = (known.len() > 1)
+            .then(|| shown(&known))
+            .and_then(|accounts| accounts.first().copied());
+        let state = self.lock();
+        let me = on_screen.or(state.me);
+        let (&guild, server) = state
+            .servers
+            .iter()
+            .find(|(_, server)| server.roles.contains_key(&role))?;
+        let own = &server.roles[&role];
+        let can_edit = me.is_some_and(|me| {
+            let manages = |id: &u64| server.roles.get(id).is_some_and(Role::manages);
+            // The server's id is its `@everyone` role.
+            server.owner == Some(me)
+                || manages(&guild)
+                || state
+                    .members
+                    .get(&(guild, me))
+                    .and_then(|m| m.roles.as_ref())
+                    .is_some_and(|roles| roles.iter().any(manages))
+        });
+        Some(RoleFacts {
+            guild,
+            color: own.color,
+            icon: own.icon.clone(),
+            can_edit,
+            me,
+        })
     }
 
     /// What the model knows of role `role`, for a log line: `"colour"`, `"known, no colour"`, or
@@ -504,6 +883,11 @@ impl Names {
         self.lock().owner_only(guild, owner);
     }
 
+    /// The server `channel` (or a thread) is in; `None` for a DM or a channel not seen.
+    pub fn server_of(&self, channel: u64) -> Option<u64> {
+        self.lock().channels.get(&channel).copied()
+    }
+
     /// Whether `user` owns server `guild`; `false` when the owner is not known.
     pub fn is_owner(&self, guild: u64, user: u64) -> bool {
         self.owner(guild) == Some(user)
@@ -525,8 +909,11 @@ impl Names {
 
     /// Whether [`Names::observe_rest`] reads this REST answer: a server (`GET /guilds/{id}`), the
     /// signed-in user's servers (`GET /users/@me/guilds`) or a channel's message history
-    /// (`GET /channels/{id}/messages`, for the authors).
+    /// (`GET /channels/{id}/messages`, for the authors), and the last messages of private channels.
     pub fn reads_rest(method: &str, route: &str) -> bool {
+        if is_preload(method, route) {
+            return true;
+        }
         method == "GET"
             && (guild_route(route).is_some()
                 || is_my_guilds(route)
@@ -536,6 +923,15 @@ impl Names {
     /// Reads a REST answer for [`Names::reads_rest`]: the last resort for a server whose owner the
     /// gateway never told.
     pub fn observe_rest(&self, method: &str, route: &str, body: &Val) {
+        if is_preload(method, route) {
+            let mut state = self.lock();
+            for m in body.as_list() {
+                if let (Some(id), Some(author)) = (m.id_at(&["id"]), m.id_at(&["author", "id"])) {
+                    state.authors.insert(id, (None, author));
+                }
+            }
+            return;
+        }
         if method != "GET" {
             return;
         }
@@ -605,7 +1001,7 @@ fn ours(nick: &str) -> u64 {
 
 /// An avatar hash as Discord writes one: 32 hex digits, `a_` first when animated. Anything else
 /// is never put into a CDN address.
-fn plausible_hash(hash: &str) -> bool {
+pub(crate) fn plausible_hash(hash: &str) -> bool {
     let hex = hash.strip_prefix("a_").unwrap_or(hash);
     hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -620,6 +1016,115 @@ pub fn shared_names() -> Arc<Names> {
 mod tests {
     use super::*;
     use crate::testutil::j;
+
+    #[test]
+    fn a_roles_facts_are_its_colour_its_picture_and_whether_you_may_edit_it() {
+        const HASH: &str = "0123456789abcdef0123456789abcdef";
+        let ready = |mine: &str, owner: &str| {
+            j(&format!(
+                r#"{{"user":{{"id":"7","username":"me"}},"guilds":[{{"id":"10","owner_id":"{owner}",
+                   "roles":[{{"id":"10","color":0,"permissions":"1024"}},
+                            {{"id":"1","color":255,"icon":"{HASH}","permissions":"0"}},
+                            {{"id":"2","color":0,"icon":"../x","permissions":"268435456"}}],
+                   "members":[{{"user":{{"id":"7","username":"me"}},"roles":[{mine}]}}]}}]}}"#
+            ))
+        };
+        let names = Names::default();
+        names.observe("READY", &ready("\"1\"", "8"));
+        let facts = names.role(1, |_| Vec::new()).unwrap();
+        assert_eq!((facts.guild, facts.color), (10, 255));
+        assert_eq!(facts.icon.as_deref(), Some(HASH));
+        assert!(!facts.can_edit);
+        assert_eq!(
+            names.role(2, |_| Vec::new()).unwrap().icon,
+            None,
+            "not a hash"
+        );
+        assert_eq!(names.role(3, |_| Vec::new()), None);
+        // A role with Manage Roles, or the server's owner.
+        names.observe("READY", &ready("\"1\",\"2\"", "8"));
+        assert!(names.role(1, |_| Vec::new()).unwrap().can_edit);
+        names.observe("READY", &ready("", "7"));
+        assert!(names.role(1, |_| Vec::new()).unwrap().can_edit);
+        // Another process's model is told the same.
+        names.observe("READY", &ready("\"2\"", "8"));
+        let late = Names::default();
+        let told = serde_json::to_string(&names.facts()).unwrap();
+        late.learn(&serde_json::from_str::<Vec<Fact>>(&told).unwrap());
+        assert_eq!(late.role(1, |_| Vec::new()), names.role(1, |_| Vec::new()));
+        assert!(late.role(1, |_| Vec::new()).unwrap().can_edit);
+    }
+
+    #[test]
+    fn a_members_permissions_are_known_whole_or_not_at_all() {
+        let names = Names::default();
+        names.observe(
+            "GUILD_CREATE",
+            &j(
+                r#"{"id":"10","owner_id":"1","roles":[{"id":"10","permissions":"8"},
+               {"id":"11","permissions":"2"},{"id":"12","permissions":"8192"},{"id":"13"}],
+               "members":[{"user":{"id":"1","username":"a"},"roles":["11","12"]},
+                          {"user":{"id":"2","username":"b","bot":true},"roles":["11","14"]},
+                          {"user":{"id":"3","username":"c"},"roles":["13"]},
+                          {"user":{"id":"4","username":"d"},"roles":[]}]}"#,
+            ),
+        );
+        assert_eq!(names.permissions(10, 1), Some(8194));
+        assert_eq!(names.permissions(10, 2), None, "a role never seen");
+        assert_eq!(names.permissions(10, 3), None, "a role that said nothing");
+        assert_eq!(names.permissions(10, 4), Some(0), "not @everyone's");
+        assert_eq!(names.permissions(10, 5), None);
+        assert_eq!(names.permissions(11, 1), None);
+        assert_eq!(
+            (names.is_bot(1), names.is_bot(2)),
+            (Some(false), Some(true))
+        );
+        assert_eq!(names.is_bot(5), None);
+        // Another process's model is told the same.
+        let late = Names::default();
+        let told = serde_json::to_string(&names.facts()).unwrap();
+        late.learn(&serde_json::from_str::<Vec<Fact>>(&told).unwrap());
+        assert_eq!(late.permissions(10, 1), Some(8194));
+        assert_eq!(late.permissions(10, 3), None);
+        assert_eq!(late.is_bot(2), Some(true));
+        // A deleted role is nobody's.
+        names.observe(
+            "GUILD_ROLE_DELETE",
+            &j(r#"{"guild_id":"10","role_id":"12"}"#),
+        );
+        assert_eq!(names.permissions(10, 1), Some(2));
+    }
+
+    #[test]
+    fn with_several_accounts_the_one_on_screen_may_edit_a_role_or_not() {
+        let names = Names::default();
+        let ready = |me: u64, guilds: &str| {
+            j(&format!(
+                r#"{{"user":{{"id":"{me}"}},"guilds":[{guilds}]}}"#
+            ))
+        };
+        let server = r#"{"id":"10","owner_id":"7","roles":[{"id":"1","permissions":"0"}]}"#;
+        names.observe("READY", &ready(7, server));
+        names.observe("READY", &ready(8, server));
+        let of = |shown: Vec<u64>| {
+            let facts = names.role(1, |known| {
+                assert_eq!(known.iter().copied().collect::<Vec<_>>(), [7, 8]);
+                shown
+            });
+            facts.map(|f| (f.me, f.can_edit)).unwrap()
+        };
+        assert_eq!(
+            of(vec![7]),
+            (Some(7), true),
+            "the owner, not the last to log in"
+        );
+        assert_eq!(of(vec![8]), (Some(8), false));
+        assert_eq!(
+            of(vec![]),
+            (Some(8), false),
+            "nobody knows: the newest login"
+        );
+    }
 
     const G: u64 = 100_000_000_000_000_001;
     const ALICE: u64 = 200_000_000_000_000_001;
@@ -636,6 +1141,148 @@ mod tests {
                  "members":[{{"user":{{"id":"{BOB}","username":"bob","global_name":null}},
                               "nick":"Bobby","roles":["301","302","303"]}}]}}]}}"#
         ))
+    }
+
+    /// A `READY` of `user`, with each server's id, owned by that user, one coloured role with the
+    /// server's id plus one and `user` holding it.
+    fn ready_of(user: u64, servers: &[u64]) -> Val {
+        let servers: Vec<String> = servers
+            .iter()
+            .map(|g| {
+                format!(
+                    r#"{{"id":"{g}","owner_id":"{user}","channels":[{{"id":"{channel}"}}],
+                    "roles":[{{"id":"{role}","color":255,"position":1}}],
+                    "members":[{{"user":{{"id":"{user}","username":"u"}},"roles":["{role}"]}}]}}"#,
+                    role = g + 1,
+                    channel = g + 2,
+                )
+            })
+            .collect();
+        j(&format!(
+            r#"{{"user":{{"id":"{user}","username":"u"}},"guilds":[{}]}}"#,
+            servers.join(",")
+        ))
+    }
+
+    #[test]
+    fn channels_that_are_gone_are_forgotten() {
+        let names = Names::default();
+        names.observe("READY", &ready());
+        let known = || names.lock().channels.len();
+        let before = known();
+        for id in 1000..1100 {
+            let d = j(&format!(r#"{{"id":"{id}","guild_id":"{G}","type":11}}"#));
+            names.observe("THREAD_CREATE", &d);
+            assert_eq!(known(), before + 1);
+            names.observe("THREAD_DELETE", &d);
+        }
+        for id in 2000..2100 {
+            names.observe(
+                "GUILD_CREATE",
+                &j(&format!(
+                    r#"{{"id":"{id}","owner_id":"1","roles":[],"channels":[{{"id":"1{id}"}}]}}"#
+                )),
+            );
+            names.observe("GUILD_DELETE", &j(&format!(r#"{{"id":"{id}"}}"#)));
+        }
+        assert_eq!(known(), before);
+    }
+
+    #[test]
+    fn a_second_accounts_ready_keeps_the_first_accounts_servers() {
+        let names = Names::default();
+        names.observe("READY", &ready_of(ALICE, &[10, 20]));
+        names.observe("READY", &ready_of(BOB, &[30]));
+        assert_eq!(names.role_color_anywhere(11), Some(255));
+        assert_eq!(names.role_color_anywhere(31), Some(255));
+        assert_eq!(names.role_color(10, ALICE), Some(255));
+        assert_eq!(names.owner(10), Some(ALICE));
+        assert_eq!(names.owner(30), Some(BOB));
+    }
+
+    #[test]
+    fn a_model_that_missed_both_readys_learns_both_accounts_from_another() {
+        let told = Names::default();
+        told.observe("READY", &ready());
+        told.observe("READY", &ready_of(BOB, &[30]));
+        let late = Names::default();
+        late.learn(&told.facts());
+        assert_eq!(late.who(Some(G), BOB).unwrap().shown(), "Bobby");
+        assert_eq!(late.role_color(G, BOB), Some(0x0000ff));
+        assert_eq!(late.owner(G), Some(BOB));
+        assert_eq!(late.role_color_anywhere(31), Some(255));
+        assert_eq!(late.owner(30), Some(BOB));
+        assert_eq!(late.who(None, ALICE).unwrap().shown(), "Alice");
+        // The accounts came too: one's new login leaves the other's servers.
+        late.observe("READY", &ready_of(BOB, &[40]));
+        assert_eq!(late.role_color(G, BOB), Some(0x0000ff));
+        assert_eq!(late.owner(30), None);
+        assert_eq!(late.owner(40), Some(BOB));
+    }
+
+    #[test]
+    fn learning_fills_gaps_only() {
+        let told = Names::default();
+        told.observe("READY", &ready());
+        let names = Names::default();
+        names.observe(
+            "GUILD_MEMBER_UPDATE",
+            &j(&format!(
+                r#"{{"guild_id":"{G}","user":{{"id":"{BOB}","username":"new"}},"nick":null,"roles":["301"]}}"#
+            )),
+        );
+        names.observe(
+            "GUILD_ROLE_UPDATE",
+            &j(&format!(
+                r#"{{"guild_id":"{G}","role":{{"id":"301","color":65280,"position":2}}}}"#
+            )),
+        );
+        names.learn(&told.facts());
+        assert_eq!(names.who(Some(G), BOB).unwrap().shown(), "new");
+        assert_eq!(names.role_color(G, BOB), Some(0x00ff00));
+        // The rest of the server came from the other model.
+        assert_eq!(names.role_color_of(G, 302), Some(0x0000ff));
+        assert_eq!(names.owner(G), Some(BOB));
+    }
+
+    #[test]
+    fn a_new_ready_of_an_account_drops_that_accounts_old_servers_only() {
+        let names = Names::default();
+        names.observe("READY", &ready_of(ALICE, &[10, 20]));
+        names.observe("READY", &ready_of(BOB, &[20, 30]));
+        names.observe("READY", &ready_of(ALICE, &[40]));
+        assert_eq!(names.owner(10), None);
+        assert_eq!(names.role_color(10, ALICE), None);
+        assert_eq!(names.role_color_anywhere(11), None);
+        // 20 is the other account's too: it stays.
+        assert_eq!(names.role_color_anywhere(21), Some(255));
+        assert_eq!(names.role_color_anywhere(31), Some(255));
+        assert_eq!(names.role_color_anywhere(41), Some(255));
+    }
+
+    #[test]
+    fn a_server_both_accounts_have_outlives_one_of_them_leaving_it() {
+        let names = Names::default();
+        names.observe("READY", &ready_of(ALICE, &[20]));
+        names.observe("READY", &ready_of(BOB, &[20, 30]));
+        names.observe("GUILD_DELETE", &j(r#"{"id":"20"}"#));
+        assert_eq!(names.role_color_anywhere(21), Some(255));
+        names.observe("GUILD_DELETE", &j(r#"{"id":"30"}"#));
+        assert_eq!(names.role_color_anywhere(31), None);
+    }
+
+    #[test]
+    fn one_accounts_new_ready_starts_over() {
+        let names = Names::default();
+        names.observe("READY", &ready_of(ALICE, &[10]));
+        names.observe(
+            "GUILD_CREATE",
+            &j(r#"{"id":"50","owner_id":"1","roles":[]}"#),
+        );
+        names.observe("READY", &ready_of(ALICE, &[20]));
+        assert_eq!(names.owner(10), None);
+        assert_eq!(names.owner(50), None);
+        assert_eq!(names.owner(20), Some(ALICE));
     }
 
     #[test]
@@ -764,6 +1411,45 @@ mod tests {
         names.observe("MESSAGE_CREATE", &user("null"));
         assert_eq!(names.avatar(ALICE), None, "null is the default avatar");
         assert_eq!(names.avatar(BOB), None);
+    }
+
+    #[test]
+    fn the_supplemental_readys_voice_states_are_learned() {
+        let names = Names::default();
+        names.observe("READY", &ready());
+        names.observe(
+            "READY_SUPPLEMENTAL",
+            &j(&format!(
+                r#"{{"guilds":[{{"id":"{G}","voice_states":[
+                    {{"user_id":"{BOB}","channel_id":"77"}}]}}]}}"#
+            )),
+        );
+        assert_eq!(names.voice_guild(BOB), Some(G));
+        assert_eq!(names.owner(G), Some(BOB), "the rest of the server stays");
+    }
+
+    #[test]
+    fn leaving_a_server_forgets_that_servers_voice_only() {
+        let names = Names::default();
+        let state = |guild: &str, channel: &str| {
+            names.observe(
+                "VOICE_STATE_UPDATE",
+                &j(&format!(
+                    r#"{{"user_id":"{BOB}","guild_id":{guild},"channel_id":{channel}}}"#
+                )),
+            );
+            names.voice_guild(BOB)
+        };
+        assert_eq!(state("\"10\"", "\"77\""), Some(10));
+        assert_eq!(state("\"20\"", "null"), Some(10), "another server's leave");
+        assert_eq!(state("null", "\"78\""), Some(10), "a call");
+        assert_eq!(state("\"20\"", "\"79\""), Some(20), "moved");
+        assert_eq!(
+            state("\"10\"", "null"),
+            Some(20),
+            "the old one's late leave"
+        );
+        assert_eq!(state("\"20\"", "null"), None);
     }
 
     #[test]

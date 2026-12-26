@@ -4,9 +4,7 @@
 
 use crate::ipc::{self, Msg, Read1};
 use lunacord_plugins::state::Bounded;
-use lunacord_plugins::who_reacted::{
-    Emoji, MAX_AVATARS, MAX_NAME, MAX_REACTIONS, Shown, TICK_MS, WAIT,
-};
+use lunacord_plugins::who_reacted::{Emoji, MAX_AVATARS, MAX_NAME, MAX_REACTIONS, Shown, WAIT};
 use std::io::{BufReader, Read, Write};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
@@ -15,14 +13,29 @@ use std::time::{Duration, Instant};
 const ROWS: usize = 256;
 const TIMEOUT: Duration = Duration::from_secs(2);
 const RETRY: Duration = Duration::from_secs(5);
-pub const REFRESH: Duration = Duration::from_millis(TICK_MS);
+/// The pause of a reaction button after a request that failed.
+const FAILED: Duration = Duration::from_secs(1);
+/// How often a reaction button that waits for faces looks again.
+pub const REFRESH: Duration = Duration::from_millis(200);
+/// The same for the line under a message, where each look draws the view again.
+const LINE_REFRESH: Duration = Duration::from_millis(750);
+/// How long a complete answer is taken as current.
+const SETTLED: Duration = Duration::from_millis(1500);
+/// How long a reaction button asks about a message the proxy has not seen. The client draws a
+/// channel from its own cache first; the history that tells the proxy comes a moment later, and
+/// a button whose reactions it does not change is not drawn again.
+const HISTORY: Duration = Duration::from_secs(10);
 
 type Snapshot = (Vec<Shown>, bool);
 type Request = (u64, Instant);
+/// Asks for a message's row to be drawn again at a time.
+pub type Redraw = fn(u64, Instant);
 
 #[derive(Default)]
 struct Row {
     shown: Vec<Shown>,
+    /// The proxy has known reactions of this message.
+    known: bool,
     /// A series of partial answers has one deadline, not a new one on every draw.
     pending_until: Option<Instant>,
     asked: Option<Instant>,
@@ -32,15 +45,18 @@ struct Row {
 pub struct Remote {
     rows: Mutex<Bounded<u64, Row>>,
     send: SyncSender<Request>,
+    /// For a row that is drawn once and asks for no frames of its own.
+    redraw: Option<Redraw>,
 }
 
 impl Remote {
-    fn new() -> (Self, Receiver<Request>) {
+    fn new(redraw: Option<Redraw>) -> (Self, Receiver<Request>) {
         let (send, requests) = sync_channel(ROWS);
         (
             Self {
                 rows: Mutex::new(Bounded::new(ROWS)),
                 send,
+                redraw,
             },
             requests,
         )
@@ -57,11 +73,17 @@ impl Remote {
             row.pending_until = None;
             row.next = Some(now + RETRY);
         }
-        if row.asked.is_none()
-            && row.next.is_none_or(|at| now >= at)
-            && self.send.try_send((message, now)).is_ok()
-        {
-            row.asked = Some(now);
+        if row.asked.is_none() {
+            match (row.next.filter(|at| now < *at), self.redraw) {
+                (None, _) => {
+                    if self.send.try_send((message, now)).is_ok() {
+                        row.asked = Some(now);
+                    }
+                }
+                // Too soon to ask, but this draw may be for a reaction just added: look again.
+                (Some(at), Some(redraw)) => redraw(message, at),
+                (Some(_), None) => {}
+            }
         }
         let waiting = row.asked.map_or(row.pending_until.is_some(), |at| {
             now.duration_since(at) < TIMEOUT
@@ -75,25 +97,51 @@ impl Remote {
             return;
         };
         row.asked = None;
+        let before = row.shown.clone();
+        let soon = match self.redraw {
+            Some(_) => LINE_REFRESH / 2,
+            None => REFRESH / 2,
+        };
         let delay = if let Some((shown, pending)) = answer {
             row.shown = shown;
+            if !row.known && (pending || !row.shown.is_empty()) {
+                row.known = true;
+                row.pending_until = None;
+            }
             if pending {
                 row.pending_until.get_or_insert(at + WAIT);
-                REFRESH / 2
+                soon
+            } else if !row.known && self.redraw.is_none() {
+                // A button is drawn for a reaction, so there is one to be told about.
+                row.pending_until.get_or_insert(at + HISTORY);
+                soon
             } else {
                 row.pending_until = None;
-                REFRESH * 2
+                SETTLED
             }
+        } else if self.redraw.is_none() {
+            // Nothing else draws a button again: it goes on asking, at a pause.
+            row.pending_until.get_or_insert(at + WAIT);
+            FAILED
         } else {
             row.pending_until = None;
             row.shown.clear();
             RETRY
         };
-        row.next = Some(now + delay);
+        let next = now + delay;
+        row.next = Some(next);
+        if let Some(redraw) = self.redraw {
+            if row.shown != before {
+                redraw(message, now);
+            }
+            if row.pending_until.is_some() {
+                redraw(message, next);
+            }
+        }
     }
 
-    pub fn start() -> Option<Arc<Self>> {
-        let (remote, requests) = Self::new();
+    pub fn start(redraw: Option<Redraw>) -> Option<Arc<Self>> {
+        let (remote, requests) = Self::new(redraw);
         let remote = Arc::new(remote);
         let worker = Arc::downgrade(&remote);
         std::thread::Builder::new()
@@ -129,10 +177,18 @@ impl Remote {
 }
 
 fn connect() -> std::io::Result<impl Read + Write> {
-    let stream = crate::pipe::connect(&crate::pipe::current_pipe_name()?)?;
-    stream.set_read_timeout(Some(TIMEOUT))?;
-    stream.set_write_timeout(Some(TIMEOUT))?;
-    Ok(stream)
+    let name = crate::pipe::current_pipe_name()?;
+    // A Windows pipe file has no timeouts: a stuck proxy holds this worker only, and the rows
+    // stop waiting for it by themselves.
+    #[cfg(windows)]
+    return crate::pipe::connect_waiting(&name);
+    #[cfg(not(windows))]
+    {
+        let stream = crate::pipe::connect(&name)?;
+        stream.set_read_timeout(Some(TIMEOUT))?;
+        stream.set_write_timeout(Some(TIMEOUT))?;
+        Ok(stream)
+    }
 }
 
 fn ask(stream: &mut BufReader<impl Read + Write>, message: u64) -> Option<Snapshot> {
@@ -180,7 +236,7 @@ mod tests {
 
     #[test]
     fn who_reacted_coalesces_draws_keeps_partial_results_and_refreshes_removals() {
-        let (remote, requests) = Remote::new();
+        let (remote, requests) = Remote::new(None);
         let start = Instant::now();
         let shown = vec![Shown {
             emoji: Emoji {
@@ -208,7 +264,7 @@ mod tests {
         );
         assert_eq!(remote.show(2, next + REFRESH), Some((shown.clone(), false)));
         assert!(requests.try_recv().is_err());
-        let later = next + 3 * REFRESH;
+        let later = next + SETTLED;
         assert_eq!(remote.show(2, later), Some((shown, true)));
         remote.answer(requests.try_recv().unwrap(), Some((vec![], false)), later);
         assert_eq!(remote.show(2, later + REFRESH), None);
@@ -216,7 +272,7 @@ mod tests {
 
     #[test]
     fn who_reacted_caps_pending_draws_and_does_not_wait_on_a_full_or_closed_queue() {
-        let (remote, requests) = Remote::new();
+        let (remote, requests) = Remote::new(None);
         let now = Instant::now();
         remote.show(1, now);
         remote.answer(requests.try_recv().unwrap(), Some((vec![], true)), now);
@@ -224,7 +280,7 @@ mod tests {
         remote.show(2, now);
         assert_eq!(remote.show(2, now + TIMEOUT), None);
         remote.answer(requests.try_recv().unwrap(), None, now);
-        assert_eq!(remote.show(2, now + REFRESH), None);
+        assert_eq!(remote.show(2, now + REFRESH), Some((vec![], true)));
         assert!(requests.try_recv().is_err());
         for id in 3..(3 + 2 * ROWS as u64) {
             remote.show(id, now);
@@ -233,6 +289,72 @@ mod tests {
         assert_eq!(requests.try_iter().count(), ROWS);
         drop(requests);
         assert_eq!(remote.show(9, now + RETRY), None);
+    }
+
+    /// The row under a message asks for no frames: it is drawn again when the answer changes,
+    /// while it is pending, and once more after a draw that came too soon to ask.
+    #[test]
+    fn who_reacted_redraws_a_row_only_when_there_is_something_new() {
+        static ASKED: Mutex<Vec<(u64, Instant)>> = Mutex::new(Vec::new());
+        fn redraw(message: u64, at: Instant) {
+            ASKED.lock().unwrap().push((message, at));
+        }
+        let taken = || std::mem::take(&mut *ASKED.lock().unwrap());
+        let (remote, requests) = Remote::new(Some(redraw));
+        let start = Instant::now();
+        let shown = vec![Shown {
+            emoji: Emoji {
+                name: "party".into(),
+                id: Some(7),
+                animated: false,
+            },
+            count: 1,
+            avatars: vec![(1, None)],
+            more: 0,
+        }];
+        remote.show(2, start);
+        remote.answer(requests.try_recv().unwrap(), Some((vec![], true)), start);
+        let next = start + LINE_REFRESH / 2;
+        assert_eq!(taken(), [(2, next)], "pending: look again");
+        remote.show(2, next);
+        remote.answer(
+            requests.try_recv().unwrap(),
+            Some((shown.clone(), false)),
+            next,
+        );
+        assert_eq!(taken(), [(2, next)], "the faces came");
+        assert_eq!(remote.show(2, next), Some((shown.clone(), false)));
+        assert_eq!(taken(), [(2, next + SETTLED)], "too soon to ask");
+        let later = next + SETTLED;
+        remote.show(2, later);
+        remote.answer(requests.try_recv().unwrap(), Some((shown, false)), later);
+        assert!(taken().is_empty(), "nothing new: it rests");
+    }
+
+    /// A channel drawn from the client's cache: its history reaches the proxy after the draw.
+    #[test]
+    fn who_reacted_asks_again_until_the_history_tells_the_proxy_of_the_message() {
+        let (remote, requests) = Remote::new(None);
+        let start = Instant::now();
+        assert_eq!(remote.show(2, start), Some((vec![], true)));
+        remote.answer(requests.try_recv().unwrap(), Some((vec![], false)), start);
+        let next = start + REFRESH;
+        assert_eq!(remote.show(2, next), Some((vec![], true)));
+        remote.answer(requests.try_recv().unwrap(), Some((vec![], true)), next);
+        // Known now: its lookup has the whole wait, not what is left of the first one.
+        let later = start + HISTORY + REFRESH;
+        assert_eq!(remote.show(2, later), Some((vec![], true)));
+        // One the proxy never hears of is given up.
+        remote.show(3, start);
+        while let Ok(request) = requests.try_recv() {
+            remote.answer(request, Some((vec![], false)), start);
+        }
+        assert_eq!(remote.show(3, start + HISTORY), None);
+        // A row of its own is drawn for every message, with reactions or not: it does not wait.
+        let (rows, requests) = Remote::new(Some(|_, _| {}));
+        rows.show(2, start);
+        rows.answer(requests.try_recv().unwrap(), Some((vec![], false)), start);
+        assert_eq!(rows.show(2, next), None);
     }
 
     struct Pipe<'a> {

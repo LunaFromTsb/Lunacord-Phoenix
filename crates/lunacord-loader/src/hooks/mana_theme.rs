@@ -166,6 +166,15 @@ impl Shape {
             && (l.gradient_tag < l.colors_ref || l.gradient_tag >= l.colors_ref + 16)
             && (l.gradient_tag < l.pre_filter || l.gradient_tag >= l.pre_filter + 16)
             && (l.gradient_tag < l.theme_ref || l.gradient_tag >= l.theme_ref + 16)
+            && l.other_arc.is_none_or(|at| {
+                fits(at, 8)
+                    && at.is_multiple_of(8)
+                    && !(at..at + 8).contains(&l.gradient_tag)
+                    && !(at..at + 8).contains(&l.base_theme)
+                    && [l.theme_ref, l.colors_ref, l.pre_filter]
+                        .iter()
+                        .all(|&r| at + 8 <= r || at >= r + 16)
+            })
             && (0x10..0x200).contains(&l.arc_theme_colors)
             && (0x10..0x200).contains(&l.arc_colors_data);
         if ok {
@@ -198,6 +207,54 @@ pub struct Palette {
     tint: Option<TintSlots>,
     /// The surfaces the theme sets no colour for, derived from its background.
     surfaces: Option<Surfaces>,
+    /// The panels made translucent for what moves behind the client ([`crate::backdrop`]).
+    veil: Option<Veil>,
+    /// The slots of the colours the effects are drawn in: the chat, the bars, the accent.
+    noted: Option<[usize; 3]>,
+}
+
+/// The tokens the client fills its panels with, three to six on top of one another (2.0.102170).
+/// The frame is under all of them, so it goes wholly.
+const PANELS: [&str; 8] = [
+    "background-base-low",
+    "background-base-lower",
+    "background-base-lowest",
+    "background-secondary-alt",
+    "channel-background-default",
+    "chat-background",
+    "chat-background-default",
+    "home-background",
+];
+const FRAME: &str = "app-frame-background";
+/// [`Palette::noted`]'s tokens.
+const NOTED: [&str; 3] = [
+    "background-base-lower",
+    "background-base-lowest",
+    "background-brand",
+];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Veil {
+    alpha: u8,
+    panels: Vec<usize>,
+    frame: Option<usize>,
+}
+
+impl Veil {
+    /// Opaque panels get the veil's alpha; what the theme or the client has made translucent
+    /// already stays as it is.
+    fn paint(&self, table: &mut Buf) -> usize {
+        let panels = self.panels.iter().map(|&at| (at, self.alpha));
+        panels
+            .chain(self.frame.map(|at| (at, 0)))
+            .filter(|&(at, alpha)| match table.u32_at(at) {
+                Some(own) if own & 0xff == 0xff && alpha != 0xff => {
+                    table.set_u32(at, own & !0xff | u32::from(alpha))
+                }
+                _ => false,
+            })
+            .count()
+    }
 }
 
 /// The theme's background colour, the slot of the token it sets it with, and the slots of the
@@ -223,8 +280,9 @@ impl Palette {
         self.slots.len()
     }
 
+    /// Whether it changes nothing: no colour of a file's and no ClientTheme.
     pub fn is_empty(&self) -> bool {
-        self.slots.is_empty()
+        self.slots.is_empty() && self.tint.is_none() && self.veil.is_none()
     }
 
     /// Recolours the client's greys from the ClientTheme colour, then writes every slot into
@@ -241,13 +299,27 @@ impl Palette {
             .into_iter()
             .filter(|&(at, value)| table.u32_at(at) != Some(value) && table.set_u32(at, value))
             .count();
-        tinted
-            + derived
-            + self
-                .slots
-                .iter()
-                .filter(|&&(at, value)| table.set_u32(at, value))
-                .count()
+        let set = self
+            .slots
+            .iter()
+            .filter(|&&(at, value)| table.set_u32(at, value))
+            .count();
+        tinted + derived + set
+    }
+
+    /// [`Veil::paint`], after [`Palette::paint`].
+    fn paint_veil(&self, table: &mut Buf) -> usize {
+        self.veil.as_ref().map_or(0, |veil| veil.paint(table))
+    }
+
+    /// The colours the client shows with this palette in `table`, without the veil.
+    fn colours(&self, table: &Buf) -> Option<crate::backdrop::Colours> {
+        let [base, deep, accent] = self.noted?.map(|at| table.u32_at(at));
+        Some(crate::backdrop::Colours {
+            base: base?,
+            deep: deep?,
+            accent: accent?,
+        })
     }
 
     /// The colour this palette writes at slot `at`, if it writes one there.
@@ -403,11 +475,26 @@ impl Tokens {
                 unset,
             })
         });
+        let veil = theme.veil.map(|alpha| Veil {
+            alpha,
+            panels: PANELS
+                .iter()
+                .filter_map(|name| self.offset_in(&mut scratch, name))
+                .collect(),
+            frame: self.offset_in(&mut scratch, FRAME),
+        });
+        let noted = NOTED.map(|name| self.offset_in(&mut scratch, name));
+        let noted = match noted {
+            [Some(base), Some(deep), Some(accent)] => Some([base, deep, accent]),
+            _ => None,
+        };
         Palette {
             slots: slots.into_iter().collect(),
             unknown,
             tint,
             surfaces,
+            veil,
+            noted,
         }
     }
 }
@@ -449,9 +536,11 @@ pub trait Client {
     unsafe fn global(&self, app: usize) -> usize;
 }
 
-/// A colour table of the client's that the engine paints: where it is and what it held.
+/// A colour table of the client's that the engine paints: where it is, the `ArcInner` that holds
+/// it (one count of it is the engine's) and what it held.
 struct Painted {
     at: usize,
+    arc: Option<usize>,
     original: Buf,
 }
 
@@ -550,6 +639,8 @@ pub struct Engine {
     shape: Shape,
     palette: Palette,
     tables: Vec<Painted>,
+    /// The table of the colours the client shows now.
+    current: Option<usize>,
     /// The client has installed its theme and the engine has seen it.
     seen: bool,
     /// The tables hold the theme's colours (not their originals).
@@ -557,7 +648,8 @@ pub struct Engine {
     pending: bool,
 }
 
-/// Most tables the engine keeps; a client that makes more is not painted further.
+/// Most tables the engine keeps ([`Engine::forget_dropped`] makes room); a client that uses more
+/// at once is not painted further.
 const MAX_TABLES: usize = 64;
 
 impl Engine {
@@ -569,6 +661,7 @@ impl Engine {
             shape,
             palette,
             tables: Vec::new(),
+            current: None,
             seen: false,
             themed: false,
         }
@@ -647,9 +740,15 @@ impl Engine {
     /// Takes on every table of `raw` not painted yet: its original read, its `Arc` counted once
     /// more. A table already painted is known by its address.
     fn adopt(&mut self, c: &impl Client, raw: &Buf) -> Result<(), String> {
-        for (at, arc) in self.tables_of(raw)? {
+        let found = self.tables_of(raw)?;
+        // The first is the colours in force, the others the theme's own and the unfiltered ones.
+        self.current = found.first().map(|&(at, _)| at);
+        for (at, arc) in found {
             if self.tables.iter().any(|t| t.at == at) {
                 continue;
+            }
+            if self.tables.len() >= MAX_TABLES {
+                self.forget_dropped(c);
             }
             if self.tables.len() >= MAX_TABLES {
                 return Err(format!("{MAX_TABLES} colour tables painted already"));
@@ -667,10 +766,18 @@ impl Engine {
                 // SAFETY: `strong` read it as a live `ArcInner` just now.
                 unsafe { c.bump(arc) };
             }
-            self.tables.push(Painted { at, original });
+            self.tables.push(Painted { at, arc, original });
         }
         self.seen = true;
         Ok(())
+    }
+
+    /// Forgets the tables only the engine still holds: the client makes a new one for every Nitro
+    /// colour theme and filter it computes, and drops the last. The engine's count is not given
+    /// back (the client's allocator would have to free the table), so each stays as a few KB.
+    fn forget_dropped(&mut self, c: &impl Client) {
+        self.tables
+            .retain(|t| t.arc.is_none_or(|arc| c.strong(arc) != Some(1)));
     }
 
     /// Writes the theme (or, without one, the originals) into every table; how many colours the
@@ -679,7 +786,13 @@ impl Engine {
         let mut hits = None;
         for t in &self.tables {
             let mut target = t.original.clone();
-            let n = self.palette.paint(&mut target);
+            let mut n = self.palette.paint(&mut target);
+            if self.current == Some(t.at)
+                && let Some(colours) = self.palette.colours(&target)
+            {
+                crate::backdrop::note_colours(colours);
+            }
+            n += self.palette.paint_veil(&mut target);
             hits.get_or_insert(n);
             let mut now = Buf::filled(target.len(), 0);
             if c.read(t.at, now.bytes_mut()) && now == target {
@@ -755,8 +868,9 @@ impl Engine {
     }
 
     /// Installs a copy of the global at `at` (the value the client installed, its tables painted
-    /// now) through the client's own `set_global`: its theme, colours and pre-filter references
-    /// are counted once more for the copy, and the client drops the value it replaces.
+    /// now) through the client's own `set_global`: its theme, colours and pre-filter references,
+    /// and the further `Arc` some builds keep in it, are counted once more for the copy, and the
+    /// client drops the value it replaces.
     ///
     /// # Safety
     /// As [`Engine::flush`]; `at` is the installed global.
@@ -771,6 +885,9 @@ impl Engine {
             if matches!(copy.word(r), Some(1 | 2)) {
                 arcs.extend(copy.word(r + 8));
             }
+        }
+        if let Some(at) = l.other_arc {
+            arcs.extend(copy.word(at).filter(|&arc| arc != 0));
         }
         let arcs: Vec<usize> = arcs.into_iter().map(|p| p as usize).collect();
         if let Some(bad) = arcs
@@ -842,6 +959,7 @@ mod install {
     #[cfg(windows)]
     use crate::hooks::abi::Memory;
     use crate::hooks::guard::LogFn;
+    use crate::hooks::icon_colour;
     use crate::theme::Theme;
     use std::cell::Cell;
     use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -953,7 +1071,21 @@ mod install {
         }
     }
 
+    /// The theme's icon colours ([`icon_colour`]), from the table the engine paints.
+    fn remember_icons(state: &State, engine: &Engine, at: usize) {
+        let [rest, hover] =
+            state.icon_slots.map(
+                |slot| match engine.read_back(&state.live, at, Some(slot?)) {
+                    ReadBack::Read { probe, .. } => probe,
+                    _ => None,
+                },
+            );
+        icon_colour::remember(rest, hover);
+    }
+
     struct State {
+        /// The slots of [`icon_colour::REST_TOKEN`] and [`icon_colour::HOVER_TOKEN`].
+        icon_slots: [Option<usize>; 2],
         engine: Mutex<Engine>,
         tokens: Tokens,
         /// The slot of [`PROBE`] in this build's table, for the read-back.
@@ -1030,6 +1162,8 @@ mod install {
                 .map_err(|e| HookError::Detour(format!("get_mut refused its test: {e}")))?;
         let palette = tokens.resolve(theme);
         let unknown = palette.unknown.clone();
+        let icon_slots = [icon_colour::REST_TOKEN, icon_colour::HOVER_TOKEN]
+            .map(|name| tokens.offset_in(&mut Buf::filled(shape.colors_size, 0), name));
         let probe = tokens.offset_in(&mut Buf::filled(shape.colors_size, 0), PROBE);
         PENDING.store(!palette.is_empty(), Ordering::Release);
         // SAFETY: the caller's contract: each is that function of the client.
@@ -1044,6 +1178,7 @@ mod install {
             engine: Mutex::new(Engine::new(shape, palette)),
             tokens,
             probe,
+            icon_slots,
             checked: Mutex::new(None),
             checks: AtomicUsize::new(0),
             checked_at: AtomicU32::new(0),
@@ -1150,7 +1285,9 @@ mod install {
         let mut engine = state.engine.lock().unwrap_or_else(PoisonError::into_inner);
         // The client's value goes in as it came, its colour tables painted first.
         let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            engine.on_set_global(&state.live, incoming)
+            let done = engine.on_set_global(&state.live, incoming);
+            remember_icons(state, &engine, incoming);
+            done
         }));
         PENDING.store(engine.pending(), Ordering::Release);
         drop(engine);
@@ -1343,6 +1480,7 @@ mod install {
             if at == 0 {
                 return ReadBack::Unreadable("no installed theme".into());
             }
+            remember_icons(state, engine, at);
             engine.read_back(&state.live, at, state.probe)
         }))
         .unwrap_or_else(|_| ReadBack::Unreadable("App::global panicked".into()));
@@ -1391,6 +1529,7 @@ mod tests {
         base_theme: 0xb8,
         gradient_tag: 0xa0,
         gradient_none: 2,
+        other_arc: None,
     };
     const SHAPE: Shape = Shape {
         size: 0xc0,
@@ -1461,6 +1600,13 @@ mod tests {
             Shape {
                 layout: ManaThemeLayout {
                     gradient_tag: 0x14,
+                    ..LAYOUT
+                },
+                ..SHAPE
+            },
+            Shape {
+                layout: ManaThemeLayout {
+                    other_arc: Some(0x28),
                     ..LAYOUT
                 },
                 ..SHAPE
@@ -1552,6 +1698,54 @@ background-base-lowest = \"#ff0000\"
         assert_eq!(odd.u32_at(at("background-base-lower")), Some(0x2b2d31ff));
         // Without ClientTheme nothing but the file's colours is written.
         assert!(!tokens().resolve(&theme("")).tinted());
+    }
+
+    /// The animated background's veil: over any theme and over none, only on what is opaque, and
+    /// the client's own colours come back without it.
+    #[test]
+    fn the_veil_thins_opaque_panels_only_and_goes_again() {
+        let mut t = theme("[colors]\nchat-background = \"#10203040\"\n");
+        t.veil = Some(0xc0);
+        let mut table = Buf::filled(SHAPE.colors_size, 0);
+        for (name, colour) in [
+            ("chat-background", 0x313338ff),
+            ("background-base-lower", 0x2b2d31ff),
+            ("app-frame-background", 0x121214ff),
+            ("background-surface-high", 0x3a3a40ff),
+        ] {
+            table.set_u32(at(name), colour);
+        }
+        let p = tokens().resolve(&t);
+        p.paint(&mut table);
+        p.paint_veil(&mut table);
+        assert_eq!(table.u32_at(at("chat-background")), Some(0x10203040));
+        // Its colour follows the theme's, its opacity the veil.
+        let lower = table.u32_at(at("background-base-lower")).unwrap();
+        assert_eq!(lower & 0xff, 0xc0);
+        let frame = table.u32_at(at("app-frame-background")).unwrap();
+        assert_eq!(frame & 0xff, 0, "the frame goes wholly");
+        let menu = table.u32_at(at("background-surface-high")).unwrap();
+        assert_eq!(menu & 0xff, 0xff, "menus stay solid");
+
+        // Without a theme: painted, then given back.
+        let client = Client0::new();
+        let fake = Fake::new();
+        let veil = Theme {
+            veil: Some(0xc0),
+            ..Theme::default()
+        };
+        let mut engine = Engine::new(SHAPE, tokens().resolve(&veil));
+        let slot = at("background-base-lower");
+        let own = original(slot);
+        let incoming = client.value();
+        engine.on_set_global(&fake, incoming.bytes().as_ptr() as usize);
+        fake.install(incoming);
+        if own & 0xff == 0xff {
+            assert_eq!(client.colour(slot, false), own & !0xff | 0xc0);
+        }
+        engine.set_palette(tokens().resolve(&Theme::default()));
+        unsafe { engine.flush(&fake, 1) };
+        assert_eq!(client.colour(slot, false), own);
     }
 
     #[test]
@@ -1839,6 +2033,58 @@ background-surface-highest = \"#ff0000\"
         );
     }
 
+    /// Canary 2.0.102200's theme owns one more `Option<Arc<_>>`: the copy that goes in again
+    /// counts it too, or the client would free it under the copy; a `None` is left alone.
+    #[test]
+    fn the_further_arc_of_a_theme_is_counted_for_the_copy() {
+        const OTHER: usize = 0xa8;
+        let shape = Shape {
+            layout: ManaThemeLayout {
+                other_arc: Some(OTHER),
+                ..LAYOUT
+            },
+            ..SHAPE
+        };
+        assert_eq!(shape.check(), Ok(()));
+        let further = Box::new([1u64, 1, 0, 0]);
+        for (word, counted) in [(further.as_ptr() as u64, 2), (0, 2)] {
+            let client = Client0::new();
+            let fake = Fake::new();
+            let mut value = client.value();
+            value.set_word(OTHER, word);
+            fake.install(value.clone());
+            let mut engine = Engine::new(shape, tokens().resolve(&theme(BRAND)));
+            assert_eq!(unsafe { engine.flush(&fake, 1) }, Flushed::Themed(1));
+            assert_eq!(fake.current(), value);
+            assert_eq!(fake.strong(further.as_ptr() as usize), Some(counted));
+        }
+    }
+
+    /// ClientTheme alone, with no colour of a theme file's, waits for the first flush too: the
+    /// hook goes in after the client installed its theme.
+    #[test]
+    fn client_theme_without_a_theme_file_is_painted_at_the_start() {
+        let mut client = Client0::new();
+        let mut table = Buf::filled(SHAPE.colors_size, 0);
+        table.set_u32(at("chat-background"), 0x313338ff);
+        for (i, word) in client.colors_arc[2..].iter_mut().enumerate() {
+            *word = table.word(i * 8).unwrap();
+        }
+        let fake = Fake::new();
+        fake.install(client.value());
+        let only = Theme {
+            tint: crate::theme::tint::Tint::parse("1a2b4c"),
+            ..Theme::default()
+        };
+        let mut engine = Engine::new(SHAPE, tokens().resolve(&only));
+        assert!(engine.pending());
+        assert!(matches!(
+            unsafe { engine.flush(&fake, 1) },
+            Flushed::Themed(_)
+        ));
+        assert_eq!(client.colour(at("chat-background"), false), 0x1a2b4cff);
+    }
+
     /// A theme picked when none was set at start is painted by the flush, not only once the
     /// client installs a theme of its own.
     #[test]
@@ -1882,6 +2128,27 @@ background-surface-highest = \"#ff0000\"
         assert_eq!(unsafe { engine.flush(&fake, 1) }, Flushed::Restored);
         assert_eq!(first.colour(brand, false), original(brand));
         assert_eq!(second.colour(brand, false), original(brand));
+    }
+
+    /// A client that makes a new table for each theme (Nitro colour themes, one after another)
+    /// keeps being painted: the tables it dropped make room.
+    #[test]
+    fn tables_the_client_dropped_make_room_for_new_ones() {
+        let clients: Vec<Client0> = (0..MAX_TABLES).map(|_| Client0::new()).collect();
+        let fake = Fake::new();
+        let mut engine = Engine::new(SHAPE, tokens().resolve(&theme(BRAND)));
+        for (n, client) in clients.iter().enumerate() {
+            let value = client.value();
+            assert_eq!(
+                engine.on_set_global(&fake, value.bytes().as_ptr() as usize),
+                Installed::Themed(1),
+                "theme {n}"
+            );
+            // The client's own counts of the value it replaces are given back.
+            fake.install(value);
+            assert_eq!(client.colour(at("background-brand"), false), 0xff0000ff);
+        }
+        assert!(engine.tables() <= MAX_TABLES);
     }
 
     /// A value of a shape the hook does not know is left alone, and nothing is written.

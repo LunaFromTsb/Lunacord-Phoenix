@@ -16,6 +16,7 @@
 //! `customTheme` (a theme file at a link) is read as a setting but not fetched.
 
 use crate::bounded::Bounded;
+use lunacord_core::route::lists_messages;
 use lunacord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
@@ -299,29 +300,30 @@ pub struct Block {
 }
 
 /// The blocks of `content`, as Discord reads fences: a language on the opening line when it is
-/// one word, the code up to the closing fence (an unclosed block runs to the end).
+/// one word of ASCII, the code up to the closing fence without the empty lines around it. A fence
+/// that is never closed is plain text there.
 pub fn extract_blocks(content: &str) -> Vec<Block> {
     let mut blocks = Vec::new();
     let mut rest = content;
     while let Some(start) = rest.find("```") {
         let after = &rest[start + 3..];
-        let (inner, next) = match after.find("```") {
-            Some(end) => (&after[..end], &after[end + 3..]),
-            None => (after, ""),
+        let Some(end) = after.find("```") else {
+            break;
         };
+        let (inner, next) = (&after[..end], &after[end + 3..]);
         let (lang, code) = match inner.split_once('\n') {
             Some((first, code))
                 if !first.is_empty()
                     && first.chars().all(|c| {
-                        c.is_alphanumeric() || matches!(c, '+' | '#' | '.' | '-' | '_')
+                        c.is_ascii_alphanumeric() || matches!(c, '+' | '#' | '.' | '-' | '_')
                     }) =>
             {
                 (first.to_lowercase(), code)
             }
-            Some((first, _)) if first.trim().is_empty() => (String::new(), inner.trim_start()),
+            Some((first, code)) if first.trim().is_empty() => (String::new(), code),
             _ => (String::new(), inner),
         };
-        let code = code.trim_end_matches('\n');
+        let code = code.trim_matches('\n');
         if !code.trim().is_empty() {
             blocks.push(Block {
                 lang,
@@ -938,6 +940,7 @@ impl ShikiCodeblocks {
             env!("CARGO_PKG_VERSION"),
             "Brings vscode-style codeblocks into Discord, powered by Shiki",
         );
+        manifest.layers = vec![lunacord_core::Layer::Ui];
         manifest.authors = vec!["Vap".into()];
         manifest.vencord = Some("ShikiCodeblocks".into());
         ShikiCodeblocks { manifest, code }
@@ -983,17 +986,6 @@ impl Default for ShikiCodeblocks {
     }
 }
 
-/// `GET /channels/{id}/messages`: the history the client loads.
-fn is_history(method: &str, route: &str) -> bool {
-    let path = route.split('?').next().unwrap_or_default();
-    let mut parts = path.trim_matches('/').split('/');
-    method == "GET"
-        && parts.next() == Some("channels")
-        && parts.next().is_some()
-        && parts.next() == Some("messages")
-        && parts.next().is_none()
-}
-
 impl Plugin for ShikiCodeblocks {
     fn manifest(&self) -> &Manifest {
         &self.manifest
@@ -1002,7 +994,7 @@ impl Plugin for ShikiCodeblocks {
     fn wants(&self, event: &EventKind) -> bool {
         match event {
             EventKind::Dispatch { name } => matches!(*name, "MESSAGE_CREATE" | "MESSAGE_UPDATE"),
-            EventKind::RestResponse { method, route } => is_history(method, route),
+            EventKind::RestResponse { method, route } => lists_messages(method, route),
             _ => false,
         }
     }
@@ -1019,7 +1011,7 @@ impl Plugin for ShikiCodeblocks {
                 route,
                 body,
                 ..
-            } if is_history(method, route) => body.as_list().iter().for_each(|m| self.see(m)),
+            } if lists_messages(method, route) => body.as_list().iter().for_each(|m| self.see(m)),
             Event::Dispatch { name, payload, .. } => {
                 if let Some(d) = payload.get("d")
                     && matches!(name, "MESSAGE_CREATE" | "MESSAGE_UPDATE")
@@ -1091,10 +1083,9 @@ mod tests {
         // One line between the fences is code, not a language; an empty block is nothing.
         assert_eq!(extract_blocks("```hello world```")[0].lang, "");
         assert!(extract_blocks("``` ```").is_empty());
-        assert_eq!(
-            extract_blocks("```py\nx = 1").len(),
-            1,
-            "unclosed runs to the end"
+        assert!(
+            extract_blocks("```py\nx = 1").is_empty(),
+            "Discord shows an unclosed fence as text"
         );
         assert_eq!(extract_blocks(&"```a\nb```".repeat(5)).len(), MAX_BLOCKS);
     }
@@ -1211,5 +1202,18 @@ mod tests {
             r#"{"id":"10","content":"no code"}"#,
         );
         assert!(store.of_message(10).is_none());
+    }
+
+    #[test]
+    fn the_first_line_keeps_its_indentation_and_its_word() {
+        let code = |text: &str| extract_blocks(text)[0].clone();
+        assert_eq!(code("```\n    a\n    b```").code, "    a\n    b");
+        assert_eq!(code("```rs\n\n  a\n```").code, "  a");
+        // Discord takes only ASCII for a language: this line is code.
+        let russian = code("```привет\nмир```");
+        assert_eq!(
+            (russian.lang.as_str(), russian.code.as_str()),
+            ("", "привет\nмир")
+        );
     }
 }

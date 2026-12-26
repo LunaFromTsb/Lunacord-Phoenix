@@ -24,8 +24,8 @@ use crate::hooks::element::{
 use crate::hooks::frames::{Frames, has_come, now_ms};
 use crate::hooks::guard::LogFn;
 use crate::hooks::input::Inputs;
-use crate::hooks::input_handler::{Draft, DraftReader};
-use crate::hooks::style::{Align, Direction, Edges, Hsla, Length, Style};
+use crate::hooks::input_handler::{Draft, DraftReader, Slot, entity_slot};
+use crate::hooks::style::{Align, Direction, Edges, Hsla, Justify, Length, Style};
 use crate::hooks::view_wrap::{RenderCall, ViewHook};
 use lunacord_plugins::character_counter::{Counter, Tone};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -40,23 +40,23 @@ const REFRESH: Duration = Duration::from_millis(300);
 
 /// Where the count is pinned over the composer when the client's button row is not hooked (the
 /// row draws it otherwise): left of the client's first button, vertically centred on the row. The
-/// client's own buttons are 32 px slots whose bottom edge is 14 px above the composer's, the first
-/// 172 px from the right (the gift button's slot is not there when it is hidden); the text is
-/// about 12 px high. Measured live on Stable 2.0.101321 (see `chat_bar::placement`).
+/// places are the chat bar's ([`crate::hooks::chat_bar::placement`], at 100 % zoom); the text is
+/// about 12 px high.
 fn at() -> Placement {
     let gift_hidden = crate::hooks::chat_bar::GIFT_HIDDEN.load(Ordering::Relaxed);
+    let row = crate::hooks::chat_bar::placement(gift_hidden);
     Placement {
-        top: 14.0 + (32.0 - 12.0) / 2.0,
-        right: 172.0 + 8.0 - if gift_hidden { 32.0 } else { 0.0 },
-        from_bottom: true,
-        from_left: false,
+        top: row.top + (32.0 - 12.0) / 2.0,
+        right: row.right + 8.0,
+        ..row
     }
 }
 
 static DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
-/// The pieces of "`count`/`limit`".
-pub fn pieces(count: usize, limit: usize) -> Vec<&'static str> {
+/// The pieces of "`count`/`limit`", with "×`parts`" after them when the text goes out as several
+/// messages (SplitLargeMessages).
+pub fn pieces(count: usize, limit: usize, parts: usize) -> Vec<&'static str> {
     let digits = |n| {
         Counter::digits(n)
             .into_iter()
@@ -65,6 +65,8 @@ pub fn pieces(count: usize, limit: usize) -> Vec<&'static str> {
     digits(count)
         .chain(std::iter::once("/"))
         .chain(digits(limit))
+        .chain((parts > 1).then_some(" \u{d7}"))
+        .chain(digits(parts).filter(|_| parts > 1))
         .collect()
 }
 
@@ -81,10 +83,27 @@ fn colour(tone: Tone) -> Hsla {
     )
 }
 
-fn row_style(tone: Tone) -> Style {
+/// The least width of the count: digits are not equally wide ("1" is narrower than "0"), and a
+/// count that changes its width with every key moves the text in the box, and the end of its lines.
+/// Room for as many digits as the limit has, twice, or for the longer count, each as wide as the
+/// widest one at 12 px, and the slash.
+fn room((count, limit, parts, _): Shown) -> f32 {
+    let digits = |n: usize| Counter::digits(n).len();
+    let mut chars = digits(count).max(digits(limit)) + digits(limit);
+    if parts > 1 {
+        // " ×2"
+        chars += 1 + digits(parts);
+    }
+    chars as f32 * 8.0 + 5.0
+}
+
+fn row_style(shown: Shown) -> Style {
+    let (.., tone) = shown;
     Style {
         flex: Some(Direction::Row),
         align: Some(Align::Center),
+        justify: Some(Justify::FlexEnd),
+        min_width: Some(Length::Px(room(shown))),
         height: Some(Length::Px(16.0)),
         text_size: Some(12.0),
         text_color: Some(colour(tone)),
@@ -92,8 +111,10 @@ fn row_style(tone: Tone) -> Style {
     }
 }
 
-/// What the count in the client's button row shows (count, limit, tone); `None`: nothing.
-static SHOWN: Mutex<Option<(usize, usize, Tone)>> = Mutex::new(None);
+/// The count, the limit, how many messages the text becomes and the colour.
+type Shown = (usize, usize, usize, Tone);
+/// What the count in the client's button row shows; `None`: nothing.
+static SHOWN: Mutex<Option<Shown>> = Mutex::new(None);
 /// When the button row's render last ran ([`now_ms`], 0 never): while it does, the count is drawn
 /// there, left of the buttons and as high as they are, and not pinned over the composer.
 static ROW_SEEN: AtomicU32 = AtomicU32::new(0);
@@ -106,7 +127,7 @@ fn row_active() -> bool {
 }
 
 /// Sets what the row shows; whether that is not what it showed.
-fn show(value: Option<(usize, usize, Tone)>) -> bool {
+fn show(value: Option<Shown>) -> bool {
     match SHOWN.lock() {
         Ok(mut shown) => std::mem::replace(&mut *shown, value) != value,
         Err(_) => false,
@@ -119,13 +140,13 @@ fn show(value: Option<(usize, usize, Tone)>) -> bool {
 static COMPOSER_ENTITY: AtomicU64 = AtomicU64::new(0);
 
 /// The count's block in the button row: the same pieces, with a gap before the buttons.
-fn row_style_in_row(tone: Tone) -> Style {
+fn row_style_in_row(shown: Shown) -> Style {
     Style {
         margin: Some(Edges {
             right: 8.0,
             ..Edges::default()
         }),
-        ..row_style(tone)
+        ..row_style(shown)
     }
 }
 
@@ -133,12 +154,16 @@ fn row_style_in_row(tone: Tone) -> Style {
 /// each draw from [`SHOWN`], `None` when there is nothing to show.
 pub fn lead(builders: Builders) -> crate::hooks::chat_bar::Lead {
     std::sync::Arc::new(move || {
-        let (count, limit, tone) = SHOWN.lock().ok().and_then(|s| *s)?;
-        let children: Vec<Child> = pieces(count, limit).into_iter().map(Child::Text).collect();
+        let shown = SHOWN.lock().ok().and_then(|s| *s)?;
+        let (count, limit, parts, _) = shown;
+        let children: Vec<Child> = pieces(count, limit, parts)
+            .into_iter()
+            .map(Child::Text)
+            .collect();
         let block = Block {
             style: Style {
                 shrink: Some(0.0),
-                ..row_style(tone)
+                ..row_style(shown)
             },
             children: &children,
             ..Block::default()
@@ -184,16 +209,19 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for CounterRow<M> {
         if crate::hooks::chat_bar::LEAD_TAKEN.swap(false, Ordering::AcqRel) {
             return;
         }
-        let shown = SHOWN.lock().ok().and_then(|s| *s);
-        let Some((count, limit, tone)) = shown else {
+        let Some(shown) = SHOWN.lock().ok().and_then(|s| *s) else {
             return;
         };
+        let (count, limit, parts, _) = shown;
         if !holds_element(&self.memory, call.out) && !holds_nothing(&self.memory, call.out) {
             return;
         }
-        let children: Vec<Child> = pieces(count, limit).into_iter().map(Child::Text).collect();
+        let children: Vec<Child> = pieces(count, limit, parts)
+            .into_iter()
+            .map(Child::Text)
+            .collect();
         let block = Block {
-            style: row_style_in_row(tone),
+            style: row_style_in_row(shown),
             children: &children,
             ..Block::default()
         };
@@ -238,6 +266,8 @@ pub struct Fetcher {
     /// ([`now_ms`], 0 never).
     prepared: AtomicU32,
     fetched: AtomicU32,
+    /// The composer's entity ([`Fetcher::set_composer`]), 0 until it was drawn.
+    composer: AtomicU64,
 }
 
 /// How often the composer view is looked at, and the draft read (memory reads only).
@@ -245,16 +275,23 @@ const PREPARE_EVERY: u32 = 1000;
 const FETCH_EVERY: u32 = 50;
 
 impl Fetcher {
-    fn new(reader: Option<DraftReader>) -> Self {
+    pub(crate) fn new(reader: Option<DraftReader>) -> Self {
         Fetcher {
             reader: Mutex::new(reader),
             text: Mutex::new(None),
             prepared: AtomicU32::new(0),
             fetched: AtomicU32::new(0),
+            composer: AtomicU64::new(0),
         }
     }
 
-    fn describe(&self) -> String {
+    /// The composer's entity, from its draw: [`Self::read`] checks an editor against it without
+    /// waiting for its next draw.
+    pub(crate) fn set_composer(&self, entity: u64) {
+        self.composer.store(entity, Ordering::Release);
+    }
+
+    pub(crate) fn describe(&self) -> String {
         self.reader
             .lock()
             .ok()
@@ -263,7 +300,7 @@ impl Fetcher {
     }
 
     /// Lets the reader check what the composer view `view` reaches (reads only).
-    fn prepare(&self, mem: &dyn Memory, view: usize, app: usize, log: &LogFn) {
+    pub(crate) fn prepare(&self, mem: &dyn Memory, view: usize, app: usize, log: &LogFn) {
         let now = now_ms();
         let last = self.prepared.load(Ordering::Acquire);
         if last != 0 && !has_come(now, last.wrapping_add(PREPARE_EVERY)) {
@@ -277,8 +314,53 @@ impl Fetcher {
         }
     }
 
+    /// Reads the draft after a frame, at most every `every` ms; whether the text shown changed.
+    pub(crate) fn read(
+        &self,
+        mem: &dyn Memory,
+        app: usize,
+        window: usize,
+        every: u32,
+        log: &LogFn,
+    ) -> bool {
+        let now = now_ms();
+        let last = self.fetched.load(Ordering::Acquire);
+        if last != 0 && !has_come(now, last.wrapping_add(every)) {
+            return false;
+        }
+        self.fetched.store(now.max(1), Ordering::Release);
+        self.round(mem, app, window, false, log)
+    }
+
+    /// Reads the draft now, looking for the editor to the end when none is known: for a click.
+    pub(crate) fn read_now(&self, mem: &dyn Memory, app: usize, window: usize, log: &LogFn) {
+        self.round(mem, app, window, true, log);
+    }
+
+    fn round(&self, mem: &dyn Memory, app: usize, window: usize, hurry: bool, log: &LogFn) -> bool {
+        let Ok(mut guard) = self.reader.try_lock() else {
+            return false;
+        };
+        let Some(reader) = guard.as_mut() else {
+            return false;
+        };
+        if hurry {
+            reader.hurry();
+        }
+        let mut draft = reader.fetch(mem, app, window, log);
+        let composer = self.composer.load(Ordering::Acquire) as usize;
+        if draft == Draft::Nothing
+            && let Slot::Live { state, .. } = entity_slot(mem, app, composer)
+            && reader.check(mem, state, app, log)
+        {
+            draft = reader.fetch(mem, app, window, log);
+        }
+        drop(guard);
+        self.store(draft)
+    }
+
     /// Stores what a read gave; whether the text shown changed.
-    fn store(&self, draft: Draft) -> bool {
+    pub(crate) fn store(&self, draft: Draft) -> bool {
         let new = match draft {
             Draft::Text(text) => Some(text),
             Draft::Nothing => None,
@@ -290,7 +372,7 @@ impl Fetcher {
     }
 
     /// The last draft read.
-    fn take_result(&self) -> Option<String> {
+    pub(crate) fn take_result(&self) -> Option<String> {
         self.text.lock().ok().and_then(|t| t.clone())
     }
 }
@@ -308,24 +390,11 @@ pub fn spawn_fetch<M: Memory + Send + Sync + 'static>(
         if !ran.swap(true, Ordering::AcqRel) {
             log("character counter: the draft is read after frames");
         }
-        let now = now_ms();
-        let last = fetcher.fetched.load(Ordering::Acquire);
-        if last != 0 && !has_come(now, last.wrapping_add(FETCH_EVERY)) {
-            return;
-        }
-        fetcher.fetched.store(now.max(1), Ordering::Release);
-        let Ok(mut guard) = fetcher.reader.try_lock() else {
-            return;
-        };
-        let Some(reader) = guard.as_mut() else {
-            return;
-        };
-        let draft = reader.fetch(&memory, app, window, &log);
-        drop(guard);
+        let changed = fetcher.read(&memory, app, window, FETCH_EVERY, &log);
         // A changed draft draws the composer again at once, outside any draw, whether or not
         // the composer's own refresh is running.
         let entity = COMPOSER_ENTITY.load(Ordering::Acquire);
-        if fetcher.store(draft) && entity != 0 {
+        if changed && entity != 0 {
             // SAFETY: the watch chain runs after a frame on the client's UI thread with its
             // app; the id is the one the composer's render was given.
             unsafe { crate::hooks::frames::notify(app, entity) };
@@ -373,6 +442,8 @@ pub struct CharacterCounterHook<M> {
     reads: AtomicU32,
     /// When the next frame is due ([`now_ms`]); 0 when none is pending.
     due: AtomicU32,
+    /// The last text over the limit, that limit, and the messages it becomes.
+    parts: Mutex<(String, usize, usize)>,
 }
 
 impl<M: Memory + Send + Sync + 'static> CharacterCounterHook<M> {
@@ -407,12 +478,26 @@ impl<M: Memory + Send + Sync + 'static> CharacterCounterHook<M> {
             asked_in_vain: AtomicBool::new(false),
             reads: AtomicU32::new(0),
             due: AtomicU32::new(0),
+            parts: Mutex::default(),
         };
         (hook.log)(&format!(
             "character counter: on, waiting for the composer (frame requests: {})",
             if frames_on { "on" } else { "off" }
         ));
         hook
+    }
+
+    /// How many messages SplitLargeMessages makes of `text`, worked out once for each text; 0 when
+    /// it does not.
+    fn parts_of(&self, text: &str, limit: usize) -> usize {
+        let Ok(mut last) = self.parts.lock() else {
+            return 0;
+        };
+        if last.0 != text || last.1 != limit {
+            let parts = crate::hooks::send_limit::parts(text, limit).unwrap_or(0);
+            *last = (text.to_owned(), limit, parts);
+        }
+        last.2
     }
 
     fn turn_off(&self, why: &str) {
@@ -424,7 +509,7 @@ impl<M: Memory + Send + Sync + 'static> CharacterCounterHook<M> {
 
     /// Sets what the button row shows; the row was drawn inside this render with what the render
     /// before set, so a change asks for one more render.
-    fn show_now(&self, call: &RenderCall, value: Option<(usize, usize, Tone)>) {
+    fn show_now(&self, call: &RenderCall, value: Option<Shown>) {
         if show(value)
             && let Some(frames) = &self.frames
         {
@@ -517,6 +602,7 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for CharacterCounterHook<M> {
         self.ask_for_next_frame(call, REFRESH);
         if let Some(entity) = crate::hooks::frames::entity_of(&self.memory, call.cx) {
             COMPOSER_ENTITY.store(entity, Ordering::Release);
+            self.fetcher().set_composer(entity);
         }
         // The render's `&mut Context` starts with the `&mut App`.
         let Some(app) = self.memory.word(call.cx) else {
@@ -555,9 +641,18 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for CharacterCounterHook<M> {
             self.show_now(call, None);
             return;
         };
+        // SplitLargeMessages: how many messages a text over the limit becomes.
+        let parts = if counter.count > counter.limit {
+            self.parts_of(&text, counter.limit)
+        } else {
+            1
+        };
         // The button row draws the count, left of the buttons, while its render runs.
         if row_active() {
-            self.show_now(call, Some((counter.count, counter.limit, counter.tone)));
+            self.show_now(
+                call,
+                Some((counter.count, counter.limit, parts, counter.tone)),
+            );
             if !self.drawn.swap(true, Ordering::AcqRel) {
                 (self.log)("character counter: drawn (in the button row)");
             }
@@ -568,12 +663,12 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for CharacterCounterHook<M> {
         if !holds_element(&self.memory, call.out) {
             return self.turn_off("the render's output is not an element");
         }
-        let children: Vec<Child> = pieces(counter.count, counter.limit)
+        let children: Vec<Child> = pieces(counter.count, counter.limit, parts)
             .into_iter()
             .map(Child::Text)
             .collect();
         let block = Block {
-            style: row_style(counter.tone),
+            style: row_style((counter.count, counter.limit, parts, counter.tone)),
             children: &children,
             ..Block::default()
         };
@@ -713,9 +808,25 @@ mod tests {
     }
 
     #[test]
+    fn the_count_keeps_its_width_while_typing() {
+        let at = |count| room((count, 4000, 1, Tone::Muted));
+        assert_eq!(at(1), at(3999));
+        assert!(at(10_000) > at(9999), "past the limit by a digit");
+        assert!(room((4800, 4000, 2, Tone::Red)) > at(4800));
+    }
+
+    #[test]
     fn pieces_spell_count_and_limit() {
-        assert_eq!(pieces(152, 2000), ["1", "5", "2", "/", "2", "0", "0", "0"]);
-        assert_eq!(pieces(4, 4000), ["4", "/", "4", "0", "0", "0"]);
+        assert_eq!(
+            pieces(152, 2000, 1),
+            ["1", "5", "2", "/", "2", "0", "0", "0"]
+        );
+        assert_eq!(pieces(4, 4000, 0), ["4", "/", "4", "0", "0", "0"]);
+        assert_eq!(
+            pieces(2100, 2000, 2).concat(),
+            "2100/2000 \u{d7}2",
+            "SplitLargeMessages"
+        );
     }
 
     // As above: the stand-in context is read through the Windows memory check.

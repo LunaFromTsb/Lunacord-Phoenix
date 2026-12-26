@@ -10,7 +10,9 @@ authors.workspace = true
 publish = false
 
 [dependencies]
+lunacord-core.workspace = true
 lunacord-plugin-runtime.workspace = true
+lunacord-plugins.workspace = true
 lunacord-transport.workspace = true
 anyhow.workspace = true
 semver = "1"

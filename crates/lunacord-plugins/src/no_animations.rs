@@ -25,6 +25,7 @@ impl NoAnimations {
             env!("CARGO_PKG_VERSION"),
             "Show new and deleted messages at once, with no fade (Phoenix)",
         );
+        m.layers = vec![lunacord_core::Layer::Ui];
         m.authors = vec!["LunaRBX".into()];
         NoAnimations { manifest: m }
     }

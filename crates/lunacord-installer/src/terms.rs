@@ -1,4 +1,4 @@
-//! Terms of use (`TERMS.md`, `TERMS.ru.md`): the embedded texts and which version the user accepted.
+//! Terms of use (`docs/TERMS.md`, `docs/TERMS.ru.md`): the embedded texts and which version the user accepted.
 //!
 //! The accepted version is a one-line file in the data folder, recorded in `install.log` so
 //! `uninstall` removes it. Nothing is installed before [`needs_acceptance`] is false.

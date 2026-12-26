@@ -14,12 +14,15 @@
 //! | MutedServersActivityBadge | (enabled) | a muted server's activity summary no longer answers empty: its icon keeps the voice, stream, stage and activity badge (the `test al, al` behind the mute check becomes `xor al, al`, two bytes) |
 //! | NoPendingCount | `hideFriendRequestsCount` | the friend requests count answers 0: the DM list's Friends row and badge, the inbox's Friends tab and the Home button's count and badge |
 //! | NoOnboardingDelay | (enabled) | the onboarding page's two 3-second waits are zero (two patches, written together) |
-//! | DontRoundMyTimestamps | (enabled) | relative timestamps round down: `relativeTime`'s six rounds and the next-change one call `floor`, whose `+ 0.5` becomes `+ 1.0` (eight patches, written together) |
+//! | DontRoundMyTimestamps | (enabled) | relative timestamps round down: `relativeTime`'s six rounds and the next-change one call `floor`, whose `+ 0.5` becomes `+ 1.0` (eight patches, three on Linux, written together) |
 //! | FakeNitro | `enableStreamQualityBypass` | every gated row of Phoenix's Go Live requirements tables is opened (four bytes per row, the premium tier, Source-only and premium-feature gates cleared), so any account passes the client's own quality check for every resolution and frame rate |
 //! | FakeNitro | `enableStreamQualityBypass` | the premium check `can_use_hd_stream` answers true (four bytes at its entry), so the viewer tile's "HD" button is not greyed; logged as `enableStreamQualityBypass (HD button)` |
 //! | SendAndForget | (enabled) | after a forward to one channel or DM, the function that opens it returns at once |
 //! | BetterSettings | `disableFade` | the layer host draws every full-window layer (user, server and channel settings) as one with no motion: it shows at once when it opens and goes at once when it closes, and a settings view's sidebar does not fade in (three branches, written together) |
-//! | ColorSighted | (enabled) | the status mark's geometry function sees every status as online (two patches, written together): idle, do not disturb, offline and streaming marks are drawn with the online shape and keep their colour |
+//! | MediaPlaybackSpeed | `videos` | the video speed slider's marks, ends and popout width are others: 0.25 to 3 (its lists, and the loads of its constants pointed at others of the client) |
+//! | MediaPlaybackSpeed | `voiceMessages` | the voice message button's list becomes one of eight speeds, 0.25 to 3, put in the bytes that a shorter check of the speed leaves free |
+//! | ShowAllMessageButtons | (enabled) | the flag that gives a message's hover bar its extra buttons no longer needs Shift: an `and` with the row's "Shift is held" mark becomes a `nop`; no card on the Plugins page |
+//! | ColorSighted | (enabled) | the function that cuts a status mark at rest and the one that shapes its animation see every status as online (three patches on Windows, written together): idle, do not disturb, offline and streaming marks are drawn with the online shape and keep their colour |
 //! | AlwaysAnimate | (enabled) | the `animate_emoji` and `gif_auto_play` settings' getters answer true and the `animate_stickers` one "always animate" (four bytes at each entry), so emojis, GIFs and stickers animate whatever the account says; the account's settings and the settings page are left as they are; logged as `enabled (emoji)`, `enabled (GIFs)`, `enabled (stickers)` |
 //! | AlwaysAnimate | (enabled) | the profile banner's hover gate asks the media policy for the DM's user profile panel too (its `or` of the panel's "hover only" flag becomes a `test`, two bytes), so the panel's animated banner plays without the pointer on it, as in popouts and the full profile (#1010); logged as `enabled (DM profile panel banner)` |
 //!
@@ -69,6 +72,10 @@ pub const ANIMATE_ID: &str = "always_animate";
 pub const BETTER_SETTINGS_ID: &str = "better_settings";
 /// ColorSighted's table in `config.toml` (P.59).
 pub const COLOR_SIGHTED_ID: &str = "color_sighted";
+/// ShowAllMessageButtons' table in `config.toml` (2.3.20).
+pub const MESSAGE_BUTTONS_ID: &str = "show_all_message_buttons";
+/// MediaPlaybackSpeed's table in `config.toml`.
+pub const PLAYBACK_SPEED_ID: &str = "media_playback_speed";
 /// How many quick reactions MoreQuickReactions shows when `reactionCount` is not set (Vencord's
 /// default).
 pub const REACTIONS_DEFAULT: u8 = 5;
@@ -125,13 +132,20 @@ pub enum Switch {
     /// MutedServersActivityBadge, which has no switch but `enabled`: a muted server keeps its
     /// activity badge.
     MutedBadge,
+    /// ShowAllMessageButtons, which has no switch but `enabled`: a message's hover bar shows its
+    /// extra buttons without Shift.
+    MessageButtons,
+    /// MediaPlaybackSpeed `videos`: the video speed slider goes from 0.25 to 3.
+    VideoSpeed,
+    /// MediaPlaybackSpeed `voiceMessages`: the voice message button goes through eight speeds.
+    VoiceSpeed,
     /// MoreQuickReactions `reactionCount`: how many quick reactions, 1 to [`REACTIONS_MOST`].
     QuickReactions(u8),
 }
 
 impl Switch {
     /// The plugins' boolean switches, in the order they are applied and logged.
-    pub const SWITCHES: [Switch; 20] = [
+    pub const SWITCHES: [Switch; 23] = [
         Switch::SpotifyAutoPause,
         Switch::SpotifyIdleActivity,
         Switch::StayAfterForward,
@@ -152,6 +166,9 @@ impl Switch {
         Switch::SettingsFade,
         Switch::StatusShape,
         Switch::MutedBadge,
+        Switch::MessageButtons,
+        Switch::VideoSpeed,
+        Switch::VoiceSpeed,
     ];
 
     /// The plugin's table in `config.toml`.
@@ -168,6 +185,7 @@ impl Switch {
             Switch::NoOnboardingDelay => ONBOARDING_ID,
             Switch::StatusShape => COLOR_SIGHTED_ID,
             Switch::MutedBadge => MUTED_BADGE_ID,
+            Switch::MessageButtons => MESSAGE_BUTTONS_ID,
             Switch::RoundDown => ROUND_DOWN_ID,
             Switch::StreamQuality | Switch::StreamHd => FAKE_NITRO_ID,
             Switch::AnimateEmoji
@@ -175,6 +193,7 @@ impl Switch {
             | Switch::AnimateStickers
             | Switch::AnimateHover => ANIMATE_ID,
             Switch::SettingsFade => BETTER_SETTINGS_ID,
+            Switch::VideoSpeed | Switch::VoiceSpeed => PLAYBACK_SPEED_ID,
         }
     }
 
@@ -190,6 +209,7 @@ impl Switch {
             | Switch::NoOnboardingDelay
             | Switch::StatusShape
             | Switch::MutedBadge
+            | Switch::MessageButtons
             | Switch::RoundDown
             | Switch::AnimateEmoji
             | Switch::AnimateGifs
@@ -201,6 +221,8 @@ impl Switch {
             Switch::NoMessageFade => "messageFade",
             Switch::StreamQuality | Switch::StreamHd => "enableStreamQualityBypass",
             Switch::SettingsFade => "disableFade",
+            Switch::VideoSpeed => "videos",
+            Switch::VoiceSpeed => "voiceMessages",
         }
     }
 
@@ -223,8 +245,7 @@ impl Switch {
         if self == Switch::RoundDown {
             return tweaks
                 .round_down
-                .as_ref()
-                .map(|all| all.to_vec())
+                .clone()
                 .map_err(|e| format!("locator missed: {e}"));
         }
         if self == Switch::SettingsFade {
@@ -240,6 +261,20 @@ impl Switch {
                 .clone()
                 .map_err(|e| format!("locator missed: {e}"));
         }
+        if self == Switch::StatusShape {
+            return tweaks
+                .status_shape
+                .clone()
+                .map_err(|e| format!("locator missed: {e}"));
+        }
+        let speeds = match self {
+            Switch::VideoSpeed => Some(&tweaks.video_speed),
+            Switch::VoiceSpeed => Some(&tweaks.voice_speed),
+            _ => None,
+        };
+        if let Some(speeds) = speeds {
+            return speeds.clone().map_err(|e| format!("locator missed: {e}"));
+        }
         if self == Switch::NoFriendCount {
             return tweaks
                 .no_friend_count
@@ -251,7 +286,6 @@ impl Switch {
             Switch::CallIdleAfk => Some(&tweaks.call_idle_afk),
             Switch::NoMessageFade => Some(&tweaks.no_message_fade),
             Switch::NoOnboardingDelay => Some(&tweaks.onboarding_delay),
-            Switch::StatusShape => Some(&tweaks.status_shape),
             _ => None,
         };
         if let Some(pair) = pair {
@@ -269,21 +303,25 @@ impl Switch {
             Switch::ExpandRoles
             | Switch::CallIdleAfk
             | Switch::NoMessageFade
-            | Switch::NoOnboardingDelay
-            | Switch::StatusShape => {
+            | Switch::NoOnboardingDelay => {
                 return Err("a switch of two patches".into());
             }
             Switch::RoundDown => {
-                return Err("a switch of eight patches".into());
+                return Err("a switch of several patches".into());
             }
             Switch::SettingsFade => {
                 return Err("a switch of three patches".into());
             }
-            Switch::StreamQuality | Switch::NoFriendCount => {
+            Switch::StreamQuality
+            | Switch::NoFriendCount
+            | Switch::StatusShape
+            | Switch::VideoSpeed
+            | Switch::VoiceSpeed => {
                 return Err("a switch of many patches".into());
             }
             Switch::StreamHd => &tweaks.stream_hd,
             Switch::MutedBadge => &tweaks.muted_badge,
+            Switch::MessageButtons => &tweaks.message_buttons,
             Switch::AnimateEmoji => &tweaks.animate_emoji,
             Switch::AnimateGifs => &tweaks.animate_gifs,
             Switch::AnimateStickers => &tweaks.animate_stickers,
@@ -373,6 +411,9 @@ pub enum TweakError {
     Changed(Vec<u8>),
     /// A patch of a length the writer does not handle.
     Length(usize),
+    /// The patch cannot be one indivisible store (it crosses a cache line), and the other threads
+    /// could not be held outside its bytes to write it another way: why. Nothing was written.
+    Held(String),
     /// Windows refused to change the page protection.
     Protect,
     /// A cross-cache-line patch could not safely pause the other client threads.
@@ -388,6 +429,11 @@ impl fmt::Display for TweakError {
                 "the site holds {found:02x?}, not the bytes this build ships; left alone"
             ),
             TweakError::Length(n) => write!(f, "a {n}-byte patch is not written"),
+            TweakError::Held(why) => write!(
+                f,
+                "a patch crosses a cache line and is only written with the other threads held: \
+                 {why}; nothing was written"
+            ),
             TweakError::Protect => f.write_str("the page protection could not be changed"),
             TweakError::Suspend => f.write_str("other client threads could not be paused safely"),
         }
@@ -407,7 +453,6 @@ pub fn one_line(addr: usize, len: usize) -> bool {
 /// `Ok(false)` when they already are the patched ones (a second loader start in the same process),
 /// an error for anything else.
 pub fn check(patch: &Patch, live: &[u8]) -> Result<bool, TweakError> {
-    // Windows writes 1, 2 or 4 bytes in one store; Linux up to 8 with the threads held.
     if !matches!(patch.len, 1..=8) {
         return Err(TweakError::Length(patch.len));
     }
@@ -514,7 +559,7 @@ mod idle {
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub use linux_write::apply_all;
 #[cfg(all(windows, target_arch = "x86_64"))]
-pub use write::{apply, verify};
+pub use write::apply_all;
 
 /// Linux (3.4.4): a switch's patches checked whole against the running code, then written with
 /// the other threads held, one patch at a time ([`crate::linux::detour::patch_code`]): no store
@@ -559,89 +604,144 @@ mod linux_write {
     }
 }
 
+/// Windows: a switch's patches checked whole against the running code, then written, all or none.
+///
+/// The client's threads run while the loader writes (a tweak goes in at start, from the loader's
+/// worker), and none may ever run a half-written instruction. Two ways keep to that:
+///
+/// - Every patch is 1, 2 or 4 bytes inside one cache line: one plain store each. x86 does such a
+///   store indivisibly, so a thread fetches the old or the new bytes whole.
+/// - One of them is not (where a build puts the code decides that, so it is a matter of luck):
+///   the whole switch is written as every detour of the loader is
+///   ([`crate::hook::while_suspended`]). The other threads are suspended, those started meanwhile
+///   included, and none may stand within 16 bytes from a site's start; if one does they run on
+///   and it is tried again. A suspended thread is between two instructions, and it fetches anew
+///   when the system lets it go on, so it runs the old code before the window or the new after.
+///
+/// Another site or a shorter form of the same patch would have to be found for each patch and
+/// each build; this holds for any. The plain stores stay for the rest, which need no stop.
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod write {
-    use super::{TweakError, check};
+    use super::{TweakError, check, one_line};
     use lunacord_sigs::targets::Patch;
     use std::ops::Range;
     use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
     use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, VirtualProtect};
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
-    /// Whether every one of `patches` could be written now ([`apply`]'s checks, nothing written):
-    /// a switch of several patches is checked whole first, so a site that no longer holds the
-    /// bytes the locator read leaves all of them alone instead of the first ones written.
+    /// A checked patch and where it goes.
+    struct Write<'a> {
+        at: usize,
+        patch: &'a Patch,
+    }
+
+    /// Why [`write_all`] wrote nothing; plain, since it is made while the threads may be held.
+    #[derive(Clone, Copy)]
+    enum Miss {
+        Protect,
+        /// The bytes at this address changed after they were checked.
+        Changed(usize, usize),
+    }
+
+    /// Writes every one of `patches` at `base + site` after checking all of them; on an error none
+    /// is written.
     ///
     /// # Safety
-    /// As [`apply`].
-    pub unsafe fn verify(
+    /// `image` must be the host exe's mapped range and `base` its start; `patches` must be what
+    /// the structural locators found on this very build.
+    pub unsafe fn apply_all(
         image: Range<usize>,
         base: usize,
         patches: &[Patch],
     ) -> Result<(), TweakError> {
+        let mut writes = Vec::with_capacity(patches.len());
         for patch in patches {
-            let len = patch.len;
             let at = base
                 .checked_add(patch.site)
-                .filter(|&at| at >= image.start && at.saturating_add(len) <= image.end)
+                .filter(|&at| at >= image.start && at.saturating_add(patch.len) <= image.end)
                 .ok_or(TweakError::OutOfImage)?;
-            if !matches!(len, 1 | 2 | 4) {
-                return Err(TweakError::Length(len));
+            // SAFETY: inside the mapped image (checked above).
+            if check(patch, unsafe { live(at, patch.len) })? {
+                writes.push(Write { at, patch });
             }
-            // SAFETY: `at..at + len` lies inside the mapped image (checked above).
-            let live = unsafe { std::slice::from_raw_parts(at as *const u8, len) };
-            check(patch, live)?;
+        }
+        let written = if writes.iter().all(|w| one_store(w.at, w.patch.len)) {
+            // SAFETY: the sites are checked, and each patch is one indivisible store.
+            unsafe { write_all(&writes) }
+        } else {
+            let sites: Vec<usize> = writes.iter().map(|w| w.at).collect();
+            // SAFETY: the sites are checked, every other thread is held and none is inside them.
+            crate::hook::while_suspended(&sites, || unsafe { write_all(&writes) })
+                .map_err(|e| TweakError::Held(e.to_string()))?
+        };
+        written.map_err(|miss| match miss {
+            Miss::Protect => TweakError::Protect,
+            // SAFETY: one of the sites checked above.
+            Miss::Changed(at, len) => TweakError::Changed(unsafe { live(at, len) }.to_vec()),
+        })
+    }
+
+    /// Whether [`store`] writes `len` bytes at `at` in one indivisible store.
+    fn one_store(at: usize, len: usize) -> bool {
+        matches!(len, 1 | 2 | 4) && one_line(at, len)
+    }
+
+    /// The bytes at `at` now.
+    ///
+    /// # Safety
+    /// `at..at + len` must be mapped, and not written while the slice is used.
+    unsafe fn live<'a>(at: usize, len: usize) -> &'a [u8] {
+        // SAFETY: forwarded from the caller's contract.
+        unsafe { std::slice::from_raw_parts(at as *const u8, len) }
+    }
+
+    /// Writes every patch, or takes back those written when one fails. It allocates nothing and
+    /// takes no lock, so it may run while the other threads are held.
+    ///
+    /// # Safety
+    /// Every site must lie in the image. Each patch must be [`one_store`], or every other thread
+    /// must be held with none inside a site.
+    unsafe fn write_all(writes: &[Write<'_>]) -> Result<(), Miss> {
+        for (n, w) in writes.iter().enumerate() {
+            // SAFETY: forwarded from the caller's contract.
+            let done = unsafe {
+                if live(w.at, w.patch.len) == w.patch.shipped() {
+                    store(w.at, w.patch.patched())
+                } else {
+                    Err(Miss::Changed(w.at, w.patch.len))
+                }
+            };
+            if let Err(miss) = done {
+                for back in writes[..n].iter().rev() {
+                    // SAFETY: as above; the page took the patch a moment ago.
+                    let _ = unsafe { store(back.at, back.patch.shipped()) };
+                }
+                return Err(miss);
+            }
         }
         Ok(())
     }
 
-    /// Writes `patch` into the running image at `base + patch.site`, after [`check`]ing the bytes
-    /// there. A patch contained in one cache line is written atomically. A patch that crosses a
-    /// line is written only while every other client thread is suspended and none is executing
-    /// in the patch site; this handles valid getter patches whose entry happens to straddle a
-    /// cache-line boundary.
+    /// Puts `bytes` at `at`: in one store where [`one_store`] says so.
     ///
     /// # Safety
-    /// `image` must be the host exe's mapped range and `base` its start; `patch` must be what the
-    /// structural locators found on this very build.
-    pub unsafe fn apply(image: Range<usize>, base: usize, patch: &Patch) -> Result<(), TweakError> {
-        let len = patch.len;
-        let at = base
-            .checked_add(patch.site)
-            .filter(|&at| at >= image.start && at.saturating_add(len) <= image.end)
-            .ok_or(TweakError::OutOfImage)?;
-        if !matches!(len, 1 | 2 | 4) {
-            return Err(TweakError::Length(len));
-        }
-        // SAFETY: `at..at + len` lies inside the mapped image (checked above).
-        let live = unsafe { std::slice::from_raw_parts(at as *const u8, len) }.to_vec();
-        if !check(patch, &live)? {
-            return Ok(());
-        }
-        let write = || unsafe { write_patch(at, patch) };
-        if super::one_line(at, len) {
-            write()
-        } else {
-            crate::hook::while_suspended(&[at], write).map_err(|_| TweakError::Suspend)?
-        }
-    }
-
-    /// Writes a verified instruction patch. The caller either chose an atomic single-line store
-    /// or has parked the other client threads away from this site.
-    unsafe fn write_patch(at: usize, patch: &Patch) -> Result<(), TweakError> {
-        let len = patch.len;
+    /// As [`write_all`], for this one site.
+    unsafe fn store(at: usize, bytes: &[u8]) -> Result<(), Miss> {
+        let len = bytes.len();
         let mut old = 0;
-        // SAFETY: changes the protection of the page(s) holding the patch's bytes, in the image.
+        // SAFETY: changes the protection of the page(s) holding the bytes, in the image.
         if unsafe { VirtualProtect(at as *const _, len, PAGE_EXECUTE_READWRITE, &mut old) } == 0 {
-            return Err(TweakError::Protect);
+            return Err(Miss::Protect);
         }
-        let p = patch.patched;
-        // SAFETY: the bytes are writable now; one store of the patch's width.
+        // SAFETY: the bytes are writable now; a store of 1, 2 or 4 bytes is one instruction.
         unsafe {
-            match len {
-                1 => (at as *mut u8).write_volatile(p[0]),
-                2 => (at as *mut u16).write_unaligned(u16::from_le_bytes([p[0], p[1]])),
-                _ => (at as *mut u32).write_unaligned(u32::from_le_bytes([p[0], p[1], p[2], p[3]])),
+            match *bytes {
+                [a] => (at as *mut u8).write_volatile(a),
+                [a, b] => (at as *mut u16).write_unaligned(u16::from_le_bytes([a, b])),
+                [a, b, c, d] => {
+                    (at as *mut u32).write_unaligned(u32::from_le_bytes([a, b, c, d]));
+                }
+                _ => std::ptr::copy_nonoverlapping(bytes.as_ptr(), at as *mut u8, len),
             }
         }
         let mut ignored = 0;
@@ -790,13 +890,340 @@ enabled = true"
     }
 
     #[test]
-    fn color_sighted_is_two_patches_all_or_none() {
+    fn playback_speed_has_a_switch_for_videos_and_one_for_voice_messages() {
+        let on = |extra: &str| {
+            wanted(&config(&format!(
+                "[plugins.media_playback_speed]\nenabled = true\n{extra}"
+            )))
+        };
+        assert_eq!(on(""), vec![Switch::VideoSpeed, Switch::VoiceSpeed]);
+        assert_eq!(on("videos = false"), vec![Switch::VoiceSpeed]);
+        assert_eq!(on("voiceMessages = false"), vec![Switch::VideoSpeed]);
+        let mut t = Tweaks::missed("not found");
+        let size = patch(&[0x10], &[0x20]);
+        t.voice_speed = Ok(vec![size; 3]);
+        assert_eq!(Switch::VoiceSpeed.patches(&t), Ok(vec![size; 3]));
+        assert!(Switch::VideoSpeed.patches(&t).is_err());
+    }
+
+    /// The voice message button's two functions as this process runs them once patched: laid out
+    /// as the locator reads them, located, written with [`apply_all`], and called.
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[test]
+    fn the_patched_voice_button_goes_round_its_eight_speeds() {
+        use lunacord_sigs::{
+            image::{DataHits, Format, Image, Segment},
+            index::Index,
+            locate::playback_speed::{ALLOWED_LEN, NATIVE_VOICE, VOICE, VOICE_PAIR, voice},
+        };
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc,
+        };
+        const PAGE: usize = 0x1000;
+        // The constants after the code: the sign mask, the allowed difference, the answer for a
+        // speed the list does not have, and the list.
+        const MASK: usize = 0x200;
+        const NEAR: usize = 0x210;
+        const NORMAL: usize = 0x214;
+        const LIST: usize = 0x220;
+        // SAFETY: a fresh region of this process, checked for null and never freed.
+        let base = unsafe {
+            VirtualAlloc(
+                std::ptr::null(),
+                PAGE,
+                MEM_COMMIT | MEM_RESERVE,
+                PAGE_EXECUTE_READWRITE,
+            )
+        } as usize;
+        assert_ne!(base, 0);
+        let mut code: Vec<u8> = VOICE_PAIR
+            .to_string()
+            .split_ascii_whitespace()
+            .map(|token| u8::from_str_radix(token, 16).unwrap_or(0))
+            .collect();
+        code.resize(PAGE, 0xCC);
+        code[MASK..MASK + 16].copy_from_slice(&[0xFF, 0xFF, 0xFF, 0x7F].repeat(4));
+        code[NEAR..NEAR + 4].copy_from_slice(&0.001f32.to_le_bytes());
+        code[NORMAL..NORMAL + 4].copy_from_slice(&1.0f32.to_le_bytes());
+        for (i, speed) in NATIVE_VOICE.iter().enumerate() {
+            code[LIST + 4 * i..LIST + 4 * i + 4].copy_from_slice(&speed.to_le_bytes());
+        }
+        let next = ALLOWED_LEN;
+        for (end, target) in [
+            (9, LIST),
+            (16, MASK),
+            (24, NEAR),
+            (next + 12, LIST),
+            (next + 19, MASK),
+            (next + 27, NEAR),
+            (next + 35, NORMAL),
+        ] {
+            code[end - 4..end].copy_from_slice(&(target as i32 - end as i32).to_le_bytes());
+        }
+        // SAFETY: `PAGE` writable bytes at `base`, and `code` has as many.
+        unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), base as *mut u8, PAGE) };
+        // SAFETY: both are whole functions of one float in `xmm0` that call nothing.
+        let (allowed, after) = unsafe {
+            (
+                std::mem::transmute::<usize, extern "C" fn(f32) -> bool>(base),
+                std::mem::transmute::<usize, extern "C" fn(f32) -> f32>(base + next),
+            )
+        };
+        assert!(allowed(1.5) && !allowed(3.0));
+        assert_eq!(after(2.0), 0.75);
+
+        let image = Image {
+            path: "test".into(),
+            format: Format::Pe,
+            build_id: None,
+            segments: vec![Segment {
+                addr: base,
+                bytes: code.into(),
+                executable: true,
+                writable: false,
+            }],
+            eh_frame_hdr: None,
+            arm_exidx: None,
+            pdata: None,
+            pointer_width: 8,
+            function_starts: None,
+            data_hits: DataHits::default(),
+        };
+        let found = voice(&Index::new(&image, Isa::X86_64 { win64: true })).unwrap();
+        let patches: Vec<Patch> = found
+            .iter()
+            .map(|p| Patch {
+                site: p.site - base,
+                len: p.len,
+                shipped: p.shipped,
+                patched: p.patched,
+            })
+            .collect();
+        // SAFETY: the page above is the image.
+        unsafe { apply_all(base..base + PAGE, base, &patches) }.unwrap();
+        for (i, &speed) in VOICE.iter().enumerate() {
+            assert!(allowed(speed), "{speed}");
+            assert_eq!(after(speed), VOICE[(i + 1) % VOICE.len()]);
+        }
+        for refused in [0.0, 0.2, 3.1, -1.0, f32::NAN, f32::INFINITY] {
+            assert!(!allowed(refused), "{refused}");
+            assert_eq!(after(refused), 1.0);
+        }
+    }
+
+    /// `size` bytes of this process's own that may be run, read-only to everybody but the writer.
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    fn code_page(size: usize, fill: impl FnOnce(&mut [u8])) -> usize {
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READ, PAGE_READWRITE, VirtualAlloc,
+            VirtualProtect,
+        };
+        // SAFETY: a fresh region of this process, checked for null and never freed; written
+        // before anything runs or reads it.
+        unsafe {
+            let at = VirtualAlloc(
+                std::ptr::null(),
+                size,
+                MEM_COMMIT | MEM_RESERVE,
+                PAGE_READWRITE,
+            );
+            assert!(!at.is_null());
+            fill(std::slice::from_raw_parts_mut(at.cast::<u8>(), size));
+            let mut old = 0;
+            assert_ne!(VirtualProtect(at, size, PAGE_EXECUTE_READ, &mut old), 0);
+            at as usize
+        }
+    }
+
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    fn bytes_at(at: usize, len: usize) -> Vec<u8> {
+        // SAFETY: the tests ask for bytes of their own regions only.
+        unsafe { std::slice::from_raw_parts(at as *const u8, len) }.to_vec()
+    }
+
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    fn at_site(site: usize, shipped: &[u8], patched: &[u8]) -> Patch {
+        Patch {
+            site,
+            ..patch(shipped, patched)
+        }
+    }
+
+    /// The patch that takes `p` out again.
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    fn undone(p: &Patch) -> Patch {
+        at_site(p.site, p.patched(), p.shipped())
+    }
+
+    /// Threads run a function whose number lies across a cache line while it is patched and
+    /// patched back: every call answers one number or the other, never a mix of their bytes.
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[test]
+    fn a_patch_across_a_cache_line_goes_in_and_out_under_busy_threads() {
+        use std::sync::atomic::AtomicBool;
+        const PAGE: usize = 0x1000;
+        // `mov eax, 0x11111111; ret`, the number from two bytes before a line's end.
+        const ENTRY: usize = 64 + 61;
+        let base = code_page(PAGE, |code| {
+            code.fill(0xCC);
+            code[ENTRY..ENTRY + 6].copy_from_slice(&[0xB8, 0x11, 0x11, 0x11, 0x11, 0xC3]);
+        });
+        let on = at_site(ENTRY + 1, &[0x11; 4], &[0x22; 4]);
+        assert!(!one_line(base + on.site, on.len));
+        let off = undone(&on);
+        // SAFETY: a whole function that takes nothing and answers in `eax`.
+        let number: extern "C" fn() -> u32 = unsafe { std::mem::transmute(base + ENTRY) };
+        let stop = AtomicBool::new(false);
+        let failed = std::thread::scope(|s| {
+            let callers: Vec<_> = (0..3)
+                .map(|_| {
+                    s.spawn(|| {
+                        let mut seen = [0u64; 2];
+                        while !stop.load(Ordering::Relaxed) {
+                            match number() {
+                                0x1111_1111 => seen[0] += 1,
+                                0x2222_2222 => seen[1] += 1,
+                                mixed => return Err(mixed),
+                            }
+                            // Not always inside the bytes, as no thread of the client is.
+                            for i in 0..64 {
+                                std::hint::black_box(i);
+                            }
+                        }
+                        Ok(seen)
+                    })
+                })
+                .collect();
+            let mut failed = None;
+            for _ in 0..200 {
+                for (step, answer) in [(&on, 0x2222_2222), (&off, 0x1111_1111)] {
+                    // SAFETY: the page above is the image, and the patch is one whole number.
+                    let done =
+                        unsafe { apply_all(base..base + PAGE, base, std::slice::from_ref(step)) };
+                    if done.is_err() || number() != answer {
+                        failed = Some(format!("{done:?}, {:#x}", number()));
+                    }
+                }
+            }
+            stop.store(true, Ordering::Relaxed);
+            for caller in callers {
+                match caller.join().unwrap() {
+                    Ok(seen) => assert!(seen[0] + seen[1] > 0),
+                    Err(mixed) => failed = Some(format!("a call answered {mixed:#x}")),
+                }
+            }
+            failed
+        });
+        assert_eq!(failed, None);
+    }
+
+    /// A thread that never leaves the bytes: nothing of the switch is written, and the error says
+    /// why.
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[test]
+    fn a_patch_across_a_cache_line_is_refused_under_a_thread_that_stays_in_it() {
+        const PAGE: usize = 0x1000;
+        // `jmp` to itself across a line's end, then `ret`.
+        const LOOP: usize = 63;
+        const OTHER: usize = 0x200;
+        let base = code_page(PAGE, |code| {
+            code.fill(0xCC);
+            code[LOOP..LOOP + 3].copy_from_slice(&[0xEB, 0xFE, 0xC3]);
+        });
+        let image = base..base + PAGE;
+        let entered = AtomicUsize::new(0);
+        let (refused, bytes) = std::thread::scope(|s| {
+            s.spawn(|| {
+                // SAFETY: a function that takes and answers nothing, and returns once its jump
+                // goes on to the `ret`.
+                let stay: extern "C" fn() = unsafe { std::mem::transmute(base + LOOP) };
+                entered.store(1, Ordering::Release);
+                stay();
+            });
+            while entered.load(Ordering::Acquire) == 0 {
+                std::thread::yield_now();
+            }
+            // Until the thread is in the loop, not on its way there.
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let switch = [
+                at_site(OTHER, &[0xCC], &[0x90]),
+                at_site(LOOP, &[0xEB, 0xFE], &[0x90, 0x90]),
+            ];
+            // SAFETY: the page above is the image.
+            let refused = unsafe { apply_all(image.clone(), base, &switch) };
+            let bytes = (bytes_at(base + OTHER, 1), bytes_at(base + LOOP, 2));
+            // One byte is one store: it lets the thread out.
+            let out = at_site(LOOP + 1, &[0xFE], &[0x00]);
+            // SAFETY: as above; the jump then goes to the `ret`.
+            unsafe { apply_all(image.clone(), base, &[out]) }.unwrap();
+            (refused, bytes)
+        });
+        let Err(TweakError::Held(why)) = &refused else {
+            panic!("{refused:?}");
+        };
+        assert!(why.contains("inside the patch site"), "{why}");
+        assert_eq!(
+            bytes,
+            (vec![0xCC], vec![0xEB, 0xFE]),
+            "something was written"
+        );
+    }
+
+    /// A switch goes in whole or not at all, across a line, across two pages, and with a patch no
+    /// single store writes.
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[test]
+    fn a_switch_with_a_crossing_patch_is_written_whole_or_not_at_all() {
+        const SIZE: usize = 0x2000;
+        let base = code_page(SIZE, |code| {
+            for (i, byte) in code.iter_mut().enumerate() {
+                *byte = i as u8;
+            }
+        });
+        let image = base..base + SIZE;
+        let shipped =
+            |site: usize, len: usize| (site..site + len).map(|i| i as u8).collect::<Vec<u8>>();
+        let good = [(0x10, 4), (0x7E, 4), (0xFFE, 4), (0x203, 5)]
+            .map(|(site, len)| at_site(site, &shipped(site, len), &vec![0xAA; len]));
+        let untouched = |why: &str| {
+            assert_eq!(bytes_at(base, SIZE), shipped(0, SIZE), "{why}");
+        };
+        let mut bad = good.to_vec();
+        bad.push(at_site(0x300, &[1, 2], &[3, 4]));
+        let put = |patches: &[Patch]| {
+            // SAFETY: the region above is the image, and nothing runs it.
+            unsafe { apply_all(image.clone(), base, patches) }
+        };
+        assert_eq!(put(&bad), Err(TweakError::Changed(vec![0x00, 0x01])));
+        untouched("one site holds other bytes");
+        bad[4] = at_site(SIZE - 1, &[0xFF, 0], &[1, 1]);
+        assert_eq!(put(&bad), Err(TweakError::OutOfImage));
+        untouched("one site is outside");
+        for _ in 0..3 {
+            put(&good).unwrap();
+            for p in &good {
+                assert_eq!(bytes_at(base + p.site, p.len), p.patched());
+            }
+            // Once more over its own bytes: nothing to write, no error.
+            put(&good).unwrap();
+            put(&good.map(|p| undone(&p))).unwrap();
+            untouched("taken out again");
+        }
+    }
+
+    #[test]
+    fn color_sighted_is_three_patches_all_or_none() {
         let mut t = Tweaks::missed("not found");
         assert!(Switch::StatusShape.patches(&t).is_err());
-        let kept = patch(&[0x44, 0x89, 0xc3], &[0x31, 0xdb, 0x90]);
-        let tested = patch(&[0x45, 0x84, 0xc0], &[0x45, 0x31, 0xc0]);
-        t.status_shape = Ok([kept, tested]);
-        assert_eq!(Switch::StatusShape.patches(&t), Ok(vec![kept, tested]));
+        let kept = patch(&[0x44, 0x89, 0xc3, 0x48], &[0x31, 0xdb, 0x90, 0x48]);
+        let tested = patch(&[0x45, 0x84, 0xc0, 0x40], &[0x45, 0x31, 0xc0, 0x40]);
+        let hole = patch(&[0x0f, 0xb6, 0xc2, 0x48], &[0x31, 0xc0, 0x90, 0x48]);
+        t.status_shape = Ok(vec![hole, kept, tested]);
+        assert_eq!(
+            Switch::StatusShape.patches(&t),
+            Ok(vec![hole, kept, tested])
+        );
+        assert!(Switch::StatusShape.patch(&t).is_err());
         assert_eq!(
             wanted(&config(
                 "[plugins.color_sighted]
@@ -808,11 +1235,28 @@ enabled = true"
     }
 
     #[test]
+    fn show_all_message_buttons_is_one_patch_off_until_enabled() {
+        let mut t = Tweaks::missed("not found");
+        assert!(Switch::MessageButtons.patches(&t).is_err());
+        let and = patch(&[0x44, 0x22, 0x79, 0x41], &[0x0f, 0x1f, 0x40, 0x00]);
+        t.message_buttons = Ok(and);
+        assert_eq!(Switch::MessageButtons.patches(&t), Ok(vec![and]));
+        assert_eq!(check(&and, &[0x44, 0x22, 0x79, 0x41]), Ok(true));
+        assert_eq!(
+            wanted(&config(
+                "[plugins.show_all_message_buttons]\nenabled = true"
+            )),
+            vec![Switch::MessageButtons]
+        );
+        assert!(wanted(&config("[plugins.always_trust]\nenabled = true")).is_empty());
+    }
+
+    #[test]
     fn rounding_down_is_eight_patches_all_or_none() {
         let mut t = Tweaks::missed("not found");
         assert!(Switch::RoundDown.patches(&t).is_err());
         let call = patch(&[0xe2, 0xbe, 0xee, 0x10], &[0xe2, 0x35, 0xee, 0x10]);
-        t.round_down = Ok([call; 8]);
+        t.round_down = Ok(vec![call; 8]);
         assert_eq!(Switch::RoundDown.patches(&t), Ok(vec![call; 8]));
         assert_eq!(
             wanted(&config(
@@ -1032,7 +1476,7 @@ enabled = true
             Err(TweakError::Changed(vec![0xe9, 0x00])),
             "another mod's bytes"
         );
-        // Any length up to 8 is checked here; Windows' writer takes 1, 2 or 4 only.
+        // Any length up to 8 may be written.
         let odd = patch(&[1, 2, 3], &[4, 5, 6]);
         assert_eq!(check(&odd, &[1, 2, 3]), Ok(true));
         let mut long = patch(&[1; 8], &[2; 8]);
@@ -1054,7 +1498,45 @@ enabled = true
         &pe.section_data(s).expect("section bytes")[off..off + len]
     }
 
-    /// Every tweak resolves on real builds, and its site holds the bytes it ships. Runs only when
+    /// Writes `patches` over a copy of the build's own bytes, each at the place in a page it has
+    /// in the client, and takes them out again.
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    fn on_and_off(pe: &crate::pe::Pe<'_>, switch: Switch, patches: &[Patch]) {
+        const PAGE: usize = 0x1000;
+        // Two pages for each patch, which may lie across both.
+        let here: Vec<Patch> = patches
+            .iter()
+            .enumerate()
+            .map(|(n, p)| Patch {
+                site: 2 * PAGE * n + p.site % PAGE,
+                ..*p
+            })
+            .collect();
+        let size = 2 * PAGE * patches.len();
+        let base = code_page(size, |code| {
+            for (p, h) in patches.iter().zip(&here) {
+                code[h.site..h.site + h.len].copy_from_slice(at(pe, p.site, p.len));
+            }
+        });
+        let back: Vec<Patch> = here.iter().map(undone).collect();
+        for _ in 0..2 {
+            // SAFETY: the region above is the image, and nothing runs it.
+            unsafe { apply_all(base..base + size, base, &here) }
+                .unwrap_or_else(|e| panic!("{switch:?}: {e}"));
+            for h in &here {
+                assert_eq!(bytes_at(base + h.site, h.len), h.patched(), "{switch:?}");
+            }
+            // SAFETY: as above.
+            unsafe { apply_all(base..base + size, base, &back) }
+                .unwrap_or_else(|e| panic!("{switch:?}: {e}"));
+            for h in &here {
+                assert_eq!(bytes_at(base + h.site, h.len), h.shipped(), "{switch:?}");
+            }
+        }
+    }
+
+    /// Every tweak resolves on real builds, and its site holds the bytes it ships; on
+    /// Windows each goes in and out of a copy of its bytes too. Runs only when
     /// `LUNACORD_PHOENIX_EXE` names local `Discord.exe` files (separated like `PATH`): client
     /// binaries never go into the repository.
     #[test]
@@ -1075,9 +1557,9 @@ enabled = true
                 targets.resolve_font
             );
             assert!(
-                targets.sound_play.is_ok(),
-                "{name}: sound_play: {:?}",
-                targets.sound_play
+                targets.sounds.is_ok(),
+                "{name}: sounds: {:?}",
+                targets.sounds
             );
             let tweaks = &targets.tweaks;
             for (tweak, found) in tweaks.report() {
@@ -1087,16 +1569,15 @@ enabled = true
                 .into_iter()
                 .chain([Switch::QuickReactions(8)])
             {
-                for p in s.patches(tweaks).unwrap() {
-                    assert_eq!(check(&p, at(&pe, p.site, p.len)), Ok(true), "{name}: {s:?}");
+                let patches = s.patches(tweaks).unwrap();
+                for p in &patches {
+                    assert_eq!(check(p, at(&pe, p.site, p.len)), Ok(true), "{name}: {s:?}");
                     if !one_line(p.site, p.len) {
-                        assert_eq!(
-                            s,
-                            Switch::AnimateEmoji,
-                            "{name}: unexpected cross-cache-line patch: {p:?}"
-                        );
+                        eprintln!("{name}: {s:?}: {:#x} crosses a cache line", p.site);
                     }
                 }
+                #[cfg(all(windows, target_arch = "x86_64"))]
+                on_and_off(&pe, s, &patches);
             }
         }
     }

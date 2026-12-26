@@ -45,17 +45,18 @@ pub fn install_gateway_observer_at(log: &Logger, inflate: Result<u32, String>, b
         );
         // SAFETY: `base + inflate` is the unique match of the `gateway_inflate` locator inside
         // this image.
-        let prepared = unsafe {
+        let installed = set.install_new(|set| unsafe {
             crate::hooks::gateway_recv::prepare_read_only(
-                &mut set,
+                set,
                 base + inflate as usize,
                 Box::new(sink),
                 out,
             )
-        };
-        match prepared.and_then(|()| set.install_all()) {
+        });
+        match installed {
             Ok(()) => {
                 learn_account(engine.clone());
+                crate::names_fetch::start();
                 crate::start::set_observer(engine);
                 log.log(
                     "gateway observer: read-only gateway inflate hook installed; the loader's plugins see dispatches, the proxy keeps the wire",
@@ -66,9 +67,10 @@ pub fn install_gateway_observer_at(log: &Logger, inflate: Result<u32, String>, b
     }
 }
 
-/// Gives the observer an account id from the proxy when it has none: the launch's `READY` can
-/// pass before the read-only hook is in, and without the id no voice state is known to be this
-/// account's. It never replaces an id the observer's own `READY` set.
+/// Gives the observer what the proxy knows of the accounts: the launch's `READY`s can pass before
+/// the read-only hook is in (the locators of a new build take a while), and without the ids no
+/// voice state is known to be this account's and two accounts look like one. It never replaces an
+/// id the observer's own `READY` set.
 fn learn_account(engine: std::sync::Arc<lunacord_transport::Engine>) {
     let spawned = std::thread::Builder::new()
         .name("lunacord-account".into())
@@ -77,29 +79,52 @@ fn learn_account(engine: std::sync::Arc<lunacord_transport::Engine>) {
             loop {
                 let answer = pipe::current_pipe_name()
                     .and_then(|name| pipe::request(&name, &Msg::AccountGet { id: 1 }));
-                let found = match answer {
-                    Ok(Msg::AccountValue {
-                        user_id: Some(id), ..
-                    }) => engine.shared.account.lock().is_ok_and(|mut account| {
-                        // Only fills a gap: the client's own `READY` (the observer) names the
-                        // active account, and the proxy's last one may be another account's
-                        // (the switcher) or another connection's.
-                        account.user_id.get_or_insert(id);
-                        true
-                    }),
-                    _ => false,
-                };
+                let (found, several) = answer.map_or((false, false), |m| take_account(&engine, &m));
                 if found && !said {
                     said = true;
                     Logger::from_env().log("gateway observer: account id from the proxy");
                 }
-                // Often until it is known, then now and then: another account may log in.
-                std::thread::sleep(Duration::from_secs(if found { 30 } else { 2 }));
+                // Often until it is known and while several accounts take turns, else now and
+                // then: another account may log in.
+                let wait = match (found, several) {
+                    (false, _) | (_, true) => 2,
+                    _ => 10,
+                };
+                std::thread::sleep(Duration::from_secs(wait));
             }
         });
     if let Err(e) = spawned {
         Logger::from_env().log(&format!("gateway observer: no account thread ({e})"));
     }
+}
+
+/// Puts an `account.value` into the observer's account: whether it named one, and whether there
+/// are several.
+fn take_account(engine: &lunacord_transport::Engine, answer: &Msg) -> (bool, bool) {
+    let Msg::AccountValue {
+        user_id,
+        accounts,
+        shown,
+        first,
+        ..
+    } = answer
+    else {
+        return (false, false);
+    };
+    let Ok(mut account) = engine.shared.account.lock() else {
+        return (false, false);
+    };
+    account.told(&lunacord_transport::account::Told {
+        accounts: accounts.clone(),
+        shown: *shown,
+        first: *first,
+    });
+    // Only fills a gap: the client's own `READY` (the observer) names the active account, and the
+    // proxy's last one may be another account's (the switcher) or another connection's.
+    if let Some(id) = *user_id {
+        account.user_id.get_or_insert(id);
+    }
+    (user_id.is_some(), account.known_ids.len() > 1)
 }
 
 /// The overlay (2.3.21): registered when the functions it wraps with are found. Its language is
@@ -154,6 +179,11 @@ pub fn overlay_surface(
                 .with_layout()
         },
         None => builders,
+    };
+    // The toasts' icons; without them a toast is its text.
+    let builders = match located_icons(base) {
+        Ok(icons) => builders.with_icons(icons),
+        Err(_) => builders,
     };
     // The element rules' hover boxes, `::before` and `::after` and font files are made with them.
     #[cfg(native_hooks)]
@@ -213,6 +243,7 @@ pub fn rail_wanted() -> bool {
     use lunacord_transport::config::{Config, Paths};
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
     RAIL_PLUGINS.iter().any(|id| config.is_enabled(id))
+        || crate::hooks::server_row::configured(&config).is_some()
 }
 
 /// The plugin buttons under Home in the server list (2.4.24): the two detours of
@@ -334,7 +365,93 @@ pub fn rail_surface(
         log.log("server list: off (could not route or refresh the buttons)");
         return false;
     }
+    server_row_surface(set, scan, base, builders, log);
     true
+}
+
+/// The server list as a row (HorizontalServerList): its own detours, prepared in `set` after the
+/// list's, on which it rests. Without any of them the list stays at the left.
+#[cfg(target_arch = "x86_64")]
+fn server_row_surface(
+    set: &mut crate::hook::HookSet,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    builders: crate::hooks::element::Builders,
+    log: &Logger,
+) {
+    use crate::hooks::server_row;
+    use lunacord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    let Some(bottom) = server_row::configured(&config) else {
+        return;
+    };
+    if crate::hooks::skip::skipped("server_row") {
+        return log.log("server row: off (skipped)");
+    }
+    let targets = match scan.structural.map(|s| &s.targets) {
+        Some(targets) => targets,
+        None => return log.log("server row: off (no structural locators)"),
+    };
+    let mut row = match &targets.server_row {
+        Ok(row) => row.clone(),
+        Err(e) => return log.log(&format!("server row: off ({e})")),
+    };
+    if !targets
+        .rail
+        .as_ref()
+        .is_ok_and(|_| builders.styling.is_some())
+    {
+        return log.log("server row: off (no style functions)");
+    }
+    row.folders.contains += base;
+    row.area += base;
+    row.transition += base;
+    row.width.func += base;
+    row.width.boxes += base;
+    row.width.boxed += base;
+    row.width.beside.iter_mut().for_each(|at| *at += base);
+    let tooltips = match &targets.rail_tooltips {
+        Ok(found) => found
+            .iter()
+            .map(|tip| lunacord_sigs::locate::server_row::Tooltip {
+                entry: tip.entry + base,
+                ..*tip
+            })
+            .collect(),
+        Err(e) => {
+            log.log(&format!(
+                "server row: tooltips open over the next servers ({e})"
+            ));
+            Vec::new()
+        }
+    };
+    let before = set.len();
+    // SAFETY: each address is the structural locators' match for that function in this image.
+    if let Err(e) = unsafe { server_row::prepare(set, &row, &tooltips, builders, bottom) } {
+        let _ = set.roll_back(before);
+        server_row::not_prepared();
+        log.log(&format!("server row: off ({e})"));
+    }
+}
+
+/// The parts of plugins that are off on a Linux client ([`lunacord_transport::parts::REQUIRES`]):
+/// the hooks only the Windows loader puts (the marks of the 2.0.x member list; ImageZoom's wheel and
+/// lens in the viewer, which are Win32's: only its kept zoom works here), what the view layout of the
+/// build does not know (`member`, `profile`) and the views in `failed`.
+pub fn linux_parts_off(member: bool, profile: bool, failed: &[&str]) -> Vec<String> {
+    use lunacord_transport::parts;
+    let mut off = vec![parts::MEMBER_NODES, parts::IMAGE_VIEWER];
+    if !member {
+        off.push(parts::MEMBER_ROW);
+    }
+    if !profile {
+        off.push(parts::PROFILE_USER);
+    }
+    off.extend(failed);
+    off.into_iter()
+        .map(str::to_owned)
+        .chain(parts::runtime_off())
+        .collect()
 }
 
 /// The view wraps checked on Linux (3.4.4), on the root view's render: the overlay (toasts,
@@ -417,6 +534,17 @@ pub fn prepare_linux_views(
     prepare_linux_pending_delete(log, set, base);
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     prepare_linux_stream_codecs(log, set, base);
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    prepare_linux_sounds(log, set, base);
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    let member_header = prepare_linux_member_header(log, set, base);
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        dm_name_surface(scan, base, log);
+        image_zoom_surface(&mut hooks, Some(scan.build), Ok(()), log);
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    prepare_linux_chat_and_menus(log, set, scan, base);
     message_click_surface(&mut hooks, scan, base, log);
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     if crate::hooks::message_command::shared().is_configured()
@@ -443,6 +571,7 @@ pub fn prepare_linux_views(
     dm_pin_surface(&mut hooks, scan, base, log);
     chat_bar_surface(&mut hooks, scan, base, log);
     character_counter_surface(&mut hooks, scan, base, log);
+    draft_surface(&mut hooks, log);
     typing_surface(&mut hooks, scan, base, log);
     typing_row_surface(&mut hooks, scan, base, log);
     streamer_mode_surface(&mut hooks, scan, base, log);
@@ -456,6 +585,8 @@ pub fn prepare_linux_views(
     call_timer_surface(&mut hooks, scan, base, log);
     #[cfg(target_arch = "x86_64")]
     account_profile_surface(&mut hooks, scan, base, log);
+    #[cfg(target_arch = "x86_64")]
+    shown_account_surface(&mut hooks, log);
     gif_provider_surface(&mut hooks, scan, base, log);
     spotify_player_surface(&mut hooks, scan, base, log);
     panel_buttons_surface(&mut hooks, scan, base, log);
@@ -467,16 +598,29 @@ pub fn prepare_linux_views(
     quest_card_surface(&mut hooks, scan, base, log);
     // SAFETY: `scan` and `base` describe this running ELF image.
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    let hover_bar = unsafe { crate::hooks::hover_bar::prepare(log, set, scan, base) };
+    let hover_bar = unsafe { crate::hooks::toolbar::prepare(log, set, scan, base) };
     #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-    let hover_bar = false;
+    let (hover_bar, member_header) = (false, false);
     let skip = std::env::var(crate::hooks::skip::VAR).unwrap_or_default();
     if !skip.is_empty() {
         log.log(&format!("{}: leaving out {skip}", crate::hooks::skip::VAR));
     }
     hooks.skip(|view| crate::hooks::skip::names(&skip, view.signature()));
-    if hooks.is_empty() && !hover_bar {
+    // For the plugin list, as on Windows: which plugins are on with a part off here (#1154).
+    let tell_parts = |failed: &[&str]| {
+        use lunacord_transport::{config::Paths, parts};
+        let off = linux_parts_off(
+            views.is_some_and(|l| l.member_known()),
+            views.is_some_and(|l| l.profile_known()),
+            failed,
+        );
+        let status = parts::Status::new(scan.build.to_string(), off);
+        parts::write(&Paths::resolve().data, &status);
+        parts::set_current(status);
+    };
+    if hooks.is_empty() && !hover_bar && !member_header {
         log.log("view wrap: off (no surface on this build)");
+        tell_parts(&[]);
         return Vec::new();
     }
     let locate = |view| match (&row, view) {
@@ -494,15 +638,23 @@ pub fn prepare_linux_views(
     // SAFETY: each address is the unique match of that view's render locator in this image.
     let results = unsafe { view_wrap::prepare(set, hooks, locate, &hook_log) };
     let mut on = Vec::new();
+    let mut failed = Vec::new();
     if hover_bar {
         on.push("hover_bar");
+    }
+    if member_header {
+        on.push("member_header");
     }
     for (view, result) in results {
         match result {
             Ok(()) => on.push(view.signature()),
-            Err(e) => log.log(&format!("view wrap: {} off ({e})", view.signature())),
+            Err(e) => {
+                log.log(&format!("view wrap: {} off ({e})", view.signature()));
+                failed.push(view.signature());
+            }
         }
     }
+    tell_parts(&failed);
     on
 }
 
@@ -686,13 +838,12 @@ pub fn install_mana_theme(
     let Some(line) = prepare_mana_theme(log, &mut set, base, found, overlay, theme) else {
         return false;
     };
-    match set.install_all() {
+    match set.install_since(before) {
         Ok(()) => {
             log.log(&line);
             true
         }
         Err(e) => {
-            let _ = set.roll_back(before);
             log.log(&format!(
                 "{}: structural hook not installed ({e})",
                 crate::hooks::mana_theme::ID
@@ -735,6 +886,7 @@ pub fn prepare_mana_theme(
     };
     let hook_log: crate::hooks::guard::LogFn =
         std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
+    let before = set.len();
     // SAFETY: every address is what the structural locators found in this image, the shape read
     // from the same build; `prepare` checks the shape and tests `get_mut` first.
     match unsafe { prepare(set, targets, Shape::of(found), theme, hook_log) } {
@@ -754,6 +906,7 @@ pub fn prepare_mana_theme(
             ))
         }
         Err(e) => {
+            let _ = set.roll_back(before);
             log.log(&format!("{ID}: structural hook not prepared ({e})"));
             None
         }
@@ -777,7 +930,9 @@ pub fn log_unknown_tokens(log: &Logger, unknown: &[String]) {
 /// 2.4.20) or the accessor's next call (its fallback). It also watches `config.toml` for
 /// ClientTheme's switch and colour (2.4.15), which go with the file's theme. The themes picker
 /// polls the same state right after it writes the file ([`crate::theme::RELOAD`]), so the theme
-/// just picked is the one its click's frame draws, not the one picked before it.
+/// just picked is the one its click's frame draws, not the one picked before it. `path` is the file
+/// `theme` came from: `theme.toml`, or the theme the schedule had at the start
+/// ([`crate::ui::theme_schedule`]), which each poll asks again.
 pub fn watch_theme(
     path: std::path::PathBuf,
     config: std::path::PathBuf,
@@ -785,21 +940,40 @@ pub fn watch_theme(
 ) {
     use crate::hooks::mana_theme::ID;
     use crate::theme::{POLL_INTERVAL, ThemeWatcher};
+    use crate::ui::theme_schedule::Schedule;
+    use lunacord_transport::config::{Config, Paths};
     use std::sync::{Arc, Mutex, PoisonError};
     let mut watcher = ThemeWatcher::new(&path);
     // The file as `install_theme` just loaded it: only later changes count.
     let _ = watcher.poll();
     let config_seen = file_stamp(&config);
-    crate::ui::theme_hint::note_theme(paints(&theme));
-    // The theme's `[elements]` rules: their hooks go in now, or once the locators ran.
-    #[cfg(native_hooks)]
-    crate::hooks::element_rules::apply(&theme, &Logger::from_env());
-    let state = Arc::new(Mutex::new(ThemeState {
+    let read = Config::load(&config).unwrap_or_default();
+    let mut state = ThemeState {
         watcher,
         theme,
+        quick: crate::theme::quick::Watcher::new(crate::theme::quick::path(&config)),
+        looks: crate::theme::looks::Looks::read(&read),
         config,
         config_seen,
-    }));
+        themes: Paths::resolve().data.join("themes"),
+        schedule: Schedule::read(&read),
+        look: Default::default(),
+    };
+    let log = Logger::from_env();
+    if state.quick.poll(state.looks.quick_css) {
+        // The user's own CSS over the theme that is in already.
+        show_theme(&state, &log);
+    } else {
+        crate::ui::theme_hint::note_theme(paints(&state.theme));
+        crate::ui::spotify_player::note_theme(&state.theme);
+        // The theme's `[elements]` rules: their hooks go in now, or once the locators ran.
+        #[cfg(native_hooks)]
+        crate::hooks::element_rules::apply(&state.theme, &log);
+    }
+    if let Some(pack) = &state.looks.icon_pack {
+        show_icons(Some(pack), &log);
+    }
+    let state = Arc::new(Mutex::new(state));
     let picker = state.clone();
     crate::theme::RELOAD.set(Box::new(move || {
         let mut state = picker.lock().unwrap_or_else(PoisonError::into_inner);
@@ -822,6 +996,42 @@ pub fn watch_theme(
     if let Err(e) = spawned {
         Logger::from_env().log(&format!("{ID}: no live reload ({e})"));
     }
+    let _ = std::thread::Builder::new()
+        .name("lunacord-theme-links".into())
+        .spawn(update_linked_themes);
+}
+
+/// The themes the user lets update by themselves ([`crate::theme::link`]): each once a day, the
+/// first a few minutes after the start. Without such a theme nothing is ever fetched.
+fn update_linked_themes() {
+    use crate::theme::{fetch, link, user_theme_path};
+    use lunacord_transport::config::{Config, Paths};
+    use std::time::Duration;
+    let paths = Paths::resolve();
+    let dir = paths.data.join("themes");
+    std::thread::sleep(Duration::from_secs(3 * 60));
+    loop {
+        for id in link::due(&dir) {
+            let log = Logger::from_env();
+            // A config that does not read may name a proxy: tomorrow then.
+            let config = match paths.config.is_file() {
+                true => Config::load(&paths.config),
+                false => Ok(Config::default()),
+            };
+            let Ok(config) = config else {
+                log.log(&format!(
+                    "theme {id}: not updated (config.toml does not read)"
+                ));
+                break;
+            };
+            let get = fetch::via(config.upstream.as_deref());
+            match link::update(&dir, &id, &user_theme_path(&paths.config), true, &get) {
+                Ok(done) => log.log(&format!("theme {id}: looked for an update: {done:?}")),
+                Err(e) => log.log(&format!("theme {id}: no update ({e:?})")),
+            }
+        }
+        std::thread::sleep(Duration::from_secs(60 * 60));
+    }
 }
 
 /// When a file last changed; `None` when it cannot be read.
@@ -836,19 +1046,45 @@ struct ThemeState {
     theme: crate::theme::Theme,
     config: std::path::PathBuf,
     config_seen: Option<std::time::SystemTime>,
+    /// The themes folder.
+    themes: std::path::PathBuf,
+    /// The theme by the time of day, as `config.toml` has it.
+    schedule: crate::ui::theme_schedule::Schedule,
+    /// How the animated background has the theme look.
+    look: crate::backdrop::Look,
+    /// The user's own CSS over the theme.
+    quick: crate::theme::quick::Watcher,
+    /// `[looks]` of `config.toml`.
+    looks: crate::theme::looks::Looks,
 }
 
 /// Looks at the theme file and `config.toml` once and applies what changed: by the live
 /// reload's thread, and by the themes picker on the client's UI thread.
 fn poll_theme(state: &mut ThemeState, log: &Logger) {
-    #[cfg(windows)]
-    use crate::hooks::colour_remap::set_remap;
     use crate::hooks::mana_theme::ID;
-    #[cfg(windows)]
-    use crate::hooks::theme::set_theme;
     use crate::theme::{Change, Theme};
-    let path = state.watcher.path().to_path_buf();
-    let mut changed = false;
+    use crate::ui::theme_schedule::{Now, Schedule, shown_path};
+    let seen = file_stamp(&state.config);
+    let config_changed = seen != state.config_seen;
+    if config_changed {
+        state.config_seen = seen;
+        // A file that does not read keeps the schedule there was.
+        if let Ok(config) = lunacord_transport::config::Config::load(&state.config) {
+            state.schedule = Schedule::read(&config);
+            let looks = crate::theme::looks::Looks::read(&config);
+            if looks.icon_pack != state.looks.icon_pack {
+                show_icons(looks.icon_pack.as_deref(), log);
+            }
+            state.looks = looks;
+        }
+        crate::backdrop::read_settings(&state.config);
+    }
+    let path = shown_path(&state.config, &state.themes, &state.schedule, Now::read());
+    if path != state.watcher.path() {
+        log.log(&format!("theme schedule: now {}", path.display()));
+        state.watcher.follow(path.clone());
+    }
+    let mut changed = state.quick.poll(state.looks.quick_css);
     match state.watcher.poll() {
         None => {}
         Some(Change::Loaded(Ok((loaded, problems)))) => {
@@ -865,7 +1101,6 @@ fn poll_theme(state: &mut ThemeState, log: &Logger) {
                 ..loaded
             };
             changed = true;
-            crate::ui::theme_hint::note_theme(paints(&state.theme));
             log.log(&format!(
                 "{ID}: \"{}\" loaded ({} palette colours, {} [remap] entries)",
                 state.theme.name,
@@ -885,7 +1120,6 @@ fn poll_theme(state: &mut ThemeState, log: &Logger) {
                 ..Theme::default()
             };
             changed = true;
-            crate::ui::theme_hint::note_theme(false);
             log.log(&format!(
                 "{ID}: {} removed: the client's own colours",
                 path.display()
@@ -893,33 +1127,91 @@ fn poll_theme(state: &mut ThemeState, log: &Logger) {
         }
     }
     // ClientTheme's switch and colour live in `config.toml` (2.4.15).
-    let seen = file_stamp(&state.config);
-    if seen != state.config_seen {
-        state.config_seen = seen;
+    if config_changed {
         let tint = client_tint(&state.config, log);
         if tint != state.theme.tint {
             state.theme.tint = tint;
             changed = true;
-            crate::ui::theme_hint::note_theme(paints(&state.theme));
         }
     }
+    let look = crate::backdrop::follow(state.theme.background.as_ref());
+    if look != state.look {
+        state.look = look;
+        changed = true;
+    }
     if changed {
-        #[cfg(native_hooks)]
-        crate::hooks::element_rules::apply(&state.theme, log);
-        match crate::hooks::mana_theme::set_theme(&state.theme) {
-            Some(unknown) => log_unknown_tokens(log, &unknown),
-            // Before the structural hook, the palette accessor's detour (Windows only).
-            #[cfg(windows)]
-            None => {
-                set_theme(&state.theme);
+        show_theme(state, log);
+    }
+}
+
+/// Puts the icon pack `id` in use, or none; one that does not read leaves the client's icons.
+pub fn show_icons(id: Option<&str>, log: &Logger) {
+    use crate::theme::icon_packs;
+    let dir = icon_packs::folder(&lunacord_transport::config::Paths::resolve().data);
+    let pack = id.and_then(|id| match icon_packs::load(&dir, id) {
+        Ok(pack) => {
+            log.log(&format!(
+                "icon pack: {id}, {} icons, {} refused",
+                pack.icons.len(),
+                pack.refused.len()
+            ));
+            for (name, why) in pack.refused.iter().take(20) {
+                log.log(&format!("icon pack: {name} left out: {why}"));
             }
-            #[cfg(not(windows))]
-            None => {}
+            Some(pack)
         }
+        Err(why) => {
+            log.log(&format!("icon pack: {id} is not used ({why:?})"));
+            None
+        }
+    });
+    crate::hooks::icon_pack::show(pack.as_ref(), log);
+}
+
+/// Puts the theme in force, with the user's own CSS over it, into the client.
+fn show_theme(state: &ThemeState, log: &Logger) {
+    let (theme, problems) = state.quick.over(&state.theme);
+    for p in &problems {
+        log.log(&format!("quick.css: line {}: {}", p.line, p.why));
+    }
+    if crate::theme::quick::note(problems) {
+        // The Themes page lists them, should it be open.
+        #[cfg(native_hooks)]
+        crate::hooks::element_rules::refresh::want_frame();
+    }
+    crate::ui::theme_hint::note_theme(paints(&theme));
+    crate::ui::spotify_player::note_theme(&theme);
+    // Over the user's CSS too: the panels' veil while something moves behind the client.
+    let theme = &crate::backdrop::dress(&theme, state.look);
+    #[cfg(native_hooks)]
+    crate::hooks::element_rules::apply(theme, log);
+    match crate::hooks::mana_theme::set_theme(theme) {
+        Some(unknown) => log_unknown_tokens(log, &unknown),
+        // Before the structural hook, the palette accessor's detour (Windows only).
         #[cfg(windows)]
-        set_remap(&state.theme.remap);
-        #[cfg(any(windows, target_os = "macos"))]
-        apply_background(&state.theme, log);
+        None => {
+            crate::hooks::theme::set_theme(theme);
+        }
+        #[cfg(not(windows))]
+        None => {}
+    }
+    #[cfg(windows)]
+    crate::hooks::colour_remap::set_remap(&theme.remap);
+    #[cfg(any(windows, target_os = "macos"))]
+    apply_background(theme, state.look.covers, log);
+}
+
+/// The client's field of several lines, for the Quick CSS editor; without it the page shows the
+/// text and the file is edited in an editor. `call` as [`crate::hooks::input::Area::of_build`]
+/// takes it.
+pub fn text_area(log: &Logger, call: &dyn Fn(u32) -> usize) -> Option<crate::hooks::input::Area> {
+    // SAFETY: the callers' own address of a located function, as they call the text field's.
+    match unsafe { crate::hooks::input::Area::of_build(call) } {
+        Ok(area) => Some(area),
+        Err(e) => {
+            log.log(&format!("settings page: no text area ({e})"));
+            None
+        }
     }
 }
 
@@ -974,23 +1266,21 @@ pub fn prepare_linux_theme(
     crate::ui::themes::refresh_logged(&paths.data.join("themes"), &path, &mut |m| {
         log.log(&format!("{ID}: {m}"))
     });
-    let mut theme = match crate::theme::Theme::at_start(&path) {
-        Ok((theme, problems)) => {
-            for p in problems {
-                log.log(&format!(
-                    "{ID}: {}: {}: {}",
-                    path.display(),
-                    p.key,
-                    p.reason
-                ));
-            }
-            theme
-        }
-        Err(e) => {
-            log.log(&format!("{ID}: off ({}: {e})", path.display()));
-            return None;
-        }
-    };
+    // The theme of the hour, when the schedule is on.
+    let path = crate::ui::theme_schedule::path_at_start(
+        &paths.config,
+        &paths.data.join("themes"),
+        &mut |m| log.log(m),
+    );
+    let (mut theme, problems) = crate::theme::Theme::at_start(&path);
+    for p in problems {
+        log.log(&format!(
+            "{ID}: {}: {}: {}",
+            path.display(),
+            p.key,
+            p.reason
+        ));
+    }
     theme.tint = client_tint(&paths.config, log);
     if !path.is_file() {
         log.log(&format!(
@@ -1440,10 +1730,9 @@ fn radial_status_dots(base: usize, log: &Logger, out: crate::hooks::guard::LogFn
         let added = match crate::hook::global().lock() {
             // SAFETY: the metrics are the unique match of their structural locator in this image,
             // a Win64 function writing five `f32`s to its first argument.
-            Ok(mut set) => {
-                unsafe { crate::hooks::radial_status::dot::prepare(&mut set, base + metrics, out) }
-                    .and_then(|()| set.install_all())
-            }
+            Ok(mut set) => set.install_new(|set| unsafe {
+                crate::hooks::radial_status::dot::prepare(set, base + metrics, out)
+            }),
             Err(_) => {
                 return log.log("radial status: dots beside avatars stay (hook set poisoned)");
             }
@@ -1615,6 +1904,29 @@ pub fn media_buttons_surface(
     if !clicks.route() {
         return log.log("media buttons: off, clicks not routed");
     }
+    match scan.profile_press() {
+        // SAFETY: each address is the unique match of that function's locator in this image, and
+        // each offset was read from the client's own code.
+        Ok(press) => unsafe {
+            clicks.take_presses(media_buttons::Press {
+                hovered: std::mem::transmute::<usize, crate::hooks::account_profile::Hovered>(
+                    base + press.hitbox_is_hovered as usize,
+                ),
+                interactivity: std::mem::transmute::<usize, crate::hooks::element::Accessor>(
+                    base + styling.target.interactivity_rva as usize,
+                ),
+                alloc: std::mem::transmute::<
+                    usize,
+                    unsafe extern "C-unwind" fn(usize, usize) -> usize,
+                >(base + styling.target.alloc_rva as usize),
+                listeners: press.mouse_down_listeners as usize,
+                propagate_event: press.propagate_event as usize,
+            });
+        },
+        Err(e) => log.log(&format!(
+            "media buttons: the video's button takes clicks, not presses ({e})"
+        )),
+    }
     let out: crate::hooks::guard::LogFn =
         std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
     log.log(&format!(
@@ -1729,7 +2041,7 @@ pub fn role_dots_surface(
             base + clicks.target.alloc_rva as usize,
         ))
     };
-    let shared = role_dots::DotClicks::new(options, Box::new(crate::ui::clipboard::copy_text));
+    let shared = role_dots::DotClicks::new(options, Box::new(crate::ui::clipboard::copy_later));
     if !shared.route() {
         return log.log("role dots: off, clicks not routed");
     }
@@ -1787,6 +2099,9 @@ pub fn watch_groups(log: &Logger) {
     }
 }
 
+/// How long the proxy gets to run a click on FakeDeafen's switch before its state is read.
+const SWITCH_SETTLES: std::time::Duration = std::time::Duration::from_millis(60);
+
 /// The menu's entries and clicks through the proxy (loader IPC, one connection per request).
 pub struct IpcMenu(pub String);
 
@@ -1797,7 +2112,22 @@ impl crate::hooks::menu_sink::MenuSink for IpcMenu {
 
     fn try_items(&self) -> Option<Vec<crate::hooks::menu_sink::Item>> {
         match crate::pipe::request(&self.0, &crate::ipc::Msg::MenuGet { id: 1 }) {
-            Ok(crate::ipc::Msg::MenuItems { items, .. }) => Some(
+            Ok(crate::ipc::Msg::MenuItems { items, .. }) => Some({
+                // No entry of the plugin (it is off), or none with a call: no row is marked.
+                let own = items.iter().find_map(|i| i.voice);
+                let own = own.map(|v| lunacord_plugins::fake_deafen::OwnVoice {
+                    user: v.user,
+                    mute: v.mute,
+                    deaf: v.deaf,
+                });
+                lunacord_plugins::fake_deafen::set_own_voice(own);
+                // The plugin records there: whether it can, and whether it does now.
+                use lunacord_plugins::voice_messages as voice;
+                let voice_button = |i: &&crate::ipc::MenuItem| {
+                    i.plugin == voice::PLUGIN_ID && i.entry == voice::BUTTON
+                };
+                voice::set_at_proxy(items.iter().find(voice_button).and_then(|i| i.on));
+                crate::hooks::voice_mark::redraw_if_changed();
                 items
                     .into_iter()
                     .inspect(|i| {
@@ -1810,6 +2140,7 @@ impl crate::hooks::menu_sink::MenuSink for IpcMenu {
                                 "spoiler_mode" => lunacord_plugins::spoiler_mode::shared_armed(),
                                 "fake_deafen" => lunacord_plugins::fake_deafen::shared_on(),
                                 "silent_typing" => lunacord_plugins::silent_typing::shared_on(),
+                                "translate" => lunacord_plugins::translate::shared_auto(),
                                 _ => return,
                             };
                             flag.store(on, std::sync::atomic::Ordering::Relaxed);
@@ -1823,8 +2154,8 @@ impl crate::hooks::menu_sink::MenuSink for IpcMenu {
                         icon: i.icon,
                         when: i.when,
                     })
-                    .collect(),
-            ),
+                    .collect()
+            }),
             _ => None,
         }
     }
@@ -1832,7 +2163,14 @@ impl crate::hooks::menu_sink::MenuSink for IpcMenu {
     fn click(&self, plugin: &str, entry: &str, click: lunacord_transport::menu::MenuClick) {
         let msg = crate::ipc::menu_action(plugin, entry, &ipc_click(click));
         if let Err(e) = crate::pipe::send_all(&self.0, &[msg]) {
-            Logger::from_env().log(&format!("message menu: click not sent to the proxy ({e})"));
+            return Logger::from_env()
+                .log(&format!("message menu: click not sent to the proxy ({e})"));
+        }
+        // Your voice row and its menu show the switch: read it once the proxy has the click, not
+        // at the next poll. (Clicks run off the UI thread.)
+        if plugin == lunacord_plugins::fake_deafen::PLUGIN_ID {
+            std::thread::sleep(SWITCH_SETTLES);
+            self.try_items();
         }
     }
 }
@@ -1876,7 +2214,13 @@ pub fn ipc_click(click: lunacord_transport::menu::MenuClick) -> crate::ipc::Clic
             guild_id: Some(guild_id),
             ..crate::ipc::Click::default()
         },
-        C::ChatBar | C::ServerList | C::SettingsPage => crate::ipc::Click {
+        // The proxy cannot see which channel is open.
+        C::ChatBar => crate::ipc::Click {
+            menu,
+            channel_id: crate::hooks::typing::shown_channel(),
+            ..crate::ipc::Click::default()
+        },
+        C::ServerList | C::SettingsPage => crate::ipc::Click {
             menu,
             ..crate::ipc::Click::default()
         },
@@ -1913,6 +2257,9 @@ impl crate::hooks::menu_sink::MenuSink for LazyMenu {
     }
 
     fn click(&self, plugin: &str, entry: &str, click: lunacord_transport::menu::MenuClick) {
+        if preview_draft(plugin, entry) {
+            return;
+        }
         match LazyMenu::sink() {
             Some(s) => s.click(plugin, entry, click),
             None => Logger::from_env().log("chat bar: a click with no engine and no proxy"),
@@ -1925,6 +2272,8 @@ pub struct InProcessMenu(pub std::sync::Arc<crate::transport::InProcessTransport
 
 impl crate::hooks::menu_sink::MenuSink for InProcessMenu {
     fn items(&self) -> Vec<crate::hooks::menu_sink::Item> {
+        // `/lunacord-phoenix fakedeafen` flips it too.
+        crate::hooks::voice_mark::redraw_if_changed();
         self.0
             .menu_items()
             .into_iter()
@@ -1943,18 +2292,19 @@ impl crate::hooks::menu_sink::MenuSink for InProcessMenu {
         if let Err(e) = self.0.menu_action(plugin, entry, click) {
             Logger::from_env().log(&format!("message menu: {e}"));
         }
+        crate::hooks::voice_mark::redraw_if_changed();
     }
 }
 
-/// The client's image functions (2.4.12), for the surfaces that draw pictures.
+/// The client's image functions (2.4.12), for the surfaces that draw pictures. An error where the
+/// client's own image element is not located (arm64): the surface then says so and draws a link,
+/// a glyph or nothing. GPUI's `img` is no stand-in there, as it takes the app, which only the
+/// background has ([`background_images`]).
 pub fn located_images(
     scan: &crate::hooks::found::Scan<'_>,
     base: usize,
 ) -> Result<crate::hooks::image::Images, String> {
-    let found = match scan.element_image() {
-        Ok(found) => found,
-        Err(e) => return located_img_images(base).map_err(|why| format!("{e}; {why}")),
-    };
+    let found = scan.element_image().map_err(|e| e.to_string())?;
     let abs = |rva: u32| base + rva as usize;
     // SAFETY: each address is the unique match of that function's locator in this image, and the
     // constructor's style default was checked to be the located `element_layout`.
@@ -1967,10 +2317,17 @@ pub fn located_images(
     })
 }
 
-/// GPUI's `img(&str)` as the picture builder, where the client's own image element is not located
-/// (arm64): it loads a URL through the client's HTTP client.
-fn located_img_images(base: usize) -> Result<crate::hooks::image::Images, String> {
-    located_img_picture(base).map(crate::hooks::image::Images::from_img)
+/// The theme's background picture's builders: GPUI's `img(&str)` alone where the client's own
+/// image element is not located (arm64); it loads a URL through the client's HTTP client.
+fn background_images(
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+) -> Result<crate::hooks::image::Images, String> {
+    located_images(scan, base).or_else(|e| {
+        located_img_picture(base)
+            .map(crate::hooks::image::Images::from_img)
+            .map_err(|why| format!("{e}; {why}"))
+    })
 }
 
 /// GPUI's `img(&str)` and `Img::into_any_element` as the structural locators found them.
@@ -2019,6 +2376,8 @@ pub fn settings_host_of_process()
     };
     let log: crate::hooks::guard::LogFn = std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
     let host = HOST.get_or_init(|| Host::new(plugins, Paths::resolve(), log));
+    // The switches are built on a thread: started here, they are there at the first draw.
+    host.items();
     let clicks = host.clone();
     crate::hooks::switch::set_handler(move |key, on, app| {
         clicks.click(key, on);
@@ -2165,6 +2524,7 @@ pub fn prepare_linux_settings(
                 abs(input.target.dealloc_rva),
                 bar_len,
             )
+            .with_area(text_area(log, &abs))
         }),
         Err(e) => {
             log.log(&format!("settings page: no text fields ({e})"));
@@ -2407,6 +2767,7 @@ pub fn prepare_macos_settings(
                 abs(input.target.dealloc_rva),
                 bar_len,
             )
+            .with_area(text_area(log, &thunk))
         }),
         Err(e) => {
             log.log(&format!("settings page: no text fields ({e})"));
@@ -2859,6 +3220,18 @@ pub fn prepare_unix_menus(
         .map(|t| t.kind.name())
         .collect::<Vec<_>>()
         .join(", ");
+    // Which user menus are a voice row's: FakeDeafen's entry is only in your own (P.98).
+    match crate::structural::layouts().map(|l| &l.voice_menu) {
+        Some(Ok(at)) => context_menu::know_voice_menus(*at),
+        miss => log.log(&format!(
+            "context menu: no Fake deafen entry in your own voice row's menu ({})",
+            miss.and_then(|m| m.as_ref().err())
+                .map_or("no structural layouts", String::as_str)
+        )),
+    }
+    if let Some(Ok(at)) = crate::structural::layouts().map(|l| &l.voice_menu_channel) {
+        context_menu::know_voice_channels(*at);
+    }
     let sink: std::sync::Arc<dyn MenuSink> = match pipe::current_pipe_name() {
         Ok(name) => std::sync::Arc::new(IpcMenu(name)),
         Err(e) => {
@@ -2878,8 +3251,7 @@ pub fn prepare_unix_menus(
                 icon.names.len()
             ));
             context_menu::MenuIcons {
-                field: icon.field,
-                none: icon.none,
+                fields: crate::ui::context_menu::IconFields::of(&icon),
                 id: Box::new(move |name| icon.id(name)),
             }
         });
@@ -3039,11 +3411,16 @@ pub fn modal_surface(
         Ok(images) => builders = builders.with_images(images),
         Err(e) => log.log(&format!("modal: pictures as links ({e})")),
     }
+    match located_icons(base) {
+        Ok(icons) => builders = builders.with_icons(icons),
+        Err(e) => log.log(&format!("modal: icons as text ({e})")),
+    }
     let hook_log: crate::hooks::guard::LogFn =
         std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
     // On the proxy transport the plugins run in the proxy: what the user does with their
     // windows goes back over the pipe, and their windows come in over it.
-    let deliver: modal::Deliver = std::sync::Arc::new(|mut said| {
+    let deliver: modal::Deliver = std::sync::Arc::new(|said| {
+        let mut said = crate::ui::safe_mode::own(said);
         said.retain(|event| !crate::ui::message_archive::consume(event));
         if said.is_empty() {
             return;
@@ -3074,6 +3451,11 @@ pub fn modal_surface(
             // A plugin opens its modal on its own thread: a click watches the next frames for
             // it (2.4.10).
             frames::set_poller(frames, modal::redraw_if_wanted);
+            // A window with no click to watch from (a row's or a profile picture's), or one the
+            // proxy sends after the watch ended, is drawn too: a flag read once a frame.
+            frames::add_task(|app, _window| {
+                modal::redraw_if_wanted(app);
+            });
             let redraw = modal::FrameRedraw::new(frames, memory());
             let client =
                 unsafe { modal::WrapClient::new(builders, memory(), redraw, modal::escape_down) };
@@ -3159,7 +3541,8 @@ pub fn relay_said(said: Vec<crate::ui::modal::Outgoing>) {
 }
 
 /// Takes the windows the proxy's plugins open and close (`modal.poll`) and gives them to the
-/// modal surface. Ends when this process turns out to run the plugins itself.
+/// modal surface, and the links they go to. Ends when this process turns out to run the plugins itself. A proxy that came
+/// late or was started anew is told first who this client is ([`crate::report`]).
 pub fn relay_windows() {
     use lunacord_transport::modal::ModalSink;
     // Asked for by the settings pages and by the windows' surface: one poller.
@@ -3175,21 +3558,59 @@ pub fn relay_windows() {
         .spawn(move || {
             let sink = crate::ui::modal::SharedSink;
             let mut id = 0;
+            let mut told = crate::report::Told::default();
             while in_process().is_none() {
                 id += 1;
-                match pipe::request(&name, &Msg::ModalPoll { id }) {
+                match told.request(&name, crate::report::kept(), &Msg::ModalPoll { id }) {
                     Ok(Msg::ModalOp {
                         op: Some(crate::ipc::ModalOp::Open { plugin, modal }),
                         ..
                     }) => {
-                        if let Err(e) = sink.open(&plugin, modal.into()) {
+                        let modal: lunacord_core::Modal = modal.into();
+                        // What a card says must not get lost where none can be drawn.
+                        let text = modal.card.then(|| crate::card_call::text_of(&modal));
+                        if let Err(e) = sink.open(&plugin, modal) {
                             Logger::from_env().log(&format!("modal: {plugin}: {e}"));
+                            if let Some((title, text)) = text {
+                                lunacord_transport::host::desktop_notify(&title, &text);
+                            }
                         }
                     }
                     Ok(Msg::ModalOp {
                         op: Some(crate::ipc::ModalOp::Close { plugin, modal }),
                         ..
                     }) => sink.close(&plugin, &modal),
+                    Ok(Msg::ModalOp {
+                        op:
+                            Some(crate::ipc::ModalOp::Link {
+                                plugin,
+                                url,
+                                account,
+                                several,
+                            }),
+                        ..
+                    }) => {
+                        if let Err(e) = open_link(&plugin, &url, account, several) {
+                            Logger::from_env().log(&format!("client link: {plugin}: {e}"));
+                        }
+                    }
+                    Ok(Msg::ModalOp {
+                        op: Some(crate::ipc::ModalOp::Toast { kind, text, title }),
+                        ..
+                    }) => {
+                        use crate::ipc::WireToast;
+                        use lunacord_plugins::outside::{Toast, ToastKind};
+                        let kind = match kind {
+                            WireToast::Wait => ToastKind::Wait,
+                            WireToast::Success => ToastKind::Success,
+                            WireToast::Critical => ToastKind::Critical,
+                        };
+                        let toast = Toast { kind, text, title };
+                        // Drawn here or, where the overlay is off, a desktop notification.
+                        if !crate::hooks::overlay::toaster(None, &toast) {
+                            lunacord_transport::host::desktop_notify(&toast.title, &toast.text);
+                        }
+                    }
                     Ok(_) => {}
                     // No proxy (yet): ask again later.
                     Err(_) => std::thread::sleep(Duration::from_secs(2)),
@@ -3199,6 +3620,45 @@ pub fn relay_windows() {
     if let Err(e) = spawned {
         Logger::from_env().log(&format!("modal: no thread for the proxy's windows ({e})"));
     }
+}
+
+/// Goes to the place a plugin in the proxy asked for.
+fn open_link(plugin: &str, url: &str, account: u64, several: bool) -> Result<(), String> {
+    use lunacord_transport::client_link::{Asked, ClientLinkSink};
+    let link = lunacord_core::client_link::ClientLink::parse(url)
+        .ok_or("not a link to a Discord channel or message")?;
+    let asked = Asked {
+        link,
+        account,
+        several,
+    };
+    crate::client_link::Here.go(plugin, asked)
+}
+
+/// Whether a plugin that draws in the message rows is on at start.
+fn message_rows_wanted(config: &lunacord_transport::config::Config) -> bool {
+    let marks = header_marks_on(config);
+    // Linux draws WhoReacted in the client's own reaction buttons.
+    let reactions = !cfg!(target_os = "linux") && config.is_enabled("who_reacted");
+    [
+        "message_logger",
+        "translate",
+        "show_timeout_duration",
+        "irc_colors",
+        "edit_users",
+        "staff_tags",
+        "anti_rickroll",
+        "fake_nitro",
+        "user_messages_pronouns",
+        "reply_timestamp",
+        "shiki_codeblocks",
+    ]
+    .iter()
+    .any(|id| config.is_enabled(id))
+        || marks.0
+        || marks.1
+        || role_colors_on(config)
+        || reactions
 }
 
 /// MessageLogger's message rows (2.3.4) and Translate's accessory under them (2.4.9):
@@ -3213,16 +3673,7 @@ pub fn message_row_surface(
     use crate::hooks::message_row;
     use lunacord_transport::config::{Config, Paths};
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
-    let timeouts = config.is_enabled("show_timeout_duration");
-    let marks = header_marks_on(&config);
-    if !config.is_enabled("message_logger")
-        && !config.is_enabled("translate")
-        && !timeouts
-        && !marks.0
-        && !marks.1
-        && !role_colors_on(&config)
-        && !config.is_enabled("irc_colors")
-    {
+    if !message_rows_wanted(&config) {
         return;
     }
     // On its own hook: the red text needs none of the row's builders.
@@ -3254,8 +3705,12 @@ pub fn message_row_surface(
         )
         .with_text(base + text.rva as usize)
     };
-    // Strike-through and history on hover, apart: without them every line is shown unstyled.
-    let builders = match scan.element_styling() {
+    // Strike-through and history on hover, apart: without them every line is shown unstyled. Only
+    // with the style's layout: they write at its offsets.
+    let styling = scan
+        .element_styling()
+        .and_then(|styling| scan.element_layout().map(|_| styling));
+    let builders = match styling {
         Ok(found) => {
             // SAFETY: each address is the unique match of that function's locator in this image.
             let styling = unsafe {
@@ -3276,9 +3731,7 @@ pub fn message_row_surface(
     let lang = crate::ui::settings::language(&config);
     // The 2.4.9 row, drawn with the UI kit: it needs the style functions and their layout, else
     // the older marks and lines below are drawn.
-    if builders.styling.is_some()
-        && let Ok(_) = scan.element_layout()
-    {
+    if builders.styling.is_some() {
         row_ui_surface(hooks, scan, base, log, builders, &config, &lang);
         return;
     }
@@ -3358,8 +3811,12 @@ pub fn message_click_surface(
                 base + found.reply,
                 base + found.edit,
                 found.pane_type,
+                found.ref_counts,
             );
             log.log("message row clicks: reply and edit commands found");
+            if found.ref_counts.is_none() {
+                log.log("message row clicks: the app's reference counts are not located on this build: a chat pane is told by its type only");
+            }
         }
         Some(Err(e)) => log.log(&format!("message row clicks: no reply or edit ({e})")),
         None => log.log("message row clicks: no reply or edit (no structural locators)"),
@@ -3372,6 +3829,16 @@ pub fn message_click_surface(
             && let Some((window, app)) = crate::hooks::click::last_context()
             && crate::hooks::message_command::shared().is_configured()
         {
+            // This listener's own app says which pane handles are its own, before one is used.
+            let commands = crate::hooks::message_command::shared();
+            if !commands.learn(&crate::hooks::ProcessMemory, app) && commands.counts_located() {
+                static SAID: std::sync::Once = std::sync::Once::new();
+                SAID.call_once(|| {
+                    Logger::from_env().log(
+                        "message row clicks: the app's reference counts cannot be read where this build keeps them: a chat pane is told by its type only",
+                    );
+                });
+            }
             match in_process() {
                 Some(transport) => {
                     if let Err(e) = transport.message_click(&press) {
@@ -3385,27 +3852,9 @@ pub fn message_click_surface(
                     Err(e) => say_row_click_failed(&e),
                 },
             }
-            // The first command of a run is said before and after it is called, so a crash in it
-            // is the last line of the log.
-            static RAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            let commands = crate::hooks::message_command::shared();
-            let first =
-                commands.waiting() > 0 && !RAN.swap(true, std::sync::atomic::Ordering::Relaxed);
-            if first {
-                Logger::from_env().log(&format!(
-                    "message row clicks: message {}: calling the client's command (first of this run)",
-                    press.message
-                ));
-            }
             // SAFETY: inside a click listener the client called, on its UI thread, with this
             // window and app; the commands' addresses are the structural locator's.
-            let ran = unsafe { commands.run_pending(window, app) };
-            if first {
-                Logger::from_env().log(&format!(
-                    "message row clicks: message {}: the client's command returned ({ran} run)",
-                    press.message
-                ));
-            }
+            unsafe { commands.run_pending(window, app, &|line| Logger::from_env().log(line)) };
             return;
         }
         let spawned = std::thread::Builder::new()
@@ -3754,11 +4203,17 @@ pub fn member_count_surface(
             _ => None,
         }
     };
-    let remote = match crate::hooks::ask::spawn(
+    // The tooltip is drawn when the pointer rests on the server, before the first answer.
+    let remote = match crate::hooks::ask::spawn_telling(
         "lunacord-member-counts",
         MEMBER_COUNTS_STALE,
         MEMBER_COUNTS_RETRY,
         fetch,
+        |_, last: Option<Counts>, answer| {
+            if last != answer {
+                crate::hooks::element_rules::refresh::want_frame();
+            }
+        },
     ) {
         Ok(asked) => Some(asked),
         Err(e) => {
@@ -3918,6 +4373,7 @@ pub fn chat_bar_surface(
     log: &Logger,
 ) {
     use crate::hooks::chat_bar;
+    use lunacord_plugins::voice_messages;
     use lunacord_transport::config::{Config, Paths};
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
     let found = match scan.element_builders() {
@@ -3968,17 +4424,34 @@ pub fn chat_bar_surface(
             builders
         }
     };
+    // A right press on a plugin button (Translate's flips auto-translate): a mouse-down listener
+    // on the button's `Div`, the same the media buttons use.
+    match scan.press_offsets() {
+        // SAFETY: the function is the located `Hitbox::is_hovered` of this image, on the client's
+        // UI thread; the offsets were read from its layout.
+        Ok(press) => chat_bar::set_secondary(crate::hooks::secondary::Secondary {
+            base: chat_bar::CHAT_BAR_RIGHT_KEYS,
+            press: crate::hooks::secondary::Press {
+                listeners: press.mouse_down_listeners as usize,
+                hovered: unsafe {
+                    std::mem::transmute::<usize, crate::hooks::account_profile::Hovered>(
+                        base + press.hitbox_is_hovered as usize,
+                    )
+                },
+                propagate_event: press.propagate_event as usize,
+            },
+        }),
+        Err(e) => log.log(&format!("chat bar: no right presses ({e})")),
+    }
     // The states the loader can read: the built-in plugins' own, in this process.
     let silent = lunacord_plugins::silent_message_toggle::shared_armed();
     let spoiler = lunacord_plugins::spoiler_mode::shared_armed();
     let deafen = lunacord_plugins::fake_deafen::shared_on();
-    // `showButton = false` hides FakeDeafen's button, as in the userplugin.
-    let deafen_hidden = config
-        .plugins
-        .get("fake_deafen")
-        .and_then(|t| t.get("showButton"))
-        .and_then(toml::Value::as_bool)
-        == Some(false);
+    let translate_auto = lunacord_plugins::translate::shared_auto();
+    // `showButton` hides FakeDeafen's button (`false`, as in the userplugin) and shows
+    // Translate's and VoiceMessages' (`true`, off by default); the settings page switches them at
+    // once.
+    crate::ui::show_button::apply(&config);
     let typing = lunacord_plugins::silent_typing::shared_on();
     let typing_setting = |key: &str| {
         config
@@ -4003,14 +4476,22 @@ pub fn chat_bar_surface(
             ("spoiler_mode", lunacord_plugins::spoiler_mode::BUTTON) => Some(on(&spoiler)),
             ("fake_deafen", lunacord_plugins::fake_deafen::BUTTON) => Some(on(&deafen)),
             ("silent_typing", lunacord_plugins::silent_typing::BUTTON) => Some(on(&typing)),
+            ("translate", lunacord_plugins::translate::BUTTON) => Some(on(&translate_auto)),
+            // Lit while it records. Never "off": a click opens a window and flips nothing.
+            (voice_messages::PLUGIN_ID, voice_messages::BUTTON) => {
+                voice_messages::recording().then_some(true)
+            }
             _ => None,
         }
     });
     // QuickReply's button shows the message picked ("↩ name") and is hidden while none is.
     let reply = lunacord_plugins::quick_reply::shared_reply();
     let texts: chat_bar::Texts = Box::new(move |plugin, entry| {
-        if (deafen_hidden && plugin == "fake_deafen")
+        if (matches!(plugin, "fake_deafen" | "translate") && crate::ui::show_button::off(plugin))
             || (typing_hidden && plugin == "silent_typing")
+            // No button where nothing can record: only on Windows is there a microphone.
+            || (plugin == voice_messages::PLUGIN_ID
+                && (!voice_messages::can_record() || crate::ui::show_button::off(plugin)))
         {
             return Some(None);
         }
@@ -4021,7 +4502,8 @@ pub fn chat_bar_surface(
     // What "Manage plugin UI elements" switched off.
     let marks = crate::ui::plugin_marks::Marks::load(&crate::ui::plugin_marks::path(
         &Paths::resolve().data,
-    ));
+    ))
+    .unwrap_or_default();
     crate::ui::chat_buttons::hide(marks.hidden_buttons);
     if !bar.route() {
         return log.log("chat bar: off, clicks not routed");
@@ -4036,6 +4518,28 @@ pub fn chat_bar_surface(
         strings.t("phoenix-chatbar-silent-disable"),
     ];
     log.log("chat bar: on (plugin buttons)");
+    // AddAttachments' button in the box a message is edited in, from the same list of entries.
+    let out: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    let image = crate::hooks::header_name::Image {
+        base,
+        len: client_image_len(),
+    };
+    // SAFETY: the builders are the client's own, and `add` puts its hooks on the message row's
+    // and the edit field's renders only.
+    let edit_box = unsafe {
+        crate::hooks::edit_box::add(
+            hooks,
+            crate::hooks::ProcessMemory,
+            builders,
+            image,
+            std::sync::Arc::new(LazyMenu),
+            out,
+        )
+    };
+    if !edit_box {
+        log.log("edit box: off, clicks not routed");
+    }
     // SAFETY: the builders are the client's own, and `add` puts the hook on `ComposerView`'s
     // render only.
     unsafe {
@@ -4132,10 +4636,13 @@ pub fn character_counter_surface(
     };
     let out: crate::hooks::guard::LogFn =
         std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
-    let own = lunacord_plugins::character_counter::shared_tier();
+    let own = lunacord_plugins::character_counter::shared_tiers();
     let settings = character_counter::Settings {
         effects,
-        tier: Box::new(move || lunacord_plugins::character_counter::real_tier(&own)),
+        tier: Box::new(move || {
+            let account = crate::hooks::shown_account::among(&own.accounts())?;
+            lunacord_plugins::character_counter::real_tier(&own, account)
+        }),
         enabled: Box::new(|| {
             crate::start::engine()
                 .map(|e| e.cfg().is_enabled(ID))
@@ -4169,6 +4676,83 @@ pub fn character_counter_surface(
     ));
     character_counter::spawn_fetch(hook.fetcher(), crate::hooks::ProcessMemory, out);
     hooks.add(crate::found::View::Composer, hook);
+}
+
+/// PreviewMessage's draft (P.41): registered only when `[plugins.preview_message]` is on at start
+/// and `LUNACORD_DRAFT_READER` is not `off`. Memory reads only (`hooks::draft`). Without it the
+/// plugin's button opens its window, as before.
+pub fn draft_surface(hooks: &mut crate::hooks::view_wrap::ViewHooks, log: &Logger) {
+    use crate::hooks::{draft, input_handler::DraftReader};
+    use lunacord_transport::config::{Config, Paths};
+    const ID: &str = lunacord_plugins::preview_message::PLUGIN_ID;
+    if !Config::load(&Paths::resolve().config)
+        .unwrap_or_default()
+        .is_enabled(ID)
+    {
+        return;
+    }
+    let Some(reader) = DraftReader::from_env() else {
+        return log.log(
+            "preview message: the draft is not read here (no image to read it with, or LUNACORD_DRAFT_READER=off); the button opens its window",
+        );
+    };
+    let enabled = std::sync::Arc::new(|| {
+        crate::start::engine()
+            .map(|e| e.cfg().is_enabled(ID))
+            .unwrap_or(true)
+    });
+    let out: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    let hook = draft::watch(crate::hooks::ProcessMemory, reader, enabled, out);
+    hooks.add(crate::found::View::Composer, hook);
+    log.log("preview message: on, the draft is read from memory only");
+}
+
+/// A click on PreviewMessage's button with something in the message box: the plugin is handed the
+/// draft, wherever it runs, instead of being asked to open its window. `false`: no draft, or it
+/// could not be handed over, so the click goes on as any other.
+fn preview_draft(plugin: &str, entry: &str) -> bool {
+    use lunacord_plugins::preview_message as preview;
+    if (plugin, entry) != (preview::PLUGIN_ID, preview::BUTTON) {
+        return false;
+    }
+    let out: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    let began = std::time::Instant::now();
+    let Some(text) = crate::hooks::draft::now(&crate::hooks::ProcessMemory, &out) else {
+        Logger::from_env().log(&format!(
+            "preview message: no draft ({}, looked for {} ms), its window opens",
+            crate::hooks::draft::describe(),
+            began.elapsed().as_millis()
+        ));
+        return false;
+    };
+    let channel = crate::hooks::typing::shown_channel();
+    let field = channel.map_or_else(String::new, |c| c.to_string());
+    let event = lunacord_core::UiEvent::ModalField {
+        modal: preview::DRAFT,
+        field: &field,
+        value: &text,
+    };
+    let handed = match in_process() {
+        Some(t) => t.modal_event(plugin, event),
+        None => crate::ipc::modal_event(plugin, &event)
+            .ok_or_else(|| "no message for it".to_string())
+            .and_then(|msg| {
+                crate::pipe::current_pipe_name()
+                    .and_then(|name| crate::pipe::send_all(&name, &[msg]))
+                    .map_err(|e| format!("the proxy was not told ({e})"))
+            }),
+    };
+    // Its size only: the text is the user's.
+    match &handed {
+        Ok(()) => Logger::from_env().log(&format!(
+            "preview message: draft handed over, {} bytes",
+            text.len()
+        )),
+        Err(e) => Logger::from_env().log(&format!("preview message: draft not handed over ({e})")),
+    }
+    handed.is_ok()
 }
 
 /// TypingTweaks' typing line (2.3.15), and NoTypingAnimation's still one (P.40): registered only
@@ -4381,6 +4965,69 @@ pub fn streamer_mode_surface(
     log.log("streamer mode: the client's switch is in");
 }
 
+/// InstantScreenshare (P.94): the client's own Go Live and the hotkey (`hooks::go_live`). Put in
+/// whether or not the plugin is on, so switching it on needs no restart. The watch chain it runs
+/// on is the overlay's ([`overlay_surface`]).
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub fn go_live_surface(scan: &crate::hooks::found::Scan<'_>, base: usize, log: &Logger) {
+    let config = lunacord_transport::config::Paths::resolve().config;
+    let found = match scan.structural.map(|s| &s.targets.tweaks.go_live) {
+        Some(Ok(found)) => *found,
+        Some(Err(e)) => {
+            crate::hooks::go_live::unsupported(&config);
+            return log.log(&format!("instant_screenshare: off ({e})"));
+        }
+        None => {
+            return log.log("instant_screenshare: off (no structural locators on this build)");
+        }
+    };
+    let allocator = match scan.allocator() {
+        Ok(found) => found,
+        Err(e) => return log.log(&format!("instant_screenshare: off, no allocator ({e})")),
+    };
+    // Its own miss leaves the stream alone: only the two settings do nothing then.
+    let self_mute = match scan.structural.map(|s| &s.targets.tweaks.self_mute) {
+        Some(Ok(mute)) if mute.connection == found.connection => Some(mute.map(|rva| base + rva)),
+        Some(Err(e)) => {
+            log.log(&format!(
+                "instant_screenshare: no auto mute or deafen ({e})"
+            ));
+            None
+        }
+        _ => {
+            log.log("instant_screenshare: no auto mute or deafen (two connection getters)");
+            None
+        }
+    };
+    // So is a miss here: only a camera as the source is refused then.
+    let cameras = match scan.structural.map(|s| &s.targets.tweaks.go_live_cameras) {
+        Some(Ok(cameras)) => Some(cameras.map(|rva| base + rva)),
+        Some(Err(e)) => {
+            log.log(&format!(
+                "instant_screenshare: no camera as the source ({e})"
+            ));
+            None
+        }
+        None => None,
+    };
+    let parts = crate::hooks::go_live::Parts {
+        go_live: found.map(|rva| base + rva),
+        cameras,
+        self_mute,
+        alloc: base + allocator.rva as usize,
+        dealloc: base + allocator.target.dealloc_rva as usize,
+    };
+    // SAFETY: each address is what that function's locator found in this image.
+    let on = unsafe {
+        crate::hooks::go_live::install(parts, config, |line| Logger::from_env().log(line))
+    };
+    log.log(if on {
+        "instant_screenshare: the client's Go Live is found"
+    } else {
+        "instant_screenshare: no thread for the hotkey"
+    });
+}
+
 /// The theme's background picture (3.1.4): registered when the element, style and image builders
 /// are all found. What it draws is set by [`apply_background`].
 /// StartupSplash is Windows-only and optional. Its native hooks never touch theme or logger.
@@ -4441,7 +5088,7 @@ pub fn background_surface(
         let builders = scan.element_builders().map_err(|e| e.to_string())?;
         let styling = scan.element_styling().map_err(|e| e.to_string())?;
         scan.element_layout().map_err(|e| e.to_string())?;
-        let mut images = located_images(scan, base)?;
+        let mut images = background_images(scan, base)?;
         // The picture is built with GPUI's `img` where that is located too: its `object_fit` can
         // be set to cover (the client's image element, which built it alone on Windows Stable
         // 2.0.101989, always fits whole), #1151.
@@ -4517,6 +5164,8 @@ pub fn title_bar_surface(
         .iter()
         .copied()
         .filter(|id| config.is_enabled(id))
+        // Its rules and widths are hooked on Windows and Linux only.
+        .filter(|id| *id != COLLAPSIBLE_UI || !cfg!(target_os = "macos"))
         .collect();
     if wanted.is_empty() {
         return;
@@ -4590,6 +5239,19 @@ pub fn title_bar_surface(
     let surface = unsafe {
         title_bar::TitleBarHook::new(crate::hooks::ProcessMemory, builders, buttons, frames, out)
     };
+    if wanted.contains(&COLLAPSIBLE_UI) {
+        let out: crate::hooks::guard::LogFn =
+            std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+        // SAFETY: the functions are the client's own, and the surface goes on the root view's
+        // render only.
+        let menu = unsafe {
+            crate::hooks::collapsible_ui::MenuHook::new(crate::hooks::ProcessMemory, builders, out)
+        };
+        hooks.add(crate::found::View::App, menu);
+        if !crate::hooks::collapsible_ui::start() {
+            log.log("collapsible_ui: off, its thread did not start");
+        }
+    }
     // On macOS `ChromeView`'s render is not located (arm64): the root view spans the title bar, so
     // the row is pinned over it at the same place.
     if cfg!(target_os = "macos") {
@@ -4748,8 +5410,17 @@ pub fn account_profile_surface(
     let ask = account_profile::Ask {
         enabled: Box::new(move || now().0),
         left_too: Box::new(move || left().1),
-        own_user: Box::new(|| {
-            crate::start::engine().and_then(|e| e.shared.account.lock().ok()?.user_id)
+        known_users: Box::new(|| {
+            crate::start::engine()
+                .and_then(|e| {
+                    let account = e.shared.account.lock().ok()?;
+                    Some(account.known_ids.iter().copied().collect())
+                })
+                .unwrap_or_default()
+        }),
+        own_user: Box::new(|server, last| {
+            crate::start::engine()
+                .and_then(|e| e.shared.account.lock().ok()?.profile_account(server, last))
         }),
         open_server: Box::new(crate::hooks::open_server::current),
     };
@@ -4761,6 +5432,30 @@ pub fn account_profile_surface(
     for (view, hook) in made.into_iter().flatten() {
         hooks.add(view, hook);
     }
+}
+
+/// The account on screen ([`crate::hooks::shown_account`]): for ActiveAccountNotifications, and for
+/// what the user does in a window or with a button that names no channel. With one account signed
+/// in it tells nothing.
+#[cfg(target_arch = "x86_64")]
+pub fn shown_account_surface(hooks: &mut crate::hooks::view_wrap::ViewHooks, log: &Logger) {
+    use crate::hooks::shown_account::{ShownAccount, proxy_teller};
+    let to_proxy = in_process().is_none().then(proxy_teller);
+    let tell = move |account| {
+        Logger::from_env().log("shown account: another account is on screen");
+        // Here too: the role menus (`hooks::role_menu`) ask in this process.
+        lunacord_transport::on_screen::put(0, account);
+        if let Some(tell) = &to_proxy {
+            tell(account);
+        }
+    };
+    let known = || crate::ui::accounts::ids();
+    let note = |line: &str| Logger::from_env().log(line);
+    let hook = ShownAccount::new(crate::hooks::ProcessMemory, known, tell, note);
+    let hook = std::sync::Arc::new(hook);
+    hooks.add(crate::found::View::AccountPanel, hook.clone());
+    hooks.add(crate::found::View::App, hook);
+    log.log("shown account: the account panel is watched");
 }
 
 /// The call timer on the account panel (2.3.16): registered only when `[plugins.call_timer]` is
@@ -4892,8 +5587,8 @@ pub fn call_timer_surface(
 static PANEL_STACK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// Linux: the panel stack hooks go into the set [`prepare_linux_views`] fills, which its caller
-/// holds locked (so [`user_stack_hooks`] cannot lock the global set there) and installs. Only when
-/// what draws there (the call time, the Spotify card) is switched on.
+/// holds locked (so [`user_stack_hooks`] cannot lock the global set there) and installs. Always:
+/// the panel buttons draw there, and their `showButton` switch applies without a restart.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn prepare_linux_panel_stack(
     set: &mut crate::hook::HookSet,
@@ -4901,15 +5596,7 @@ fn prepare_linux_panel_stack(
     base: usize,
     log: &Logger,
 ) {
-    use lunacord_transport::config::{Config, Paths};
     use std::sync::atomic::Ordering;
-    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
-    if !crate::ui::spotify_player::wanted(&config)
-        && crate::ui::call_timer::wanted(&config).is_none()
-        && crate::hooks::panel_buttons::wanted(&config).is_empty()
-    {
-        return;
-    }
     if crate::hooks::skip::skipped("call_timer_stack") {
         PANEL_STACK.store(2, Ordering::Release);
         return;
@@ -5000,14 +5687,13 @@ fn user_stack_hooks(scan: &crate::hooks::found::Scan<'_>, base: usize, log: &Log
             return false;
         };
         // SAFETY: both addresses are the unique matches of their locators in this image.
-        let placed = unsafe {
+        let placed = set.install_new(|set| unsafe {
             user_stack::prepare(
-                &mut set,
+                set,
                 base + render as usize,
                 wrap.map(|wrap| base + wrap as usize),
             )
-        }
-        .and_then(|()| set.install_all());
+        });
         match placed {
             Ok(()) => {
                 log.log("panel stack: hooked");
@@ -5105,10 +5791,13 @@ pub fn spotify_player_surface(
         Ok(images) => builders = builders.with_images(images),
         Err(e) => log.log(&format!("spotify player: no cover ({e})")),
     }
-    // The buttons are the client's own icons; without them, their glyphs.
+    // The buttons are Lunacord Phoenix's icons, else the client's nearest, else their glyphs.
+    if let Err(e) = crate::ui::spotify_icons::start() {
+        log.log(&format!("spotify player: no icons of its own ({e})"));
+    }
     match located_icons(base) {
         Ok(icons) => builders = builders.with_icons(icons),
-        Err(e) => log.log(&format!("spotify player: no icons, glyphs only ({e})")),
+        Err(e) => log.log(&format!("spotify player: no client icons ({e})")),
     }
     match scan.element_clicks() {
         Ok(clicks) => {
@@ -5120,18 +5809,55 @@ pub fn spotify_player_surface(
                 )
             });
             let routed = crate::hooks::click::route(spotify_player::SPOTIFY_KEYS, |key, _app| {
-                let Some((action, _, _, _)) = spotify_player::BUTTONS.get(key) else {
+                if spotify_player::enlarge(key) {
+                    crate::hooks::element_rules::refresh::want_frame();
+                    return;
+                }
+                let player = lunacord_plugins::spotify_controls::shared_player();
+                let now = lunacord_plugins::spotify_controls::unix_ms();
+                let track = player.now_playing(now);
+                let link = track
+                    .as_ref()
+                    .and_then(|t| spotify_player::link(key, &t.links));
+                if let Some((kind, id)) = link {
+                    let id = id.to_string();
+                    // An app that starts takes its time: never on the UI thread.
+                    std::thread::spawn(move || {
+                        if !crate::shell::open_spotify(kind, &id) {
+                            Logger::from_env()
+                                .log(&format!("spotify player: the {kind} was not opened"));
+                        }
+                    });
+                    return;
+                }
+                let length = track.map(|track| track.length_secs() * 1000);
+                let Some(action) = spotify_player::action(key, length) else {
                     return;
                 };
+                let command = player.command(&action, now).to_string();
+                let shown = player.click(&action, now);
                 // Spotify's API is called from the plugin: never on the UI thread. In-process the
                 // plugin runs here; through the proxy (#544) it runs there and is told by pipe.
                 std::thread::spawn(move || {
+                    let redraw = crate::hooks::element_rules::refresh::want_frame;
+                    if shown {
+                        redraw();
+                    }
                     let sent = match in_process() {
-                        Some(transport) => transport.player_action(action),
-                        None => player_action_to_proxy(action),
+                        Some(transport) => transport.player_action(&command),
+                        None => player_action_to_proxy(&command),
                     };
                     if let Err(e) = sent {
-                        Logger::from_env().log(&format!("spotify player: {action}: {e}"));
+                        Logger::from_env().log(&format!("spotify player: {command}: {e}"));
+                        player.click_failed();
+                    } else if shown {
+                        // Spotify may have refused it: a paused card is not drawn again by itself.
+                        std::thread::sleep(std::time::Duration::from_millis(
+                            lunacord_plugins::spotify_controls::CLICKED_MS + 100,
+                        ));
+                    }
+                    if shown {
+                        redraw();
                     }
                 });
             });
@@ -5185,13 +5911,21 @@ pub fn spotify_player_surface(
                 }
                 let now = lunacord_plugins::spotify_controls::unix_ms();
                 let track = player.now_playing(now)?;
+                let look = crate::start::engine()
+                    .map(|e| crate::ui::spotify_player::look(&e.cfg()))
+                    .unwrap_or_default();
                 Some(spotify_player::Playing {
+                    look,
                     position: track.position_secs(now),
                     length: track.length_secs(),
                     subsec_ms: (now.saturating_sub(track.start_ms) % 1000) as u32,
+                    paused: track.paused_ms.is_some(),
+                    modes: player.modes(now),
                     title: track.title,
                     artists: track.artists,
+                    album: track.album,
                     cover: track.cover,
+                    links: track.links,
                 })
             },
             out,
@@ -5200,7 +5934,39 @@ pub fn spotify_player_surface(
     };
     let hook = std::sync::Arc::new(hook);
     crate::hooks::user_stack::set_top(hook.clone());
+    panel_room(log);
     hooks.add(crate::found::View::AccountPanel, hook);
+    crate::hooks::spotify_feed::start();
+}
+
+/// The lists' room for the Spotify card ([`crate::hooks::panel_room`]): without its fields the
+/// card is drawn as before, over the end of the channel list.
+#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+fn panel_room(log: &Logger) {
+    use crate::hooks::{element_rules::refresh, panel_room, user_stack};
+    if crate::hooks::skip::skipped("panel_room") {
+        return;
+    }
+    let found = match crate::structural::current().map(|s| &s.targets.panel_height) {
+        None => Err("no structural locators on this build".to_owned()),
+        Some(found) => found.clone(),
+    };
+    let at = match found {
+        Ok(at) => at,
+        Err(why) => {
+            log.log(&format!(
+                "spotify player: the lists leave no room for the card ({why})"
+            ));
+            return;
+        }
+    };
+    let out: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    // SAFETY: the locator read the fields from the panel render the stack hooks are on.
+    let room =
+        unsafe { panel_room::PanelRoom::new(crate::hooks::ProcessMemory, at, refresh::want, out) };
+    user_stack::set_room(room);
+    log.log("spotify player: the lists leave room for the card");
 }
 
 /// The plugins' buttons on the account panel, beside mute and deafen (#1159): pinned onto the
@@ -5216,14 +5982,21 @@ pub fn panel_buttons_surface(
 ) {
     use crate::hooks::{element, panel_buttons};
     use lunacord_transport::config::{Config, Paths};
+    // VoiceTimeMachine's hotkey works without its button: a press then says why nothing is kept.
+    #[cfg(windows)]
+    crate::hooks::voice_replay::hotkey(Paths::resolve().config);
     if crate::hooks::skip::skipped("panel_buttons") {
         return log.log("panel buttons: off (LUNACORD_SKIP)");
     }
+    // Set up even with every button switched off (`showButton`), so the settings page's switch
+    // brings one back at once.
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
-    let wanted = panel_buttons::wanted(&config);
-    if wanted.is_empty() {
-        return;
-    }
+    crate::ui::show_button::apply(&config);
+    let buttons: Vec<panel_buttons::PanelButton> = panel_buttons::BUTTONS
+        .iter()
+        .take(panel_buttons::MAX_BUTTONS)
+        .copied()
+        .collect();
     let text = |e: crate::hooks::found::LocatorError| e.to_string();
     let found = (|| {
         let builders = scan.element_builders().map_err(text)?;
@@ -5273,9 +6046,10 @@ pub fn panel_buttons_surface(
     }
     let out: crate::hooks::guard::LogFn =
         std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
-    let names: Vec<&str> = wanted.iter().map(|b| b.plugin).collect();
+    let shown = panel_buttons::wanted(&config);
+    let names: Vec<&str> = shown.iter().map(|b| b.plugin).collect();
     // SAFETY: the builders are the client's own, with their styling, layout, icons and clicks.
-    let buttons = unsafe { panel_buttons::PanelButtons::new(builders, host, wanted, out) };
+    let buttons = unsafe { panel_buttons::PanelButtons::new(builders, host, buttons, out) };
     if !buttons.route() {
         return log.log("panel buttons: off (the clicks are not routed)");
     }
@@ -5283,7 +6057,11 @@ pub fn panel_buttons_surface(
     // The mute button's place is read live, and the name beside it makes room; without them the
     // buttons keep the fixed place of the default layout.
     #[cfg(native_hooks)]
-    crate::hooks::element_ids::want_anchors(panel_buttons::ROOM);
+    crate::hooks::element_ids::want_anchors(if names.is_empty() {
+        0.0
+    } else {
+        panel_buttons::room(names.len())
+    });
     hooks.add(
         crate::found::View::AccountPanel,
         panel_buttons::Entity(buttons),
@@ -5358,6 +6136,11 @@ pub fn row_ui_surface(
     use crate::hooks::{frames::Frames, row_ui};
     // SAFETY: the style's layout was located in this image.
     let mut builders = unsafe { builders.with_layout() };
+    if row_settings(config).translate_button
+        && let Ok(icons) = located_icons(base)
+    {
+        builders = builders.with_icons(icons);
+    }
     // FakeNitro's emoji and stickers (2.4.10); once the rows are on, the plugin hides the embeds
     // they would show twice.
     match located_images(scan, base) {
@@ -5395,6 +6178,11 @@ pub fn row_ui_surface(
         }
     };
     let shared = row_ui::Shared::new(frames.is_some());
+    // The 2.0.x row (with a text column) is an element: no frame can be asked for it, so an
+    // entrance would stay at its start until the next mouse move.
+    if crate::hooks::message_row::text_column() != 0.0 {
+        shared.end_entrances_at_once();
+    }
     if builders.clicks.is_some() {
         let clicks = row_ui::RowClicks::new(
             shared.clone(),
@@ -5410,7 +6198,35 @@ pub fn row_ui_surface(
                 });
             },
             |message| {
-                lunacord_plugins::translate::shared_translations().dismiss(message);
+                let model = lunacord_plugins::translate::shared_translations();
+                if matches!(
+                    model.get(message),
+                    Some(
+                        lunacord_plugins::translate::MessageTranslation::Translated {
+                            native: true,
+                            ..
+                        }
+                    )
+                ) {
+                    if in_process().is_none() {
+                        // The proxy puts the text back, or drops the caption if it cannot.
+                        crate::hooks::translations::dismiss_remote(message);
+                    } else if let Some(channel) = model.channel_of(message) {
+                        std::thread::spawn(move || {
+                            use crate::hooks::menu_sink::MenuSink as _;
+                            LazyMenu.click(
+                                "translate",
+                                lunacord_plugins::translate::MENU_DISMISS,
+                                lunacord_transport::menu::MenuClick::Message {
+                                    channel_id: channel,
+                                    message_id: message,
+                                },
+                            );
+                        });
+                    }
+                    return;
+                }
+                model.dismiss_card(message);
                 crate::hooks::translations::dismiss_remote(message);
             },
         )
@@ -5472,6 +6288,7 @@ pub fn row_ui_surface(
     // elements by their vtables, which are in the image.
     row_ui::set_image(base, client_image_len());
     ask_proxy_for_timeouts();
+    ask_proxy_for_marks();
     // SAFETY: the builders and frames are the client's own, and `add` puts the hook on
     // `RowView`'s render only.
     unsafe {
@@ -5487,6 +6304,8 @@ pub fn row_ui_surface(
                 latency: crate::worker::header_marks_on(config).1,
                 role_colors: role_colors_on(config),
                 irc_colors: config.is_enabled("irc_colors"),
+                edit_users: config.is_enabled("edit_users"),
+                staff_tags: config.is_enabled("staff_tags"),
             },
             shared,
         );
@@ -5536,7 +6355,12 @@ fn prepare_linux_stream_codecs(log: &Logger, set: &mut crate::hook::HookSet, bas
     use crate::hooks::codecs;
     use lunacord_transport::config::{Config, Paths};
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
-    let Some(preferences) = codecs::Preferences::from_table(config.plugins.get(codecs::ID)) else {
+    let Some(preferences) = codecs::Preferences::from_table(
+        config
+            .plugins
+            .get(codecs::ID)
+            .filter(|_| config.is_enabled(codecs::ID)),
+    ) else {
         return;
     };
     if crate::hooks::skip::skipped("stream_codecs") {
@@ -5559,6 +6383,150 @@ fn prepare_linux_stream_codecs(log: &Logger, set: &mut crate::hook::HookSet, bas
             found.serialize, found.size
         )),
         Err(e) => log.log(&format!("stream codecs: off ({e})")),
+    }
+}
+
+/// Linux: NotificationVolume's and SecretRingToneEnabler's detour on the sound commands
+/// ([`crate::hooks::sounds`]), prepared in the views' hook set when one of them is on.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn prepare_linux_sounds(log: &Logger, set: &mut crate::hook::HookSet, base: usize) {
+    use lunacord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    // SAFETY: the structural locators ran on the client's image, which is at `base`.
+    if let Some(on) = unsafe { crate::hooks::sounds::prepare_configured(log, set, base, &config) } {
+        log.log(&on);
+    }
+}
+
+/// Linux: the detours of BetterGifPicker, LoadingQuotes, QuickSwitcherFilter, BetterFriendList,
+/// SplitLargeMessages, FormattingBar, BetterSearch, BetterRoleContext and StickerServerIcons, each
+/// prepared in the views' hook set when its plugin is on. One that is not
+/// found, or whose prologue is refused, is taken back whole and turns off that plugin's part alone.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn prepare_linux_chat_and_menus(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+) {
+    use crate::hook::{HookError, HookSet};
+    use crate::hooks::{
+        cdn, format_bar, friends_page, gif_picker_start, loading_tip, quick_switcher, role_menu,
+        search_menu, send_limit, skip::skipped, sticker_server_icons,
+    };
+    use lunacord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    let alloc = scan.allocator().map(|a| base + a.rva as usize);
+    let alloc = alloc.map_err(|e| e.to_string());
+    // SAFETY (all): the structural locators ran on the client's image, which is at `base`.
+    for on in [
+        unsafe { crate::hooks::collapsible_ui::prepare_configured(log, set, base, &config) },
+        unsafe { loading_tip::prepare_configured(log, set, base, &config) },
+        unsafe { quick_switcher::prepare_configured(log, set, base, &config) },
+        unsafe { send_limit::prepare_configured(log, set, base, &config) },
+        unsafe { format_bar::prepare_configured(log, set, base, &config, alloc) },
+        unsafe { friends_page::prepare_configured(log, set, base, &config) },
+    ]
+    .into_iter()
+    .flatten()
+    {
+        log.log(&on);
+    }
+    let wanted = |id: &str, hook: &str| config.is_enabled(id) && !skipped(hook);
+    let Some(layouts) = crate::structural::layouts() else {
+        return log.log("chat and menu hooks: off (no structural layouts)");
+    };
+    let mut put = |id: &str, prepare: &mut dyn FnMut(&mut HookSet) -> Result<String, String>| {
+        let before = set.len();
+        match prepare(set) {
+            Ok(on) => log.log(&format!("{id}: {on}")),
+            Err(e) => {
+                let _ = set.roll_back(before);
+                log.log(&format!("{id}: off ({e})"));
+            }
+        }
+    };
+    let hook_log = || -> crate::hooks::guard::LogFn {
+        std::sync::Arc::new(|l: &str| Logger::from_env().log(l))
+    };
+    let refused = |e: HookError| e.to_string();
+    let allocator = || {
+        let found = scan.allocator().map_err(|e| e.to_string())?;
+        Ok::<_, String>((
+            base + found.rva as usize,
+            base + found.target.dealloc_rva as usize,
+        ))
+    };
+    if wanted(gif_picker_start::ID, "gif_picker_start") {
+        put(gif_picker_start::ID, &mut |set| {
+            let found = layouts.gif_picker_start.clone()?;
+            // SAFETY: the target is the unique match of its locator in this image, and the mode
+            // byte comes from the picker's own render.
+            unsafe {
+                gif_picker_start::prepare(set, base + found.new, found.mode, found.favorites)
+            }
+            .map_err(refused)?;
+            Ok(format!(
+                "on (GifPicker::new rva {:#x}, mode byte +{:#x}, favorites {})",
+                found.new, found.mode, found.favorites
+            ))
+        });
+    }
+    if wanted(sticker_server_icons::ID, "sticker_server_icons") {
+        put(sticker_server_icons::ID, &mut |set| {
+            let rva = cdn::Builder::GuildIcon
+                .locate(scan)
+                .map_err(|e| e.to_string())?;
+            // SAFETY: the target is the unique match of its locator in this image.
+            unsafe { sticker_server_icons::prepare(set, base + rva as usize) }.map_err(refused)?;
+            Ok(format!("on (the server icon's address, rva {rva:#x})"))
+        });
+    }
+    // The rows are freed by the client's own function, picked by a weaker rule than on Windows and
+    // never seen running: a wrong one would break the client's memory. On by hand until it is.
+    if wanted(search_menu::ID, "search_menu")
+        && std::env::var_os("LUNACORD_SEARCH_MENU").is_none_or(|v| v != "1")
+    {
+        log.log("better_search: its rows in the search menu are off on Linux until they are seen live (LUNACORD_SEARCH_MENU=1 shows them); typed filters work");
+    } else if wanted(search_menu::ID, "search_menu") {
+        put(search_menu::ID, &mut |set| {
+            let found = layouts.search_menu.clone()?;
+            let parts = search_menu::Parts {
+                rows: base + found.rows,
+                draw: base + found.draw,
+                choose: base + found.choose,
+                free: base + found.free,
+                allocator: allocator()?,
+            };
+            // SAFETY: every function is the unique match of its locator in this image.
+            unsafe { search_menu::prepare(set, parts, hook_log()) }.map_err(refused)?;
+            Ok(format!("its filters are in the search menu ({found:x?})"))
+        });
+    }
+    if wanted(role_menu::ID, "role_menu") {
+        put(role_menu::ID, &mut |set| {
+            let found = layouts.role_menus.clone()?;
+            let size = layouts.menu_item_size.clone()?;
+            let icon = layouts.menu_icon.clone()?;
+            let parts = role_menu::Parts {
+                copy_id: base + found.copy_id,
+                open: base + found.open,
+                mention: base + found.mention,
+                settings: base + found.settings,
+                workspace: found.workspace.map(|w| role_menu::Workspace {
+                    update: base + w.update,
+                    type_id: base + w.type_id,
+                }),
+                allocator: allocator()?,
+                size,
+                icons: crate::ui::context_menu::IconFields::of(&icon),
+                icon: Box::new(move |name| icon.id(name).unwrap_or(icon.none)),
+            };
+            // SAFETY: every function is the unique match of its locator in this image, and the
+            // record's size and icon field were read from its own menus.
+            unsafe { role_menu::prepare(set, parts, hook_log()) }.map_err(refused)?;
+            Ok(format!("on in the role menus ({found:x?})"))
+        });
     }
 }
 
@@ -5595,6 +6563,7 @@ fn prepare_linux_pending_delete(log: &Logger, set: &mut crate::hook::HookSet, ba
         }
     };
     let remove = (found.remove != 0).then_some(base + found.remove);
+    let before = set.len();
     // SAFETY: both targets are the unique matches of their structural locator in this image
     // (the removal only when it was found apart).
     match unsafe { pending_delete::prepare(set, base + found.record, remove) } {
@@ -5612,9 +6581,12 @@ fn prepare_linux_pending_delete(log: &Logger, set: &mut crate::hook::HookSet, ba
                 }
             ));
         }
-        Err(e) => log.log(&format!(
-            "message logger: own deletions: not kept in place ({e})"
-        )),
+        Err(e) => {
+            let _ = set.roll_back(before);
+            log.log(&format!(
+                "message logger: own deletions: not kept in place ({e})"
+            ));
+        }
     }
 }
 
@@ -5662,10 +6634,9 @@ fn pending_delete_hook(
         return false;
     };
     // SAFETY: both targets are the unique matches of their structural locator in this image.
-    let placed = unsafe {
-        pending_delete::prepare(&mut set, base + found.record, Some(base + found.remove))
-    }
-    .and_then(|()| set.install_all());
+    let placed = set.install_new(|set| unsafe {
+        pending_delete::prepare(set, base + found.record, Some(base + found.remove))
+    });
     match placed {
         Ok(()) => {
             // Told to the plugin with the marks' subscription (`hooks::logger_marks`), or in
@@ -5700,7 +6671,9 @@ fn header_frames_wanted(config: &lunacord_transport::config::Config) -> bool {
     let marks = header_marks_on(config);
     cfg!(windows)
         && (config.is_enabled("irc_colors")
+            || config.is_enabled("edit_users")
             || config.is_enabled("user_messages_pronouns")
+            || config.is_enabled("staff_tags")
             || marks.0
             || marks.1)
         && !crate::hooks::skip::skipped("header_nodes")
@@ -5782,8 +6755,9 @@ fn body_tint_hook(base: usize, log: &Logger, config: &lunacord_transport::config
         log.log("message rows: body colour: off (hook set poisoned)");
         return false;
     };
+    let before = set.len();
     body_tint_place(&mut set, base, log, found, body_red_wanted(config), |set| {
-        set.install_all()
+        set.install_since(before)
     })
 }
 
@@ -5802,9 +6776,13 @@ fn header_nodes_hook(
         latency: header_marks_on(config).1,
         role_colors: false,
         irc_colors: config.is_enabled("irc_colors"),
+        edit_users: config.is_enabled("edit_users"),
+        staff_tags: config.is_enabled("staff_tags"),
     };
+    let colours = plugins.irc_colors || plugins.edit_users;
+    row_ui::start_edits(config);
     let pronouns = config.is_enabled("user_messages_pronouns");
-    if (!plugins.voice && !plugins.latency && !plugins.irc_colors && !pronouns)
+    if (!plugins.voice && !plugins.latency && !plugins.staff_tags && !colours && !pronouns)
         || crate::hooks::skip::skipped("header_nodes")
     {
         return false;
@@ -5829,8 +6807,8 @@ fn header_nodes_hook(
         text: nodes
             .text
             .map(|t| [base + t.node_new, base + t.text_color, base + t.push_text]),
-        // Without IrcColors the colour is never changed: the producers are left alone.
-        producers: if plugins.irc_colors {
+        // Without IrcColors or EditUsers the colour is never changed: the producers are left alone.
+        producers: if colours {
             nodes.name_color.iter().map(|rva| base + rva).collect()
         } else {
             Vec::new()
@@ -5878,15 +6856,17 @@ fn header_nodes_hook(
     };
     // SAFETY: every address is from `lunacord-sigs`' header locators on this image: the
     // `call rel32`s of `child_node`, the client's node functions and the name producers.
-    let placed = unsafe { header_nodes::prepare(&mut set, &found, decorate, hook_log) }
-        .and_then(|done| set.install_all().map(|()| done));
+    let placed =
+        set.install_new(|set| unsafe { header_nodes::prepare(set, &found, decorate, hook_log) });
     match placed {
         Ok((calls, producers)) => {
             header_nodes::set_on();
             log.log(&format!(
-                "message header: on ({calls} name call(s), {producers} colour producer(s); IrcColors {}, pronouns {pronouns}, marks {}; {authors})",
+                "message header: on ({calls} name call(s), {producers} colour producer(s); IrcColors {}, EditUsers {}, pronouns {pronouns}, marks {}, staff tags {}; {authors})",
                 plugins.irc_colors,
+                plugins.edit_users,
                 plugins.voice || plugins.latency,
+                plugins.staff_tags,
             ));
             true
         }
@@ -5918,6 +6898,58 @@ fn prepare_linux_body_tint(log: &Logger, set: &mut crate::hook::HookSet, base: u
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
     if let Some(found) = body_tint_found(log, &config) {
         body_tint_place(set, base, log, found, body_red_wanted(&config), |_| Ok(()));
+    }
+}
+
+/// Linux: RoleColorEverywhere's member list headers (P.57), when the plugin is on with `memberList`,
+/// prepared in the views' hook set as [`prepare_linux_body_tint`]. Whether it is in the set. A
+/// header builder that is not located or not hooked is marked for the plugin list.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn prepare_linux_member_header(log: &Logger, set: &mut crate::hook::HookSet, base: usize) -> bool {
+    use crate::hooks::member_header::{self, ID};
+    use lunacord_transport::config::{Config, Paths};
+    let off = |why: &str| {
+        lunacord_transport::parts::mark_off(lunacord_transport::parts::MEMBER_HEADER);
+        why.to_owned()
+    };
+    let found = match crate::structural::current().map(|s| &s.targets.member_header) {
+        Some(Ok(found)) => Ok(*found),
+        Some(Err(e)) => Err(off(e)),
+        None => Err(off("no structural locators on this build")),
+    };
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    if !config.is_enabled("role_color_everywhere")
+        || !plugin_flag(&config, "role_color_everywhere", "memberList", true)
+    {
+        return false;
+    }
+    if crate::hooks::skip::skipped("member_header") {
+        log.log(&format!("{ID}: off (LUNACORD_SKIP)"));
+        return false;
+    }
+    let out: crate::hooks::guard::LogFn = std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
+    let before = set.len();
+    let prepared = found.and_then(|h| {
+        // SAFETY: the header builder and its theme lookup are the matches of the structural locator
+        // in this image, with the arguments it counted.
+        unsafe { member_header::prepare(set, base + h.builder, base + h.theme, h.args, out) }
+            .map(|()| h)
+            .map_err(|e| off(&e.to_string()))
+    });
+    match prepared {
+        Ok(h) => {
+            log.log(&format!(
+                "{ID}: prepared (header builder {:#x}, {} arguments)",
+                h.builder, h.args
+            ));
+            true
+        }
+        Err(e) => {
+            // Nothing of it was live, so this cannot fail.
+            let _ = set.roll_back(before);
+            log.log(&format!("{ID}: off ({e})"));
+            false
+        }
     }
 }
 
@@ -6021,9 +7053,9 @@ pub fn owner_crown_hook(scan: &crate::hooks::found::Scan<'_>, base: usize, log: 
         return false;
     };
     // SAFETY: the target is the unique match of its locator in this image.
-    let placed =
-        unsafe { owner_crown::prepare(&mut set, base + row.rva as usize, Box::new(owner)) }
-            .and_then(|()| set.install_all());
+    let placed = set.install_new(|set| unsafe {
+        owner_crown::prepare(set, base + row.rva as usize, Box::new(owner))
+    });
     match placed {
         Ok(()) => {
             log.log("owner crown: on the client's own crown");
@@ -6071,6 +7103,207 @@ pub fn pin_headers_on() -> bool {
         .and_then(|t| t.get(SETTING_HEADERS))
         .and_then(|v| v.as_bool())
         .unwrap_or(true)
+}
+
+/// UserVoiceShow's badge after the recipient's name in the DM list on Discord 2.0.x, where the DM
+/// row builds GPUI `Div`s ([`crate::hooks::dm_name`], the reference mod voice-indicator on the DM list).
+/// Registered when `user_voice_show` and its `showInMemberList` are on at start, the DM row's name
+/// call is decoded (`dm name` layout) and the element functions (with text, styling and layout)
+/// are found; the `Svg` builders draw the client's icon, else the glyph.
+#[cfg(target_arch = "x86_64")]
+pub fn dm_name_surface(scan: &crate::hooks::found::Scan<'_>, base: usize, log: &Logger) {
+    use crate::hooks::{dm_name, element, name_marks::NameMark};
+    use lunacord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    if !config.is_enabled("user_voice_show")
+        || !plugin_flag(&config, "user_voice_show", "showInMemberList", true)
+    {
+        return;
+    }
+    if crate::hooks::skip::skipped("dm_name") {
+        return log.log("dm name: off (LUNACORD_SKIP)");
+    }
+    let Some(layouts) = crate::structural::layouts() else {
+        return log.log("dm name: off (no structural layouts)");
+    };
+    let found = match &layouts.dm_name {
+        Ok(found) => found,
+        Err(e) => return log.log(&format!("dm name: off ({e})")),
+    };
+    if found.children != element::CHILDREN {
+        return log.log(&format!(
+            "dm name: off (a Div keeps its children at +{:#x} on this build, not +{:#x})",
+            found.children,
+            element::CHILDREN
+        ));
+    }
+    let builders = scan.element_builders().and_then(|b| {
+        Ok((
+            b,
+            scan.element_text()?,
+            scan.element_styling()?,
+            scan.element_layout()?,
+        ))
+    });
+    let (div, text, styling) = match builders {
+        Ok((div, text, styling, _)) => (div, text, styling),
+        Err(e) => return log.log(&format!("dm name: off ({e})")),
+    };
+    // SAFETY: each address is the unique match of that function's locator in this image, and the
+    // style's layout was located in it.
+    let builders = unsafe {
+        element::Builders::at(
+            base + div.rva as usize,
+            base + div.target.push_child_rva as usize,
+            base + div.target.into_any_rva as usize,
+        )
+        .with_text(base + text.rva as usize)
+        .with_styling(element::Styling::at(
+            base + styling.rva as usize,
+            base + styling.target.interactivity_rva as usize,
+            base + styling.target.default_style_rva as usize,
+            base + styling.target.alloc_rva as usize,
+        ))
+        .with_layout()
+    };
+    let (builders, icons) = match located_icons(base) {
+        Ok(icons) => (builders.with_icons(icons), true),
+        Err(_) => (builders, false),
+    };
+    let voice = lunacord_plugins::user_voice_show::shared_voice();
+    let marks: dm_name::Marks = Box::new(move |user| {
+        voice
+            .badge_of(user)
+            .map(NameMark::from)
+            .into_iter()
+            .collect()
+    });
+    let hook_log: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
+    // SAFETY: the site, the island and the frame offsets are `lunacord-sigs`' DM row locator's on
+    // this image, for its own convention, and the builders are the client's own.
+    let done = unsafe {
+        dm_name::install(
+            base + found.site,
+            &found.island,
+            found.some,
+            found.user,
+            builders,
+            marks,
+            hook_log,
+        )
+    };
+    match done {
+        Ok(()) => log.log(&format!(
+            "dm name: voice badge on (site +{:#x}, recipient at frame +{:#x}/+{:#x}, icons: {icons})",
+            found.site, found.some, found.user
+        )),
+        Err(e) => log.log(&format!("dm name: off ({e})")),
+    }
+}
+
+/// ImageZoom on the client's media viewer (2.3.18): registered on `Viewer`'s render only when
+/// `image_zoom` is on at start, the build is `checked` and its viewer layout has something the
+/// callback may do (`hooks::image_zoom::wanted`: the zoom write, confirmed on 0.1.0.2498 by probe
+/// v7). The message menu's zoom window stays the plugin's other way in, on every build. The wheel's zoom and the lens are Win32's: on Linux only the kept zoom
+/// (`saveZoomValues`) is written.
+#[cfg(target_arch = "x86_64")]
+pub fn image_zoom_surface(
+    hooks: &mut crate::hooks::view_wrap::ViewHooks,
+    build: Option<&str>,
+    checked: Result<(), String>,
+    log: &Logger,
+) {
+    use crate::hooks::image_zoom;
+    use crate::ui::image_zoom::Settings;
+    use lunacord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    let Some(settings) = Settings::from_config(&config) else {
+        return;
+    };
+    // A part left off is marked for the plugin list (#1205).
+    let off = |why: &str| {
+        lunacord_transport::parts::mark_off(lunacord_transport::parts::IMAGE_VIEWER);
+        log.log(&format!("image zoom: viewer off ({why})"));
+    };
+    if let Err(e) = checked {
+        return off(&e);
+    }
+    let Some(layout) = image_zoom::for_build(build) else {
+        return off("no viewer layout for this build, 2.5.1");
+    };
+    if !image_zoom::wanted(&layout) {
+        return off("the zoom write is not confirmed for this build");
+    }
+    let out: crate::hooks::guard::LogFn =
+        std::sync::Arc::new(|line: &str| Logger::from_env().log(line));
+    hooks.add(
+        crate::found::View::MediaViewer,
+        image_zoom::ViewerZoom::new(crate::hooks::ProcessMemory, layout, settings, out),
+    );
+    log.log("image zoom: on the media viewer");
+}
+
+/// The client behaviour patches the user switched on (2.3.20, AlwaysTrust). Each is located and
+/// hooked on its own. Returns whether at least one is on.
+#[cfg(target_arch = "x86_64")]
+pub fn install_behaviour_patches(
+    log: &Logger,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+) -> bool {
+    use crate::hooks::behaviour;
+    use lunacord_transport::config::{Config, Paths};
+    let paths = Paths::resolve();
+    if !paths.config.is_file() {
+        return false;
+    }
+    let wanted = match Config::load(&paths.config) {
+        Ok(cfg) => behaviour::wanted(&cfg),
+        Err(e) => {
+            log.log(&format!(
+                "{}: off ({} not readable: {e:#})",
+                behaviour::ID,
+                paths.config.display()
+            ));
+            return false;
+        }
+    };
+    if wanted.is_empty() {
+        return false;
+    }
+    let Ok(mut set) = crate::hook::global().lock() else {
+        log.log(&format!("{}: off (hook set poisoned)", behaviour::ID));
+        return false;
+    };
+    let before = set.len();
+    let mut on = Vec::new();
+    for patch in wanted {
+        let name = patch.setting();
+        let prepared = match patch.locate(scan) {
+            // SAFETY: the target is the unique match of this patch's locator in this image.
+            Ok(rva) => unsafe { behaviour::prepare(&mut set, patch, base + rva as usize) }
+                .map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        match prepared {
+            Ok(()) => on.push(name),
+            Err(e) => log.log(&format!("{}: {name} off ({e})", behaviour::ID)),
+        }
+    }
+    if on.is_empty() {
+        return false;
+    }
+    match set.install_since(before) {
+        Ok(()) => {
+            log.log(&format!("{}: patched ({})", behaviour::ID, on.join(", ")));
+            true
+        }
+        Err(e) => {
+            log.log(&format!("{}: not installed ({e})", behaviour::ID));
+            false
+        }
+    }
 }
 
 /// The client's `Svg` builders, for the icon buttons.
@@ -6150,7 +7383,8 @@ pub fn message_click_to_proxy(
 /// or an edit at once, so a longer wait is a stuck proxy, and the UI thread must not hang on it.
 const ROW_CLICK_WAIT: Duration = Duration::from_millis(400);
 
-/// [`message_click_to_proxy`] on a thread of its own, waited for at most [`ROW_CLICK_WAIT`].
+/// [`message_click_to_proxy`] on a thread of its own, waited for at most [`ROW_CLICK_WAIT`]; after
+/// a wait that ran out, the double clicks of the next seconds do nothing at once.
 pub(crate) fn message_click_waiting(
     press: crate::hooks::message_click::Press,
 ) -> Result<Vec<(lunacord_core::MessageCommand, u64)>, String> {
@@ -6161,19 +7395,13 @@ pub(crate) fn message_click_waiting(
     {
         return answer;
     }
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::Builder::new()
-        .name("lunacord-row-click".into())
-        .spawn(move || {
-            let _ = tx.send(message_click_to_proxy(&press));
-        })
-        .map_err(|e| format!("no thread ({e})"))?;
-    rx.recv_timeout(ROW_CLICK_WAIT).map_err(|_| {
-        format!(
-            "the proxy did not answer within {} ms",
-            ROW_CLICK_WAIT.as_millis()
-        )
-    })?
+    static WAIT: crate::hooks::ask::Wait = crate::hooks::ask::Wait::new();
+    WAIT.ask(
+        "lunacord-row-click",
+        std::time::Instant::now(),
+        ROW_CLICK_WAIT,
+        move || message_click_to_proxy(&press),
+    )?
 }
 
 /// Queues the commands the proxy's plugin asked for, for the listener that is running.
@@ -6201,7 +7429,10 @@ pub static BACKGROUND_ON: std::sync::atomic::AtomicBool = std::sync::atomic::Ato
 
 /// The built-in plugins that put a button in the title bar (`MenuKind::TitleBar`, #541): the
 /// surface is registered only while one is on at start. QuestMaster's opens its window.
-const TITLE_BAR_PLUGINS: &[&str] = &["rmcord", "quest_master"];
+/// CollapsibleUI's is the loader's own, with a menu.
+const TITLE_BAR_PLUGINS: &[&str] = &["rmcord", "quest_master", COLLAPSIBLE_UI];
+
+const COLLAPSIBLE_UI: &str = lunacord_plugins::collapsible_ui::PLUGIN_ID;
 
 /// ShowTimeoutDuration on the proxy transport: the observer sees no REST responses, so the
 /// authors of the history's messages are known to the proxy's plugin only.
@@ -6222,7 +7453,13 @@ pub fn ask_proxy_for_timeouts() {
         }
     };
     let (stale, retry) = (Duration::from_secs(30), Duration::from_secs(5));
-    match ask::spawn("lunacord-timeout-ask", stale, retry, fetch) {
+    // An answer slower than the row waits for is drawn when it lands.
+    let kept = |message, last: Option<row_ui::Timeout>, answer: Option<_>| {
+        if last != answer {
+            row_ui::redraw_at(message, std::time::Instant::now());
+        }
+    };
+    match ask::spawn_telling("lunacord-timeout-ask", stale, retry, fetch, kept) {
         Ok(asked) => row_ui::set_remote_timeouts(Box::new(move |message| {
             let on = crate::start::observer()
                 .is_some_and(|e| e.cfg().is_enabled("show_timeout_duration"));
@@ -6231,6 +7468,108 @@ pub fn ask_proxy_for_timeouts() {
         })),
         Err(e) => Logger::from_env().log(&format!("message rows: no timeout thread ({e})")),
     }
+}
+
+/// Whether the proxy runs `plugin` for this launch: the observer follows the same `config.toml`,
+/// and an in-process launch has no observer (its own plugins answer).
+fn proxy_runs(plugin: &str) -> bool {
+    crate::start::observer().is_some_and(|e| e.cfg().is_enabled(plugin))
+}
+
+/// AntiRickroll's line on history messages, TimezoneDB's clock and WhoReacted's faces on the
+/// proxy transport: only the proxy's plugins have them, asked by message id off the UI thread.
+pub fn ask_proxy_for_marks() {
+    use crate::hooks::{ask, row_ui};
+    use lunacord_plugins::{anti_rickroll, timezone_db, who_reacted};
+    const STALE: Duration = Duration::from_secs(30);
+    const RETRY: Duration = Duration::from_secs(1);
+    let ask = |msg: Msg| pipe::request(&pipe::current_pipe_name().ok()?, &msg).ok();
+    let no_thread = |what: &str, e: std::io::Error| {
+        Logger::from_env().log(&format!("message rows: no {what} thread ({e})"));
+    };
+    let now = std::time::Instant::now;
+
+    let rickrolls = ask::spawn_telling(
+        "lunacord-rickroll-ask",
+        STALE,
+        RETRY,
+        move |message| match ask(Msg::RickrollGet { id: 1, message })? {
+            Msg::RickrollValue {
+                found,
+                custom,
+                channel,
+                ..
+            } => Some(Some(found.then_some((channel, custom)))),
+            _ => None,
+        },
+        move |message, last, answer| {
+            if last.flatten() != answer.flatten() {
+                row_ui::redraw_at(message, now());
+            }
+        },
+    )
+    .map_err(|e| no_thread("rickroll", e))
+    .ok();
+    let zones = ask::spawn_telling(
+        "lunacord-zone-ask",
+        STALE,
+        RETRY,
+        move |message| match ask(Msg::ZoneGet { id: 1, message })? {
+            Msg::ZoneValue {
+                offset_min: None,
+                pending: true,
+                ..
+            } => {
+                // The author is being looked up: draw, and so ask, again.
+                row_ui::redraw_at(message, now() + RETRY);
+                Some(None)
+            }
+            Msg::ZoneValue {
+                offset_min, h24, ..
+            } => Some(Some(timezone_db::Clock {
+                offset_min,
+                h24,
+                pending: false,
+            })),
+            _ => None,
+        },
+        move |message, last: Option<timezone_db::Clock>, answer| {
+            let drawn =
+                |c: Option<timezone_db::Clock>| c.and_then(|c| Some((c.offset_min?, c.h24)));
+            if drawn(last) != drawn(answer) {
+                row_ui::redraw_at(message, now());
+            }
+        },
+    )
+    .map_err(|e| no_thread("local time", e))
+    .ok();
+    #[cfg(native_hooks)]
+    let reactions = (!cfg!(target_os = "linux"))
+        .then(|| crate::hooks::reactions::Remote::start(Some(row_ui::redraw_at)))
+        .flatten();
+    row_ui::set_remote_marks(row_ui::RemoteMarks {
+        rickroll: Box::new(move |message| {
+            let asked = rickrolls.as_ref()?;
+            // The line makes the row taller: wait for the first answer, as the timeouts do.
+            let limit = Duration::from_millis(20);
+            proxy_runs(anti_rickroll::PLUGIN_ID)
+                .then(|| asked.get_waiting(message, now(), limit))?
+                .flatten()
+        }),
+        zone: Box::new(move |message| {
+            let asked = zones.as_ref()?;
+            proxy_runs(timezone_db::PLUGIN_ID).then(|| asked.get(message, now()))?
+        }),
+        #[cfg(native_hooks)]
+        reactions: Box::new(move |message| {
+            let remote = reactions.as_ref()?;
+            let (shown, _) =
+                proxy_runs(who_reacted::PLUGIN_ID).then(|| remote.show(message, now()))??;
+            (!shown.is_empty()).then_some(shown)
+        }),
+        #[cfg(not(native_hooks))]
+        reactions: Box::new(|_| None),
+    });
 }
 
 /// How the rows show edit history: whether it is inline (not behind the "History" link) and in
@@ -6262,6 +7601,8 @@ pub fn edit_history_rows(
 /// the "Translate" button while Translate is on, and where the row's message text starts.
 pub fn row_settings(config: &lunacord_transport::config::Config) -> crate::ui::row_ui::RowSettings {
     use crate::ui::row_ui::{DeleteStyle, RowSettings};
+    let translate =
+        |key: &str| config.is_enabled("translate") && plugin_flag(config, "translate", key, true);
     let logger = config.plugins.get("message_logger");
     let flag = |key: &str, default: bool| {
         logger
@@ -6286,7 +7627,7 @@ pub fn row_settings(config: &lunacord_transport::config::Config) -> crate::ui::r
         inline_edits,
         edit_style,
         collapse_deleted: flag("collapseDeleted", false),
-        translate_button: config.is_enabled("translate"),
+        translate_button: translate("quickTranslate"),
         text_column: crate::hooks::message_row::text_column(),
     }
 }
@@ -6536,6 +7877,11 @@ pub fn toolbox_surface(
     let found = scan
         .element_builders()
         .and_then(|b| Ok((b, scan.element_styling()?)))
+        .and_then(|both| {
+            // Pinning writes into the style: never without its layout on this build.
+            scan.element_layout()?;
+            Ok(both)
+        })
         .map_err(|e| e.to_string())
         .and_then(|both| {
             Ok((
@@ -6551,9 +7897,6 @@ pub fn toolbox_surface(
             return;
         }
     };
-    // The row of switches is laid out when the style's layout is found; else one under the
-    // other (the title bar cuts off all but the first).
-    let laid_out = scan.element_layout().is_ok();
     let Some(switch_layout) = switch::layout_for_build(Some(scan.build)) else {
         log.log("toolbox surface: off (no switch row layout for this build)");
         return;
@@ -6572,7 +7915,8 @@ pub fn toolbox_surface(
                 abs(styling.target.interactivity_rva),
                 abs(styling.target.default_style_rva),
                 abs(styling.target.alloc_rva),
-            )),
+            ))
+            .with_layout(),
             switch::Switches::at(
                 abs(rows.switch_row_rva),
                 abs(rows.switch_label_rva),
@@ -6581,16 +7925,10 @@ pub fn toolbox_surface(
             ),
         )
     };
-    let builders = if laid_out {
-        // SAFETY: the style's layout was located in this image.
-        unsafe { builders.with_layout() }
-    } else {
-        builders
-    };
     // The button with a menu (2.3.23) needs the text element, the click functions and a route for
     // the click; without any of them the first switch stays.
-    let builders = match (laid_out, scan.element_text(), scan.element_clicks()) {
-        (true, Ok(text), Ok(clicks)) => {
+    let builders = match (scan.element_text(), scan.element_clicks()) {
+        (Ok(text), Ok(clicks)) => {
             // SAFETY: each address is the unique match of that function's locator in this image.
             let with_button = unsafe {
                 builders
@@ -6632,9 +7970,10 @@ pub fn toolbox_surface(
 
 /// Serves and draws `theme`'s `[background]` picture, or stops drawing one (3.1.4). Does nothing
 /// while the background surface is not registered. The loopback server starts on the first
-/// picture.
+/// picture. `covered`: the animated background ([`crate::backdrop`]) shows it, or something else in
+/// its place.
 #[cfg(any(all(windows, target_arch = "x86_64"), target_os = "macos"))]
-pub(crate) fn apply_background(theme: &crate::theme::Theme, log: &Logger) {
+pub(crate) fn apply_background(theme: &crate::theme::Theme, covered: bool, log: &Logger) {
     use crate::theme::serve::PictureServer;
     static SERVER: std::sync::OnceLock<Option<PictureServer>> = std::sync::OnceLock::new();
     if !crate::worker::BACKGROUND_ON.load(std::sync::atomic::Ordering::Relaxed) {
@@ -6646,7 +7985,13 @@ pub(crate) fn apply_background(theme: &crate::theme::Theme, log: &Logger) {
             .as_ref()
             .is_none_or(|b| b.fit == crate::theme::BackgroundFit::Cover),
     );
-    let file = match theme.background.as_ref().map(|b| &b.image) {
+    // An animated picture or an effect that is shown behind the client already.
+    let image = theme
+        .background
+        .as_ref()
+        .and_then(|b| b.image.as_ref())
+        .filter(|_| !covered);
+    let file = match image {
         Some(crate::theme::Picture::File(path)) => Some(path),
         Some(crate::theme::Picture::Url(url)) => {
             // An https link: the client's image element loads it itself, no server needed.
@@ -6697,6 +8042,69 @@ mod tests {
         toml::from_str(toml).expect("a config")
     }
 
+    /// Each plugin that draws in the message rows turns them on by itself.
+    #[test]
+    fn the_plugin_list_on_linux_says_what_is_off() {
+        use lunacord_transport::parts::{MEMBER_ROW, State, Status, VIDEO_PLAYER, state};
+        // Discord 2.0.x: no member row view, the profile's user known.
+        let on = Status::new(
+            "2.0.101989".into(),
+            super::linux_parts_off(false, true, &[]),
+        );
+        assert!(matches!(
+            state("platform_indicators", &on),
+            Some(State::Inactive { .. })
+        ));
+        for partly in ["user_voice_show", "image_zoom"] {
+            assert!(
+                matches!(state(partly, &on), Some(State::Partly { .. })),
+                "{partly}"
+            );
+        }
+        for whole in [
+            "picture_in_picture",
+            "view_icons",
+            "hide_nitro_clutter",
+            "role_color_everywhere",
+        ] {
+            assert_eq!(state(whole, &on), None, "{whole}");
+        }
+        let failed = super::linux_parts_off(true, false, &[VIDEO_PLAYER]);
+        assert!(!failed.iter().any(|p| p == MEMBER_ROW));
+        let on = Status::new("2.0.1".into(), failed);
+        assert!(state("picture_in_picture", &on).is_some());
+        assert!(state("view_icons", &on).is_some());
+    }
+
+    #[test]
+    fn any_plugin_with_a_mark_in_the_rows_turns_them_on() {
+        for id in [
+            "message_logger",
+            "show_timeout_duration",
+            "message_latency",
+            "timezone_db",
+            "staff_tags",
+            "anti_rickroll",
+            "fake_nitro",
+        ] {
+            let on = config(&format!("[plugins.{id}]\nenabled = true\n"));
+            assert!(message_rows_wanted(&on), "{id}");
+        }
+        let faces = config("[plugins.who_reacted]\nenabled = true\n");
+        assert_eq!(message_rows_wanted(&faces), !cfg!(target_os = "linux"));
+        assert!(!message_rows_wanted(&config("")));
+    }
+
+    #[test]
+    fn quick_translate_follows_the_plugin_and_its_own_toggle() {
+        let enabled = |value: &str| {
+            row_settings(&config(&format!("[plugins.translate]\n{value}"))).translate_button
+        };
+        assert!(enabled("enabled=true\nreplaceText=false"));
+        assert!(!enabled("enabled=true\nquickTranslate=false"));
+        assert!(!enabled("enabled=false"));
+    }
+
     /// The in-Discord settings page writes "Text (red text)" as `deleteStyle = "text"` in
     /// `[plugins.message_logger]`; the rows read it as the text style.
     #[test]
@@ -6743,5 +8151,48 @@ mod tests {
         assert_eq!(row_settings(&unset).edit_style, EditStyle::Below);
         let none = config("");
         assert_eq!(row_settings(&none).edit_style, EditStyle::Below);
+    }
+}
+
+#[cfg(test)]
+mod account_tests {
+    use super::*;
+
+    /// An observer that missed both `READY`s learns the two accounts from the proxy's answer.
+    #[test]
+    fn the_proxys_answer_brings_both_accounts_to_an_observer_that_missed_their_readys() {
+        let shared = lunacord_transport::host::Shared::new(std::env::temp_dir());
+        let engine = lunacord_transport::Engine::new(
+            lunacord_plugin_runtime::Chain::new(Vec::new()),
+            shared,
+            lunacord_transport::config::Config::default(),
+        );
+        let answer = |accounts: Vec<(u64, Vec<u64>)>, shown| Msg::AccountValue {
+            id: 1,
+            user_id: Some(202),
+            accounts,
+            shown,
+            first: Some(101),
+        };
+        let one = answer(vec![(202, vec![22])], None);
+        assert_eq!(take_account(&engine, &one), (true, false));
+        let both = answer(vec![(101, vec![11, 33]), (202, vec![22, 33])], Some(101));
+        assert_eq!(take_account(&engine, &both), (true, true));
+        let line = crate::ipc::encode_line(&both).unwrap();
+        assert_eq!(crate::ipc::decode_line(&line).unwrap(), both);
+        let account = engine.shared.account.lock().unwrap();
+        assert_eq!(account.user_id, Some(202));
+        assert_eq!(
+            account.profile_account(Some(22), None),
+            Some((202, "the open server"))
+        );
+        assert_eq!(
+            account.profile_account(Some(33), None),
+            Some((101, "the last channel opened"))
+        );
+        assert_eq!(
+            account.profile_account(None, Some(22)),
+            Some((101, "the last channel opened"))
+        );
     }
 }

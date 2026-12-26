@@ -6,6 +6,8 @@
 //! they are still read, only not drawn yet.
 
 use crate::account_panel_server_profile;
+use crate::app_icon;
+use crate::horizontal_server_list;
 use lunacord_core::{SettingKind, SettingSpec, Val};
 
 /// The plugins [`specs`] describes.
@@ -18,12 +20,15 @@ pub const KNOWN: &[&str] = &[
     "image_filename",
     "copy_emoji_markdown",
     "one_ping_per_dm",
+    "active_account_notifications",
+    "custom_sounds",
     "sort_friend_requests",
     "permission_free_will",
     "replace_google_search",
     "permissions_viewer",
     "anonymise_file_names",
     "anti_rickroll",
+    "app_icon",
     "better_activities",
     "better_sessions",
     "clear_urls",
@@ -31,6 +36,7 @@ pub const KNOWN: &[&str] = &[
     "dearrow",
     "experiments",
     "fake_deafen",
+    "game_activity_toggle",
     "fake_nitro",
     "fake_profile_themes",
     "fix_images_quality",
@@ -41,9 +47,17 @@ pub const KNOWN: &[&str] = &[
     "gif_names",
     "server_list_indicators",
     "no_server_emojis",
+    "quick_switcher_filter",
+    "better_friend_list",
+    "read_receipts",
+    "split_large_messages",
+    "formatting_bar",
+    "spotify_controls",
     "implicit_relationships",
     "message_latency",
     "timezone_db",
+    "staff_tags",
+    "write_uppercase",
     "message_link_embeds",
     "message_logger",
     "music_rich_presence",
@@ -64,12 +78,18 @@ pub const KNOWN: &[&str] = &[
     "translate",
     "valid_reply",
     "valid_user",
+    "voice_channel_log",
     "voice_chat_utilities",
+    "voice_rejoin",
+    "wait_for_slot",
+    "voice_time_machine",
     "volume_booster",
     "unlocked_avatar_zoom",
+    "media_playback_speed",
     "image_zoom",
     "account_panel_server_profile",
     "picture_in_picture",
+    "export_messages",
     "voice_download",
     "call_timer",
     "message_click_actions",
@@ -84,15 +104,18 @@ pub const KNOWN: &[&str] = &[
     "global_badges",
     "usrbg",
     "spotify_tweaks",
+    "better_role_context",
     "better_role_dot",
     "disable_call_idle",
     "ignore_calls",
     "stream_codec_selector",
+    "web_screen_share",
     "no_f1",
     "no_pending_count",
     "no_animations",
     "better_settings",
     "voice_chat_double_click",
+    "instant_screenshare",
     "fix_spotify_embeds",
     "better_youtube_embeds",
     "more_quick_reactions",
@@ -102,13 +125,53 @@ pub const KNOWN: &[&str] = &[
     "composer_select",
     "client_theme",
     "no_mosaic",
+    "notification_volume",
+    "soundboard_to_voice",
+    "secret_ring_tone_enabler",
+    "loading_quotes",
+    "status_presets",
     "call_timer",
     "pin_dms",
+    "horizontal_server_list",
 ];
 
 /// The specs of built-in plugin `id`, in the order the settings tab shows them.
 pub fn specs(id: &str) -> Vec<SettingSpec> {
     match id {
+        "horizontal_server_list" => vec![SettingSpec::choice(
+            "position",
+            horizontal_server_list::POSITIONS
+                .iter()
+                .map(|&name| Val::Str(name.into()))
+                .collect(),
+            Val::Str(horizontal_server_list::POSITIONS[0].into()),
+            "setting-horizontal-server-list-position",
+        )],
+        "app_icon" => vec![
+            SettingSpec::choice(
+                "color",
+                app_icon::COLORS
+                    .iter()
+                    .map(|(name, _)| *name)
+                    .chain([app_icon::CUSTOM])
+                    .map(|name| Val::Str(name.into()))
+                    .collect(),
+                Val::Str(app_icon::COLORS[0].0.into()),
+                "setting-app-icon-color",
+            ),
+            SettingSpec::new(
+                "customColor",
+                SettingKind::Text,
+                Val::Str(String::new()),
+                "setting-app-icon-custom-color",
+            ),
+            SettingSpec::new(
+                "picture",
+                SettingKind::Text,
+                Val::Str(String::new()),
+                "setting-app-icon-picture",
+            ),
+        ],
         "anonymise_file_names" => vec![
             SettingSpec::new(
                 "anonymise_by_default",
@@ -386,7 +449,21 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 Val::Bool(true),
                 "setting-fake-deafen",
             ),
+            // The loader's: the chat bar button.
+            SettingSpec::new(
+                "showButton",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-show-button",
+            ),
         ],
+        // The loader's: the account panel button.
+        "game_activity_toggle" => vec![SettingSpec::new(
+            "showButton",
+            SettingKind::Bool,
+            Val::Bool(true),
+            "setting-show-button",
+        )],
         "fake_nitro" => vec![
             SettingSpec::new(
                 "transformEmojis",
@@ -487,6 +564,29 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             Val::Bool(true),
             "setting-gif-names-replace",
         )],
+        "read_receipts" => vec![
+            SettingSpec::new(
+                crate::read_receipts::SHOW_SENT,
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-read-receipts-show-sent",
+            ),
+            SettingSpec::new(
+                crate::read_receipts::SHOW_AVATAR,
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-read-receipts-show-avatar",
+            ),
+        ],
+        "spotify_controls" => vec![SettingSpec::choice(
+            crate::spotify_controls::LOOK,
+            vec![
+                Val::Str(crate::spotify_controls::LOOK_VENCORD.into()),
+                Val::Str(crate::spotify_controls::LOOK_LUNACORD.into()),
+            ],
+            Val::Str(crate::spotify_controls::LOOK_VENCORD.into()),
+            "setting-spotify-controls-look",
+        )],
         "no_server_emojis" => vec![SettingSpec::choice(
             crate::no_server_emojis::SHOWN,
             vec![
@@ -497,6 +597,28 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             Val::Str("onlyUnicode".into()),
             "setting-no-server-emojis-shown",
         )],
+        "quick_switcher_filter" => vec![SettingSpec::choice(
+            crate::quick_switcher_filter::OTHERS,
+            vec![Val::Str("lower".into()), Val::Str("hide".into())],
+            Val::Str("lower".into()),
+            "setting-quick-switcher-others",
+        )],
+        "better_friend_list" => vec![
+            SettingSpec::choice(
+                crate::better_friend_list::SORT,
+                crate::better_friend_list::Sort::ALL
+                    .map(|sort| Val::Str(sort.as_str().into()))
+                    .to_vec(),
+                Val::Str("name".into()),
+                "setting-better-friend-list-sort",
+            ),
+            SettingSpec::new(
+                crate::better_friend_list::COUNTS,
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-better-friend-list-counts",
+            ),
+        ],
         "server_list_indicators" => vec![SettingSpec::choice(
             "mode",
             vec![
@@ -1028,18 +1150,32 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-zoom-speed",
             ),
         ],
+        "export_messages" => vec![SettingSpec::new(
+            crate::export_messages::SETTING_OPEN,
+            SettingKind::Bool,
+            Val::Bool(true),
+            "setting-open-file-after-export",
+        )],
         "picture_in_picture" => vec![SettingSpec::new(
             "loop",
             SettingKind::Bool,
             Val::Bool(true),
             "setting-loop",
         )],
-        "volume_booster" => vec![SettingSpec::new(
-            "multiplier",
-            SettingKind::Number,
-            Val::Int(2),
-            "setting-multiplier",
-        )],
+        "volume_booster" => vec![
+            SettingSpec::new(
+                "multiplier",
+                SettingKind::Number,
+                Val::Int(2),
+                "setting-multiplier",
+            ),
+            SettingSpec::new(
+                crate::volume_booster::exact::SETTING,
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-exactVolume",
+            ),
+        ],
         "unlocked_avatar_zoom" => vec![SettingSpec::new(
             "zoomMultiplier",
             SettingKind::Number,
@@ -1264,6 +1400,27 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-purge-interval",
             ),
         ],
+        "super_reaction_tweaks" => vec![SettingSpec::new(
+            "alwaysSuper",
+            SettingKind::Bool,
+            Val::Bool(false),
+            "setting-always-super",
+        )],
+        "voice_messages" => vec![
+            // The loader's: the chat bar button.
+            SettingSpec::new(
+                "showButton",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-show-button",
+            ),
+            SettingSpec::new(
+                "microphone",
+                SettingKind::Text,
+                Val::Str("".into()),
+                "setting-microphone",
+            ),
+        ],
         "silent_typing" => vec![
             SettingSpec::new(
                 "isEnabled",
@@ -1294,6 +1451,25 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
         ],
         "translate" => vec![
             SettingSpec::new(
+                "replaceText",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-replace-text",
+            ),
+            SettingSpec::new(
+                "quickTranslate",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-quick-translate",
+            ),
+            // The loader's: the chat bar button.
+            SettingSpec::new(
+                "showButton",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-show-button",
+            ),
+            SettingSpec::new(
                 "sentInput",
                 SettingKind::Text,
                 Val::Str("auto".into()),
@@ -1314,7 +1490,7 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             SettingSpec::new(
                 "receivedOutput",
                 SettingKind::Text,
-                Val::Str("en".into()),
+                Val::Str("interface".into()),
                 "setting-received-output",
             ),
         ],
@@ -1346,6 +1522,79 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-max-per-minute",
             ),
         ],
+        "voice_channel_log" => [
+            (
+                crate::voice_channel_log::JOIN_LEAVE,
+                true,
+                "setting-voice-log-join-leave",
+            ),
+            (
+                crate::voice_channel_log::MUTE_DEAFEN,
+                true,
+                "setting-voice-log-mute-deafen",
+            ),
+            (
+                crate::voice_channel_log::VIDEO,
+                true,
+                "setting-voice-log-video",
+            ),
+            (
+                crate::voice_channel_log::STREAM,
+                true,
+                "setting-voice-log-stream",
+            ),
+            (
+                crate::voice_channel_log::IGNORE_BLOCKED,
+                false,
+                "setting-voice-log-ignore-blocked",
+            ),
+            (
+                crate::voice_channel_log::KEEP,
+                false,
+                "setting-voice-log-keep",
+            ),
+        ]
+        .map(|(key, on, label)| SettingSpec::new(key, SettingKind::Bool, Val::Bool(on), label))
+        .to_vec(),
+        "wait_for_slot" => vec![
+            SettingSpec::new(
+                crate::wait_for_slot::TIME_LIMIT,
+                SettingKind::Number,
+                Val::Int(crate::wait_for_slot::DEFAULT_TIME_LIMIT),
+                "setting-wait-for-slot-time-limit",
+            )
+            .ranged(0.0, 1440.0),
+        ],
+        "voice_rejoin" => vec![
+            SettingSpec::new(
+                crate::voice_rejoin::DELAY,
+                SettingKind::Number,
+                Val::Int(crate::voice_rejoin::DEFAULT_DELAY),
+                "setting-voice-rejoin-delay",
+            )
+            .ranged(1.0, 10.0),
+            SettingSpec::new(
+                crate::voice_rejoin::TIMEOUT,
+                SettingKind::Number,
+                Val::Int(crate::voice_rejoin::DEFAULT_TIMEOUT),
+                "setting-voice-rejoin-timeout",
+            )
+            .ranged(5.0, 600.0),
+            SettingSpec::choice(
+                crate::voice_rejoin::PREVENT,
+                ["none", "dms", "servers", "both"]
+                    .map(|v| Val::Str(v.into()))
+                    .to_vec(),
+                Val::Str("both".into()),
+                "setting-voice-rejoin-prevent",
+            ),
+            SettingSpec::new(
+                crate::voice_rejoin::ONLY_DMS,
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-voice-rejoin-only-dms",
+            ),
+        ],
         "voice_chat_utilities" => vec![
             SettingSpec::new(
                 "waitAfter",
@@ -1366,6 +1615,38 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             Val::Bool(true),
             "setting-copy-unicode",
         )],
+        "active_account_notifications" => {
+            use crate::active_account_notifications::{ALWAYS, KEEP, MENTIONS_DMS};
+            vec![
+                SettingSpec::choice(
+                    KEEP,
+                    vec![Val::Str("nothing".into()), Val::Str(MENTIONS_DMS.into())],
+                    Val::Str("nothing".into()),
+                    "setting-aan-keep",
+                ),
+                SettingSpec::new(
+                    ALWAYS,
+                    SettingKind::List,
+                    Val::List(vec![]),
+                    "setting-aan-always",
+                ),
+            ]
+        }
+        "custom_sounds" => crate::custom_sounds::SOUNDS
+            .iter()
+            .map(|(key, _)| {
+                let label = key
+                    .chars()
+                    .fold(String::from("setting-sound-"), |mut s, c| {
+                        if c.is_ascii_uppercase() {
+                            s.push('-');
+                        }
+                        s.push(c.to_ascii_lowercase());
+                        s
+                    });
+                SettingSpec::new(*key, SettingKind::Text, Val::Str("".into()), label)
+            })
+            .collect(),
         "one_ping_per_dm" => vec![
             SettingSpec::choice(
                 "channelToAffect",
@@ -1574,6 +1855,12 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 Val::Str(String::new()),
                 "setting-fix-embeds-rules",
             ),
+            SettingSpec::new(
+                "fixReceived",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-fix-embeds-received",
+            ),
         ],
         "keyword_notify" => vec![
             SettingSpec::new(
@@ -1601,12 +1888,20 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-keyword-notify-servers",
             ),
         ],
-        "global_badges" => vec![SettingSpec::new(
-            "badgeVault",
-            SettingKind::Bool,
-            Val::Bool(false),
-            "setting-global-badges-vault",
-        )],
+        "global_badges" => vec![
+            SettingSpec::new(
+                "otherMods",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-global-badges-others",
+            ),
+            SettingSpec::new(
+                "badgeVault",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-global-badges-vault",
+            ),
+        ],
         "usrbg" => vec![SettingSpec::new(
             "nitroFirst",
             SettingKind::Bool,
@@ -1653,6 +1948,43 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 ],
                 Val::Str("both".into()),
                 "setting-typing-indicator-mode",
+            ),
+        ],
+        "staff_tags" => {
+            use crate::staff_tags::Rank;
+            let switch = |key: &str, on: bool, label: &str| {
+                SettingSpec::new(key, SettingKind::Bool, Val::Bool(on), label)
+            };
+            let mut specs = vec![
+                switch("inMessages", true, "setting-staff-in-messages"),
+                switch("inMemberList", true, "setting-staff-in-member-list"),
+                switch("roleColor", true, "setting-staff-role-color"),
+                switch("showForBots", false, "setting-staff-bots"),
+            ];
+            for rank in Rank::ALL {
+                let label = format!("setting-staff-{}", rank.key());
+                specs.push(switch(rank.key(), true, &label));
+                specs.push(SettingSpec::new(
+                    rank.text_key(),
+                    SettingKind::Text,
+                    Val::Str(String::new()),
+                    format!("{label}-text"),
+                ));
+            }
+            specs
+        }
+        "write_uppercase" => vec![
+            SettingSpec::new(
+                crate::write_uppercase::EVERY_LINE,
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-uppercase-every-line",
+            ),
+            SettingSpec::new(
+                crate::write_uppercase::SKIP_WORDS,
+                SettingKind::List,
+                Val::List(vec![]),
+                "setting-uppercase-skip-words",
             ),
         ],
         "irc_colors" => vec![
@@ -1761,6 +2093,14 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-strip-sensitive-data",
             ),
         ],
+        "better_role_context" => vec![SettingSpec::choice(
+            crate::better_role_context::KEY_FORMAT,
+            crate::better_role_context::FORMATS
+                .map(|v| Val::Str(v.into()))
+                .to_vec(),
+            Val::Str(crate::better_role_context::FORMATS[0].into()),
+            "setting-role-icon-file-format",
+        )],
         "better_role_dot" => vec![
             SettingSpec::new(
                 "bothStyles",
@@ -1795,12 +2135,20 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-spotify-free-listen-along",
             ),
         ],
-        "better_settings" => vec![SettingSpec::new(
-            "disableFade",
-            SettingKind::Bool,
-            Val::Bool(true),
-            "setting-better-settings-disable-fade",
-        )],
+        "better_settings" => vec![
+            SettingSpec::new(
+                "disableFade",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-better-settings-disable-fade",
+            ),
+            SettingSpec::new(
+                "organizeMenu",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-better-settings-organize-menu",
+            ),
+        ],
         "no_animations" => vec![SettingSpec::new(
             "messageFade",
             SettingKind::Bool,
@@ -1827,6 +2175,163 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-better-youtube-embeds-ads",
             ),
         ],
+        "collapsible_ui" => vec![
+            SettingSpec::new(
+                "servers",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-collapsible-ui-servers",
+            ),
+            SettingSpec::new(
+                "channels",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-collapsible-ui-channels",
+            ),
+            SettingSpec::new(
+                "members",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-collapsible-ui-members",
+            ),
+            SettingSpec::new(
+                "userPanel",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-collapsible-ui-user-panel",
+            ),
+            SettingSpec::new(
+                "messageButtons",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-collapsible-ui-message-buttons",
+            ),
+            SettingSpec::new(
+                "titleButtons",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-collapsible-ui-title-buttons",
+            ),
+            SettingSpec::new(
+                "showOnHover",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-collapsible-ui-hover",
+            ),
+            SettingSpec::new(
+                "keyAll",
+                SettingKind::Text,
+                Val::Str(String::new()),
+                "setting-collapsible-ui-key-all",
+            ),
+            SettingSpec::new(
+                "keyServers",
+                SettingKind::Text,
+                Val::Str(String::new()),
+                "setting-collapsible-ui-key-servers",
+            ),
+            SettingSpec::new(
+                "keyChannels",
+                SettingKind::Text,
+                Val::Str(crate::collapsible_ui::DEFAULT_CHANNELS_KEY.into()),
+                "setting-collapsible-ui-key-channels",
+            ),
+            SettingSpec::new(
+                "keyMembers",
+                SettingKind::Text,
+                Val::Str(String::new()),
+                "setting-collapsible-ui-key-members",
+            ),
+            SettingSpec::new(
+                "keyUserPanel",
+                SettingKind::Text,
+                Val::Str(String::new()),
+                "setting-collapsible-ui-key-user-panel",
+            ),
+            SettingSpec::new(
+                "keyMessageButtons",
+                SettingKind::Text,
+                Val::Str(String::new()),
+                "setting-collapsible-ui-key-message-buttons",
+            ),
+            SettingSpec::new(
+                "keyTitleButtons",
+                SettingKind::Text,
+                Val::Str(String::new()),
+                "setting-collapsible-ui-key-title-buttons",
+            ),
+        ],
+        "instant_screenshare" => vec![
+            SettingSpec::new(
+                "hotkey",
+                SettingKind::Text,
+                Val::Str("ctrl+alt+shift+g".into()),
+                "setting-instant-screenshare-hotkey",
+            ),
+            SettingSpec::choice(
+                crate::instant_screenshare::SOURCE,
+                crate::instant_screenshare::SOURCES
+                    .iter()
+                    .map(|&s| Val::Str(s.into()))
+                    .collect(),
+                Val::Str(crate::instant_screenshare::SOURCE_MAIN.into()),
+                "setting-instant-screenshare-source",
+            ),
+            SettingSpec::new(
+                crate::instant_screenshare::SOURCE_NAME,
+                SettingKind::Text,
+                Val::Str(String::new()),
+                "setting-instant-screenshare-source-name",
+            ),
+            SettingSpec::new(
+                "startOnJoin",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-instant-screenshare-join",
+            ),
+            SettingSpec::new(
+                "autoMute",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-instant-screenshare-mute",
+            ),
+            SettingSpec::new(
+                "autoDeafen",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-instant-screenshare-deafen",
+            ),
+        ],
+        "voice_time_machine" => {
+            use crate::voice_time_machine as vtm;
+            vec![
+                SettingSpec::new(
+                    vtm::SECONDS,
+                    SettingKind::Number,
+                    Val::Int(i64::from(vtm::DEFAULT_SECONDS)),
+                    "setting-vtm-seconds",
+                )
+                .ranged(f64::from(vtm::MIN_SECONDS), f64::from(vtm::MAX_SECONDS)),
+                SettingSpec::new(
+                    vtm::HOTKEY,
+                    SettingKind::Text,
+                    Val::Str(String::new()),
+                    "setting-vtm-hotkey",
+                ),
+                SettingSpec::new(
+                    vtm::SHOW_BUTTON,
+                    SettingKind::Bool,
+                    Val::Bool(true),
+                    "setting-vtm-show-button",
+                ),
+                SettingSpec::new(
+                    vtm::FOLDER,
+                    SettingKind::Text,
+                    Val::Str(String::new()),
+                    "setting-vtm-folder",
+                ),
+            ]
+        }
         "voice_chat_double_click" => vec![
             SettingSpec::new(
                 "windowMs",
@@ -1847,6 +2352,20 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             Val::Bool(true),
             "setting-no-pending-friends",
         )],
+        "media_playback_speed" => vec![
+            SettingSpec::new(
+                "videos",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-videos",
+            ),
+            SettingSpec::new(
+                "voiceMessages",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-voiceMessages",
+            ),
+        ],
         "disable_call_idle" => vec![
             SettingSpec::new(
                 "dmCall",
@@ -1881,6 +2400,29 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-ignore-calls-notify",
             ),
         ],
+        "web_screen_share" => {
+            use crate::web_screen_share::{
+                AS_DISCORD, AUDIO, AUDIO_CHOICES, FPS, HINT, HINTS, RATES, RESOLUTION, RESOLUTIONS,
+            };
+            let choice = |key: &'static str, values: &[&str], label: &'static str| {
+                SettingSpec::choice(
+                    key,
+                    values.iter().map(|&v| Val::Str(v.into())).collect(),
+                    Val::Str(AS_DISCORD.into()),
+                    label,
+                )
+            };
+            vec![
+                choice(
+                    RESOLUTION,
+                    &RESOLUTIONS,
+                    "setting-web-screen-share-resolution",
+                ),
+                choice(FPS, &RATES, "setting-web-screen-share-fps"),
+                choice(HINT, &HINTS, "setting-web-screen-share-hint"),
+                choice(AUDIO, &AUDIO_CHOICES, "setting-web-screen-share-audio"),
+            ]
+        }
         "stream_codec_selector" => vec![
             SettingSpec::choice(
                 "videoCodec",
@@ -1947,6 +2489,24 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             Val::Bool(true),
             "setting-character-counter-color-effects",
         )],
+        "formatting_bar" => crate::formatting_bar::BUTTONS
+            .iter()
+            .map(|b| SettingSpec::new(b.key, SettingKind::Bool, Val::Bool(true), b.label))
+            .collect(),
+        "split_large_messages" => vec![
+            SettingSpec::new(
+                crate::split_large_messages::SETTING_MAX,
+                SettingKind::Number,
+                Val::Int(crate::split_large_messages::MAX_PARTS),
+                "setting-split-large-messages-max-parts",
+            ),
+            SettingSpec::new(
+                crate::split_large_messages::SETTING_DELAY,
+                SettingKind::Number,
+                Val::Int(crate::split_large_messages::DELAY),
+                "setting-split-large-messages-delay",
+            ),
+        ],
         "composer_select" => vec![SettingSpec::new(
             "wholeText",
             SettingKind::Bool,
@@ -1958,6 +2518,74 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             SettingKind::Text,
             Val::Str(crate::client_theme::DEFAULT_COLOR.into()),
             "setting-client-theme-color",
+        )],
+        // Percents, 0 to 100; Vencord has the first alone, for every sound.
+        "notification_volume" => vec![
+            SettingSpec::new(
+                "notificationVolume",
+                SettingKind::Number,
+                Val::Int(100),
+                "setting-notification-volume",
+            ),
+            SettingSpec::new(
+                "callVolume",
+                SettingKind::Number,
+                Val::Int(100),
+                "setting-call-volume",
+            ),
+            SettingSpec::new(
+                "otherVolume",
+                SettingKind::Number,
+                Val::Int(100),
+                "setting-other-volume",
+            ),
+        ],
+        "loading_quotes" => vec![
+            SettingSpec::new(
+                "additionalQuotes",
+                SettingKind::Text,
+                Val::Str("".into()),
+                "setting-additional-quotes",
+            ),
+            SettingSpec::new(
+                "additionalQuotesDelimiter",
+                SettingKind::Text,
+                Val::Str(crate::loading_quotes::DEFAULT_DELIMITER.into()),
+                "setting-additional-quotes-delimiter",
+            ),
+            SettingSpec::new(
+                "enableDiscordPresetQuotes",
+                SettingKind::Bool,
+                Val::Bool(false),
+                "setting-discord-preset-quotes",
+            ),
+        ],
+        "secret_ring_tone_enabler" => vec![SettingSpec::new(
+            "onlySnow",
+            SettingKind::Bool,
+            Val::Bool(false),
+            "setting-only-snow",
+        )],
+        "soundboard_to_voice" => vec![
+            SettingSpec::new(
+                "volume",
+                SettingKind::Number,
+                Val::Int(100),
+                "setting-soundboard-to-voice-volume",
+            )
+            .ranged(0.0, 200.0),
+            SettingSpec::new(
+                "hearSounds",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-soundboard-to-voice-hear",
+            ),
+        ],
+        "status_presets" => vec![SettingSpec::new(
+            "keepState",
+            SettingKind::Bool,
+            Val::Bool(true),
+            "setting-status-presets-keep-state",
         )],
         "no_mosaic" => vec![SettingSpec::new(
             "inlineVideo",

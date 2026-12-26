@@ -25,6 +25,7 @@ impl CtrlEnterSend {
             env!("CARGO_PKG_VERSION"),
             "Enter starts a new line in the message box and Ctrl+Enter sends",
         );
+        m.layers = vec![lunacord_core::Layer::Ui];
         m.authors = vec!["LunaRBX".into()];
         CtrlEnterSend { manifest: m }
     }

@@ -27,12 +27,18 @@ impl Channel {
     }
 }
 
+pub mod apply_lock;
 pub mod autostart;
 pub mod ca;
 pub mod discord_autostart;
 pub mod discord_build;
 pub mod discover;
 pub mod early_access;
+pub mod flow;
+#[cfg(test)]
+#[path = "../../lunacord-flow/examples/test_sign.rs"]
+#[allow(dead_code)]
+mod flow_signer;
 pub mod install;
 pub mod launch;
 pub mod loader;
@@ -54,3 +60,4 @@ pub mod uninstall;
 pub mod update;
 pub mod update_splash;
 pub mod vencord;
+pub mod warm;

@@ -58,18 +58,18 @@
 //!   voice, the script's soft heartbeats `{stream_key: "call:{quest}:1" | "game:{app}"}`, rotating
 //!   on 400/404; the closing `terminal: true` beat in the shape in use; 25 min cap; progress is
 //!   also read from the client's own heartbeat answers (`QUESTS_SEND_HEARTBEAT_SUCCESS`);
-//! - ACTIVITY and ACHIEVEMENT: heartbeats with `call:{channel}:{1000–9999}` every 19–22 s
-//!   (channel: the most recent DM, else the first voice channel of the first guild that has one);
-//! - the ACHIEVEMENT bypass (`bypassAchievement`, native.ts): numeric app id check,
-//!   `GET /oauth2/tokens` snapshot, `GET /applications/public`, the consent prompt (notification
-//!   plus the `consent` command, no answer in 60 s = no), `POST /oauth2/authorize?response_type=
-//!   code&client_id={app}&scope=identify%20applications.commands%20applications.entitlements`
-//!   with the script's body, `POST /applications/{app}/proxy-tickets` `{}`, then through
-//!   `Host::fetch_with` (`fetch = ["*.discordsays.com"]`) `POST https://{app}.discordsays.com/
-//!   .proxy/acf/authorize` `{code}` and `/.proxy/acf/quest/progress` `{progress: target}` with
-//!   `Content-Type`, `X-Auth-Token`, `X-Discord-Quest-ID` and `Referer` exactly as native.ts sends
-//!   them, and finally the grants the run created revoked (`DELETE /oauth2/tokens/{id}`), also
-//!   when stopped mid-way;
+//! - ACHIEVEMENT ("Launch Quest", an activity inside Discord): no heartbeats, straight to the
+//!   activity's own server, the way Equicord's Questify does it (`utils/completion.ts`,
+//!   `native.ts`; GPL-3.0-or-later, Copyright (c) 2026 Vendicated and contributors): the app the
+//!   task names, `GET /oauth2/tokens` snapshot, `GET /applications/public`, the consent prompt
+//!   (notification plus the `consent` command, no answer in 60 s = no), `POST /oauth2/authorize?
+//!   client_id={app}&response_type=code&scope=identify%20applications.entitlements&state=`
+//!   `{authorize: true}`, `POST /applications/{app}/proxy-tickets` `{}` (goes on without one),
+//!   then through `Host::fetch_with` (`fetch = ["*.discordsays.com"]`) `POST https://{app}.
+//!   discordsays.com/.proxy/acf/authorize` `{code}` and `/.proxy/acf/quest/progress`
+//!   `{progress: target, quest_id}`, which must answer `{"status":"ok"}`; finally the grants the
+//!   run created are revoked (`DELETE /oauth2/tokens/{id}`), also when stopped mid-way;
+//! - ACTIVITY quests are not offered;
 //! - completion: notification, `autoClaim` after 2.5–6 s (`POST /quests/{id}/claim-reward`),
 //!   captcha detection, the claim command for the rest;
 //! - settings with the script's names and defaults: `fileLogging` (true), `concurrentGames` (1),
@@ -92,7 +92,7 @@
 //!   start of every cycle; between cycles the copy also learns from the client's own quest answers.
 
 use crate::commands::{Args, FnCmd, Subcommand};
-use crate::state::Shared;
+use crate::state::{Fed, Shared, private_channels};
 use lunacord_core::{
     Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Plugin, TIMER_EVENT, Val, Verdict,
 };
@@ -107,7 +107,7 @@ mod tests;
 mod ui;
 
 use data::*;
-use spoof::FakeGame;
+use spoof::{FakeGame, Spoof};
 
 const PLUGIN_ID: &str = "quest_master";
 const PLUGIN_VERSION: &str = "v2.0.0";
@@ -134,6 +134,7 @@ pub const MAX_VIDEOS: usize = 8;
 /// Dispatches that feed the channel lookup and `autoStart`.
 const DISPATCHES: &[&str] = &[
     "READY",
+    "READY_SUPPLEMENTAL",
     "GUILD_CREATE",
     "GUILD_DELETE",
     "CHANNEL_CREATE",
@@ -334,7 +335,6 @@ enum Wake {
     VideoIter,
     GenericFetch,
     GenericIter,
-    AchIter,
     ActIter,
     /// ACHIEVEMENT bypass: a rate-limited step again, or the consent prompt timed out.
     Bypass,
@@ -350,8 +350,6 @@ enum Purpose {
     VideoFinal,
     GenBeat,
     GenFinal,
-    AchBeat,
-    AchFinal,
     ActBeat,
     ActFinal,
 }
@@ -457,17 +455,18 @@ struct Engine {
     auto_enroll: bool,
     auto_claim: bool,
     random_delay: bool,
-    /// How many game and video quests run at once, and whether the faked game stays out of the
-    /// presence: the settings, or what the window's options chose for the run.
+    /// How many game and video quests run at once: the settings, or what the window's options
+    /// chose for the run.
     games_at_once: usize,
     videos_at_once: usize,
-    hide_activity: bool,
     /// The QuestStore copy, in Discord's order.
     quests: Vec<Val>,
     /// Picker ids (in order) and the selection.
     picker: Vec<String>,
     selection: Option<Sel>,
     selected: BTreeSet<String>,
+    /// Whose quests [`Engine::quests`] are.
+    listed_for: Option<u64>,
     skipped: HashSet<String>,
     cards: BTreeMap<String, Card>,
     card_seq: u64,
@@ -480,13 +479,13 @@ struct Engine {
     /// Session timers still pending, so `stop` can cancel them.
     tags: HashSet<String>,
     autostarted: bool,
+    /// A `READY` came: `autoStart` is up to the next [`CMD_TAG`].
+    start_due: bool,
     /// DMs as `(channel, last_message_id)`; guilds with their voice channels `(position, id)`.
     dms: Vec<(u64, u64)>,
     vocal: Vec<(u64, Vec<(i64, u64)>)>,
-    /// The client's last presence (`d` of its op 3), restored when the fake games go.
-    presence: Option<Val>,
-    /// `Patcher.games`.
-    fake_games: Vec<FakeGame>,
+    /// The fake games and the client's presence.
+    spoof: Shared<Spoof>,
     /// Your voice channel: `(guild, channel)`.
     voice: Option<(Option<u64>, u64)>,
     /// `Consent._granted`: apps authorized without asking again (kept across stop/start).
@@ -510,11 +509,11 @@ impl Default for Engine {
             random_delay: false,
             games_at_once: 1,
             videos_at_once: 3,
-            hide_activity: false,
             quests: Vec::new(),
             picker: Vec::new(),
             selection: None,
             selected: BTreeSet::new(),
+            listed_for: None,
             skipped: HashSet::new(),
             cards: BTreeMap::new(),
             card_seq: 0,
@@ -526,10 +525,10 @@ impl Default for Engine {
             pending: Vec::new(),
             tags: HashSet::new(),
             autostarted: false,
+            start_due: false,
             dms: Vec::new(),
             vocal: Vec::new(),
-            presence: None,
-            fake_games: Vec::new(),
+            spoof: Shared::default(),
             voice: None,
             granted: HashSet::new(),
             consent_wait: None,
@@ -607,6 +606,22 @@ impl Engine {
     fn on_timer(&mut self, host: &mut dyn Host, tag: &str) {
         if tag == CMD_TAG {
             self.run_cmds(host);
+            // autoStart: open the dashboard (the picker) when the plugin starts.
+            // Another signed-in account's `READY` leaves it to the one on screen.
+            let shown = host.shown_accounts();
+            let elsewhere = host
+                .self_id()
+                .is_some_and(|me| !shown.is_empty() && !shown.contains(&me));
+            if !elsewhere
+                && std::mem::take(&mut self.start_due)
+                && !self.autostarted
+                && !self.active()
+            {
+                self.autostarted = true;
+                if flag(host, "autoStart", true) {
+                    self.ui_show(host);
+                }
+            }
             return;
         }
         if tag == ui::TIMER_TAG {
@@ -701,7 +716,10 @@ impl Engine {
     /// `GET /quests/@me` for `list`, outside a run.
     fn refresh(&mut self, host: &mut dyn Host) {
         match call(host, "GET", "/quests/@me", None) {
-            Ok(body) => self.set_quests(&body),
+            Ok(body) => {
+                self.listed_for = host.self_id();
+                self.set_quests(&body);
+            }
             Err(e) => {
                 if let Some(ms) = e.rate_limited() {
                     self.after(host, ms, "refresh", "");
@@ -787,7 +805,7 @@ impl Engine {
         self.random_delay = flag(host, "randomDelay", false);
         self.games_at_once = lane_limit(host, "concurrentGames", 1.0, MAX_GAMES);
         self.videos_at_once = lane_limit(host, "concurrentVideos", 3.0, MAX_VIDEOS);
-        self.hide_activity = flag(host, "hideActivity", false);
+        self.spoof.lock().hide_activity = flag(host, "hideActivity", false);
         self.skipped.clear();
         self.reset_traffic();
         self.selection = sel;
@@ -813,13 +831,20 @@ impl Engine {
             return;
         }
         match call(host, "GET", "/quests/@me", None) {
-            Ok(body) => self.set_quests(&body),
+            Ok(body) => {
+                self.listed_for = host.self_id();
+                self.set_quests(&body);
+            }
             Err(e) => {
                 if let Some(ms) = e.rate_limited() {
                     return self.after(host, ms, "load", "");
                 }
                 // Not signed in yet: Discord's modules are not ready (`loadModules`); wait.
-                if e.status.is_none() && e.message.starts_with("client not signed in") {
+                if e.status.is_none()
+                    && (e.message.starts_with("client not signed in")
+                        || e.message
+                            .starts_with("the client made no request as this account"))
+                {
                     return self.after(host, 1000, "load", "");
                 }
                 let msg = e.msg();
@@ -833,7 +858,11 @@ impl Engine {
             }
         }
         if self.open_quests().is_empty() {
-            self.say(host, Lvl::Success, "qm-all-completed", &[]);
+            if self.quests.is_empty() {
+                self.say(host, Lvl::Info, "qm-no-quests", &[]);
+            } else {
+                self.say(host, Lvl::Success, "qm-all-completed", &[]);
+            }
             let (title, body) = (
                 host.t("qm-notify-title", &[]),
                 host.t("qm-notify-none", &[]),
@@ -844,9 +873,10 @@ impl Engine {
         }
         let items = self.picker_items();
         if items.is_empty() {
-            // The picker closes at once with nothing selected.
-            self.say(host, Lvl::Info, "qm-no-selection", &[]);
-            return self.stop(host);
+            // Open quests, none with a task we run: the window says so, not "not running".
+            self.say(host, Lvl::Info, "qm-none-doable", &[]);
+            self.phase = Phase::Finished;
+            return;
         }
         self.picker = items.iter().map(|i| i.0.clone()).collect();
         self.phase = Phase::Picker;
@@ -933,7 +963,10 @@ impl Engine {
             return;
         }
         match call(host, "GET", "/quests/@me", None) {
-            Ok(body) => self.set_quests(&body),
+            Ok(body) => {
+                self.listed_for = host.self_id();
+                self.set_quests(&body);
+            }
             Err(e) => {
                 if let Some(ms) = e.rate_limited() {
                     return self.after(host, ms, "cyc", "fetch");
@@ -1248,7 +1281,6 @@ impl Engine {
             Wake::VideoIter => self.video_iter(host, r),
             Wake::GenericFetch => self.generic_begin(host, r),
             Wake::GenericIter => self.generic_iter(host, r),
-            Wake::AchIter => self.ach_iter(host, r),
             Wake::ActIter => self.act_iter(host, r),
             Wake::Bypass => {
                 if r.bypass.as_ref().map(|b| b.step) == Some(bypass::Step::Consent) {
@@ -1576,8 +1608,6 @@ impl Engine {
             Purpose::GenFinal => {
                 self.finish(host, r);
             }
-            Purpose::AchBeat => self.on_ach_beat(host, r, res),
-            Purpose::AchFinal => self.ach_after_loop(host, r),
             Purpose::ActBeat => self.on_act_beat(host, r, res),
             Purpose::ActFinal => {
                 if let Err(e) = res {
@@ -2019,74 +2049,8 @@ impl Engine {
         r.awaits_finish = true;
         self.card(&r.info, Some(0.0), Status::Running);
         r.cur = 0.0;
-        match self.heartbeat_channel() {
-            Some(chan) => {
-                let name = r.info.name.clone();
-                self.say(host, Lvl::Info, "qm-achievement-try", &[("name", &name)]);
-                r.key = format!("call:{chan}:{}", self.rng.rnd(1000, 9999));
-                r.fails = 0;
-                self.ach_iter(host, r);
-            }
-            None => self.ach_bypass(host, r),
-        }
-    }
-
-    fn ach_iter(&mut self, host: &mut dyn Host, r: Run) {
-        if !(r.cur < r.info.target && self.running) {
-            return self.ach_after_loop(host, r);
-        }
-        let route = format!("/quests/{}/heartbeat", r.info.id);
-        let body = obj(&[
-            ("stream_key", Val::Str(r.key.clone())),
-            ("terminal", Val::Bool(false)),
-        ]);
-        self.send(host, r, Purpose::AchBeat, route, body);
-    }
-
-    fn on_ach_beat(&mut self, host: &mut dyn Host, mut r: Run, res: Result<Val, ApiErr>) {
-        match res {
-            Ok(body) => {
-                let b = Some(&body);
-                r.cur = prog(b, &r.info.key)
-                    .or_else(|| prog(b, "ACHIEVEMENT_IN_ACTIVITY"))
-                    .unwrap_or(r.cur);
-                self.card(&r.info, Some(r.cur), Status::Running);
-                r.fails = 0;
-                if r.cur >= r.info.target {
-                    let route = format!("/quests/{}/heartbeat", r.info.id);
-                    let body = obj(&[
-                        ("stream_key", Val::Str(r.key.clone())),
-                        ("terminal", Val::Bool(true)),
-                    ]);
-                    return self.send(host, r, Purpose::AchFinal, route, body);
-                }
-            }
-            Err(e) => {
-                r.fails += 1;
-                if e.client() {
-                    let s = e.status_text();
-                    self.say(
-                        host,
-                        Lvl::Warn,
-                        "qm-achievement-rejected",
-                        &[("status", &s)],
-                    );
-                    return self.ach_after_loop(host, r);
-                }
-                if r.fails >= MAX_TASK_FAILURES {
-                    self.say(host, Lvl::Warn, "qm-achievement-failures", &[]);
-                    return self.ach_after_loop(host, r);
-                }
-            }
-        }
-        let ms = self.rng.rnd(19_000, 22_000);
-        self.sleep(host, r, ms, Wake::AchIter);
-    }
-
-    fn ach_after_loop(&mut self, host: &mut dyn Host, r: Run) {
-        if r.cur >= r.info.target && self.running {
-            return self.finish(host, r);
-        }
+        // Straight to the activity's own server, as Questify does: Discord takes no heartbeats
+        // for this kind.
         self.ach_bypass(host, r);
     }
 
@@ -2177,14 +2141,23 @@ impl Engine {
 
     fn observe(&mut self, name: &str, d: &Val) {
         match name {
+            // Your own only ([`QuestMaster::on_event`]).
+            "VOICE_STATE_UPDATE" => self.voice_seen(d),
+            QUEST_LIST => self.set_quests(d),
             "READY" => {
+                self.start_due = true;
                 self.dms.clear();
                 self.vocal.clear();
-                for c in d.get("private_channels").map(Val::as_list).unwrap_or(&[]) {
+                for c in private_channels(d) {
                     self.add_dm(c);
                 }
                 for g in d.get("guilds").map(Val::as_list).unwrap_or(&[]) {
                     self.add_guild(g);
+                }
+            }
+            "READY_SUPPLEMENTAL" => {
+                for c in private_channels(d) {
+                    self.add_dm(c);
                 }
             }
             "GUILD_CREATE" => self.add_guild(d),
@@ -2298,6 +2271,9 @@ fn quest_route(route: &str) -> Option<(&str, &str)> {
     }
 }
 
+/// The name the answer of `GET /quests/@me` is noted under ([`Engine::observe`]).
+const QUEST_LIST: &str = "GET /quests/@me";
+
 fn is_quest_list(method: &str, route: &str) -> bool {
     method == "GET"
         && route
@@ -2332,7 +2308,10 @@ fn is_our_command(body: &Val) -> bool {
 
 pub struct QuestMaster {
     manifest: Manifest,
-    state: Shared<Engine>,
+    state: Fed<Engine>,
+    /// The engine's own, for the client's presence updates: they do not wait for a run that asks
+    /// Discord.
+    spoof: Shared<Spoof>,
 }
 
 impl Default for QuestMaster {
@@ -2343,7 +2322,9 @@ impl Default for QuestMaster {
 
 impl QuestMaster {
     pub fn new() -> QuestMaster {
+        let engine = Engine::default();
         QuestMaster {
+            spoof: engine.spoof.clone(),
             manifest: {
                 let mut m = Manifest::new(
                     PLUGIN_ID,
@@ -2354,6 +2335,7 @@ impl QuestMaster {
                               act against the account",
                 );
                 m.authors = vec!["LunaRBX".into()];
+                m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
                 m.vencord = Some("QuestMaster".into());
                 m.fetch = vec!["*.discordsays.com".into()];
                 m.menu = vec![
@@ -2362,7 +2344,7 @@ impl QuestMaster {
                 ];
                 m
             },
-            state: Shared::default(),
+            state: Fed::new(engine, Engine::observe),
         }
     }
 
@@ -2560,6 +2542,50 @@ impl Plugin for QuestMaster {
     }
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
+        // The gateway never waits for a run that asks Discord: it only leaves word.
+        match &event {
+            Event::Dispatch { name, payload, .. } if DISPATCHES.contains(name) => {
+                let d = payload.get("d").unwrap_or(payload);
+                let me = host.self_id();
+                if *name != "VOICE_STATE_UPDATE" || (me.is_some() && d.id_at(&["user_id"]) == me) {
+                    self.state.feed(name, d);
+                }
+                if *name == "READY" {
+                    let _ = host.schedule_as_event(50, CMD_TAG);
+                }
+                return Verdict::Pass;
+            }
+            Event::Send { op, payload } if *op == spoof::VOICE_STATE_UPDATE => {
+                let d = payload.get("d").unwrap_or(payload);
+                self.state.feed("VOICE_STATE_UPDATE", d);
+                return Verdict::Pass;
+            }
+            // Nor does the client's quest list: it asks for it while the first run does.
+            Event::RestResponse {
+                method,
+                route,
+                status,
+                body,
+            } if is_quest_list(method, route) => {
+                if (200..300).contains(status)
+                    && (get(body, "quests").is_some() || matches!(body, Val::List(_)))
+                {
+                    self.state.feed(QUEST_LIST, body);
+                    // The open window follows.
+                    let _ = host.schedule(50, ui::TIMER_TAG);
+                }
+                return Verdict::Pass;
+            }
+            _ => {}
+        }
+        if let Event::Send { op, payload } = event {
+            // Same for the presence: everything the client sends or gets waits behind it.
+            return if op == spoof::PRESENCE_UPDATE && self.spoof.lock().presence_sent(payload) {
+                Verdict::Changed
+            } else {
+                Verdict::Pass
+            };
+        }
         let mut st = self.state.lock();
         match event {
             Event::Ui(ui) => {
@@ -2576,34 +2602,6 @@ impl Plugin for QuestMaster {
                     st.on_timer(host, &tag);
                 }
             }
-            Event::Dispatch { name, payload, .. } if DISPATCHES.contains(&name) => {
-                let d = payload.get("d").unwrap_or(payload);
-                if name == "VOICE_STATE_UPDATE" {
-                    if host.self_id().is_some() && d.id_at(&["user_id"]) == host.self_id() {
-                        st.voice_seen(d);
-                    }
-                } else {
-                    st.observe(name, d);
-                }
-                if !st.pending.is_empty() {
-                    st.run_cmds(host);
-                }
-                // autoStart: open the dashboard (the picker) when the plugin starts.
-                if name == "READY" && !st.autostarted && !st.active() {
-                    st.autostarted = true;
-                    if flag(host, "autoStart", true) {
-                        st.ui_show(host);
-                    }
-                }
-            }
-            Event::Send { op, payload } if op == spoof::VOICE_STATE_UPDATE => {
-                st.voice_seen(payload.get("d").unwrap_or(payload));
-            }
-            Event::Send { op, payload } if op == spoof::PRESENCE_UPDATE => {
-                if st.presence_sent(payload) {
-                    return Verdict::Changed;
-                }
-            }
             Event::RestRequest {
                 method,
                 route,
@@ -2617,16 +2615,12 @@ impl Plugin for QuestMaster {
                 }
             }
             Event::RestResponse {
-                method,
                 route,
                 status,
                 body,
+                ..
             } if (200..300).contains(&status) => {
-                if is_quest_list(method, route) {
-                    if get(body, "quests").is_some() || matches!(body, Val::List(_)) {
-                        st.set_quests(body);
-                    }
-                } else if let Some((id, what)) = quest_route(route) {
+                if let Some((id, what)) = quest_route(route) {
                     st.learn_status(id, body);
                     if what == "heartbeat" {
                         st.heartbeat_seen(host, id, body);

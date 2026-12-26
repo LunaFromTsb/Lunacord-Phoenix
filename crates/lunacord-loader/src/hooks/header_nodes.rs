@@ -14,10 +14,12 @@
 //! - the name's colour: the name producer takes it as its fourth argument, an `Option<Hsla>` by
 //!   pointer ([`NameColor`]); a detour on the producer passes a pointer to IrcColors' colour
 //!   instead, for the message the row is rendering;
-//! - what goes after the name: each header row adds the name with one `child_node(row, name)`
-//!   call (`call rel32`, one per display mode); that call is pointed at a detour which makes it,
-//!   then appends Lunacord Phoenix's text nodes to the row it returns, with the client's own node
-//!   functions, as the member list's marks are ([`super::member_nodes`], live since 2026-12-10).
+//! - what goes after the name: each display mode's header adds the name to its line with one
+//!   `child_node(line, name)` call, then the badges and the time (sigs' `name_line`); that call is
+//!   pointed at a detour which makes it, then appends Lunacord Phoenix's text nodes to the line it
+//!   returns, with the client's own node functions, as the member list's marks are
+//!   ([`super::member_nodes`], live since 2026-12-10). The call one level up adds the whole line
+//!   into the message's column (Stable 2.0.102170): pieces appended there took a line of their own.
 //!
 //! Nothing is wrapped, moved or written into an element: the client builds its nodes and lays
 //! them out itself, so nothing here can hand GPUI an element it never prepaints (the
@@ -112,8 +114,11 @@ pub struct Message {
     pub id: u64,
     /// Its author's user id, read off the row's message ([`read_row`]).
     pub author: Option<u64>,
-    /// Its server (`Some(None)`: a DM), read off the row's message.
+    /// Its server, read off the row's message. `Some(None)`: the message names none, as in a DM,
+    /// and as every message of a server's history: its [`Message::channel`] tells which.
     pub guild: Option<Option<u64>>,
+    /// Its channel, read off the row's message.
+    pub channel: Option<u64>,
     /// What was read on the way to the author, for the log; `None`: its row was not read.
     pub trace: Option<Trace>,
 }
@@ -160,7 +165,7 @@ pub struct MessageLayout {
     pub row_rc: usize,
     /// The `Message` in the `Rc` allocation.
     pub row_value: usize,
-    /// In `Message`: its id.
+    /// In `Message`: its id, with its channel's right after it.
     pub message_id: usize,
     /// In `Message`: an `Option<u64>`, a word tag (`1` for `Some`), then the id.
     pub guild_id: usize,
@@ -209,10 +214,16 @@ pub fn read_row(memory: &impl Memory, row: usize, layout: &MessageLayout) -> Opt
             .map(Some),
         _ => None,
     };
+    // A word that is no channel is in no server's list: whoever looks it up learns nothing.
+    let channel = memory
+        .word(message.checked_add(layout.message_id)?.checked_add(8)?)
+        .map(|channel| channel as u64)
+        .filter(|&channel| plausible_snowflake(channel));
     Some(Message {
         id,
         author,
         guild,
+        channel,
         trace: Some(Trace {
             row,
             rc,
@@ -1286,6 +1297,7 @@ mod tests {
     const ID: u64 = 1_581_718_965_431_050_363;
     const USER: u64 = 1_219_803_151_180_370_021;
     const GUILD: u64 = 1_351_985_038_102_630_413;
+    const CHANNEL: u64 = 1_562_126_626_244_927_510;
 
     /// A build of the header (Stable 2.0.101321's builder runs where no row render is around
     /// it, or inside one) gets the author read off its message; its frame ends with the build
@@ -1298,6 +1310,7 @@ mod tests {
             id: 9,
             author: Some(USER),
             guild: Some(None),
+            channel: None,
             trace: None,
         };
         // No row around it: the build's own frame is enough.
@@ -1397,14 +1410,15 @@ mod tests {
         let server = Words(vec![
             (row + 0x7b8, rc as u64),
             (msg + 0x1e8, ID),
+            (msg + 0x1f0, CHANNEL),
             (msg, 1),
             (msg + 8, GUILD),
             (msg + 0x1d0, user as u64),
             (user + 0x38, USER),
         ]);
         assert_eq!(
-            read_row(&server, row, &LAYOUT_101321).map(|m| m.guild),
-            Some(Some(Some(GUILD)))
+            read_row(&server, row, &LAYOUT_101321).map(|m| (m.guild, m.channel)),
+            Some((Some(Some(GUILD)), Some(CHANNEL)))
         );
         // No author pointer, an odd tag: those are left unknown, with what was read.
         let bare = Words(vec![

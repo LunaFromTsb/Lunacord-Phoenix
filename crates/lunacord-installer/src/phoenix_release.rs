@@ -23,22 +23,19 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
-#[cfg(not(windows))]
-use std::time::SystemTime;
 
 /// The folder under Lunacord's data folder an update is downloaded into: its own, so it never
 /// removes what the app staged to install in place.
-const UPDATE_DIR: &str = "phoenix-update";
-/// Marks a build kept beside the installed one that Lunacord downloaded by itself: only those
+pub(crate) const UPDATE_DIR: &str = "phoenix-update";
+/// Marks a build kept beside the installed one that Lunacord Phoenix downloaded by itself: only those
 /// are ever removed without being asked.
 const AUTO_MARK: &str = ".lunacord-auto";
-/// Where check results are remembered, under Lunacord's data folder.
-const CHECKS_DIR: &str = "phoenix-checks";
+/// Where check results are remembered, under Lunacord Phoenix's data folder.
+pub(crate) const CHECKS_DIR: &str = "phoenix-checks";
+/// The lock of a download; the file stays on Linux and macOS.
+pub(crate) const LOCK_FILE: &str = "phoenix-update.lock";
 /// The folder beside the builds that holds the data folder of each release.
 const DATA_DIR: &str = "data";
-/// A download lock older than this is left over from a process that died.
-#[cfg(not(windows))]
-const LOCK_STALE: Duration = Duration::from_secs(60 * 60);
 
 /// The manifest channel of a followed release.
 #[must_use]
@@ -174,17 +171,31 @@ pub fn pick(builds: &[Build], mut passes: impl FnMut(&Build) -> bool) -> Option<
     }
 }
 
-/// `lunacord-phoenix check` of `exe` with a signature table: every hook and locator found.
+/// Whether `exe` gets a full start: `lunacord check` passes with a signature table, or, for a build
+/// no table names (every 2.0.x one), the structural locators find what a full start rests on. The
+/// same question as [`crate::phoenix::gate_only::unchecked_build`].
 #[must_use]
 pub fn passes_check(exe: &Path, signatures: &Path) -> bool {
     // The check reads the Windows build; elsewhere nothing is held back or gate-only.
     if !cfg!(windows) {
         return true;
     }
-    fs::read(exe)
-        .ok()
-        .and_then(|bytes| lunacord_loader::check::check(&bytes, signatures).ok())
-        .is_some_and(|r| r.table.is_some() && r.passed() && r.locators_passed())
+    // Without a table for its version the whole check would only read the exe a second time.
+    let (set, _) = lunacord_loader::signatures::SignatureSet::load_with_builtin(
+        Some(signatures).filter(|d| d.is_dir()),
+    );
+    let table = crate::pe_version::file_version(exe).is_none_or(|version| {
+        set.builds()
+            .any(|(key, _)| key.split('+').next() == Some(version.as_str()))
+    });
+    let checked = table
+        .then(|| fs::read(exe).ok())
+        .flatten()
+        .and_then(|bytes| lunacord_loader::check::check(&bytes, signatures).ok());
+    match checked {
+        Some(r) if r.table.is_some() => r.passed() && r.locators_passed(),
+        _ => lunacord_loader::check::structurally_ready(exe),
+    }
 }
 
 /// [`passes_check`], remembered in `data_dir` until Lunacord, the signature folder or the exe
@@ -298,7 +309,8 @@ pub fn install_fresh(
     if let Some(parent) = app.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::rename(&staged, app)?;
+    discord_build::rename_held(&discord_build::near(&staged, app)?, app)?;
+    discord_build::forget_staged(&staging, &distro.version);
     Ok(distro.version)
 }
 
@@ -341,69 +353,38 @@ pub fn create_shortcuts(
     Ok(made)
 }
 
-/// One download at a time. On Windows the lock is the open file itself, opened without sharing:
-/// the system closes it when the process ends however it ends, so a download that was killed or
-/// crashed leaves no lock behind (it used to block every install for an hour with "another
-/// Phoenix download is running"). Elsewhere it is a marker file, stale after an hour.
+/// One download at a time. The system holds the lock ([`crate::apply_lock`]: an open file without
+/// sharing on Windows, `flock` elsewhere) and lets it go when the process ends however it ends, so
+/// a download that was killed or crashed leaves no lock behind (it used to block every install for
+/// an hour with "another Phoenix download is running").
 struct Lock {
+    #[cfg(windows)]
     path: PathBuf,
     held: Option<fs::File>,
 }
 
 impl Lock {
-    #[cfg(windows)]
-    fn take(data_dir: &Path) -> io::Result<Option<Lock>> {
-        use std::os::windows::fs::OpenOptionsExt;
-        /// `ERROR_SHARING_VIOLATION`: another process has the file open.
-        const SHARING_VIOLATION: i32 = 32;
-        fs::create_dir_all(data_dir)?;
-        let path = data_dir.join("phoenix-update.lock");
-        match fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .share_mode(0)
-            .open(&path)
-        {
-            Ok(file) => Ok(Some(Lock {
-                path,
-                held: Some(file),
-            })),
-            Err(e) if e.raw_os_error() == Some(SHARING_VIOLATION) => Ok(None),
-            Err(e) => Err(e),
-        }
-    }
-
-    #[cfg(not(windows))]
     fn take(data_dir: &Path) -> io::Result<Option<Lock>> {
         fs::create_dir_all(data_dir)?;
-        let path = data_dir.join("phoenix-update.lock");
-        let stale = fs::metadata(&path)
-            .and_then(|m| m.modified())
-            .is_ok_and(|t| {
-                SystemTime::now()
-                    .duration_since(t)
-                    .is_ok_and(|a| a > LOCK_STALE)
-            });
-        if stale {
-            let _ = fs::remove_file(&path);
-        }
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(_) => Ok(Some(Lock { path, held: None })),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(None),
-            Err(e) => Err(e),
-        }
+        let path = data_dir.join(LOCK_FILE);
+        Ok(crate::apply_lock::open(&path)?.map(|file| Lock {
+            #[cfg(windows)]
+            path,
+            held: Some(file),
+        }))
     }
 }
 
 impl Drop for Lock {
     fn drop(&mut self) {
-        // Closed first: Windows cannot remove a file that is open without sharing.
+        // Closed first: Windows cannot remove a file that is open without sharing. Elsewhere the
+        // file stays: another download may have it open already, about to lock it.
+        #[cfg(unix)]
+        if let Some(file) = &self.held {
+            crate::apply_lock::unlock(file);
+        }
         drop(self.held.take());
+        #[cfg(windows)]
         let _ = fs::remove_file(&self.path);
     }
 }
@@ -492,10 +473,13 @@ pub fn development_pinned(
     }
 }
 
+/// Its mark in Lunacord Phoenix's data folder.
+pub(crate) const DEVELOPMENT_NOTICE: &str = "phoenix-development-notice";
+
 /// `true` the first time it is asked on this PC: the notice that Development is not supported
 /// is shown once.
 pub fn first_development_notice(data_dir: &Path) -> bool {
-    let mark = data_dir.join("phoenix-development-notice");
+    let mark = data_dir.join(DEVELOPMENT_NOTICE);
     if mark.is_file() {
         return false;
     }
@@ -801,24 +785,33 @@ mod tests {
         assert_eq!(run_update(&Fake::new(), &data, &app).unwrap(), Update::Busy);
     }
 
-    #[cfg(windows)]
     #[test]
     fn a_lock_left_by_a_killed_download_does_not_block() {
         let t = tempfile::tempdir().unwrap();
         let data = t.path().join("data");
         fs::create_dir_all(&data).unwrap();
         // What a download that was killed leaves: the file, and no process holding it.
-        fs::write(data.join("phoenix-update.lock"), b"").unwrap();
+        fs::write(data.join(LOCK_FILE), b"").unwrap();
         let taken = Lock::take(&data).unwrap();
         assert!(taken.is_some(), "a lock nobody holds is free");
         drop(taken);
         let again = Lock::take(&data).unwrap().unwrap();
         assert!(Lock::take(&data).unwrap().is_none(), "held while taken");
         drop(again);
-        assert!(
-            !data.join("phoenix-update.lock").exists(),
-            "removed when let go"
-        );
+        assert!(Lock::take(&data).unwrap().is_some(), "free when let go");
+    }
+
+    /// As `apply_lock`'s: a copy of the open file, as a starting program has, keeps nothing held.
+    #[cfg(unix)]
+    #[test]
+    fn a_finished_download_frees_the_lock_while_a_starting_program_has_the_file() {
+        let t = tempfile::tempdir().unwrap();
+        let data = t.path().join("data");
+        let lock = Lock::take(&data).unwrap().unwrap();
+        let copy = lock.held.as_ref().unwrap().try_clone().unwrap();
+        drop(lock);
+        assert!(Lock::take(&data).unwrap().is_some());
+        drop(copy);
     }
 
     #[test]

@@ -13,9 +13,13 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+minisign-verify = { version = "0.3", optional = true }
 base64.workspace = true
 lunacord-core.workspace = true
-lunacord-transport = { workspace = true, optional = true }
+# The bypass's settings, status file and recipe names (`voice_flow`, `docs/BYPASS.md`).
+lunacord-bypass.workspace = true
+# The config (`safe_mode` reads and writes it for the window and the CLI too).
+lunacord-transport.workspace = true
 lunacord-plugin-runtime = { workspace = true, optional = true }
 lunacord-plugins = { workspace = true, optional = true }
 lunacord-i18n = { path = "../lunacord-i18n", optional = true }
@@ -31,7 +35,9 @@ sha2 = "0.11"
 toml = "1.2"
 # The in-process `Network` (`net`): HTTPS for plugins' `rest` and `fetch` inside the client.
 ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }
-# oneko's sprite sheet (P.79), a GIF decoded once per run.
+# Icon packs (`theme::icon_packs`): a zip, and icons written into the manifest.
+zip = { version = "9", default-features = false, features = ["deflate"], optional = true }
+# oneko's sprite sheet (P.79), a GIF decoded once per run; animated background pictures (`webp` too).
 image = { workspace = true, optional = true, features = ["webp"] }
 
 # `mprotect`, `process_vm_readv`, the stop-the-world signal (`linux`) and the IPC socket's peer
@@ -42,18 +48,44 @@ libc = "0.2"
 # The Linux detours (`linux::detour`, 3.4.3): `retour` no longer builds for x86-64 Linux (its
 # `stdcall` / `fastcall` impls are rejected there), so the prologue is relocated with iced's block
 # encoder, the decoder `lunacord-sigs` already uses. `instr_info`: the profile's footer call is
-# found by following a stack slot through the render (3.4.4).
+# found by following a stack slot through the render (3.4.4). On Windows the decoder alone, for
+# the same call (`hooks::profile`).
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
 iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "block_encoder", "instr_info"], optional = true }
 
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "instr_info"], optional = true }
+
 [target.'cfg(windows)'.dependencies]
 retour = { version = "0.3", default-features = false, optional = true }
+# The animated background's own Direct3D device and composition tree (`backdrop::layer`): the
+# interfaces only, the libraries' functions are looked up at run time.
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Services",
+    "Win32_System_JobObjects",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_DirectComposition",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    # `CreateBuffer`'s and the swap chain's descriptions.
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Security",
+], optional = true }
+windows-numerics = { version = "0.2", optional = true }
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
+    # `MultiByteToWideChar`: an ANSI environment block a portable client passes on.
+    "Win32_Globalization",
     # A window class's background brush type; PictureInPicture's window (2.3.18).
     "Win32_Graphics_Gdi",
+    # Whether a window is hidden by Windows (`hooks::go_live_source`).
+    "Win32_Graphics_Dwm",
     # `ScreenToClient`: ImageZoom's wheel hook turns a taken wheel into a mouse move (2.3.18).
     "Win32_Graphics_Gdi",
+    # The types of the socket calls the voice engine makes (`hooks::voice_flow`).
+    "Win32_Networking_WinSock",
     "Win32_Security",
     "Win32_Security_Authorization",
     # `CREDENTIALW`: portable mode's credential redirect (M8).
@@ -77,43 +109,60 @@ windows-sys = { version = "0.101", features = [
     "Win32_System_IO",
     "Win32_System_Memory",
     "Win32_System_Pipes",
+    # Whether the PC runs on battery (`search::put_off`).
+    "Win32_System_Power",
     # Finding the WebView2 runtime for PictureInPicture's window (2.3.18).
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_SystemServices",
     "Win32_System_Threading",
+    # The time zone's offset on the day a shown time is of (`ui::clock`).
+    "Win32_System_Time",
     # Types and constants only: the two dialog libraries are loaded at run time (2.3.3).
     "Win32_UI_Controls_Dialogs",
     # The window's height in logical pixels, for the settings modal.
     "Win32_UI_HiDpi",
     # Opening a picture's link in the browser (ViewIcons, 2.4.9).
     "Win32_UI_Shell",
+    # Showing an exported file in its folder (ExportMessages).
+    "Win32_UI_Shell_Common",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
+
+    "Win32_System_JobObjects",
+
+    "Win32_System_Services",
 ] }
 
 
 [features]
+flow-service = ["dep:minisign-verify", "dep:zip"]
+flow-test-key = ["flow-service"]
 # The DLL itself: `DllMain`, export forwarding, hooks. The proxy depends on this crate without it,
 # for the IPC protocol and the pipe server only.
 default = ["dll"]
 dll = [
     "dep:retour",
     "dep:iced-x86",
-    "dep:lunacord-transport",
     "dep:lunacord-plugin-runtime",
     "dep:lunacord-plugins",
     "dep:lunacord-i18n",
     "dep:lunacord-catalog",
-    "dep:ureq",
+    "links",
     "dep:image",
+    "dep:windows",
+    "dep:windows-numerics",
 ]
-# What menu entries do outside the client without the DLL (`shell`, `download`, `video_window`):
-# the CLI's proxy runs the plugins on the proxy transport.
-player = ["dep:lunacord-plugins", "dep:lunacord-transport", "dep:ureq"]
+# What menu entries do outside the client without the DLL (`shell`, `download`, `video_window`)
+# and the microphone they record from: the CLI's proxy runs the plugins on the proxy transport.
+player = ["dep:lunacord-plugins", "links"]
+# Themes and icon packs from a link (`theme::fetch`): the setup window, the CLI and the DLL.
+links = ["dep:ureq", "dep:zip"]
 
 [dev-dependencies]
+blake2 = "0.11"
+ed25519-dalek = "3"
 lunacord-plugin-runtime.workspace = true
 lunacord-plugins.workspace = true
 tempfile = "3"

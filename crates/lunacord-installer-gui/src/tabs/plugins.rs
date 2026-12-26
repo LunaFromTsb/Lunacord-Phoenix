@@ -103,12 +103,12 @@ impl App {
         }
         ui.add_space(theme::S4);
 
-        let q = self.search.trim().to_lowercase();
+        let q = lunacord_i18n::fold(self.search.trim());
         let matches = |r: &Row| {
             q.is_empty()
-                || r.name.to_lowercase().contains(&q)
+                || lunacord_i18n::fold(&r.name).contains(&q)
                 || r.id.contains(&q)
-                || r.desc.to_lowercase().contains(&q)
+                || lunacord_i18n::fold(&r.desc).contains(&q)
         };
         let packages: Vec<Row> = self
             .packages
@@ -516,7 +516,9 @@ impl App {
                     _ => true,
                 }
             }
+            Dialog::FlowInstall => self.flow_install_dialog(ui),
             Dialog::ResetTheme => self.reset_theme_dialog(ui),
+            Dialog::ThemeLink(state) => self.theme_link_dialog(ui, state),
             Dialog::DeleteTheme { id, name } => self.delete_theme_dialog(ui, id, name),
             Dialog::VencordDone(_) | Dialog::VencordNone => self.vencord_dialog(ui, d),
             Dialog::PluginList { plan, lines } => {

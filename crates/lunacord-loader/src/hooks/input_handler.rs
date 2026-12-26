@@ -15,7 +15,8 @@
 //!    state), the version (the id's low half) at +4, the state's `Box<dyn Any>` at +8/+0x10. The
 //!    slot index is the id's high half. A leased slot (tag 1, same version) is skipped.
 //! 2. **The type, from bytes** ([`type_id_of`]): each `Any` vtable's `type_id` (vtable+0x18) is
-//!    `mov rax,rcx; movups xmm0,[rip+X]; movups [rcx],xmm0; ret`; for `RichTextState` the
+//!    `mov rax,rcx; movups xmm0,[rip+X]; movups [rcx],xmm0; ret` (`rdi` for `rcx` on Linux,
+//!    where the map and its slots are laid out the same); for `RichTextState` the
 //!    16-byte id at `X` is followed by the type's name ([`RICH_TEXT_STATE`]). Only a state whose
 //!    vtable's `type_id` loads that id is read as a `RichTextState`.
 //! 3. **Which editor** ([`DraftReader`]): the window's input handler (a `(data, vtable)` pair
@@ -63,23 +64,30 @@ const MAX_SLOTS: usize = 1 << 22;
 
 /// `Any::type_id` in a vtable.
 const ANY_TYPE_ID: usize = 0x18;
-/// `mov rax,rcx; movups xmm0,[rip+disp32]; movups [rcx],xmm0; ret`; `None` is the displacement.
-const TYPE_ID_FN: [Option<u8>; 14] = [
-    Some(0x48),
-    Some(0x89),
-    Some(0xc8),
-    Some(0x0f),
-    Some(0x10),
-    Some(0x05),
-    None,
-    None,
-    None,
-    None,
-    Some(0x0f),
-    Some(0x11),
-    Some(0x01),
-    Some(0xc3),
-];
+/// `mov rax,rcx; movups xmm0,[rip+disp32]; movups [rcx],xmm0; ret`, the result's address being the
+/// first argument: `rcx` on Win64, `rdi` on System V (Linux 2.0.101989 to 2.0.102201). `None` is
+/// the displacement.
+const TYPE_ID_FNS: [[Option<u8>; 14]; 2] = [type_id_fn(0xc8, 0x01), type_id_fn(0xf8, 0x07)];
+
+/// The shape of a `type_id` whose `mov` and store have these operand bytes.
+const fn type_id_fn(mov: u8, store: u8) -> [Option<u8>; 14] {
+    [
+        Some(0x48),
+        Some(0x89),
+        Some(mov),
+        Some(0x0f),
+        Some(0x10),
+        Some(0x05),
+        None,
+        None,
+        None,
+        None,
+        Some(0x0f),
+        Some(0x11),
+        Some(store),
+        Some(0xc3),
+    ]
+}
 /// Where the displacement is, and the end of the `movups` load it is relative to.
 const TYPE_ID_DISP: usize = 6;
 const TYPE_ID_RIP: usize = 10;
@@ -101,9 +109,18 @@ const STATE_SCAN: usize = 0x1000;
 const BLOCK_SCAN: usize = 0x400;
 /// How many blocks the search for the handler reads at most.
 const READS: usize = 40_000;
+/// How long one round of the search may take on the UI thread; the next round goes on from there.
+/// Tests count the rounds, so a busy PC must not split one there.
+const SEARCH_BUDGET: Duration = Duration::from_millis(if cfg!(test) { 60_000 } else { 2 });
+/// How long the search may take at once when somebody waits for the draft ([`DraftReader::hurry`]).
+const HURRY_BUDGET: Duration = Duration::from_millis(if cfg!(test) { 60_000 } else { 60 });
 /// How often the handler is looked for while no editor is known, and after many misses.
 const SEARCH_EVERY: Duration = Duration::from_secs(1);
 const SLOW_EVERY: Duration = Duration::from_secs(5);
+/// The slow pace while a composer is on the screen: a draft typed there is asked for soon.
+const SHOWN_EVERY: Duration = Duration::from_secs(2);
+/// A composer drawn this long ago still counts as on the screen.
+const SHOWN_FOR: Duration = Duration::from_secs(5);
 const SLOW_AFTER: u32 = 30;
 
 /// The walk from the composer view: bytes of the view and of each entity state, of a block
@@ -168,8 +185,44 @@ pub fn entity_slot(mem: &dyn Memory, app: usize, id: usize) -> Slot {
     Slot::Live { state, vtable }
 }
 
+/// The ids of the entities in `app` whose state is of the type `kind` and in its slot (one that is
+/// being updated is left out). Reads only.
+pub fn entities_of(
+    mem: &dyn Memory,
+    image: &Range<usize>,
+    app: usize,
+    kind: &[u8; 16],
+) -> Vec<usize> {
+    let map = app.wrapping_add(APP_ENTITIES);
+    let (Some(slots), Some(len)) = (mem.word(map + MAP_SLOTS), mem.word(map + MAP_LEN)) else {
+        return Vec::new();
+    };
+    if !pointer_like(slots) || len > MAX_SLOTS {
+        return Vec::new();
+    }
+    // Few types, many entities.
+    let mut known = std::collections::HashMap::new();
+    let mut found = Vec::new();
+    for index in 0..len {
+        let mut slot = [0u8; SLOT_SIZE];
+        if !mem.read(slots + index * SLOT_SIZE, &mut slot) || slot[0] != 0 {
+            continue;
+        }
+        let vtable = word_at(&slot, SLOT_VTABLE);
+        let same = *known
+            .entry(vtable)
+            .or_insert_with(|| type_id_of(mem, image, vtable).is_some_and(|(_, id)| id == *kind));
+        let version = u32::from_le_bytes(slot[SLOT_VERSION..SLOT_VERSION + 4].try_into().unwrap());
+        let id = index << 32 | version as usize;
+        if same && matches!(entity_slot(mem, app, id), Slot::Live { .. }) {
+            found.push(id);
+        }
+    }
+    found
+}
+
 /// The 16-byte type id an `Any` vtable's `type_id` returns, and where it is loaded from, read
-/// from the function's bytes (it must be the [`TYPE_ID_FN`] shape, all of it in the image).
+/// from the function's bytes (it must be one of the [`TYPE_ID_FNS`] shapes, all of it in the image).
 pub fn type_id_of(
     mem: &dyn Memory,
     image: &Range<usize>,
@@ -181,14 +234,15 @@ pub fn type_id_of(
     let f = mem
         .word(vtable + ANY_TYPE_ID)
         .filter(|f| image.contains(f))?;
-    let mut code = [0u8; TYPE_ID_FN.len()];
+    let mut code = [0u8; TYPE_ID_FNS[0].len()];
     if !mem.read(f, &mut code) {
         return None;
     }
-    let shaped = code
-        .iter()
-        .zip(TYPE_ID_FN)
-        .all(|(b, want)| want.is_none_or(|w| *b == w));
+    let shaped = TYPE_ID_FNS.iter().any(|shape| {
+        code.iter()
+            .zip(shape)
+            .all(|(b, want)| want.is_none_or(|w| *b == w))
+    });
     if !shaped {
         return None;
     }
@@ -357,6 +411,11 @@ pub fn reaches(
     Reach::NotFound(reads)
 }
 
+/// How many entities a path of [`reaches`] goes through.
+fn entity_hops(path: &str) -> usize {
+    path.split(' ').filter(|part| part.ends_with('e')).count()
+}
+
 /// Whether `cell` is the `Weak<AppCell>` a `PlatformInputHandler` of this app holds in its first
 /// word: a heap pointer a little below the `&mut App` the client's code derives from it (the
 /// wrapper at image+0x9de5d00 passes `cell + 0x80` on as the app).
@@ -380,45 +439,77 @@ fn vtable_like(mem: &dyn Memory, image: &Range<usize>, vt: usize) -> bool {
         && (0..6).all(|i| w(3 + i).is_some_and(|f| image.contains(&f)))
 }
 
-/// Every place, reachable from the window within two hops, that holds a
+/// The search for every place, reachable from the window within two hops, that holds a
 /// `PlatformInputHandler`'s `Box<dyn InputHandler>`: the client's `handle_ime_composition`
 /// (image+0xd411410) and the wrapper it calls (image+0x9de5d00) read the app's cell in the first
 /// word and the `(data, vtable)` pair at `+0x90`, kept in the window's state at `+0x220`.
-/// Reads only.
-pub fn locate(mem: &dyn Memory, image: &Range<usize>, window: usize, app: usize) -> Vec<usize> {
-    let mut queue = VecDeque::from([(window, 0usize)]);
-    let mut seen = HashSet::from([window]);
-    let mut found = Vec::new();
-    let (mut reads, mut buf) = (0usize, vec![0u8; WINDOW_SCAN]);
-    while let Some((base, depth)) = queue.pop_front() {
-        let n = [WINDOW_SCAN, STATE_SCAN, BLOCK_SCAN][depth];
-        if reads >= READS || !mem.read(base, &mut buf[..n]) {
-            continue;
+/// Reads only, a slice at a time ([`Locate::go_on`]): the window may be closed between two, and
+/// every address is read through [`Memory`] and every find checked again before it is used.
+struct Locate {
+    window: usize,
+    app: usize,
+    queue: VecDeque<(usize, usize)>,
+    seen: HashSet<usize>,
+    found: Vec<usize>,
+    reads: usize,
+    buf: Vec<u8>,
+}
+
+impl Locate {
+    fn new(window: usize, app: usize) -> Locate {
+        Locate {
+            window,
+            app,
+            queue: VecDeque::from([(window, 0)]),
+            seen: HashSet::from([window]),
+            found: Vec::new(),
+            reads: 0,
+            buf: vec![0; WINDOW_SCAN],
         }
-        reads += 1;
-        let word = |i: usize| word_at(&buf, i);
+    }
+
+    /// Reads blocks for about `budget`, at least one; whether the search is over.
+    fn go_on(&mut self, mem: &dyn Memory, image: &Range<usize>, budget: Duration) -> bool {
+        let started = Instant::now();
+        while self.reads < READS
+            && let Some((base, depth)) = self.queue.pop_front()
+        {
+            self.block(mem, image, base, depth);
+            if started.elapsed() >= budget {
+                break;
+            }
+        }
+        self.reads >= READS || self.queue.is_empty()
+    }
+
+    fn block(&mut self, mem: &dyn Memory, image: &Range<usize>, base: usize, depth: usize) {
+        let n = [WINDOW_SCAN, STATE_SCAN, BLOCK_SCAN][depth];
+        if !mem.read(base, &mut self.buf[..n]) {
+            return;
+        }
+        self.reads += 1;
+        let word = |i: usize| word_at(&self.buf, i);
         for off in (HANDLER_PAIR..n - 8).step_by(8) {
             let (d, vt) = (word(off), word(off + 8));
             if pointer_like(d)
                 && !image.contains(&d)
                 && image.contains(&vt)
-                && is_app_cell(word(off - HANDLER_PAIR), app)
-                && !found.contains(&(base + off))
+                && is_app_cell(word(off - HANDLER_PAIR), self.app)
+                && !self.found.contains(&(base + off))
                 && vtable_like(mem, image, vt)
             {
-                found.push(base + off);
+                self.found.push(base + off);
             }
         }
         if depth + 1 < 3 {
             for off in (0..n).step_by(8) {
                 let w = word(off);
-                if pointer_like(w) && !image.contains(&w) && seen.insert(w) {
-                    queue.push_back((w, depth + 1));
+                if pointer_like(w) && !image.contains(&w) && self.seen.insert(w) {
+                    self.queue.push_back((w, depth + 1));
                 }
             }
         }
     }
-    found
 }
 
 /// What the kill switch asks for.
@@ -482,6 +573,14 @@ pub struct DraftReader {
     /// Where the handler pair was found, read first on every round.
     home: Option<usize>,
     searched: Option<Instant>,
+    /// The search under way.
+    search: Option<Locate>,
+    /// The composer view an editor was last found from, that editor and its [`entity_hops`].
+    near: Option<(usize, usize, usize)>,
+    /// The composer view drawn last, and when.
+    shown: Option<(usize, Instant)>,
+    /// The next round's search is done whole, at once.
+    hurry: bool,
     tries: u32,
     logged: HashSet<String>,
     lines: HashMap<&'static str, u32>,
@@ -505,6 +604,10 @@ impl DraftReader {
             verdicts: HashMap::new(),
             home: None,
             searched: None,
+            search: None,
+            near: None,
+            shown: None,
+            hurry: false,
             tries: 0,
             logged: HashSet::new(),
             lines: HashMap::new(),
@@ -513,13 +616,14 @@ impl DraftReader {
 
     /// For the log: the editor and where its handler was found.
     pub fn describe(&self) -> String {
-        match (self.editor, self.home) {
-            (Some(e), home) => format!(
+        match (self.editor, self.pending) {
+            (Some(e), _) => format!(
                 "editor entity {:#x}, handler pair at {:#x}",
                 e.id,
-                home.unwrap_or(0)
+                self.home.unwrap_or(0)
             ),
-            (None, _) => "no editor yet".to_owned(),
+            (None, Some(p)) => format!("editor entity {:#x}, not known as the composer's", p.id),
+            (None, None) => format!("no editor yet, {} tries", self.tries),
         }
     }
 
@@ -596,6 +700,7 @@ impl DraftReader {
         if self.mode == Mode::AnyEditor || self.composers(found.id) {
             self.editor = Some(found);
             self.pending = None;
+            self.tries = 0;
             self.once(log, format!("editor: entity {:#x}", found.id));
         } else {
             self.pending = Some(found);
@@ -608,38 +713,88 @@ impl DraftReader {
     /// channel's): it is dropped only when its entity is gone, or replaced when the handler
     /// holds another editor a composer reaches.
     pub fn prepare(&mut self, mem: &dyn Memory, view: usize, app: usize, log: &LogFn) {
-        if view == 0 || app == 0 || self.mode == Mode::AnyEditor {
+        if view == 0 {
             return;
         }
+        // A composer that was not on the screen a moment ago (a channel opened, somebody back at
+        // the keyboard): the handler is looked for at the full pace again.
+        if !self
+            .shown
+            .is_some_and(|(v, t)| v == view && t.elapsed() < SHOWN_FOR)
+        {
+            self.tries = 0;
+        }
+        self.shown = Some((view, Instant::now()));
+        self.check(mem, view, app, log);
+    }
+
+    /// The check of [`Self::prepare`], which must not wait for the composer's next draw: typing
+    /// draws only the editor. `view` is a composer's state, alive now. Whether the composer's editor is known by it.
+    pub fn check(&mut self, mem: &dyn Memory, view: usize, app: usize, log: &LogFn) -> bool {
+        if view == 0 || app == 0 || self.mode == Mode::AnyEditor {
+            return false;
+        }
         let Some(p) = self.pending else {
-            return;
+            return false;
         };
         if self.verdicts.contains_key(&(view, p.id)) {
-            return;
+            return false;
         }
         if self.verdicts.len() >= 256 {
             self.verdicts.retain(|_, yes| *yes);
         }
-        let reach = reaches(mem, &self.image, app, view, (p.id, p.map));
+        let mut reach = reaches(mem, &self.image, app, view, (p.id, p.map));
+        // Far from the view, fields that are not the composer's are reached too (live on
+        // 2.0.101989: the search of Lunacord Phoenix's Plugins page): one found nearer in this same view
+        // stays while it lives.
+        if let Reach::Found(path) = &reach {
+            let hops = entity_hops(path);
+            if let Some((v, id, near)) = self.near
+                && v == view
+                && id != p.id
+                && near < hops
+                && !matches!(entity_slot(mem, app, id), Slot::Gone)
+            {
+                reach = Reach::NotFound(0);
+            } else {
+                self.near = Some((view, p.id, hops));
+            }
+        }
         self.verdicts
             .insert((view, p.id), matches!(reach, Reach::Found(_)));
         match reach {
             Reach::Found(path) => {
                 self.editor = Some(p);
                 self.pending = None;
+                self.tries = 0;
                 self.once(
                     log,
-                    format!("editor: entity {:#x}, reached from the composer at{path}", p.id),
+                    format!(
+                        "editor: entity {:#x}, reached from the composer at{path}",
+                        p.id
+                    ),
                 );
+                true
             }
-            Reach::NotFound(reads) => self.once(
+            Reach::NotFound(reads) => {
+                self.once(
                 log,
                 format!(
                     "the handler's editor {:#x} is not reached from composer view {view:#x} ({reads} blocks read)",
                     p.id
                 ),
-            ),
+            );
+                false
+            }
         }
+    }
+
+    /// Has the next [`Self::fetch`] look for the handler anew and to the end: a click waits for the
+    /// draft, and frames, which carry the search on, are few while nobody types.
+    pub fn hurry(&mut self) {
+        self.hurry = true;
+        self.search = None;
+        self.searched = None;
     }
 
     /// After a frame: the editor's text, read by its id; the handler looked at for a new editor.
@@ -655,6 +810,8 @@ impl DraftReader {
         }
         if self.editor.is_none() {
             self.search(mem, app, window, log);
+        } else {
+            self.search = None;
         }
         let Some(editor) = self.editor else {
             return Draft::Nothing;
@@ -696,22 +853,47 @@ impl DraftReader {
         }
     }
 
-    /// Looks for the handler's slot from the window, at most every [`SEARCH_EVERY`].
+    /// Looks for the handler's slot from the window, a new search at most every [`SEARCH_EVERY`],
+    /// each spread over rounds of [`SEARCH_BUDGET`].
     fn search(&mut self, mem: &dyn Memory, app: usize, window: usize, log: &LogFn) {
         if window == 0 {
             return;
         }
-        let every = if self.tries >= SLOW_AFTER {
-            SLOW_EVERY
-        } else {
-            SEARCH_EVERY
+        let mut search = match self.search.take() {
+            Some(search) if (search.window, search.app) == (window, app) => search,
+            _ => {
+                let shown = self.shown.is_some_and(|(_, t)| t.elapsed() < SHOWN_FOR);
+                let every = match self.tries >= SLOW_AFTER {
+                    true if shown => SHOWN_EVERY,
+                    true => SLOW_EVERY,
+                    false => SEARCH_EVERY,
+                };
+                if self.searched.is_some_and(|t| t.elapsed() < every) {
+                    return;
+                }
+                self.tries = self.tries.saturating_add(1);
+                Locate::new(window, app)
+            }
         };
-        if self.searched.is_some_and(|t| t.elapsed() < every) {
-            return;
+        let known = search.found.len();
+        let budget = if std::mem::take(&mut self.hurry) {
+            HURRY_BUDGET
+        } else {
+            SEARCH_BUDGET
+        };
+        let over = search.go_on(mem, &self.image, budget);
+        // What a slice finds is used at once; the search goes on for the composer's own.
+        let all = if over || search.found.len() > known {
+            search.found.clone()
+        } else {
+            Vec::new()
+        };
+        if over {
+            // Counted from its end: a long search is not followed by the next at once.
+            self.searched = Some(Instant::now());
+        } else {
+            self.search = Some(search);
         }
-        self.searched = Some(Instant::now());
-        self.tries = self.tries.saturating_add(1);
-        let all = locate(mem, &self.image, window, app);
         let mut best = None;
         for loc in all {
             if let Some(found) = self.editor_at(mem, app, loc) {
@@ -730,10 +912,12 @@ impl DraftReader {
         }
         match best {
             Some((loc, found)) => {
+                // Only the composer's own editor ends the tries (`consider`): one held for the
+                // composer's check would have the search start over every second for ever.
                 self.home = Some(loc);
-                self.tries = 0;
                 self.consider(found, log);
             }
+            None if !over => {}
             None => {
                 if self.tries == 1 || self.tries.is_power_of_two() {
                     self.once(
@@ -763,6 +947,9 @@ pub fn image_range() -> Option<Range<usize>> {
     }
 }
 
+/// None off Windows, which keeps the [`DraftReader`] and what it feeds off there: its walk to the
+/// editor was only seen working on Windows. A caller that needs the image itself takes
+/// [`super::image_range`].
 #[cfg(not(windows))]
 pub fn image_range() -> Option<Range<usize>> {
     None
@@ -1020,6 +1207,20 @@ mod tests {
     }
 
     #[test]
+    fn the_entities_of_a_type_are_those_whose_state_is_in_its_slot() {
+        let mut w = World::new();
+        let image = w.image.as_ptr() as usize..w.image.as_ptr() as usize + 0x1000;
+        let of = |w: &World, kind| entities_of(&w.mem, &image, w.app(), kind);
+        assert_eq!(of(&w, &RICH_ID), [EDITOR, MENU]);
+        assert_eq!(of(&w, &OTHER_ID), [CHAT_INPUT]);
+        assert_eq!(of(&w, &[9; 16]), [0usize; 0]);
+        let (state, vtable) = (w.menu.as_ptr() as usize, image.start + 0x100);
+        w.slot(MENU, state, vtable, true);
+        assert_eq!(of(&w, &RICH_ID), [EDITOR], "one being updated");
+        assert_eq!(entities_of(&w.mem, &image, 0x10, &RICH_ID), [0usize; 0]);
+    }
+
+    #[test]
     fn a_type_is_told_from_the_type_id_functions_bytes_and_the_name_after_the_id() {
         let mut w = World::new();
         let img = w.image();
@@ -1075,10 +1276,53 @@ mod tests {
     #[test]
     fn the_handler_slot_is_found_from_the_window() {
         let w = World::new();
-        assert_eq!(
-            locate(&w.mem, &w.image(), w.window(), w.app()),
-            [w.window() + CELL_AT + HANDLER_PAIR]
-        );
+        let mut search = Locate::new(w.window(), w.app());
+        assert!(search.go_on(&w.mem, &w.image(), Duration::from_secs(60)));
+        assert_eq!(search.found, [w.window() + CELL_AT + HANDLER_PAIR]);
+    }
+
+    /// With no time at all a round still reads one block, and the rounds together find what one
+    /// long search does.
+    #[test]
+    fn a_search_out_of_time_goes_on_where_it_stopped() {
+        let mut w = World::new();
+        // The handler two hops away: window -> state -> block.
+        put(&mut w.window[..], CELL_AT, 0);
+        let mut block: Box<[u64; BLOCK_SCAN / 8]> = Box::new([0; BLOCK_SCAN / 8]);
+        put(&mut block[..], CELL_AT, w.app() - 0x80);
+        for at in [HANDLER_PAIR, HANDLER_PAIR + 8] {
+            block[(CELL_AT + at) / 8] = w.window[(CELL_AT + at) / 8];
+        }
+        let mut state: Box<[u64; STATE_SCAN / 8]> = Box::new([0; STATE_SCAN / 8]);
+        put(&mut state[..], 0x40, block.as_ptr() as usize);
+        put(&mut w.window[..], 0x20, state.as_ptr() as usize);
+        w.mem.add(&*block);
+        w.mem.add(&*state);
+        let mut search = Locate::new(w.window(), w.app());
+        let mut rounds = 1;
+        while !search.go_on(&w.mem, &w.image(), Duration::ZERO) {
+            rounds += 1;
+        }
+        assert!(rounds >= 3, "{rounds}");
+        let at = block.as_ptr() as usize + CELL_AT + HANDLER_PAIR;
+        assert_eq!(search.found, [at]);
+    }
+
+    /// An editor no composer reaches (a search field's) must not keep the search at its fast
+    /// pace: the tries go on counting until the composer's own is known.
+    #[test]
+    fn an_editor_held_for_the_check_does_not_start_the_tries_over() {
+        let w = World::new();
+        let (log, _) = log();
+        let (app, window, view) = (w.app(), w.window(), w.view());
+        let mut r = w.reader(Mode::Composer);
+        for n in 1..=3 {
+            r.searched = None;
+            assert_eq!(r.fetch(&w.mem, app, window, &log), Draft::Nothing);
+            assert_eq!(r.tries, n);
+        }
+        r.prepare(&w.mem, view, app, &log);
+        assert_eq!(r.tries, 0, "known: the next search is a fast one again");
     }
 
     #[test]
@@ -1125,6 +1369,28 @@ mod tests {
         );
         assert!(all.contains("is not reached from composer view"), "{all}");
         assert!(all.contains("is gone"), "{all}");
+    }
+
+    #[test]
+    fn a_field_further_from_the_same_composer_is_not_its_editor() {
+        let mut w = World::new();
+        let (log, _) = log();
+        let mut r = w.reader(Mode::Composer);
+        let (app, window, view) = (w.app(), w.window(), w.view());
+        let weak = w.weak.as_ptr() as usize;
+        // The editor in the view itself, a search field one entity away.
+        put(&mut w.view[..], 0x200, EDITOR);
+        put(&mut w.view[..], 0x208, weak);
+        put(&mut w.chat_input[..], 0x100, MENU);
+        put(&mut w.chat_input[..], 0x108, weak);
+        let read = |r: &mut DraftReader, w: &World| {
+            r.fetch(&w.mem, app, window, &log);
+            r.prepare(&w.mem, view, app, &log);
+            r.fetch(&w.mem, app, window, &log)
+        };
+        assert_eq!(read(&mut r, &w), Draft::Text("hello".into()));
+        w.handler_edits(MENU, RICH_ID);
+        assert_eq!(read(&mut r, &w), Draft::Text("hello".into()));
     }
 
     #[test]

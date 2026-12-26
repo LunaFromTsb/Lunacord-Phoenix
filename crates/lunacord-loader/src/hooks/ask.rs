@@ -99,12 +99,55 @@ impl<K: Copy + Eq + Hash, V: Copy> Asked<K, V> {
         known.get(&key).and_then(|entry| entry.0)
     }
 
-    /// Keeps an answer; `None` forgets the last one.
-    pub fn answer(&self, key: K, answer: Option<V>) {
+    /// Keeps an answer; `None` forgets the last one. Returns the one it replaced.
+    pub fn answer(&self, key: K, answer: Option<V>) -> Option<V> {
         let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
-        let asked = known.get(&key).map_or_else(Instant::now, |&(_, at, _)| at);
+        let (last, asked) = known
+            .get(&key)
+            .map_or_else(|| (None, Instant::now()), |&(last, at, _)| (last, at));
         known.insert(key, (answer, asked, true));
         self.answered.notify_all();
+        last
+    }
+}
+
+/// A single question the UI thread waits for, with the same pause: after a wait that ran out
+/// nothing is asked for a while, so a stuck proxy costs one `limit`, not one a click.
+pub struct Wait {
+    paused: Mutex<Option<Instant>>,
+}
+
+impl Wait {
+    #[allow(clippy::new_without_default)]
+    pub const fn new() -> Wait {
+        Wait {
+            paused: Mutex::new(None),
+        }
+    }
+
+    /// `question`'s answer, asked on a thread named `name` and waited for at most `limit`.
+    pub fn ask<T: Send + 'static>(
+        &self,
+        name: &str,
+        now: Instant,
+        limit: Duration,
+        question: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, String> {
+        let mut paused = self.paused.lock().unwrap_or_else(PoisonError::into_inner);
+        if paused.is_some_and(|until| now < until) {
+            return Err("the proxy was too slow a moment ago; not asked".into());
+        }
+        let (tx, rx) = channel();
+        std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || {
+                let _ = tx.send(question());
+            })
+            .map_err(|e| format!("no thread ({e})"))?;
+        rx.recv_timeout(limit).map_err(|_| {
+            *paused = Some(now + PAUSE);
+            format!("the proxy did not answer within {} ms", limit.as_millis())
+        })
     }
 }
 
@@ -120,6 +163,22 @@ where
     K: Copy + Eq + Hash + Send + 'static,
     V: Copy + Send + 'static,
 {
+    spawn_telling(name, stale, retry, fetch, |_, _, _| {})
+}
+
+/// [`spawn`], telling `kept` each answer after it is kept: the key, the answer before it and the
+/// new one. What was drawn without the answer can then be drawn again.
+pub fn spawn_telling<K, V>(
+    name: &str,
+    stale: Duration,
+    retry: Duration,
+    fetch: impl Fn(K) -> Option<Option<V>> + Send + 'static,
+    kept: impl Fn(K, Option<V>, Option<V>) + Send + 'static,
+) -> std::io::Result<Arc<Asked<K, V>>>
+where
+    K: Copy + Eq + Hash + Send + 'static,
+    V: Copy + Send + 'static,
+{
     let (store, asked) = Asked::new(stale, retry);
     let store = Arc::new(store);
     let answers = store.clone();
@@ -128,7 +187,8 @@ where
         .spawn(move || {
             for key in asked {
                 if let Some(answer) = fetch(key) {
-                    answers.answer(key, answer);
+                    let last = answers.answer(key, answer);
+                    kept(key, last, answer);
                 }
             }
         })?;
@@ -141,6 +201,24 @@ mod tests {
 
     const STALE: Duration = Duration::from_secs(60);
     const RETRY: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn a_wait_that_ran_out_pauses_the_next_ones() {
+        let (wait, start) = (Wait::new(), Instant::now());
+        let limit = Duration::from_secs(5);
+        assert_eq!(wait.ask("wait-test", start, limit, || 6), Ok(6));
+        let short = Duration::from_millis(10);
+        let stuck = || std::thread::sleep(Duration::from_millis(300));
+        assert!(wait.ask("wait-test", start, short, stuck).is_err());
+        let asked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = asked.clone();
+        let mark = move || seen.store(true, std::sync::atomic::Ordering::Relaxed);
+        let before = Instant::now();
+        assert!(wait.ask("wait-test", start, limit, mark).is_err());
+        assert!(before.elapsed() < limit);
+        assert!(!asked.load(std::sync::atomic::Ordering::Relaxed));
+        assert_eq!(wait.ask("wait-test", start + PAUSE, limit, || 7), Ok(7));
+    }
 
     #[test]
     fn it_asks_once_per_wait_and_keeps_the_answer() {
@@ -164,6 +242,18 @@ mod tests {
         let limit = Duration::from_secs(5);
         let store = spawn("ask-test", STALE, RETRY, |key: u64| Some(Some(key * 2))).unwrap();
         assert_eq!(store.get_waiting(3, Instant::now(), limit), Some(6));
+        // What was kept is told, with the answer before it.
+        let (tell, told) = channel();
+        let store = spawn_telling(
+            "ask-test-told",
+            STALE,
+            RETRY,
+            |key: u64| Some(Some(key * 2)),
+            move |key, last, now| tell.send((key, last, now)).unwrap(),
+        )
+        .unwrap();
+        store.get(3, Instant::now());
+        assert_eq!(told.recv_timeout(limit), Ok((3, None, Some(6))));
         // Nobody answers: one wait runs out, and the next key is not waited for.
         let (stuck, _asked) = Asked::<u64, u64>::new(STALE, RETRY);
         let short = Duration::from_millis(10);

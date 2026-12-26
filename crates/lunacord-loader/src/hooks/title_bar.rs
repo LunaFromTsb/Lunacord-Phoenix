@@ -6,8 +6,8 @@
 //!
 //! The buttons are asked of the [`MenuSink`] every few seconds, as the chat bar's and the server
 //! list's are, on a thread of their own; a frame only reads what the last ask brought. The title
-//! bar is drawn rarely, so each of its renders asks to be rendered again a few seconds later
-//! ([`Frames::request_in`]): a button that comes after the first render still shows. A click
+//! bar is drawn rarely, so it asks to be rendered again a few seconds later, one request at a time
+//! ([`PendingRedraws`]): a button that comes after the first render still shows. A click
 //! delivers `UiEvent::TitleBarAction` to the declaring plugin on a thread of its own, with the
 //! channel shown when the loader knows it.
 //!
@@ -25,6 +25,7 @@ use crate::hooks::frames::Frames;
 use crate::hooks::guard::LogFn;
 use crate::hooks::kit_draw::KitDraw;
 use crate::hooks::menu_sink::{Item, MenuSink};
+use crate::hooks::pending_redraw::PendingRedraws;
 use crate::hooks::style::{Align, Direction, Style};
 use crate::hooks::view_wrap::{RenderCall, ViewHook};
 use crate::ui::kit::{Node, Press, Tone};
@@ -39,6 +40,9 @@ pub const TITLE_BAR_KEYS: usize = crate::hooks::click::ROUTED_KEYS + (12 << 20);
 
 /// Buttons shown at most: the title bar's empty part has room for few.
 pub const MAX_BUTTONS: usize = 4;
+
+/// The click key of CollapsibleUI's button, past the plugins' own.
+const PANELS_KEY: usize = MAX_BUTTONS;
 
 /// How often the buttons are asked for, and the title bar rendered again.
 const REFRESH: Duration = Duration::from_secs(3);
@@ -161,19 +165,22 @@ impl TitleButtons {
     }
 
     /// The buttons now; a frame never waits for a refresh.
+    ///
+    /// CollapsibleUI's own goes first, so it is always at the same place.
     pub fn now(&self) -> Vec<Node> {
-        self.buttons
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .enumerate()
-            .map(|(i, b)| node(i, b))
+        let buttons = self.buttons.read().unwrap_or_else(PoisonError::into_inner);
+        crate::hooks::collapsible_ui::title_button(PANELS_KEY)
+            .into_iter()
+            .chain(buttons.iter().enumerate().map(|(i, b)| node(i, b)))
             .collect()
     }
 
     /// The click of `key` (less [`TITLE_BAR_KEYS`]): delivered to the plugin on a thread of its
     /// own.
     pub fn press(&self, key: usize) {
+        if key == PANELS_KEY {
+            return crate::hooks::collapsible_ui::toggle_menu();
+        }
         let Some(button) = self
             .buttons
             .read()
@@ -223,6 +230,8 @@ pub struct TitleBarHook<M> {
     builders: Builders,
     buttons: Arc<TitleButtons>,
     frames: Option<Frames>,
+    /// The redraw already asked for: other renders must not start chains of their own.
+    asked: PendingRedraws,
     log: LogFn,
     off: AtomicBool,
 }
@@ -243,6 +252,7 @@ impl<M: Memory + Send + Sync + 'static> TitleBarHook<M> {
             builders,
             buttons,
             frames,
+            asked: PendingRedraws::new(),
             log,
             off: AtomicBool::new(false),
         }
@@ -267,13 +277,15 @@ impl<M: Memory + Send + Sync + 'static> TitleBarHook<M> {
         let kit = KitDraw {
             builders: &self.builders,
             key_base: TITLE_BAR_KEYS,
+            secondary: None,
         };
         let mut children = Vec::with_capacity(nodes.len());
         for n in nodes {
             // SAFETY: forwarded from the caller's contract.
             match unsafe { kit.draw(n) } {
                 Some(child) => children.push(child),
-                None => return Ok(false),
+                // No room for a new text: nothing in this draw, not off for good.
+                None => return Ok(crate::hooks::element::strings_full()),
             }
         }
         let row = Block {
@@ -317,7 +329,10 @@ impl<M: Memory + Send + Sync + 'static> ViewHook for TitleBarHook<M> {
         if let Some(frames) = &self.frames {
             // SAFETY: a render's own window and context, on the UI thread: the title bar is
             // rendered again in a few seconds, so buttons that come later show.
-            let _ = unsafe { frames.request_in(&self.memory, call.window, call.cx, REFRESH) };
+            let _ = unsafe {
+                self.asked
+                    .request_in(frames, &self.memory, call.window, call.cx, REFRESH)
+            };
         }
         let nodes = self.buttons.now();
         if nodes.is_empty() {
@@ -405,6 +420,35 @@ mod tests {
     }
 
     #[test]
+    fn many_renders_within_the_refresh_leave_one_pending_request() {
+        use crate::hooks::frames::tests::{Direct, frames, setup};
+        let (window, list, _items) = setup();
+        let buttons = TitleButtons::new(None, || None);
+        let log: LogFn = Arc::new(|_: &str| {});
+        // SAFETY: stand-ins; nothing is registered in a client.
+        let hook =
+            unsafe { TitleBarHook::new(Direct, stand_in::BUILDERS, buttons, Some(frames()), log) };
+        let cx: [u32; 4] = [0, 0, 11, 1];
+        let render = |cx: &[u32; 4]| {
+            hook.after(&RenderCall {
+                window: window.0.as_ptr() as usize,
+                cx: cx.as_ptr() as usize,
+                ..call(0)
+            })
+        };
+        for _ in 0..50 {
+            render(&cx);
+        }
+        assert_eq!(list.len, 1);
+        // The title bar built anew is another view: the request above never renders it.
+        let rebuilt: [u32; 4] = [0, 0, 11, 3];
+        for _ in 0..10 {
+            render(&rebuilt);
+        }
+        assert_eq!(list.len, 2);
+    }
+
+    #[test]
     fn only_the_title_bar_entries_are_buttons_and_at_most_four() {
         let mut items = vec![item("a", "x", "chat_bar"), item("b", "y", "server_list")];
         items.extend((0..6).map(|i| item("rmcord", &format!("e{i}"), "title_bar")));
@@ -441,8 +485,12 @@ mod tests {
         assert_eq!(texts, ["rmcord panel"]);
         let looks = stand_in::take_looks();
         let holder = looks.iter().find(|l| l.layout.position == 1).unwrap();
-        assert_eq!(holder.layout.top, (0, PLACE.top));
-        assert_eq!(holder.layout.left, (0, PLACE.right), "from the left edge");
+        assert_eq!(holder.layout.top, (1, PLACE.top / 16.0));
+        assert_eq!(
+            holder.layout.left,
+            (1, PLACE.right / 16.0),
+            "from the left edge"
+        );
         assert!(lines.lock().unwrap().is_empty());
     }
 

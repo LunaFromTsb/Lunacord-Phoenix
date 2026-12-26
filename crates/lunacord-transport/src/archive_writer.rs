@@ -170,6 +170,7 @@ mod tests {
         }
         fn rest(
             &self,
+            _: Option<u64>,
             _: &str,
             _: &str,
             _: Option<&Val>,
@@ -179,6 +180,7 @@ mod tests {
         }
         fn rest_files(
             &self,
+            _: Option<u64>,
             _: &str,
             _: &str,
             _: Option<&Val>,

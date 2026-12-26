@@ -45,7 +45,7 @@ const NAMES_CHARS: usize = 600;
 const MAX_TASKS: usize = MAX_ROWS / 2 - 8;
 /// Quest lines drawn in the picker.
 const MAX_PICKS: usize = MAX_ROWS - 16;
-const KINDS: [Kind; 3] = [Kind::Video, Kind::Game, Kind::Stream];
+const KINDS: [Kind; 4] = [Kind::Video, Kind::Game, Kind::Stream, Kind::Achievement];
 /// The colour of a claim line (the script's success green).
 const CLAIM_GREEN: u32 = 0x3BA55C;
 /// How large a window may be, roughly as JSON: the proxy hands a window to the loader as one line
@@ -457,7 +457,7 @@ pub(super) fn window(st: &Engine, host: &dyn Host) -> Modal {
         Phase::Finished if st.cards.values().any(|c| c.claimable) => dashboard(st, host),
         Phase::Finished => {
             let key = if st.selected.is_empty() {
-                "qm-ui-empty-none"
+                nothing_to_pick(st)
             } else if !st.skipped.is_empty() {
                 "qm-ui-empty-failed"
             } else {
@@ -465,6 +465,17 @@ pub(super) fn window(st: &Engine, host: &dyn Host) -> Modal {
             };
             empty_state(st, host, key)
         }
+    }
+}
+
+/// Why the picker never opened.
+fn nothing_to_pick(st: &Engine) -> &'static str {
+    if st.quests.is_empty() {
+        "qm-ui-empty-no-quests"
+    } else if !st.open_quests().is_empty() && st.picker_items().is_empty() {
+        "qm-ui-empty-unsupported"
+    } else {
+        "qm-ui-empty-none"
     }
 }
 
@@ -770,6 +781,15 @@ impl Engine {
         self.ui.drawn = None;
         // The first draw is never held back by the throttle of an earlier one.
         self.ui.drawn_at = None;
+        // Another account is on screen now: its quests, unless a run is on.
+        let me = host.self_id();
+        if matches!(self.phase, Phase::Picker | Phase::Finished)
+            && me.is_some()
+            && me != self.listed_for
+        {
+            self.stop(host);
+            self.ui.open = true;
+        }
         if !self.active() {
             self.open(host, None);
         }
@@ -906,7 +926,7 @@ impl Engine {
         self.random_delay = o.delay;
         self.games_at_once = o.games;
         self.videos_at_once = o.videos;
-        self.hide_activity = o.hide;
+        self.spoof.lock().hide_activity = o.hide;
         self.choose(host, Sel::Many(chosen));
     }
 
@@ -957,7 +977,7 @@ impl Engine {
             delay: self.random_delay,
             games: self.games_at_once,
             videos: self.videos_at_once,
-            hide: self.hide_activity,
+            hide: self.spoof.lock().hide_activity,
         };
     }
 

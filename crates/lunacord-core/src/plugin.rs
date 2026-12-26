@@ -305,10 +305,12 @@ pub enum MenuWhen {
     HasCustomEmoji,
     /// A message with attachments, embeds, stickers or components.
     HasMedia,
+    /// A message with a PDF attachment. Added in v1 (2026-12-22).
+    HasPdfs,
 }
 
 impl MenuWhen {
-    pub const ALL: [MenuWhen; 8] = [
+    pub const ALL: [MenuWhen; 9] = [
         MenuWhen::Always,
         MenuWhen::OwnMessage,
         MenuWhen::HasAttachments,
@@ -317,6 +319,7 @@ impl MenuWhen {
         MenuWhen::HasTextFiles,
         MenuWhen::HasCustomEmoji,
         MenuWhen::HasMedia,
+        MenuWhen::HasPdfs,
     ];
 
     /// The stable name (`when` in `plugin.toml`, and on the loader pipe).
@@ -330,6 +333,7 @@ impl MenuWhen {
             MenuWhen::HasTextFiles => "has_text_files",
             MenuWhen::HasCustomEmoji => "has_custom_emoji",
             MenuWhen::HasMedia => "has_media",
+            MenuWhen::HasPdfs => "has_pdfs",
         }
     }
 
@@ -1016,6 +1020,12 @@ pub trait Host {
     fn self_ids(&self) -> Vec<u64> {
         self.self_id().into_iter().collect()
     }
+    /// The accounts the client windows show now (one per running client; the account switcher keeps
+    /// the others signed in behind them). Empty while that is not known, and from a host that does
+    /// not know it.
+    fn shown_accounts(&self) -> Vec<u64> {
+        Vec::new()
+    }
     /// Desktop notification (rate-limited by the host).
     fn notify(&mut self, title: &str, body: &str);
     fn log(&mut self, message: &str);
@@ -1112,6 +1122,13 @@ pub trait Host {
         let _ = (file, line);
         Err("Host::append_data is not supported by this host".into())
     }
+    /// Keeps the file [`Host::append_data`] writes under `max_bytes`: a longer one loses its
+    /// oldest lines, down to three quarters of that; `0` deletes it. The rewrite is atomic. Not in
+    /// the frozen WIT.
+    fn trim_data(&mut self, file: &str, max_bytes: u64) -> Result<(), String> {
+        let _ = (file, max_bytes);
+        Err("Host::trim_data is not supported by this host".into())
+    }
     /// A string of this plugin's own bundle (`i18n/<lang>.ftl`) in the user's language, with
     /// `args` filled into its `{ $name }` placeholders. Lookup: the user's language, then English,
     /// then the key itself. The default returns the key, so a host without bundles still works.
@@ -1134,6 +1151,13 @@ pub trait Host {
     fn schedule(&mut self, after_ms: u64, tag: &str) -> Result<(), String> {
         let _ = (after_ms, tag);
         Err("Host::schedule is not supported by this host".into())
+    }
+    /// [`Host::schedule`] for work that belongs to the event being handled: with several accounts
+    /// the timer, and the REST calls it makes, are those of the account whose connection brought
+    /// the event ([`Host::self_id`] is the same there). Added to v1 as an additive method; the
+    /// default is `schedule`.
+    fn schedule_as_event(&mut self, after_ms: u64, tag: &str) -> Result<(), String> {
+        self.schedule(after_ms, tag)
     }
     /// Cancel every pending timer of this plugin with this `tag` (nothing pending: no-op).
     fn cancel_schedule(&mut self, tag: &str) {
@@ -1174,6 +1198,20 @@ pub trait Host {
     fn message_command(&mut self, command: MessageCommand, message_id: u64) -> Result<(), String> {
         let _ = (command, message_id);
         Err("Host::message_command is not supported by this host".into())
+    }
+    /// Go to a channel or a message in the client, as a click on a link to it does:
+    /// `https://discord.com/channels/<server or @me>/<channel>[/<message>]` (also `ptb.`,
+    /// `canary.` and `discord://-/channels/…`); any other link is refused. It goes to the client
+    /// and the account the event came from, and brings its window to the front, so call it for
+    /// something the user did (a menu entry, a button), never on a gateway event. With several
+    /// accounts signed in only the one on screen can go anywhere. An `Ok` means the link was
+    /// handed over, not that the client had such a place. Windows only, with Lunacord Phoenix's loader in
+    /// the client; any other host answers `Err`, and so does a plugin that calls it too often.
+    /// Added to v1 as an additive method; not in the WIT; the default (a host without it) returns
+    /// `Err`.
+    fn open_link_in_client(&mut self, url: &str) -> Result<(), String> {
+        let _ = url;
+        Err("Host::open_link_in_client is not supported by this host".into())
     }
     /// Message `message_id` of `channel_id` as the client keeps it in its own cache (Phoenix's
     /// `store/<account>/cache.sqlite`, read-only), its JSON as Discord sends it; `None` when the
@@ -1290,6 +1328,13 @@ pub trait Plugin: Send + Sync {
     /// Asked each time the entries are listed. Default: `None`, the key [`MenuEntry`] declares.
     fn menu_label(&self, _entry: &str) -> Option<&'static str> {
         None
+    }
+    /// Whether [`Plugin::on_event`] will wait for the network (`Host::rest`) with this request or
+    /// answer. Asked only where such an event has to move to a thread that may wait (Android: the
+    /// client's own thread brings the answer); then `on_event` gets it there. Changes nothing the
+    /// client or Discord sees. Default: no.
+    fn waits(&self, _host: &mut dyn Host, _event: &Event<'_>) -> bool {
+        false
     }
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict;
 }
@@ -1586,11 +1631,16 @@ mod tests {
         assert_eq!(h.fetch("GET", "https://x/", None).map(|_| ()), msg("fetch"));
         assert_eq!(h.rest("GET", "/x", None).map(|_| ()), msg("rest"));
         assert_eq!(h.append_data("f", "l"), msg("append_data"));
+        assert_eq!(h.trim_data("f", 0), msg("trim_data"));
         assert_eq!(h.set_plugin_enabled("p", true), msg("set_plugin_enabled"));
         assert_eq!(h.set_streamer_mode(true), msg("set_streamer_mode"));
         assert_eq!(
             h.message_command(MessageCommand::Edit, 1),
             msg("message_command")
+        );
+        assert_eq!(
+            h.open_link_in_client("https://discord.com/channels/1/2"),
+            msg("open_link_in_client")
         );
         assert_eq!(h.request_query(), None);
         assert_eq!(h.t("key", &[]), "key");

@@ -7,8 +7,11 @@
 //! the same filter over them and tops the page up to its first length. At most [`PAGES`] more
 //! pages are read; if that is not enough, the page goes back with what was found.
 
-use lunacord_core::route::query_pairs;
+use crate::block_keywords::BlockKeywords;
+use crate::no_blocked_messages::NoBlockedMessages;
+use lunacord_core::route::{is_history, query_pairs};
 use lunacord_core::{Host, HostResponse, Val};
+use std::sync::Arc;
 
 /// The most pages one answer is topped up with.
 pub const PAGES: usize = 3;
@@ -24,10 +27,33 @@ fn param<'a>(pairs: &'a [(String, String)], key: &str) -> Option<&'a str> {
         .map(|(_, v)| v.as_str())
 }
 
+/// Whether the plugin `id` runs, for a filter another plugin shares with it; on a host that cannot
+/// tell, it counts as running.
+pub(crate) fn runs(host: &dyn Host, id: &str) -> bool {
+    host.plugin_enabled(id) != Some(false)
+}
+
+/// Whether [`refill`] asks Discord for more, with `kept` messages left of a page of `page`.
+pub fn is_short(query: Option<&str>, page: usize, kept: usize) -> bool {
+    let pairs = query.map(query_pairs).unwrap_or_default();
+    let limit = param(&pairs, "limit")
+        .and_then(|l| l.parse::<usize>().ok())
+        .unwrap_or(DEFAULT_LIMIT);
+    kept < page && page >= limit && param(&pairs, "around").is_none()
+}
+
+/// The two plugins that filter history, each knowing what the other hides.
+pub fn filters() -> (NoBlockedMessages, BlockKeywords) {
+    let (users, words) = (Arc::default(), Arc::default());
+    let block_keywords = BlockKeywords::with_store(Arc::clone(&words), Arc::clone(&users));
+    (NoBlockedMessages::with_store(users, words), block_keywords)
+}
+
 /// The messages to answer with: `kept` (what is left of the `raw` page of `route` after the
 /// filter) topped up from the next pages, each message of which `hide` may refuse. `query` is the
 /// client's own query string ([`Host::request_query`]). A page that was not full, or one asked
-/// for `around` a message, is returned as it is.
+/// for `around` a message, is returned as it is, and so are preloaded messages: one of each channel,
+/// they have no next page.
 pub fn refill(
     host: &mut dyn Host,
     route: &str,
@@ -36,14 +62,11 @@ pub fn refill(
     mut kept: Vec<Val>,
     hide: &mut dyn FnMut(&Val) -> bool,
 ) -> Vec<Val> {
-    let pairs = query.map(query_pairs).unwrap_or_default();
-    let limit = param(&pairs, "limit")
-        .and_then(|l| l.parse::<usize>().ok())
-        .unwrap_or(DEFAULT_LIMIT);
     let page_len = raw.len();
-    if kept.len() >= page_len || page_len < limit || param(&pairs, "around").is_some() {
+    if !is_history("GET", route) || !is_short(query, page_len, kept.len()) {
         return kept;
     }
+    let pairs = query.map(query_pairs).unwrap_or_default();
     // Discord answers newest first either way: older pages go on after the last message, newer
     // ones (`after`) in front of the first.
     let after = param(&pairs, "after").is_some();
@@ -100,6 +123,60 @@ pub fn refill(
 mod tests {
     use super::*;
     use crate::testutil::{Rec, j};
+    use lunacord_core::{Event, Plugin};
+
+    /// `waits` says beforehand whether `on_event` will ask Discord, and asks nothing itself.
+    #[test]
+    fn a_filter_says_when_it_will_ask() {
+        let (users, words) = filters();
+        let mut h = Rec {
+            self_id: Some(1),
+            ..Rec::default()
+        };
+        h.settings
+            .insert("blockedWords".into(), Val::Str("bad".into()));
+        h.settings.insert("filter_history".into(), Val::Bool(true));
+        let ready = r#"{"d":{"user":{"id":"1"},"relationships":[{"id":"7","type":2}]}}"#;
+        let ready = &mut j(ready);
+        users.on_event(
+            &mut h,
+            Event::Dispatch {
+                name: "READY",
+                payload: ready,
+                extra: &mut Vec::new(),
+            },
+        );
+        let from = |author: u64, text: &str| {
+            format!(r#"{{"id":"5","author":{{"id":"{author}"}},"content":"{text}"}}"#)
+        };
+        let plugins: [(&dyn Plugin, String); 2] =
+            [(&users, from(7, "hi")), (&words, from(8, "bad"))];
+        for (plugin, hidden) in plugins {
+            for (list, query, asks) in [
+                ([&hidden, &from(8, "hi")], "limit=2", true),
+                ([&hidden, &from(8, "hi")], "limit=2&before=9", true),
+                ([&hidden, &from(8, "hi")], "limit=2&around=5", false),
+                ([&hidden, &from(8, "hi")], "limit=3", false),
+                ([&from(8, "hi"), &from(8, "hi")], "limit=2", false),
+            ] {
+                h.query = Some(query.into());
+                h.rest_calls.clear();
+                let [a, b] = list;
+                let mut body = j(&format!("[{a},{b}]"));
+                let id = &plugin.manifest().id;
+                let event = Event::RestResponse {
+                    method: "GET",
+                    route: "/channels/9/messages",
+                    status: 200,
+                    body: &mut body,
+                };
+                assert_eq!(plugin.waits(&mut h, &event), asks, "{id} {query}");
+                assert!(h.rest_calls.is_empty());
+                plugin.on_event(&mut h, event);
+                assert_eq!(!h.rest_calls.is_empty(), asks, "{id} {query}");
+            }
+        }
+    }
 
     fn page(ids: impl Iterator<Item = u64>) -> Vec<Val> {
         ids.map(|i| j(&format!(r#"{{"id":"{i}","bad":{}}}"#, i.is_multiple_of(2))))
@@ -204,5 +281,49 @@ mod tests {
         );
         assert_eq!(out, kept);
         assert_eq!(h.rest_calls.len(), 1);
+    }
+
+    #[test]
+    fn hidden_messages_leave_the_preloaded_ones_and_nothing_is_asked() {
+        use crate::testutil::{Rec, j};
+        use lunacord_core::{Event, EventKind, Plugin, Verdict};
+        let (_, words) = filters();
+        let mut h = Rec {
+            self_id: Some(9),
+            ..Rec::default()
+        };
+        h.settings
+            .insert("blockedWords".into(), Val::Str("banana".into()));
+        let list = |texts: &[&str]| {
+            let one = |(n, text): (usize, &&str)| {
+                format!(
+                    r#"{{"id":"{n}1","channel_id":"{n}2","author":{{"id":"3"}},"content":"{text}"}}"#
+                )
+            };
+            let all: Vec<String> = texts.iter().enumerate().map(one).collect();
+            j(&format!("[{}]", all.join(",")))
+        };
+        let (method, route) = ("POST", "/channels/preload-messages");
+        assert!(words.wants(&EventKind::RestResponse { method, route }));
+        // As many as a page has, so that a page would be filled up.
+        let mut texts = vec!["fine"; DEFAULT_LIMIT];
+        let mut answer = |body: &mut Val| {
+            let event = Event::RestResponse {
+                method,
+                route,
+                status: 200,
+                body,
+            };
+            assert!(!words.waits(&mut h, &event));
+            words.on_event(&mut h, event)
+        };
+        assert_eq!(answer(&mut list(&texts)), Verdict::Pass);
+        texts[1] = "a banana";
+        let mut body = list(&texts);
+        assert_eq!(answer(&mut body), Verdict::Changed);
+        assert_eq!(body.as_list().len(), DEFAULT_LIMIT - 1);
+        let mut left = body.as_list().iter();
+        assert!(left.all(|m| m.str_at(&["content"]) == Some("fine")));
+        assert!(h.rest_calls.is_empty());
     }
 }

@@ -22,7 +22,8 @@ use crate::{
 const ZSTD_FAILED: &[u8] = b"gateway: zstd-stream failed";
 /// Logged by the function that encodes a background gateway command and sends it.
 const BACKGROUND_DROPPED: &[u8] = b"gateway: background request dropped";
-/// The redacted URL the connection's text sender logs; its only caller is `send_text`.
+/// The redacted URL the connection's text sender logs: `send_text`'s one callee doing so, or
+/// `send_text` itself where the build inlines it (Linux).
 const TOKEN_REDACTED: &[u8] = b"/d/token<token>";
 /// [`TOKEN_REDACTED`]'s two halves, which the Linux build's linker keeps apart (task 3.4.2).
 const TOKEN_PARTS: [&[u8]; 2] = [b"/d/token", b"<token>"];
@@ -103,6 +104,35 @@ fn loader_of_any<'ix>(
     }
 }
 
+/// The one function reading a stored list of strings with every one of `parts` in it, the first
+/// one first: `[(part, part), …]` kept as data, which the code copies whole.
+fn loader_of_list<'ix>(ix: &'ix Index<'ix>, parts: &[&[u8]], what: &str) -> Found<Func<'ix>> {
+    let pair = 2 * ix.image.pointer_width;
+    let slots = |part: &[u8]| -> Vec<usize> {
+        ix.text(part)
+            .into_iter()
+            .flat_map(|at| ix.strs_over(at).filter(move |slot| slot.ptr == at))
+            .filter(|slot| slot.len == part.len())
+            .map(|slot| slot.slot)
+            .collect()
+    };
+    let mut lists = parts.first().map_or_else(Vec::new, |part| slots(part));
+    for (nth, part) in parts.iter().enumerate().skip(1) {
+        let next = slots(part);
+        lists.retain(|list| next.contains(&(list + nth * pair)));
+    }
+    let mut loaders = lists
+        .into_iter()
+        .flat_map(|list| {
+            let funcs = ix.loaders(list..list + 1);
+            funcs.iter().map(|func| func.start).collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    loaders.sort_unstable();
+    loaders.dedup();
+    ix.func(one(what, &loaders)?)
+}
+
 /// Distinct callees of `func` that are functions, in call order.
 fn callees(ix: &Index<'_>, func: &Func<'_>) -> Vec<usize> {
     let mut seen = Vec::new();
@@ -136,7 +166,8 @@ pub fn gateway_frames(ix: &Index<'_>) -> Found<GatewayFrames> {
 }
 
 /// The outgoing frame encoder: the first call of the function that logs [`BACKGROUND_DROPPED`],
-/// which calls it on both of its paths.
+/// which calls it on both of its paths. A function called from all over the client (its log and
+/// tracing helpers, 7076 calls on Stable 2.0.101989) is not it, however often this one calls it.
 pub fn gateway_send(ix: &Index<'_>) -> Found<usize> {
     let sender = loader_of(ix, BACKGROUND_DROPPED, "background request sender")?;
     let calls = sender
@@ -147,7 +178,10 @@ pub fn gateway_send(ix: &Index<'_>) -> Found<usize> {
     let encoder = *calls
         .first()
         .ok_or_else(|| format!("{sender:?} calls nothing"))?;
-    if calls.iter().filter(|&&callee| callee == encoder).count() >= 2 {
+    const FEW: usize = 64;
+    if calls.iter().filter(|&&callee| callee == encoder).count() >= 2
+        && ix.call_sites(encoder).len() <= FEW
+    {
         return Ok(encoder);
     }
     // 2.0.x queues the typed command and encodes it later: the encoder is then called from the
@@ -174,28 +208,11 @@ pub fn gateway_send(ix: &Index<'_>) -> Found<usize> {
 /// command's kind, which writes no `"op"` key itself.
 fn encoder_before_send_text(ix: &Index<'_>, sender: &Func<'_>) -> Found<usize> {
     let send_text = gateway_send_text(ix)?;
-    let out = ix.isa.slot().ok_or("no return slot register")?;
-    let frame = arg(ix, 2)?;
     let mut sites = HashMap::<usize, usize>::new();
     for caller in sender.callers().iter() {
-        let mut last = None;
-        flow::walk(ix.isa, &caller.flat_steps(), |_, step, regs| {
-            let Op::Call(callee) = step.op else {
-                return;
-            };
-            if callee == send_text
-                && let Some((encoder, slot)) = last
-                && regs[usize::from(frame)] == Val::Stack(slot)
-            {
-                *sites.entry(encoder).or_default() += 1;
-            }
-            last = match regs[usize::from(out)] {
-                Val::Stack(slot) if callee != send_text && ix.image.is_function(callee) => {
-                    Some((callee, slot))
-                }
-                _ => None,
-            };
-        });
+        for encoder in frame_sites(ix, caller, send_text)?.into_iter().flatten() {
+            *sites.entry(encoder).or_default() += 1;
+        }
     }
     let found = sites
         .into_iter()
@@ -203,6 +220,36 @@ fn encoder_before_send_text(ix: &Index<'_>, sender: &Func<'_>) -> Found<usize> {
         .map(|(encoder, _)| encoder)
         .collect::<Vec<_>>();
     one("encoder before send_text", &found)
+}
+
+/// The sites in `caller` that call `send_text` as `send_text(out, session, frame)`, with both the
+/// output and the frame `String` in stack slots. Each holds the function called right before,
+/// when that one returned the frame through its own output slot.
+fn frame_sites(ix: &Index<'_>, caller: &Func<'_>, send_text: usize) -> Found<Vec<Option<usize>>> {
+    let out = usize::from(ix.isa.slot().ok_or("no return slot register")?);
+    let frame = usize::from(arg(ix, 2)?);
+    let mut sites = Vec::new();
+    let mut last = None;
+    flow::walk(ix.isa, &caller.flat_steps(), |_, step, regs| {
+        let Op::Call(callee) = step.op else {
+            return;
+        };
+        if callee == send_text
+            && let (Val::Stack(_), Val::Stack(slot)) = (regs[out], regs[frame])
+        {
+            sites.push(
+                last.filter(|&(_, written)| written == slot)
+                    .map(|(encoder, _)| encoder),
+            );
+        }
+        last = match regs[out] {
+            Val::Stack(slot) if callee != send_text && ix.image.is_function(callee) => {
+                Some((callee, slot))
+            }
+            _ => None,
+        };
+    });
+    Ok(sites)
 }
 
 /// Whether `func` stores the two bytes `op` (the frame's first key) as a 16-bit immediate.
@@ -219,16 +266,43 @@ fn writes_op_key(func: &Func<'_>) -> bool {
     })
 }
 
-/// The connection loop's `send_text`: the only caller of the text sender that logs the redacted
-/// [`TOKEN_REDACTED`] URL.
+/// The connection loop's `send_text(out, session, frame)`: the only caller of the text sender that
+/// logs the redacted [`TOKEN_REDACTED`] URL, which it calls once.
+///
+/// Canary 2.0.102196 redacts the installation id too, and keeps what to replace with what as a
+/// list ([`loader_of_list`]).
+///
+/// The Linux build inlines that logging into `send_text`, so the function loading the URL is
+/// `send_text` itself and its only caller is the connection loop, which hands it a frame at many
+/// sites.
 pub fn gateway_send_text(ix: &Index<'_>) -> Found<usize> {
-    let sender = loader_of_any(ix, TOKEN_REDACTED, &TOKEN_PARTS, "redacted token sender")?;
+    let sender = loader_of_any(ix, TOKEN_REDACTED, &TOKEN_PARTS, "redacted token sender").or_else(
+        |why| {
+            loader_of_list(ix, &TOKEN_PARTS, "redacted token sender")
+                .map_err(|list| format!("{why}; as a list: {list}"))
+        },
+    )?;
     let callers = sender
         .callers()
         .iter()
         .map(|func| func.start)
         .collect::<Vec<_>>();
-    one("send_text", &callers)
+    let caller = ix.func(one("send_text", &callers)?)?;
+    let calls = caller
+        .calls()
+        .into_iter()
+        .filter(|&callee| callee == sender.start)
+        .count();
+    if calls <= 1 {
+        return Ok(caller.start);
+    }
+    let frames = frame_sites(ix, &caller, sender.start)?.len();
+    if frames >= 2 {
+        return Ok(sender.start);
+    }
+    Err(format!(
+        "{caller:?} calls the text sender {sender:?} {calls} times, {frames} of them with a frame"
+    ))
 }
 
 /// What asking a window for one more frame needs (task 2.4.9's motion).
@@ -332,10 +406,14 @@ fn callbacks_read_arm64(steps: &[Step]) -> Option<usize> {
 /// a word and a `u32`. `App::notify` is
 /// then the callee of the closure's `call_once`'s second callee that reshuffles its two `u32`
 /// arguments (`mov r9d, r8d; mov r8d, edx`).
+///
+/// A build can hold the function more than once, compiled into two crates (Canary 2.0.102200):
+/// each copy has a closure vtable of its own, but the closures do the same calls. Copies that
+/// agree on everything they lead to are one function, and the first is taken; anything else
+/// that matches twice is refused.
 pub fn frame_requests(ix: &Index<'_>, alloc: usize) -> Found<FrameRequests> {
     const HEAD: usize = 40;
     let (size_reg, align_reg) = (arg(ix, 0)?, arg(ix, 1)?);
-    let win64 = matches!(ix.isa, crate::index::Isa::X86_64 { win64: true });
     let mut found = Vec::new();
     for site in ix.call_sites(alloc) {
         let Some(func) = ix.function(site) else {
@@ -381,13 +459,45 @@ pub fn frame_requests(ix: &Index<'_>, alloc: usize) -> Found<FrameRequests> {
     }
     found.sort_unstable();
     found.dedup();
-    let (schedule, callbacks) = one("frame_schedule", &found).map_err(|why| {
-        let at = found
-            .iter()
-            .map(|(start, callbacks)| format!("{start:#x} (+{callbacks:#x})"))
-            .collect::<Vec<_>>();
-        format!("{why}: {}", at.join(", "))
-    })?;
+    let (schedule, callbacks) = match found[..] {
+        [one] => one,
+        [first, ..] if are_copies(ix, &found) => first,
+        _ => one("frame_schedule", &found).map_err(|why| {
+            let at = found
+                .iter()
+                .map(|(start, callbacks)| format!("{start:#x} (+{callbacks:#x})"))
+                .collect::<Vec<_>>();
+            format!("{why}: {}", at.join(", "))
+        })?,
+    };
+    let (closure_vtable, call_once) = frame_closure(ix, schedule)?;
+    let notify = closure_notify(ix, &call_once)?;
+    Ok(FrameRequests {
+        schedule,
+        callbacks,
+        closure_vtable,
+        notify,
+    })
+}
+
+/// Whether the `(function, callbacks offset)` candidates are copies of one `frame_schedule`:
+/// the same list, and closures that call the same functions in the same order and lead to one
+/// `App::notify`.
+fn are_copies(ix: &Index<'_>, found: &[(usize, usize)]) -> bool {
+    let leads_to = |&(schedule, callbacks): &(usize, usize)| {
+        let (_, call_once) = frame_closure(ix, schedule).ok()?;
+        let notify = closure_notify(ix, &call_once).ok()?;
+        Some((callbacks, callees(ix, &call_once), notify))
+    };
+    let mut all = found.iter().map(leads_to);
+    let Some(Some(first)) = all.next() else {
+        return false;
+    };
+    all.all(|other| other.as_ref() == Some(&first))
+}
+
+/// The vtable `schedule` gives its closure, and the closure's `call_once`.
+fn frame_closure<'ix>(ix: &'ix Index<'_>, schedule: usize) -> Found<(usize, Func<'ix>)> {
     let image = ix.image;
     let vtables = ix
         .func(schedule)?
@@ -407,8 +517,13 @@ pub fn frame_requests(ix: &Index<'_>, alloc: usize) -> Found<FrameRequests> {
     let call_once = image
         .read_usize(closure_vtable + 24)
         .ok_or("closure vtable unreadable")?;
-    let call_once = ix.func(call_once)?;
-    let outer = *callees(ix, &call_once)
+    Ok((closure_vtable, ix.func(call_once)?))
+}
+
+/// `App::notify`, from the closure's `call_once`.
+fn closure_notify(ix: &Index<'_>, call_once: &Func<'_>) -> Found<usize> {
+    let win64 = matches!(ix.isa, crate::index::Isa::X86_64 { win64: true });
+    let outer = *callees(ix, call_once)
         .get(1)
         .ok_or_else(|| format!("call_once {call_once:?} makes no second call"))?;
     let outer = ix.func(outer)?;
@@ -445,13 +560,7 @@ pub fn frame_requests(ix: &Index<'_>, alloc: usize) -> Found<FrameRequests> {
     } else {
         sysv_notify(ix, &outer, index, version)
     };
-    let notify = one("App::notify", &notifies)?;
-    Ok(FrameRequests {
-        schedule,
-        callbacks,
-        closure_vtable,
-        notify,
-    })
+    one("App::notify", &notifies)
 }
 
 /// `App::notify` as macOS arm64 2.0.101321 calls it (P.89): in a loop over `(index, version)`
@@ -911,6 +1020,29 @@ mod tests {
     }
 
     #[test]
+    fn the_text_sender_is_found_by_the_list_it_copies() {
+        // Canary 2.0.102196: `[("/d/token", "<token>"), …]` as data, read, not two literals.
+        let listed = |second: usize| {
+            let mut m = gateway();
+            m.string(0x80, b"/d/properties/x");
+            let path = m.string(0xA0, b"/d/token<token>/d/properties/x<x>");
+            let list = 0x100;
+            for (nth, (ptr, len)) in [(path, 8), (second, 7), (path + 15, 15)].iter().enumerate() {
+                m.string(list + 16 * nth, &ptr.to_le_bytes());
+                m.string(list + 16 * nth + 8, &(*len as usize).to_le_bytes());
+            }
+            m.func(TEXT + 0x500, 0x20, &[Insn::MovRbpRip(RDATA + list)]);
+            let image = m.image();
+            let ix = Index::new(&image, Isa::X86_64 { win64: true });
+            gateway_send_text(&ix)
+        };
+        assert_eq!(listed(RDATA + 0xA8), Ok(TEXT + 0x400));
+        // Something else next to the path.
+        let why = listed(RDATA + 0xA1).unwrap_err();
+        assert!(why.contains("as a list"), "{why}");
+    }
+
+    #[test]
     fn a_second_caller_or_a_missing_anchor_is_a_miss_not_a_guess() {
         let mut m = gateway();
         // Another caller of the text sender: `send_text` is no longer the only one.
@@ -929,6 +1061,77 @@ mod tests {
         let image = empty.image();
         let ix = Index::new(&image, Isa::X86_64 { win64: true });
         assert!(gateway_frames(&ix).is_err());
+    }
+
+    #[test]
+    fn a_helper_called_from_everywhere_is_not_the_encoder() {
+        let mut m = gateway();
+        m.func(TEXT + 0x3000, 0x400, &[Insn::Call(TEXT + 0x300); 100]);
+        let image = m.image();
+        let ix = Index::new(&image, Isa::X86_64 { win64: true });
+        assert!(gateway_send(&ix).is_err());
+    }
+
+    /// The Linux build's connection loop: `send_text` logs the redacted URL itself and takes the
+    /// frame the encoder wrote to a stack slot, `encoded` times; one more frame comes from
+    /// elsewhere. The background sender calls no encoder twice.
+    fn linux_loop(encoded: usize) -> Mock {
+        // sub rsp, 0x100
+        const FRAME: &[u8] = &[0x48, 0x81, 0xEC, 0x00, 0x01, 0x00, 0x00];
+        // lea rdi, [rsp + 0x60]
+        const FRAME_OUT: &[u8] = &[0x48, 0x8D, 0x7C, 0x24, 0x60];
+        // lea rdi, [rsp + 0x10]; lea rdx, [rsp + 0x60]; mov rsi, r14
+        const SEND: &[u8] = &[
+            0x48, 0x8D, 0x7C, 0x24, 0x10, 0x48, 0x8D, 0x54, 0x24, 0x60, 0x4C, 0x89, 0xF6,
+        ];
+        let mut m = Mock::new();
+        let dropped = m.string(0x00, b"gateway: background request dropped");
+        let token = m.string(0x40, b"/d/tokensku_name");
+        let redacted = m.string(0x60, b"<token>event");
+        let (sender, helper) = (TEXT + 0x200, TEXT + 0x280);
+        let (encoder, send_text, other) = (TEXT + 0x300, TEXT + 0x400, TEXT + 0x500);
+        m.func(sender, 0x40, &[Insn::Call(helper), Insn::LeaRdx(dropped)]);
+        m.func(helper, 0x20, &[]);
+        m.func(encoder, 0x20, &[]);
+        m.func(other, 0x20, &[]);
+        m.func(
+            send_text,
+            0x40,
+            &[Insn::LeaRdx(token), Insn::LeaRdx(redacted)],
+        );
+        let mut code = vec![Insn::Raw(FRAME), Insn::Call(sender)];
+        for _ in 0..encoded {
+            code.extend([
+                Insn::Raw(FRAME_OUT),
+                Insn::Call(encoder),
+                Insn::Raw(SEND),
+                Insn::Call(send_text),
+            ]);
+        }
+        code.extend([Insn::Call(other), Insn::Raw(SEND), Insn::Call(send_text)]);
+        m.func(TEXT + 0x1000, 0x200, &code);
+        m
+    }
+
+    /// `send_text` with its logging inlined is the function loading the URL, not the connection
+    /// loop calling it, and the encoder is the callee that writes the frames it is handed.
+    #[test]
+    fn the_linux_loop_hands_send_text_the_encoder_s_frames() {
+        let isa = Isa::X86_64 { win64: false };
+        let m = linux_loop(3);
+        let image = m.elf_image();
+        let ix = Index::new(&image, isa);
+        assert_eq!(gateway_send_text(&ix), Ok(TEXT + 0x400));
+        assert_eq!(gateway_send(&ix), Ok(TEXT + 0x300));
+        // One encoded frame is not enough to tell the encoder.
+        let m = linux_loop(1);
+        let image = m.elf_image();
+        let ix = Index::new(&image, isa);
+        assert_eq!(gateway_send_text(&ix), Ok(TEXT + 0x400));
+        assert!(gateway_send(&ix).is_err());
+        // Read as Win64 the registers hold no frame: a miss, never the loop itself.
+        let ix = Index::new(&image, Isa::X86_64 { win64: true });
+        assert!(gateway_send_text(&ix).is_err());
     }
 
     /// `frame_schedule` and its siblings, the closure's `call_once` and `App::notify`, shaped as on
@@ -998,6 +1201,86 @@ mod tests {
         );
         // Without the allocator's call shape nothing is picked.
         assert!(frame_requests(&ix, other).is_err());
+    }
+
+    /// `mov r14, [rsi + 0x3558]; cmp qword [r14 + 0x10], 0`.
+    const LIST: &[u8] = &[
+        0x4C, 0x8B, 0xB6, 0x58, 0x35, 0x00, 0x00, 0x49, 0x83, 0x7E, 0x10, 0x00,
+    ];
+    /// The same of the list at `+0x3560`.
+    const OTHER_LIST: &[u8] = &[
+        0x4C, 0x8B, 0xB6, 0x60, 0x35, 0x00, 0x00, 0x49, 0x83, 0x7E, 0x10, 0x00,
+    ];
+
+    /// Canary 2.0.102200 holds `frame_schedule` twice, each with a closure vtable of its own.
+    /// `second_outer`: what the second closure calls to notify.
+    fn two_schedules(second_outer: usize, second_list: &'static [u8]) -> Mock {
+        const MOV_RSI_RCX: &[u8] = &[0x48, 0x89, 0xCE];
+        const SIZE_16: &[u8] = &[0xB9, 0x10, 0x00, 0x00, 0x00, 0xBA, 0x08, 0x00, 0x00, 0x00];
+        const SHUFFLE: &[u8] = &[0x45, 0x89, 0xC1, 0x41, 0x89, 0xD0];
+        const FILL: &[u8] = &[0x48, 0x89, 0x38, 0x89, 0x58, 0x08];
+        let mut m = Mock::new();
+        m.func(TEXT + 0x100, 0x20, &[]);
+        for (n, (list, outer)) in [(LIST, TEXT + 0x500), (second_list, second_outer)]
+            .into_iter()
+            .enumerate()
+        {
+            let (schedule, call_once) = (TEXT + 0x200 + 0x100 * n, TEXT + 0x400 + 0x40 * n);
+            for (i, word) in [0, 0x10, 8, call_once].into_iter().enumerate() {
+                let at = 0x100 + 0x40 * n + 8 * i;
+                m.rdata[at..at + 8].copy_from_slice(&word.to_le_bytes());
+            }
+            m.func(
+                schedule,
+                0x60,
+                &[
+                    Insn::Raw(MOV_RSI_RCX),
+                    Insn::Raw(list),
+                    Insn::Raw(SIZE_16),
+                    Insn::Call(TEXT + 0x100),
+                    Insn::Raw(FILL),
+                    Insn::LeaRdx(RDATA + 0x100 + 0x40 * n),
+                ],
+            );
+            m.func(
+                call_once,
+                0x40,
+                &[Insn::Call(TEXT + 0x480), Insn::Call(outer)],
+            );
+        }
+        m.func(TEXT + 0x480, 0x20, &[]);
+        m.func(TEXT + 0x500, 0x40, &[Insn::Call(TEXT + 0x700)]);
+        m.func(TEXT + 0x580, 0x40, &[Insn::Call(TEXT + 0x700)]);
+        m.func(TEXT + 0x700, 0x40, &[Insn::Raw(SHUFFLE)]);
+        m
+    }
+
+    #[test]
+    fn two_copies_of_frame_schedule_are_one_and_two_others_are_not() {
+        let requests = |m: &Mock| {
+            let image = m.image();
+            frame_requests(
+                &Index::new(&image, Isa::X86_64 { win64: true }),
+                TEXT + 0x100,
+            )
+        };
+        assert_eq!(
+            requests(&two_schedules(TEXT + 0x500, LIST)),
+            Ok(FrameRequests {
+                schedule: TEXT + 0x200,
+                callbacks: 0x3558,
+                closure_vtable: RDATA + 0x100,
+                notify: TEXT + 0x700,
+            })
+        );
+        // A closure doing something else, or another list of the window's: not a copy.
+        for other in [
+            two_schedules(TEXT + 0x580, LIST),
+            two_schedules(TEXT + 0x500, OTHER_LIST),
+        ] {
+            let why = requests(&other).unwrap_err();
+            assert!(why.contains("matched 2 times"), "{why}");
+        }
     }
 
     /// The static `Bytes` vtable by its self-loading `clone`, its `false` `is_unique` and its empty
@@ -1269,5 +1552,43 @@ mod tests {
         // The same code read as Win64 finds none of it.
         let ix = Index::new(&image, Isa::X86_64 { win64: true });
         assert!(frame_requests(&ix, alloc).is_err());
+
+        // Canary 2.0.102198 has the function twice, each copy with its own vtable and closure:
+        // the first is taken when the closures make the same calls, neither when they differ.
+        let (copy, copy_call_once) = (TEXT + 0xA00, TEXT + 0xB00);
+        let copy_vtable = RDATA + 0x300;
+        for (i, word) in [0, 0x10, 8, copy_call_once].into_iter().enumerate() {
+            let at = 0x300 + 8 * i;
+            m.rdata[at..at + 8].copy_from_slice(&word.to_le_bytes());
+        }
+        m.func(
+            copy,
+            0x80,
+            &[
+                Insn::Raw(LIST),
+                Insn::Raw(SIZE_16),
+                Insn::Call(alloc),
+                Insn::Raw(FILL),
+                Insn::LeaRdx(copy_vtable),
+            ],
+        );
+        for (second, same) in [(outer, true), (panicky, false)] {
+            m.func(
+                copy_call_once,
+                0x40,
+                &[Insn::Call(first), Insn::Call(second)],
+            );
+            let image = m.elf_image();
+            let ix = Index::new(&image, Isa::X86_64 { win64: false });
+            let requests = frame_requests(&ix, alloc);
+            if same {
+                assert_eq!(
+                    requests.map(|r| (r.schedule, r.notify)),
+                    Ok((schedule, notify))
+                );
+            } else {
+                assert!(requests.unwrap_err().contains("matched 2 times"));
+            }
+        }
     }
 }

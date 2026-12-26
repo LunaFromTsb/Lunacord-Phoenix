@@ -12,14 +12,19 @@
 //!   place ("Server · #channel", "Direct Message"), the author's avatar, name and time, the text
 //!   (or "[no content, …]") and the pictures; the automod look leaves the avatar out, and
 //!   `messageBackgroundColor` puts the linked message on a panel of its own.
-//! - **WhoReacted** (P.7): on builds with in-process data, a row of reactions with up to five
-//!   avatars and "+N". Linux x86-64 instead uses the native button in `hooks::reaction_nodes`;
+//! - **WhoReacted** (P.7): a row of reactions with up to five avatars and "+N", from this
+//!   process's plugin or, on a proxy launch, the proxy's. Linux x86-64 instead uses the native button in `hooks::reaction_nodes`;
 //!   it never adds this line.
 //! - **ShikiCodeblocks**: the message's code blocks again, coloured with the theme's palette, in
 //!   a card (the client's own block stays above it: it cannot be replaced from here).
+//! - **ReadReceipts** (P.107): "Sent" or "Seen" under your last message in a DM, "Seen" with the
+//!   other person's avatar after it when `showAvatar` is on. Last of the lines, so it sits at the
+//!   bottom of the row as in Instagram (the kit has no right alignment: it starts at the text's
+//!   left edge).
 //!
-//! Each follows its Vencord plugin (GPL-3.0-or-later, by Vendicated and contributors; see the
-//! plugins' own files). MessageClickActions has nothing to draw.
+//! Each of the others follows its Vencord plugin (GPL-3.0-or-later, by Vendicated and
+//! contributors; see the plugins' own files); ReadReceipts is Lunacord Phoenix's own (its plugin file
+//! says why). MessageClickActions has nothing to draw.
 
 use super::clock;
 use super::kit::{Hover, Node, Size, Surface, Tone};
@@ -27,6 +32,7 @@ use super::motion::Motions;
 use super::row_ui::{ROW_GROUP, RowPlan};
 use lunacord_i18n::{Args, Localizer};
 use lunacord_plugins::message_link_embeds::{Place, Preview};
+use lunacord_plugins::read_receipts::Receipt;
 use lunacord_plugins::reply_timestamp::Reply;
 use lunacord_plugins::shiki_codeblocks::{Block, Kind, Look, MAX_LINES, Palette, highlight};
 use lunacord_plugins::show_timeout_duration::Timeout;
@@ -45,6 +51,8 @@ pub const KEYS: &[&str] = &[
     "phoenix-row-link-no-files",
     "phoenix-row-link-no-embeds",
     "phoenix-row-link-no-both",
+    "phoenix-row-receipt-sent",
+    "phoenix-row-receipt-seen",
 ];
 
 /// What the four plugins keep about one message.
@@ -58,6 +66,8 @@ pub struct Extras {
     pub links: Vec<Preview>,
     /// WhoReacted: the reactions with their avatars, and whether more are on their way.
     pub reactions: Option<(Vec<Shown>, bool)>,
+    /// ReadReceipts: "Sent" or "Seen" under your last message in a DM.
+    pub receipt: Option<Receipt>,
 }
 
 impl Extras {
@@ -68,11 +78,9 @@ impl Extras {
             && self.code.is_none()
             && self.links.is_empty()
             && self.reactions.is_none()
+            && self.receipt.is_none()
     }
 }
-
-/// How often the countdown is redrawn: the row asks for frames for this long after each draw.
-const TICK: Duration = Duration::from_millis(50);
 
 fn t1(tr: &Localizer, key: &str, name: &str, value: &str) -> String {
     let mut args = Args::new();
@@ -102,9 +110,29 @@ pub fn remaining(ms: i64) -> String {
     }
 }
 
+/// `text` as a row of its numbers and what stands between them, for a text that changes every
+/// second: a string is kept for good once drawn (`hooks::element::intern`), and the pieces of a
+/// countdown are the same few over and over.
+fn ticking(text: &str, tone: Tone, size: Size) -> Node {
+    let mut pieces: Vec<String> = Vec::new();
+    let mut last = None;
+    for c in text.chars() {
+        let digit = c.is_ascii_digit();
+        if last != Some(digit) {
+            pieces.push(String::new());
+            last = Some(digit);
+        }
+        // A piece's own edge spaces would be dropped.
+        let c = if c == ' ' { '\u{a0}' } else { c };
+        pieces.last_mut().expect("pushed above").push(c);
+    }
+    let pieces = pieces.into_iter().map(|p| Node::text(p, tone, size));
+    Node::row(0.0, pieces.collect())
+}
+
 /// ReplyTimestamp's text: the replied-to message's time, with its day when it is not the day of
-/// the reply. `offset` is the local time's offset from UTC, in seconds.
-pub fn reply_time(reply: &Reply, offset: i64) -> String {
+/// the reply. `offset` is the local time's offset from UTC at a time, in seconds.
+pub fn reply_time(reply: &Reply, offset: &dyn Fn(i64) -> i64) -> String {
     clock::short(reply.referenced_ms / 1000, reply.base_ms / 1000, offset)
 }
 
@@ -162,7 +190,7 @@ pub fn add(
     tr: &Localizer,
     now: Instant,
     now_ms: i64,
-    offset: i64,
+    offset: &dyn Fn(i64) -> i64,
     motions: &mut Motions,
     plan: &mut RowPlan,
 ) {
@@ -185,8 +213,8 @@ pub fn add(
     }
     if let Some(timeout) = &extras.timeout {
         let left = remaining(timeout.until_ms - now_ms);
-        let mut line = Node::text(
-            t1(tr, "phoenix-row-timeout", "time", &left),
+        let mut line = ticking(
+            &t1(tr, "phoenix-row-timeout", "time", &left),
             Tone::Danger,
             Size::Small,
         );
@@ -195,11 +223,13 @@ pub fn add(
                 group: ROW_GROUP,
                 until: 0.0,
             });
+            // Hidden, it needs no redraws: the client renders the row when the pointer comes
+            // over it or leaves it, so what is revealed is the time left at that moment.
             plan.reveals = true;
+        } else {
+            plan.counts = true;
         }
         plan.below.push(line);
-        // The time left changes by the second: keep asking for frames while it is drawn.
-        motions.hold(now + TICK);
     }
     for preview in &extras.links {
         plan.below.push(link_preview(preview, tr, now_ms, offset));
@@ -233,6 +263,27 @@ pub fn add(
             });
         }
     }
+    if let Some(receipt) = &extras.receipt {
+        plan.below.push(receipt_node(receipt, tr));
+    }
+}
+
+/// The avatar's side next to "Seen", in pixels.
+const RECEIPT_FACE: f32 = 14.0;
+
+/// ReadReceipts' line: the word, then the avatar of who saw it.
+fn receipt_node(receipt: &Receipt, tr: &Localizer) -> Node {
+    let key = if receipt.seen {
+        "phoenix-row-receipt-seen"
+    } else {
+        "phoenix-row-receipt-sent"
+    };
+    let mut parts = vec![Node::text(tr.t(key), Tone::Muted, Size::Caption)];
+    if let Some((user, hash)) = &receipt.avatar {
+        let url = lunacord_plugins::who_reacted::avatar_url(*user, hash.as_deref());
+        parts.push(Node::image(url, RECEIPT_FACE, RECEIPT_FACE));
+    }
+    Node::row(4.0, parts)
 }
 
 /// The avatar's side in a preview, in pixels.
@@ -275,7 +326,12 @@ fn no_content(tr: &Localizer, files: usize, embeds: usize) -> Option<String> {
 }
 
 /// One linked message under the row.
-fn link_preview(preview: &Preview, tr: &Localizer, now_ms: i64, offset: i64) -> Node {
+fn link_preview(
+    preview: &Preview,
+    tr: &Localizer,
+    now_ms: i64,
+    offset: &dyn Fn(i64) -> i64,
+) -> Node {
     let mut name = vec![Node::text(preview.author.clone(), Tone::Text, Size::Small)];
     if let Some(time) = preview.time.as_deref().and_then(clock::parse) {
         name.push(Node::text(
@@ -366,7 +422,7 @@ mod tests {
             &Localizer::new("en"),
             Instant::now(),
             now_ms,
-            0,
+            &|_| 0,
             motions,
             &mut plan,
         );
@@ -389,12 +445,12 @@ mod tests {
             referenced_ms: 1_796_385_600_000,
             base_ms: 1_796_385_660_000,
         };
-        assert_eq!(reply_time(&same, 0), "12:00");
+        assert_eq!(reply_time(&same, &|_| 0), "12:00");
         let other = Reply {
             referenced_ms: 1_796_385_600_000 - 86_400_000,
             base_ms: 1_796_385_660_000,
         };
-        assert_eq!(reply_time(&other, 0), "03.12 12:00");
+        assert_eq!(reply_time(&other, &|_| 0), "03.12 12:00");
     }
 
     #[test]
@@ -412,6 +468,7 @@ mod tests {
             code: None,
             links: Vec::new(),
             reactions: None,
+            receipt: None,
         };
         let mut motions = Motions::new(true);
         let plan = plan_of(&extras, 1_796_385_660_000, &mut motions);
@@ -425,13 +482,17 @@ mod tests {
             [
                 "↩ replying to the message from 12:00",
                 "• he/him",
-                "1m 1s timeout remaining"
+                "1",
+                "m\u{a0}",
+                "1",
+                "s\u{a0}timeout\u{a0}remaining"
             ]
         );
         assert!(!plan.reveals);
+        assert!(plan.counts, "the countdown asks for the next second");
         assert!(
-            motions.moving(Instant::now()),
-            "the countdown asks for frames"
+            !motions.moving(Instant::now()),
+            "and not for every frame until then"
         );
         for lang in ["en", "ru"] {
             let tr = Localizer::new(lang);
@@ -439,6 +500,46 @@ mod tests {
                 assert!(tr.try_t(key).is_some(), "{lang}: {key} missing");
             }
         }
+    }
+
+    #[test]
+    fn an_hour_of_countdown_draws_from_few_strings() {
+        let mut seen = std::collections::HashSet::new();
+        for ms in (0..3_600).map(|s| s * 1000) {
+            let line = ticking(&remaining(ms), Tone::Danger, Size::Small);
+            seen.extend(line.texts().into_iter().map(str::to_string));
+        }
+        assert!(seen.len() < 70, "{}", seen.len());
+    }
+
+    #[test]
+    fn a_receipt_is_the_last_line_with_the_avatar_when_seen() {
+        let sent = Extras {
+            receipt: Some(Receipt {
+                seen: false,
+                avatar: None,
+            }),
+            ..Extras::default()
+        };
+        assert!(!sent.is_empty());
+        let plan = plan_of(&sent, 0, &mut Motions::new(false));
+        assert_eq!(plan.below.last().unwrap().texts(), ["Sent"]);
+        let seen = Extras {
+            pronouns: Some("they/them".into()),
+            receipt: Some(Receipt {
+                seen: true,
+                avatar: Some((20, Some("0123456789abcdef0123456789abcdef".into()))),
+            }),
+            ..Extras::default()
+        };
+        let plan = plan_of(&seen, 0, &mut Motions::new(false));
+        let last = plan.below.last().unwrap();
+        assert_eq!(last.texts(), ["Seen"]);
+        let children = &last.boxed().unwrap().children;
+        assert!(matches!(
+            &children[1],
+            Node::Image { url, .. } if url.contains("/avatars/20/0123456789abcdef")
+        ));
     }
 
     #[test]
@@ -450,8 +551,17 @@ mod tests {
             }),
             ..Extras::default()
         };
-        let plan = plan_of(&extras, 0, &mut Motions::new(false));
+        let mut motions = Motions::new(true);
+        let plan = plan_of(&extras, 0, &mut motions);
         assert!(plan.reveals);
+        // Nothing is asked for while it is hidden; a render on hover shows the time left then.
+        assert!(!plan.counts);
+        assert!(!motions.moving(Instant::now()));
+        let hovered = plan_of(&extras, 4_000, &mut motions);
+        assert_eq!(
+            hovered.below[0].texts(),
+            ["6", "s\u{a0}timeout\u{a0}remaining"]
+        );
         let node = plan.below[0]
             .boxed()
             .expect("hover wraps the text in a box");

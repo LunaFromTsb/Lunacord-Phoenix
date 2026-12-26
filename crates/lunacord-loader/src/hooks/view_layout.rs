@@ -54,7 +54,9 @@ pub fn for_build(file_version: Option<&str>) -> Option<ViewLayout> {
         "0.1.0.2498" => Some(LAYOUT_2498),
         build => structural_layout().map(|mut layout| {
             if layout.profile_user == 0 {
-                layout.profile_user = profile_user_read_live(build).unwrap_or(0);
+                layout.profile_user = profile_user_read_live(build)
+                    .or_else(roles_builder_user)
+                    .unwrap_or(0);
             }
             layout
         }),
@@ -64,12 +66,29 @@ pub fn for_build(file_version: Option<&str>) -> Option<ViewLayout> {
 /// `ProfileView`'s viewed user id where the code does not give it: read live with the profile
 /// probe (`hooks::profile_probe`) on the build named. 2.0.101321: +0x718 held the viewed user's
 /// id in four profiles, the user's own (three) and a friend's (main session, 2026-12-10), the
-/// lowest of the five offsets that did. Any other build keeps the profile wrap off and probes.
+/// lowest of the five offsets that did. The same way from the owner's `loader.log` (2026-12-22), the
+/// lowest offset with the profile's user in every render: 2.0.101652 +0xc58 (7 people, 44 renders),
+/// 2.0.101989 +0x800 (13 people, 106 renders); read on Windows, so used only there. Any
+/// other build takes [`roles_builder_user`]'s.
 fn profile_user_read_live(build: &str) -> Option<usize> {
     match build {
         "2.0.101321" => Some(0x718),
+        "2.0.101652" if cfg!(windows) => Some(0xc58),
+        "2.0.101989" if cfg!(windows) => Some(0x800),
         _ => None,
     }
+}
+
+/// The viewed user's id where the client's own builder of the roles section reads it from the same
+/// `ProfileView` ([`lunacord_sigs::locate::profile_roles::roles_member`]), found in the code of
+/// every 2.0.x build, so a new build needs no live reading. The permissions button reads it there
+/// too. Windows only: the profile's sections were not seen running on Linux 2.0.x.
+fn roles_builder_user() -> Option<usize> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let found = crate::structural::layouts()?.view_layout.as_ref().ok()?;
+    found.roles_member.as_ref().ok().map(|at| at.user)
 }
 
 /// The layout decoded from the running build's code (2.0.x Stable and Canary). Only with the
@@ -143,6 +162,9 @@ mod tests {
         // The profile id and its copy moved together; the member's id by 8.
         assert_eq!(LAYOUT_2498.profile_user - LAYOUT_2208.profile_user, 0x88);
         assert_eq!(profile_user_read_live("2.0.101321"), Some(0x718));
+        let windows = |at| cfg!(windows).then_some(at);
+        assert_eq!(profile_user_read_live("2.0.101652"), windows(0xc58));
+        assert_eq!(profile_user_read_live("2.0.101989"), windows(0x800));
         assert_eq!(profile_user_read_live("2.0.101329"), None);
         assert_eq!(0x11b0 - 0x1128, 0x88);
         assert_eq!(LAYOUT_2498.member_user, LAYOUT_2208.member_user + 8);
