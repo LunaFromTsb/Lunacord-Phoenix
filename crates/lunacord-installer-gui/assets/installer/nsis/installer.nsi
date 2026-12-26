@@ -423,7 +423,7 @@ LangString lunacordSetupRunning ${LANG_ENGLISH} "${PRODUCTNAME} is being install
   ${IfNot} ${Errors}
     StrCpy $R1 1
   ${ElseIf} ${Silent}
-  ${AndIf} ${FileExists} "$APPDATA\lunacord\updates\relaunch.json"
+  ${AndIf} ${FileExists} "$APPDATA\lunacord-phoenix\updates\relaunch.json"
     StrCpy $R1 1
   ${EndIf}
   ${If} $R1 = 1
@@ -592,17 +592,6 @@ SectionEnd
 
 ; Lunacord Phoenix: `/LAUNCHCLIENT` runs `lunacord resume-launch`, which reads the arguments the launch
 ; kept in `<data>\updates\relaunch.json` (task 2.4.5, owner 2026-12-11).
-!macro LunacordResumeLaunch
-  ClearErrors
-  ${GetOptions} $CMDLINE "/LAUNCHCLIENT" $R0
-  ${IfNot} ${Errors}
-  ${AndIf} ${FileExists} "$INSTDIR\lunacord-phoenix.exe"
-    ; Hidden: lunacord-phoenix.exe is a console program and a plain `Exec` opens a console window that
-    ; the user then sees through the whole start (owner, 2026-12-13).
-    ExecShell "open" '$INSTDIR\lunacord-phoenix.exe' 'resume-launch' SW_HIDE
-  ${EndIf}
-!macroend
-
 ; Lunacord Phoenix: a program or DLL that is in use cannot be overwritten or deleted, but Windows lets it be
 ; renamed: it moves aside into `loader\` as a `.tmp`, which the next setup or the uninstaller
 ; deletes. One that is not in use stays as it is.
