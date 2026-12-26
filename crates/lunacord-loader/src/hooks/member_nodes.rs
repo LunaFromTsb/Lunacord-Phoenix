@@ -14,14 +14,21 @@
 //! Third-party code (EUPL-1.2): see LICENSES/.
 //!
 //! What is drawn comes from the same plugin state the 0.1.0.2498 member-row surfaces read:
-//! ForceOwnerCrown's crown and ShowHiddenThings' timeout mark ([`crate::ui::name::style`]) and
+//! ForceOwnerCrown's crown and ShowHiddenThings' timeout mark ([`crate::ui::name::style`]),
+//! StaffTags' tag ([`crate::ui::name::staff_tag`]) and
 //! PlatformIndicators' platforms ([`crate::hooks::member_row::presence`]). UserVoiceShow's voice
 //! badge (the reference mod voice-indicator) goes first, right after the name: the client's speaker,
 //! crossed microphone or crossed headphones icon in green or red
 //! (`lunacord_plugins::user_voice_show::Voice::badge_of`).
+//!
+//! The list is narrow, so the tag gives way before the name ([`giving_way`]): its node's style is
+//! written through the client's `style_mut`, the call every node style setter starts with.
 
+use crate::hooks::style::{Align, Direction, Length, Style};
 use crate::ui::name::Icon;
+use lunacord_plugins::header_marks::Mark;
 use lunacord_plugins::platform_indicators::{Indicator, Status};
+use lunacord_plugins::staff_tags::{Rank, Unknown};
 use lunacord_plugins::user_voice_show::Badge;
 
 /// One thing after the name, in `color` (`0xRRGGBBAA`) or the row's own.
@@ -31,6 +38,9 @@ pub struct Piece {
     pub color: Option<u32>,
     /// A bundled icon drawn instead of `text` where the node SVG leaf is located.
     pub icon: Option<&'static str>,
+    /// Narrows, to nothing if it must, before anything else on the row does ([`giving_way`]):
+    /// StaffTags' tag, which matters less than the name.
+    pub gives_way: bool,
 }
 
 /// The side of a platform icon, in pixels.
@@ -57,38 +67,91 @@ pub fn voice_piece(badge: Badge) -> Piece {
         text: badge.glyph.to_owned(),
         color: Some(badge.color << 8 | 0xff),
         icon: Some(badge.icon),
+        gives_way: false,
     }
 }
 
-/// The pieces after a member's name: a space, the voice badge, the name marks, then one icon (or
-/// glyph) per platform the member is on, in its status colour. Empty when there is nothing to
-/// show.
-pub fn pieces(voice: Option<Badge>, marks: &[Icon], platforms: &[Indicator]) -> Vec<Piece> {
+/// The height of the box a piece that gives way sits in: the name's line.
+const LINE: Length = Length::Px(20.0);
+
+/// The style of the box around a piece that gives way: it shrinks before the name does, down to
+/// nothing. It wraps, and its first line is as high as [`strut`], so a piece that no longer fits
+/// beside that lands far below the window: it is there whole or not at all. (The client's nodes do
+/// not cut what lies outside them.)
+pub fn giving_way() -> Style {
+    Style {
+        flex: Some(Direction::Row),
+        wrap: true,
+        align: Some(Align::FlexStart),
+        height: Some(LINE),
+        // The name's share of the missing width must round to none: it ends in "…" once it is
+        // any narrower than its text.
+        shrink: Some(1e9),
+        min_width: Some(Length::Px(0.0)),
+        ..Style::default()
+    }
+}
+
+/// The first thing in that box: the gap after the name, higher than any window.
+pub fn strut() -> Style {
+    Style {
+        width: Some(Length::Px(4.0)),
+        height: Some(Length::Px(20_000.0)),
+        shrink: Some(0.0),
+        ..Style::default()
+    }
+}
+
+/// The piece in that box: never narrower than its text.
+pub fn whole() -> Style {
+    Style {
+        shrink: Some(0.0),
+        ..Style::default()
+    }
+}
+
+/// The pieces after a member's name: a space, the voice badge, the name marks, StaffTags' tag, then
+/// one icon (or glyph) per platform the member is on, in its status colour. Empty when there is
+/// nothing to show. A row with the crown gets no tag: the crown already says who it is.
+pub fn pieces(
+    voice: Option<Badge>,
+    marks: &[Icon],
+    tag: Option<&Mark>,
+    platforms: &[Indicator],
+) -> Vec<Piece> {
+    let tag = tag.filter(|_| !marks.contains(&Icon::Crown));
     let mut out = Vec::new();
-    if voice.is_none() && marks.is_empty() && platforms.is_empty() {
+    if voice.is_none() && marks.is_empty() && platforms.is_empty() && tag.is_none() {
         return out;
     }
+    let plain = |text: &str| Piece {
+        text: text.to_owned(),
+        color: None,
+        icon: None,
+        gives_way: false,
+    };
     let glyphs: String = marks.iter().map(|mark| mark.glyph()).collect();
     match voice {
-        None => out.push(Piece {
-            text: format!(" {glyphs}"),
-            color: None,
-            icon: None,
-        }),
+        // The tag brings its own space.
+        None if glyphs.is_empty() && tag.is_some() => {}
+        None => out.push(plain(&format!(" {glyphs}"))),
         Some(badge) => {
-            out.push(Piece {
-                text: " ".to_owned(),
-                color: None,
-                icon: None,
-            });
+            out.push(plain(" "));
             out.push(voice_piece(badge));
             if !glyphs.is_empty() {
-                out.push(Piece {
-                    text: glyphs,
-                    color: None,
-                    icon: None,
-                });
+                out.push(plain(&glyphs));
             }
+        }
+    }
+    if let Some(tag) = tag {
+        out.push(Piece {
+            text: format!(" {}", tag.text),
+            color: Some(tag.color << 8 | 0xff),
+            icon: None,
+            gives_way: true,
+        });
+        if !platforms.is_empty() {
+            out.push(plain(" "));
         }
     }
     for indicator in platforms {
@@ -96,6 +159,7 @@ pub fn pieces(voice: Option<Badge>, marks: &[Icon], platforms: &[Indicator]) -> 
             text: crate::hooks::member_row::platform_glyph(indicator.platform).to_owned(),
             color: Some(status_rgba(indicator.status)),
             icon: Some(crate::hooks::member_row::platform_icon(indicator.platform)),
+            gives_way: false,
         });
     }
     out
@@ -129,6 +193,8 @@ pub struct RowFacts {
     pub voice_on: bool,
     /// The member is in a voice channel, as far as the gateway said.
     pub in_voice: bool,
+    /// What StaffTags knows of the member's rank; `None` when it is off or no server is open.
+    pub staff: Option<Result<Option<Rank>, Unknown>>,
 }
 
 /// Why `user`'s row gets what it gets: one clause per plugin that is on.
@@ -176,6 +242,13 @@ pub fn explain_row(user: u64, facts: RowFacts) -> String {
             .to_owned(),
         );
     }
+    match facts.staff {
+        None => {}
+        Some(Ok(Some(rank))) => why.push(format!("staff: {}", rank.key())),
+        Some(Ok(None)) => why.push("no staff".to_owned()),
+        Some(Err(Unknown::Owner)) => why.push("staff: owner unknown, no tag".to_owned()),
+        Some(Err(Unknown::Roles)) => why.push("staff: roles unknown, no tag".to_owned()),
+    }
     why.join(", ")
 }
 
@@ -203,6 +276,8 @@ mod install {
     type SvgNewFn = unsafe extern "C" fn(*mut u8, *const u8, usize, f32) -> *mut u8;
     /// `push_svg(node, &leaf) -> node`, moving the leaf.
     type PushSvgFn = unsafe extern "C" fn(*mut c_void, *mut u8) -> *mut c_void;
+    /// `style_mut(&mut node) -> *mut StyleRefinement`.
+    type StyleMutFn = unsafe extern "C" fn(*mut *mut c_void) -> *mut u8;
 
     /// Room for the client to build a node SVG leaf in.
     #[repr(C, align(16))]
@@ -221,6 +296,8 @@ mod install {
         pub node_new: usize,
         pub text_color: usize,
         pub push_text: usize,
+        /// `style_mut`; without it the tag is as wide as its text.
+        pub style: Option<usize>,
         /// The node SVG leaf; without it platforms are text glyphs.
         pub svg: Option<SvgFns>,
     }
@@ -249,6 +326,7 @@ mod install {
         node_new: NodeNewFn,
         text_color: TextColorFn,
         push_text: PushTextFn,
+        style_mut: Option<StyleMutFn>,
         svg: Option<Svg>,
         decorate: Decorate,
         explain: Explain,
@@ -337,6 +415,9 @@ mod install {
                 node_new: std::mem::transmute::<usize, NodeNewFn>(fns.node_new),
                 text_color: std::mem::transmute::<usize, TextColorFn>(fns.text_color),
                 push_text: std::mem::transmute::<usize, PushTextFn>(fns.push_text),
+                style_mut: fns
+                    .style
+                    .map(|at| std::mem::transmute::<usize, StyleMutFn>(at)),
                 svg: fns.svg.filter(|svg| svg.fits()).map(|svg| Svg {
                     new: std::mem::transmute::<usize, SvgNewFn>(svg.new),
                     push: std::mem::transmute::<usize, PushSvgFn>(svg.push),
@@ -484,7 +565,13 @@ mod install {
                 row = next;
                 continue;
             }
-            let text = inline_text(&piece.text);
+            let boxed = state.style_mut.filter(|_| piece.gives_way);
+            // The box has a gap of its own.
+            let text = inline_text(if boxed.is_some() {
+                piece.text.trim_start()
+            } else {
+                &piece.text
+            });
             // SAFETY: on the render thread inside the row renderer, where the client makes its own
             // nodes; each call takes a live handle and returns one, and `push_text` moves 24 bytes
             // of an inline text that owns nothing.
@@ -503,6 +590,12 @@ mod install {
                 if node.is_null() {
                     break;
                 }
+                if let Some(style_mut) = boxed {
+                    node = give_way(state, style_mut, node);
+                    if node.is_null() {
+                        break;
+                    }
+                }
                 let next = (state.child_node)(row, node);
                 if next.is_null() {
                     break;
@@ -511,6 +604,39 @@ mod install {
             }
         }
         row
+    }
+
+    /// `node` in a box that gives way ([`super::giving_way`]); null when the client makes no node.
+    ///
+    /// # Safety
+    /// `style_mut` must be the client's, `node` a live node handle, and the call be on the render
+    /// thread while the client builds its nodes.
+    unsafe fn give_way(state: &State, style_mut: StyleMutFn, mut node: *mut c_void) -> *mut c_void {
+        // SAFETY: the caller's contract: each node's own `StyleRefinement`, of the layout the
+        // element locators check, which [`crate::hooks::style::write`] fills only where unset.
+        let write = |node: &mut *mut c_void, wanted: &crate::hooks::style::Style| unsafe {
+            let style = style_mut(node);
+            let written = !style.is_null() && crate::hooks::style::write(style, wanted);
+            written.then_some(style)
+        };
+        // SAFETY: as where the client makes its own nodes; each call takes a live handle and
+        // returns one.
+        unsafe {
+            if let Some(style) = write(&mut node, &super::whole()) {
+                crate::hooks::style::set_nowrap(style);
+            }
+            let (mut around, mut strut) = ((state.node_new)(), (state.node_new)());
+            if around.is_null() || strut.is_null() {
+                return std::ptr::null_mut();
+            }
+            write(&mut around, &super::giving_way());
+            write(&mut strut, &super::strut());
+            around = (state.child_node)(around, strut);
+            if around.is_null() {
+                return around;
+            }
+            (state.child_node)(around, node)
+        }
     }
 
     /// Adds the bundled icon at `path`, in `rgba` (`0xRRGGBBAA`), to `row` as a node SVG leaf;
@@ -589,7 +715,7 @@ mod tests {
 
     #[test]
     fn nothing_to_show_appends_nothing() {
-        assert!(pieces(None, &[], &[]).is_empty());
+        assert!(pieces(None, &[], None, &[]).is_empty());
     }
 
     #[test]
@@ -597,6 +723,7 @@ mod tests {
         let p = pieces(
             None,
             &[Icon::Crown, Icon::Timeout],
+            None,
             &[Indicator {
                 platform: Platform::Mobile,
                 status: Status::Idle,
@@ -612,6 +739,7 @@ mod tests {
         let only = pieces(
             None,
             &[],
+            None,
             &[Indicator {
                 platform: Platform::Desktop,
                 status: Status::Online,
@@ -624,12 +752,12 @@ mod tests {
     #[test]
     fn the_voice_badge_comes_right_after_the_name() {
         use lunacord_plugins::state::Quiet;
-        let p = pieces(Some(Badge::of(None)), &[Icon::Crown], &[]);
+        let p = pieces(Some(Badge::of(None)), &[Icon::Crown], None, &[]);
         assert_eq!(p[0].text, " ");
         assert_eq!(p[1].icon, Some("icons/VoiceNormal.svg"));
         assert_eq!(p[1].color, Some(0x23a5_5aff));
         assert_eq!(p[2].text, "👑");
-        let alone = pieces(Some(Badge::of(Some(Quiet::Deafened))), &[], &[]);
+        let alone = pieces(Some(Badge::of(Some(Quiet::Deafened))), &[], None, &[]);
         assert_eq!(alone.len(), 2, "no empty marks piece");
         assert_eq!(alone[1].icon, Some("icons/HeadphonesSlash.svg"));
         assert_eq!(alone[1].color, Some(0xf23f_43ff));
@@ -639,6 +767,57 @@ mod tests {
             ..RowFacts::default()
         };
         assert!(explain_row(7, facts).ends_with("platforms off, in voice"));
+    }
+
+    #[test]
+    fn a_staff_tag_stands_between_the_marks_and_the_platforms() {
+        let tag = Mark {
+            text: "[Admin]".into(),
+            color: 0x00FF00,
+        };
+        let platform = Indicator {
+            platform: Platform::Mobile,
+            status: Status::Online,
+        };
+        let texts = |pieces: Vec<Piece>| pieces.into_iter().map(|p| p.text).collect::<Vec<_>>();
+        let alone = pieces(None, &[], Some(&tag), &[]);
+        assert!(alone[0].gives_way);
+        assert_eq!(alone[0].color, Some(0x00FF_00FF));
+        assert_eq!(texts(alone), [" [Admin]"]);
+        let all = pieces(None, &[Icon::Timeout], Some(&tag), &[platform]);
+        assert_eq!(
+            all.iter().map(|p| p.gives_way).collect::<Vec<_>>(),
+            [false, true, false, false],
+            "only the tag gives way"
+        );
+        let all = texts(all);
+        assert_eq!(all[..3], [" ⏱", " [Admin]", " "]);
+        assert_eq!(all.len(), 4, "then the platform");
+        let owner = texts(pieces(None, &[Icon::Crown], Some(&tag), &[platform]));
+        assert_eq!(owner[0], " 👑");
+        assert_eq!(owner.len(), 2, "the crown, then the platform: no tag");
+        // The longest tag fits a node's text.
+        let longest = lunacord_plugins::staff_tags::TEXT_MAX + " []".len();
+        assert!(longest <= INLINE);
+        let facts = RowFacts {
+            staff: Some(Err(Unknown::Roles)),
+            ..RowFacts::default()
+        };
+        assert!(explain_row(7, facts).ends_with("roles unknown, no tag"));
+    }
+
+    /// A tag's box shrinks before the name and can go to nothing; what is in it does not shrink,
+    /// but goes to the line far below.
+    #[test]
+    fn a_tag_gives_way_first_and_is_there_whole_or_not_at_all() {
+        let style = giving_way();
+        // 100 pixels missing beside a name of 200: its share is below what an `f32` can tell.
+        let share = 100.0 * 200.0 / (200.0 + style.shrink.unwrap_or(1.0) * 40.0);
+        assert_eq!(200.0_f32 - share, 200.0);
+        assert_eq!(style.min_width, Some(Length::Px(0.0)));
+        assert!(style.wrap);
+        assert_eq!(style.height, Some(LINE), "the row keeps its height");
+        assert_eq!((strut().shrink, whole().shrink), (Some(0.0), Some(0.0)));
     }
 
     #[test]

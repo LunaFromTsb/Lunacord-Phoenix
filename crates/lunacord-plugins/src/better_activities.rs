@@ -26,11 +26,12 @@
 //! `removeGameActivityStatus` (the client's own activity line has no hook) and the tooltips
 //! (`hideTooltip`; no hover on pinned icons).
 
+use crate::late::Alarm;
 use crate::state::{Bounded, dispatch_data};
 use lunacord_core::plugin::TIMER_EVENT;
 use lunacord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
-use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::{HashMap, VecDeque};
+
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 const PLUGIN_ID: &str = "better_activities";
@@ -244,8 +245,8 @@ struct AppIcons {
 
 struct State {
     users: Bounded<u64, Vec<Activity>>,
-    me: Option<u64>,
-    mine: Option<Vec<Activity>>,
+    /// Your own activities, by which of your accounts.
+    mine: HashMap<u64, Vec<Activity>>,
     apps: AppIcons,
 }
 
@@ -253,8 +254,7 @@ impl Default for State {
     fn default() -> Self {
         State {
             users: Bounded::new(CAP),
-            me: None,
-            mine: None,
+            mine: HashMap::new(),
             apps: AppIcons::default(),
         }
     }
@@ -297,11 +297,11 @@ impl State {
         let Some(id) = p.id_at(&["user", "id"]).or_else(|| p.id_at(&["user_id"])) else {
             return;
         };
-        let offline = p.str_at(&["status"]) == Some("offline");
-        let list = if offline {
-            Vec::new()
-        } else {
-            activities_of(p.get("activities"))
+        let list = match p.get("activities") {
+            _ if p.str_at(&["status"]) == Some("offline") => Vec::new(),
+            list @ Some(Val::List(_)) => activities_of(list),
+            // A presence may carry the status alone: what they do stays as known.
+            _ => return,
         };
         self.set(id, list);
     }
@@ -312,7 +312,7 @@ impl State {
         }
     }
 
-    fn sessions(&mut self, sessions: &Val) {
+    fn sessions(&mut self, me: Option<u64>, sessions: &Val) {
         // The first session that has activities speaks for you, as the client's own presence.
         let mine = sessions
             .as_list()
@@ -321,15 +321,17 @@ impl State {
             .find(|a| !a.is_empty())
             .unwrap_or_default();
         self.want_icons(&mine);
-        self.mine = Some(mine);
+        if let Some(me) = me {
+            self.mine.insert(me, mine);
+        }
     }
 
-    fn observe(&mut self, name: &str, d: &Val, me: Option<u64>) {
-        self.me = me.or(self.me);
+    /// One dispatch of the account `me`; `only` when the client has no other one signed in.
+    fn observe(&mut self, name: &str, d: &Val, me: Option<u64>, only: bool) {
         match name {
             "PRESENCE_UPDATE" => self.presence(d),
             "PRESENCES_REPLACE" => self.presences(Some(d)),
-            "SESSIONS_REPLACE" => self.sessions(d),
+            "SESSIONS_REPLACE" => self.sessions(me, d),
             "GUILD_CREATE" | "GUILD_MEMBERS_CHUNK" => self.presences(d.get("presences")),
             "GUILD_MEMBER_LIST_UPDATE" => {
                 for op in d.get("ops").map(Val::as_list).unwrap_or(&[]) {
@@ -343,10 +345,11 @@ impl State {
             }
             "READY" | "READY_SUPPLEMENTAL" => {
                 if name == "READY" {
-                    self.users.clear();
-                    self.me = d.id_at(&["user", "id"]).or(self.me);
+                    if only {
+                        self.users.clear();
+                    }
                     if let Some(s) = d.get("sessions") {
-                        self.sessions(s);
+                        self.sessions(d.id_at(&["user", "id"]).or(me), s);
                     }
                 }
                 self.presences(d.get("presences"));
@@ -362,10 +365,8 @@ impl State {
     }
 
     fn of(&self, user: u64) -> Vec<Activity> {
-        match &self.mine {
-            Some(mine) if self.me == Some(user) => mine.clone(),
-            _ => self.users.get(&user).cloned().unwrap_or_default(),
-        }
+        let known = self.mine.get(&user).or_else(|| self.users.get(&user));
+        known.cloned().unwrap_or_default()
     }
 
     fn app_icon(&self, app: u64) -> Option<String> {
@@ -417,7 +418,7 @@ pub fn icon_options(host: &dyn Host) -> IconOptions {
 pub struct BetterActivities {
     manifest: Manifest,
     model: Arc<Activities>,
-    ticking: AtomicBool,
+    ticking: Mutex<Alarm>,
 }
 
 impl BetterActivities {
@@ -432,13 +433,18 @@ impl BetterActivities {
             env!("CARGO_PKG_VERSION"),
             "Shows activity icons in the member list and allows showing all activities",
         );
+        m.layers = vec![lunacord_core::Layer::Ui];
         m.authors = vec!["LunaRBX".into()];
         m.vencord = Some("BetterActivities".into());
         BetterActivities {
             manifest: m,
             model,
-            ticking: AtomicBool::new(false),
+            ticking: Mutex::default(),
         }
+    }
+
+    fn ticking(&self) -> MutexGuard<'_, Alarm> {
+        self.ticking.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Asks for up to [`PER_TICK`] queued applications' icons.
@@ -453,7 +459,14 @@ impl BetterActivities {
                     .as_ref()
                     .and_then(|b| b.str_at(&["icon"]))
                     .map(str::to_owned),
+                // Busy or broken for now: no answer about this one, it is asked again when seen.
+                Ok(r) if r.status == 429 || r.status >= 500 => return,
                 Ok(_) => None,
+                Err(e) if e.starts_with("rate limited") => {
+                    // Lunacord Phoenix's own limit, shared with other plugins' calls: the next tick asks.
+                    self.model.lock().apps.queue.push_front(app);
+                    return;
+                }
                 Err(_) => {
                     // No network on this host: leave the rest queued for none, and stop asking.
                     self.model.lock().apps.queue.clear();
@@ -489,19 +502,20 @@ impl Plugin for BetterActivities {
             return Verdict::Pass;
         };
         if name == TIMER_EVENT {
-            self.ticking.store(false, Ordering::Relaxed);
+            self.ticking().clear();
             self.fetch(host);
         } else {
-            let me = host.self_id();
-            self.model.lock().observe(name, dispatch_data(payload), me);
+            let (me, only) = (host.self_id(), host.self_ids().len() < 2);
+            self.model
+                .lock()
+                .observe(name, dispatch_data(payload), me, only);
         }
         let queued = !self.model.lock().apps.queue.is_empty();
-        if queued
-            && !self.ticking.swap(true, Ordering::Relaxed)
-            && host.schedule(TICK_MS, TICK_TAG).is_err()
-        {
-            self.ticking.store(false, Ordering::Relaxed);
+        let mut ticking = self.ticking();
+        if queued && !ticking.is_set() && host.schedule(TICK_MS, TICK_TAG).is_ok() {
+            ticking.set(TICK_MS);
         }
+        drop(ticking);
         Verdict::Pass
     }
 }
@@ -634,6 +648,26 @@ mod tests {
     }
 
     #[test]
+    fn a_presence_without_activities_keeps_the_known_ones() {
+        let model = Arc::new(Activities::default());
+        let p = BetterActivities::with_model(model.clone());
+        let mut h = Rec::default();
+        let mut tell = |d: &str| {
+            dispatch(&p, &mut h, "PRESENCE_UPDATE", d);
+            model.of(5).len()
+        };
+        let plays = r#"{"user":{"id":"5"},"status":"online","activities":[{"type":0,"name":"G"}]}"#;
+        assert_eq!(tell(plays), 1);
+        assert_eq!(tell(r#"{"user":{"id":"5"},"status":"idle"}"#), 1);
+        assert_eq!(
+            tell(r#"{"user":{"id":"5"},"status":"idle","activities":[]}"#),
+            0
+        );
+        assert_eq!(tell(plays), 1);
+        assert_eq!(tell(r#"{"user":{"id":"5"},"status":"offline"}"#), 0);
+    }
+
+    #[test]
     fn your_own_activities_come_from_your_sessions() {
         let model = Arc::new(Activities::default());
         let p = BetterActivities::with_model(model.clone());
@@ -650,6 +684,33 @@ mod tests {
         );
         assert_eq!(model.profile(1)[0].name, "Mine");
         assert_eq!(model.profile(2)[0].name, "Spotify");
+    }
+
+    #[test]
+    fn each_of_two_accounts_shows_its_own_activities_and_keeps_its_friends() {
+        let model = Arc::new(Activities::default());
+        let p = BetterActivities::with_model(model.clone());
+        let ready = |me: u64, friend: u64| {
+            let mut h = Rec {
+                self_id: Some(me),
+                other_accounts: vec![3 - me],
+                ..Rec::default()
+            };
+            dispatch(
+                &p,
+                &mut h,
+                "READY",
+                &format!(
+                    r#"{{"user":{{"id":"{me}"}},"sessions":[{{"activities":[{{"type":0,"name":"Of {me}"}}]}}],
+                       "merged_presences":{{"friends":[{{"user_id":"{friend}","status":"online","activities":[{{"type":0,"name":"G"}}]}}]}}}}"#
+                ),
+            );
+        };
+        ready(1, 10);
+        ready(2, 20);
+        assert_eq!(model.profile(1)[0].name, "Of 1");
+        assert_eq!(model.profile(2)[0].name, "Of 2");
+        assert_eq!(model.profile(10).len(), 1);
     }
 
     #[test]
@@ -683,6 +744,42 @@ mod tests {
         assert_eq!(h.scheduled.len(), 2, "one more tick for app 9");
     }
 
+    /// The host lets a plugin make five calls in five seconds, and refuses the next.
+    #[test]
+    fn a_refused_or_failed_lookup_is_not_an_application_without_an_icon() {
+        let model = Arc::new(Activities::default());
+        let p = BetterActivities::with_model(model.clone());
+        let game = r#"{"user":{"id":"5"},"status":"online","activities":[{"type":0,"name":"G","application_id":"7"}]}"#;
+        let mut h = Rec {
+            rest_refused: Some("rate limited: at most 5, retry in 2.0s".into()),
+            ..Rec::default()
+        };
+        dispatch(&p, &mut h, "PRESENCE_UPDATE", game);
+        dispatch(&p, &mut h, TIMER_EVENT, r#"{"tag":"app_icons"}"#);
+        assert_eq!(h.scheduled.len(), 2, "asked again at the next tick");
+        h.rest_refused = None;
+        let mut h = h
+            .answer_once("GET", "/applications/7/rpc", 503, "{}")
+            .answer("GET", "/applications/7/rpc", 200, r#"{"icon":"abc"}"#);
+        dispatch(&p, &mut h, TIMER_EVENT, r#"{"tag":"app_icons"}"#);
+        dispatch(&p, &mut h, "PRESENCE_UPDATE", game);
+        dispatch(&p, &mut h, TIMER_EVENT, r#"{"tag":"app_icons"}"#);
+        assert!(model.icons(5, IconOptions::default())[0].url.is_some());
+    }
+
+    #[test]
+    fn a_tick_lost_while_the_plugin_was_off_does_not_stop_the_icons() {
+        let p = BetterActivities::with_model(Arc::default());
+        let mut h = Rec::default();
+        let game = r#"{"user":{"id":"5"},"status":"online","activities":[{"type":0,"name":"G","application_id":"7"}]}"#;
+        dispatch(&p, &mut h, "PRESENCE_UPDATE", game);
+        dispatch(&p, &mut h, "PRESENCE_UPDATE", game);
+        assert_eq!(h.scheduled.len(), 1);
+        p.ticking().lose();
+        dispatch(&p, &mut h, "PRESENCE_UPDATE", game);
+        assert_eq!(h.scheduled.len(), 2);
+    }
+
     #[test]
     fn a_host_without_network_stops_asking() {
         let model = Arc::new(Activities::default());
@@ -710,5 +807,90 @@ mod tests {
         );
         assert!(model.lock().apps.queue.is_empty());
         assert_eq!(model.icons(5, IconOptions::default())[0].url, None);
+    }
+
+    /// A host at Lunacord Phoenix's own limit of Discord calls until `free`.
+    struct Limited {
+        free: bool,
+        asked: usize,
+        inner: Rec,
+    }
+
+    impl Host for Limited {
+        fn setting(&self, key: &str) -> Option<Val> {
+            self.inner.setting(key)
+        }
+        fn kv_get(&self, _: &str) -> Option<Val> {
+            None
+        }
+        fn kv_set(&mut self, _: &str, _: Val) {}
+        fn self_id(&self) -> Option<u64> {
+            None
+        }
+        fn notify(&mut self, _: &str, _: &str) {}
+        fn log(&mut self, _: &str) {}
+        fn emit_send(&mut self, _: i64, _: Val) {}
+        fn guild_emojis(&self, _: u64) -> Vec<u64> {
+            Vec::new()
+        }
+        fn channel_guild(&self, _: u64) -> Option<u64> {
+            None
+        }
+        fn schedule(&mut self, after_ms: u64, tag: &str) -> Result<(), String> {
+            self.inner.schedule(after_ms, tag)
+        }
+        fn rest(
+            &mut self,
+            method: &str,
+            route: &str,
+            body: Option<&Val>,
+        ) -> Result<lunacord_core::plugin::HostResponse, String> {
+            self.asked += 1;
+            if !self.free {
+                return Err("rate limited: at most 5 Discord API calls per 5 s per plugin".into());
+            }
+            self.inner.rest(method, route, body)
+        }
+    }
+
+    /// Two calls a second against five in 5 seconds: from the sixth application on, the icons
+    /// were never asked for.
+    #[test]
+    fn a_refusal_of_lunacords_own_limit_keeps_the_applications_waiting() {
+        let model = Arc::new(Activities::default());
+        let p = BetterActivities::with_model(model.clone());
+        let mut h = Limited {
+            free: false,
+            asked: 0,
+            inner: Rec::default().answer(
+                "GET",
+                "/applications/9/rpc",
+                200,
+                r#"{"id":"9","icon":"abc"}"#,
+            ),
+        };
+        let run = |h: &mut Limited, name: &str, payload: &str| {
+            p.on_event(
+                h,
+                Event::Dispatch {
+                    name,
+                    payload: &mut j(payload),
+                    extra: &mut Vec::new(),
+                },
+            );
+        };
+        run(
+            &mut h,
+            "PRESENCE_UPDATE",
+            r#"{"op":0,"t":"PRESENCE_UPDATE","d":{"user":{"id":"5"},"status":"online","activities":[{"type":0,"name":"G","application_id":"9"}]}}"#,
+        );
+        let tick = r#"{"op":0,"t":"LUNACORD_TIMER","d":{"tag":"app_icons"}}"#;
+        run(&mut h, TIMER_EVENT, tick);
+        assert_eq!(h.asked, 1, "it stops at the refusal");
+        assert_eq!(h.inner.scheduled.len(), 2, "and comes back");
+        h.free = true;
+        run(&mut h, TIMER_EVENT, tick);
+        assert!(model.lock().apps.queue.is_empty());
+        assert!(model.icons(5, IconOptions::default())[0].url.is_some());
     }
 }

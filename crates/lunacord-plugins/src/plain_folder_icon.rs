@@ -26,6 +26,7 @@ impl PlainFolderIcon {
             env!("CARGO_PKG_VERSION"),
             "A folder picture instead of the small server icons in a collapsed folder (Phoenix)",
         );
+        m.layers = vec![lunacord_core::Layer::Ui];
         m.authors = vec!["LunaRBX".into()];
         m.vencord = Some("PlainFolderIcon".into());
         PlainFolderIcon { manifest: m }

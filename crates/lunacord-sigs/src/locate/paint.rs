@@ -16,7 +16,9 @@ use crate::{
         flow::{self, Val},
     },
     layout,
-    locate::{arg_offset, kept, memory_operand, passes_on, regs_of, seeded_steps, stack_arg},
+    locate::{
+        arg_offset, kept, memory_operand, passes_on, places, regs_of, seeded_steps, stack_arg,
+    },
     only,
 };
 
@@ -28,9 +30,12 @@ pub struct Paints {
     pub glyph: usize,
     /// `paint_image(window, &bounds, _, &corner_radii, ..)`.
     pub image: usize,
-    /// `paint_svg(window, &bounds, .., &color)`. `None` where it takes more
-    /// arguments than a hook passes on (Stable 2.0.101989 has nine): icons
-    /// are then left as they are, the other three still hooked.
+    /// `paint_svg(window, &bounds, path, data, len, &transform, &color, cx)`.
+    /// Stable 2.0.101989 has a ninth argument, an optional mask before the
+    /// color; on Win64 the hook changes the color in its place and leaves the
+    /// others where the caller put them, however many ([`svg_color`]). `None`
+    /// where no hook can pass them all on: icons are then left as they are,
+    /// the other three still hooked.
     pub svg: Option<usize>,
     /// `paint_quad(window, &PaintQuad)`.
     pub quad: usize,
@@ -40,6 +45,11 @@ pub struct Paints {
     /// them, on the stack.
     pub subject: [usize; 4],
     pub shape: QuadShape,
+    /// Where `Window` keeps the pointer of its stack of content masks, the bounds in pixels that
+    /// clip what is painted, its length after it. Read off `paint_quad` on x86-64 alone; without
+    /// it only the server list in a row goes without its markers' turn.
+    #[serde(default)]
+    pub clips: Option<usize>,
 }
 
 /// Where `gpui::PaintQuad`, laid out as the compiler chose, keeps what
@@ -168,9 +178,14 @@ fn paints_from<'ix>(ix: &'ix Index<'ix>, window: &Funcs<'ix>, image: Func<'ix>) 
             .collect::<Vec<_>>()
     };
     let svg = crate::one("paint_svg", &svg)?;
-    // A single insert comes with a `paint_svg` of nine arguments: left out,
-    // rather than hooked with the last one dropped.
-    let svg = (!single || passes_on(ix, &svg).is_ok()).then_some(svg);
+    // A single insert comes with a `paint_svg` of nine arguments: left out
+    // where they cannot be passed on, rather than hooked with the last one
+    // dropped.
+    let (svg, svg_color) = match svg_color(ix, &svg) {
+        Ok(color) => (Some(svg), color),
+        Err(_) if single => (None, usize::MAX),
+        Err(why) => return Err(why),
+    };
     let quads = painters
         .iter()
         .copied()
@@ -184,10 +199,7 @@ fn paints_from<'ix>(ix: &'ix Index<'ix>, window: &Funcs<'ix>, image: Func<'ix>) 
         })
         .collect::<Vec<_>>();
     let (quad, quad_arg, shape) = crate::one("paint_quad", &quads)?;
-    for func in [Some(&glyph), Some(&image), svg.as_ref(), Some(&quad)]
-        .into_iter()
-        .flatten()
-    {
+    for func in [&glyph, &image, &quad] {
         passes_on(ix, func)?;
     }
     let subject = [
@@ -199,10 +211,7 @@ fn paints_from<'ix>(ix: &'ix Index<'ix>, window: &Funcs<'ix>, image: Func<'ix>) 
                 Err(why)
             }
         })?,
-        match &svg {
-            Some(svg) => subject(ix, &svg.steps(), "paint_svg's color")?,
-            None => usize::MAX,
-        },
+        svg_color,
         quad_arg,
     ];
     Ok(Paints {
@@ -212,14 +221,111 @@ fn paints_from<'ix>(ix: &'ix Index<'ix>, window: &Funcs<'ix>, image: Func<'ix>) 
         quad: quad.start,
         subject,
         shape,
+        clips: only(clips(ix, &quad), "window content masks").ok(),
     })
+}
+
+/// The window's content masks. Check that the neighboring length and pointer
+/// actually address the last 16-byte bounds before trusting this stack.
+fn clips(ix: &Index<'_>, quad: &Func<'_>) -> Vec<usize> {
+    let Some(window) = ix.isa.arg(0) else {
+        return Vec::new();
+    };
+    let steps = quad.steps();
+    let mut loads = HashMap::new();
+    let mut found = Vec::new();
+    let mut next = 0;
+    flow::follow(ix.isa, &steps, window, |step, holds| {
+        next += 1;
+        let Op::Load {
+            base,
+            reg,
+            offset,
+            size: 8,
+        } = step.op
+        else {
+            return;
+        };
+        let Ok(at) = usize::try_from(offset) else {
+            return;
+        };
+        if !holds(base) {
+            return;
+        }
+        loads.insert(at, (next, reg));
+        if let Some(&(start, len)) = loads.get(&(at + 8))
+            && steps[start..next]
+                .iter()
+                .all(|s| s.writes & (1 << len) == 0 && !matches!(s.op, Op::Call(_)))
+            && reads_last_mask(ix, &steps[next..], reg, len)
+        {
+            found.push(at);
+        }
+    });
+    found.sort_unstable();
+    found.dedup();
+    found
+}
+
+fn reads_last_mask(ix: &Index<'_>, tail: &[Step], ptr: Reg, len: Reg) -> bool {
+    use iced_x86::{Decoder, DecoderOptions, Mnemonic};
+    let [scale, read, ..] = tail else {
+        return false;
+    };
+    match scale.native {
+        Native::X86(Mnemonic::Shl) => {
+            let decode = |step: &Step| {
+                let bytes = ix.image.read(step.at, usize::from(step.len))?;
+                Some(Decoder::new(64, bytes, DecoderOptions::NONE).decode())
+            };
+            let (Some(shift), Some(load)) = (decode(scale), decode(read)) else {
+                return false;
+            };
+            shift.op0_register().number() == usize::from(len)
+                && shift.try_immediate(1).ok() == Some(4)
+                && load.mnemonic() == Mnemonic::Movsd
+                && load.memory_base().number() == usize::from(ptr)
+                && load.memory_index().number() == usize::from(len)
+                && load.memory_index_scale() == 1
+                && load.memory_displacement64().cast_signed() == -16
+        }
+        _ => false,
+    }
 }
 
 /// The pointer a rule changes in a paint function: the one argument through
 /// which it, or a function it hands it to, reads exactly the 16 bytes of an
 /// `Hsla` or a set of corners. Bounds and a matrix lead to more ([`reads`]).
 fn subject(ix: &Index<'_>, steps: &[Step], what: &str) -> Found<usize> {
-    let found = (1..8)
+    subject_of(ix, steps, 8, what)
+}
+
+/// The argument of `paint_svg` that points to its color, or why no hook can
+/// change it. A `paint_svg` of up to eight arguments is passed on whole by
+/// any hook. One of more is hooked on Win64 only, where the hook changes the
+/// color in its place and jumps on: the color is then told among all of its
+/// arguments, and must be in the eight places the hook reads.
+fn svg_color(ix: &Index<'_>, svg: &Func<'_>) -> Found<usize> {
+    const READ: usize = 8;
+    const WHAT: &str = "paint_svg's color";
+    let steps = svg.steps();
+    let Err(why) = passes_on(ix, svg) else {
+        return subject(ix, &steps, WHAT);
+    };
+    if !matches!(ix.isa, crate::index::Isa::X86_64 { win64: true }) {
+        return Err(why);
+    }
+    let count = places(ix, svg).unwrap_or(READ);
+    let color = subject_of(ix, &steps, count, WHAT)?;
+    if color >= READ {
+        return Err(format!("{WHAT} is argument {color}: {why}"));
+    }
+    Ok(color)
+}
+
+/// [`subject`] among the first `count` arguments.
+fn subject_of(ix: &Index<'_>, steps: &[Step], count: usize, what: &str) -> Found<usize> {
+    let found = (1..count)
         .filter(|&index| reads(ix, steps, index) == (u16::MAX, false))
         .collect::<Vec<_>>();
     crate::one(what, &found)
@@ -1147,8 +1253,17 @@ const fn writes_float(word: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{arm64_vec_load, subject};
-    use crate::index::test_image::{BASE, arm64};
+    use std::borrow::Cow;
+
+    use super::{arm64_vec_load, subject, svg_color};
+    use crate::{
+        Found,
+        image::{Format, Pdata, Segment},
+        index::{
+            Index, Isa,
+            test_image::{BASE, arm64, image},
+        },
+    };
 
     #[test]
     fn arm64_float_loads_are_read() {
@@ -1162,6 +1277,48 @@ mod tests {
         assert_eq!(arm64_vec_load(0xFC5F_8020), Some((vec![0], 1, -8, 8)));
         // ldr x0, [x1]: not a float load
         assert_eq!(arm64_vec_load(0xF940_0020), None);
+    }
+
+    /// [`svg_color`] of a function of `code`.
+    fn color_of(win64: bool, code: &[u8]) -> Found<usize> {
+        const PDATA: usize = BASE + 0x1000;
+        let mut text = code.to_vec();
+        text.resize(code.len() + 64, 0xCC);
+        let mut image = image(Format::Pe, text);
+        let end = u32::try_from(code.len()).unwrap();
+        let entry = [0, end, 0].map(u32::to_le_bytes).concat();
+        image.pdata = Pdata::new(0x8664, BASE, PDATA, entry.len());
+        image.segments.push(Segment {
+            addr: PDATA,
+            bytes: Cow::Owned(entry),
+            executable: false,
+            writable: false,
+        });
+        let ix = Index::new(&image, Isa::X86_64 { win64 });
+        svg_color(&ix, &ix.func(BASE).unwrap())
+    }
+
+    /// `mov rax, [rsp + slot]`.
+    const fn arg(slot: u8) -> [u8; 5] {
+        [0x48, 0x8B, 0x44, 0x24, slot]
+    }
+
+    /// `paint_svg` of nine arguments, as on Stable 2.0.101989: the color is told on Win64 by the
+    /// 16 bytes read through it, and only among the places the hook reads.
+    #[test]
+    fn a_color_among_nine_arguments_is_told_on_win64_only() {
+        const HSLA: &[u8] = &[0x0F, 0x10, 0x00]; // movups xmm0, [rax]
+        const RET: &[u8] = &[0xC3];
+        let (eighth, ninth) = (arg(0x40), arg(0x48));
+        let nine = [&eighth, HSLA, &ninth, RET].concat();
+        assert_eq!(color_of(true, &nine), Ok(7));
+        assert!(color_of(false, &nine).is_err());
+        let last = [&eighth, &ninth, HSLA, RET].concat();
+        assert!(color_of(true, &last).is_err(), "past what the hook reads");
+        let two = [&eighth, HSLA, &ninth, HSLA, RET].concat();
+        assert!(color_of(true, &two).is_err(), "either could be the color");
+        let eight = [&arg(0x38), HSLA, &eighth, RET].concat();
+        assert_eq!(color_of(true, &eight), Ok(6));
     }
 
     #[test]

@@ -27,14 +27,21 @@
 //! - `notifyInvalidRegex` (`true`): a notification names how many lines do not compile, once per
 //!   change of the list; the other lines still work.
 //!
+//! Where settings cannot be typed (Android) `/lunacord-phoenix blockword action:add|remove|list word:…`
+//! keeps the list ([`BlockKeywords::command`]); the desktop does not have it.
+//!
 //! Traffic to Discord is never changed; only what the client receives.
 
+use crate::commands::{Invocation, Kept, Subcommand, invocation, is_interaction, kept_answer};
 use crate::state::{Bounded, dispatch_data, is_one_of};
+use lunacord_core::route::{is_history, lists_messages};
 use lunacord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
 use regex::{Regex, RegexBuilder};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-const PLUGIN_ID: &str = "block_keywords";
+pub const PLUGIN_ID: &str = "block_keywords";
+const SUB: &str = "blockword";
 const EVENTS: &[&str] = &["MESSAGE_CREATE", "MESSAGE_UPDATE"];
 /// Your own message ids remembered, for embed-only updates without an author.
 const OWN_MESSAGES: usize = 512;
@@ -269,12 +276,6 @@ fn rewrite(payload: &mut Val, name: &str, data: Val) {
     payload.set("d", data);
 }
 
-/// `GET /channels/{id}/messages`.
-fn is_history(method: &str, route: &str) -> bool {
-    let seg: Vec<&str> = route.trim_matches('/').split('/').collect();
-    method == "GET" && matches!(seg.as_slice(), ["channels", _, "messages"])
-}
-
 pub struct BlockKeywords {
     manifest: Manifest,
     state: Arc<Mutex<State>>,
@@ -282,6 +283,9 @@ pub struct BlockKeywords {
     /// filters (`combined_hide`); wired to the real instance in `builtin()`, a fresh default in
     /// tests.
     no_blocked: Arc<Mutex<crate::no_blocked_messages::State>>,
+    kept: Kept,
+    /// Whether somebody lists [`BlockKeywords::command`].
+    has_command: AtomicBool,
 }
 
 impl BlockKeywords {
@@ -309,7 +313,19 @@ impl BlockKeywords {
             },
             state,
             no_blocked,
+            kept: Kept::default(),
+            has_command: AtomicBool::new(false),
         }
+    }
+
+    /// `/lunacord-phoenix blockword`, for where `blockedWords` cannot be typed into settings (Android).
+    /// Without a call of this the plugin does not look at commands.
+    pub fn command(&self) -> Box<dyn Subcommand> {
+        self.has_command.store(true, Ordering::Relaxed);
+        kept_answer(PLUGIN_ID, SUB, "The words BlockKeywords hides", &self.kept)
+            .option("action", "add, remove or list", true)
+            .option("word", "the word (add, remove)", false)
+            .boxed()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -318,14 +334,17 @@ impl BlockKeywords {
 
     /// Whether `message` is hidden from history by this plugin or by `no_blocked_messages` (the
     /// other history-filtering plugin): see the identical method there for why both must combine.
-    fn combined_hide(&self, message: &Val, me: Option<u64>) -> bool {
-        self.lock().hides(message, me) || {
-            let author = message.id_at(&["author", "id"]);
-            self.no_blocked
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .hides_in_history(author)
-        }
+    /// `other` is whether that plugin runs ([`crate::history::runs`]): its filter stays in memory
+    /// after it is switched off.
+    fn combined_hide(&self, message: &Val, me: Option<u64>, other: bool) -> bool {
+        self.lock().hides(message, me)
+            || other && {
+                let author = message.id_at(&["author", "id"]);
+                self.no_blocked
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .hides_in_history(me, author)
+            }
     }
 
     /// The state with matchers for the current settings; a notification when lines are invalid.
@@ -342,6 +361,40 @@ impl BlockKeywords {
     }
 }
 
+/// What `/lunacord-phoenix blockword` does and says.
+fn manage(host: &mut dyn Host, inv: &Invocation) -> String {
+    let options = Options::read(host);
+    let mut words: Vec<String> = options.entries().into_iter().map(Into::into).collect();
+    let action = inv.get("action").unwrap_or("").to_ascii_lowercase();
+    match (action.as_str(), inv.get("word")) {
+        ("list", _) => {}
+        ("add", Some(word)) => {
+            if !words.iter().any(|w| w == word) {
+                words.push(word.into());
+            }
+        }
+        ("remove", Some(word)) => {
+            let before = words.len();
+            words.retain(|w| w != word);
+            if words.len() == before {
+                return host.t("block_keywords-missing", &[("word", word)]);
+            }
+        }
+        _ => return host.t("block_keywords-usage", &[]),
+    }
+    if action != "list" {
+        let saved = host.set_setting("blockedWords", Val::Str(words.join("\n")));
+        if let Err(e) = saved {
+            return host.t("block_keywords-not-saved", &[("error", &e)]);
+        }
+    }
+    if words.is_empty() {
+        return host.t("block_keywords-no-words", &[]);
+    }
+    let words: Vec<String> = words.iter().map(|w| format!("`{w}`")).collect();
+    host.t("block_keywords-words", &[("words", &words.join(", "))])
+}
+
 impl Default for BlockKeywords {
     fn default() -> Self {
         Self::new()
@@ -356,7 +409,10 @@ impl Plugin for BlockKeywords {
     fn wants(&self, event: &EventKind) -> bool {
         match event {
             EventKind::Dispatch { name } => is_one_of(name, EVENTS),
-            EventKind::RestResponse { method, route } => is_history(method, route),
+            EventKind::RestResponse { method, route } => lists_messages(method, route),
+            EventKind::RestRequest { method, route } => {
+                self.has_command.load(Ordering::Relaxed) && is_interaction(method, route)
+            }
             _ => false,
         }
     }
@@ -365,8 +421,37 @@ impl Plugin for BlockKeywords {
         true
     }
 
+    fn waits(&self, host: &mut dyn Host, event: &Event<'_>) -> bool {
+        let Event::RestResponse {
+            method,
+            route,
+            status: 200..=299,
+            body,
+        } = event
+        else {
+            return false;
+        };
+        if !is_history(method, route) {
+            return false;
+        }
+        let me = host.self_id();
+        drop(self.refreshed(host));
+        let other = crate::history::runs(host, "no_blocked_messages");
+        let page = body.as_list();
+        let kept = page.iter().filter(|m| !self.combined_hide(m, me, other));
+        crate::history::is_short(host.request_query().as_deref(), page.len(), kept.count())
+    }
+
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
         match event {
+            Event::RestRequest {
+                body: Some(body), ..
+            } => {
+                if let Some(inv) = invocation(body).filter(|inv| inv.sub == SUB) {
+                    *self.kept.lock() = Some(manage(host, &inv));
+                }
+                Verdict::Pass
+            }
             Event::Dispatch { name, payload, .. } if is_one_of(name, EVENTS) => {
                 let me = host.self_id();
                 let hidden = self.refreshed(host).hides(dispatch_data(payload), me);
@@ -400,22 +485,23 @@ impl Plugin for BlockKeywords {
                 route,
                 status: 200..=299,
                 body,
-            } if is_history(method, route) => {
+            } if lists_messages(method, route) => {
                 let me = host.self_id();
                 drop(self.refreshed(host));
+                let other = crate::history::runs(host, "no_blocked_messages");
                 let Some(list) = body.as_list_mut() else {
                     return Verdict::Pass;
                 };
                 let kept: Vec<Val> = list
                     .iter()
-                    .filter(|m| !self.combined_hide(m, me))
+                    .filter(|m| !self.combined_hide(m, me, other))
                     .cloned()
                     .collect();
                 if kept.len() == list.len() {
                     return Verdict::Pass;
                 }
                 let query = host.request_query();
-                let mut hide = |m: &Val| self.combined_hide(m, me);
+                let mut hide = |m: &Val| self.combined_hide(m, me, other);
                 *list =
                     crate::history::refill(host, route, query.as_deref(), list, kept, &mut hide);
                 Verdict::Changed
@@ -427,6 +513,47 @@ impl Plugin for BlockKeywords {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_command_keeps_the_list_and_is_seen_only_where_it_is_listed() {
+        let interaction = EventKind::RestRequest {
+            method: "POST",
+            route: "/interactions",
+        };
+        let p = BlockKeywords::new();
+        assert!(!p.wants(&interaction), "the desktop does not list it");
+        let command = p.command();
+        assert!(p.wants(&interaction));
+        let mut h = Rec::default();
+        let mut run = |action: &str, word: &str| {
+            let mut body = j(&format!(
+                r#"{{"type":2,"data":{{"name":"lunacord-phoenix","options":[{{"type":1,"name":"blockword","options":[
+                {{"type":3,"name":"action","value":"{action}"}},{{"type":3,"name":"word","value":"{word}"}}]}}]}}}}"#
+            ));
+            let event = Event::RestRequest {
+                method: "POST",
+                route: "/interactions",
+                body: Some(&mut body),
+            };
+            assert_eq!(p.on_event(&mut h, event), Verdict::Pass);
+            if let Some((key, value)) = h.written.pop() {
+                h.settings.insert(key, value);
+            }
+            command.run(&mut h, &crate::commands::Args { options: vec![] })
+        };
+        assert!(run("list", "").contains("No words"));
+        assert_eq!(run("add", "cat"), "Hidden: `cat`");
+        assert_eq!(run("add", "red fox"), "Hidden: `cat`, `red fox`");
+        assert_eq!(run("add", "cat"), "Hidden: `cat`, `red fox`");
+        assert!(run("remove", "dog").contains("not on the list"));
+        assert_eq!(run("remove", "cat"), "Hidden: `red fox`");
+        assert!(run("add", "").contains("action:list"));
+        assert_eq!(
+            h.settings["blockedWords"].as_str(),
+            Some("red fox"),
+            "as the setting"
+        );
+    }
+
     use super::*;
     use crate::testutil::{Rec, j};
     use lunacord_plugin_runtime::{Chain, Outcome};

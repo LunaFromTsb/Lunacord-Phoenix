@@ -48,7 +48,7 @@ fn with_source<R>(config: &Config, extra: usize, f: impl FnOnce(&Source<'_>) -> 
     f(&Source {
         manifests: &manifests,
         packages: &["hello_wasm".to_string()],
-        crashed: &[],
+        crashed: &Default::default(),
         config,
         rights: &|_| vec!["kv".into()],
         ui: &plain,
@@ -428,6 +428,81 @@ fn a_plugin_read_at_start_shows_the_restart_card_and_no_modal() {
 }
 
 #[test]
+fn all_plugins_go_off_after_a_confirm_and_come_back_with_one_click() {
+    let mut state = State::default();
+    let mut config = Config::default();
+    assert!(
+        !has(&list(&state, &config, 2), &Press::AskAllOff),
+        "none of these is on"
+    );
+    config.set_enabled("p00", true).unwrap();
+    // The filter hides it; it goes off all the same.
+    state.press(&Press::Filter(Filter::Off), true);
+    let page = list(&state, &config, 2);
+    assert!(has(&page, &Press::AskAllOff) && !has(&page, &Press::BackOn));
+    assert!(!has(
+        &with_source(&config, 2, |src| plugins(&state, src, false, &ui)),
+        &Press::AskAllOff
+    ));
+
+    assert!(state.press(&Press::AskAllOff, true).is_none(), "asks first");
+    let page = list(&state, &config, 2);
+    assert_unique(&page);
+    let modal = modal_of(&page).expect("confirm");
+    assert_eq!(modal.title, "phoenix-plugins-all-off-title");
+    let said = words(&modal.children);
+    assert!(said.contains(&"phoenix-plugins-all-off-body[count=1]".to_string()));
+    assert!(!said.iter().any(|w| w.contains("all-off-restart")));
+    assert!(matches!(
+        state.press(&Press::Yes, true),
+        Some(Effect::Plugin(settings::Edit::AllOff))
+    ));
+
+    config.turn_all_off(["p00", "p01"]).unwrap();
+    let page = list(&state, &config, 2);
+    assert!(has(&page, &Press::BackOn) && !has(&page, &Press::AskAllOff));
+    assert!(words(&page).contains(&"phoenix-plugins-back-on-about[count=1]".to_string()));
+    // One turned on by hand meanwhile: both are there.
+    config.set_enabled("p01", true).unwrap();
+    let page = list(&state, &config, 2);
+    assert!(has(&page, &Press::BackOn) && has(&page, &Press::AskAllOff));
+    assert_unique(&page);
+    assert!(matches!(
+        state.press(&Press::BackOn, true),
+        Some(Effect::Plugin(settings::Edit::BackOn))
+    ));
+}
+
+#[test]
+fn turning_all_off_says_how_many_wait_for_a_restart() {
+    let mut state = State::default();
+    let at_start = crate::ui::restart::AT_START[0];
+    let mut config = Config::default();
+    config.set_enabled(at_start, true).unwrap();
+    config.set_enabled("fake_deafen", true).unwrap();
+    state.press(&Press::AskAllOff, true);
+    let manifests = [at_start, "fake_deafen"].map(|id| Manifest::new(id, id, "1.0.0", "x"));
+    let src = Source {
+        manifests: &manifests,
+        packages: &[],
+        crashed: &Default::default(),
+        config: &config,
+        rights: &|_| vec![],
+        ui: &plain,
+        plugin_t: &|_, key| key.to_string(),
+    };
+    let said = words(&plugins(&state, &src, true, &ui));
+    assert!(said.contains(&"phoenix-plugins-all-off-body[count=2]".to_string()));
+    assert!(said.contains(&"phoenix-plugins-all-off-restart[count=1]".to_string()));
+    // Off asks for a restart, back on without one asks no more.
+    state.switched(at_start);
+    state.switched("fake_deafen");
+    assert_eq!(state.restart.len(), 1);
+    state.switched(at_start);
+    assert!(state.restart.is_empty());
+}
+
+#[test]
 fn the_tags_filter_picks_several_and_stays_open_while_picking() {
     use lunacord_core::Layer;
     let mut state = State::default();
@@ -606,6 +681,14 @@ fn the_themes_page_marks_the_active_one_and_a_card_applies_another() {
         empty: None,
         note: "Needs Dark or Light".into(),
         conflict: Some("Colour theme on".into()),
+        schedule: crate::ui::theme_schedule::View {
+            schedule: Default::default(),
+            now: None,
+        },
+        backdrop: None,
+        linked: Vec::new(),
+        quick: Default::default(),
+        icons: Default::default(),
     };
     let mut state = State::default();
     let page = themes(&state, model, &ui);
@@ -642,6 +725,220 @@ fn the_themes_page_marks_the_active_one_and_a_card_applies_another() {
         state.press(&Press::Theme("light".into()), true),
         Some(Effect::SelectTheme(id)) if id == "light"
     ));
+}
+
+#[test]
+fn the_theme_schedule_shows_its_halves_only_while_it_is_on() {
+    use crate::ui::theme_schedule::{Edit, Mode, Schedule, Slot, View};
+    let entry = |id: &str| crate::ui::themes::Entry {
+        id: id.into(),
+        name: id.to_uppercase(),
+        preview: Vec::new(),
+        active: false,
+    };
+    let model = |mode| themes_page::Page {
+        title: "t".into(),
+        subtitle: "s".into(),
+        actions: Vec::new(),
+        active_label: "Active".into(),
+        entries: vec![entry("light"), entry("midnight")],
+        empty: None,
+        note: "note".into(),
+        conflict: None,
+        schedule: View {
+            schedule: Schedule {
+                mode,
+                night: "gone".into(),
+                ..Schedule::default()
+            },
+            now: Some(Slot::Day),
+        },
+        backdrop: None,
+        linked: Vec::new(),
+        quick: Default::default(),
+        icons: Default::default(),
+    };
+    let mut state = State::default();
+    state.enter(SectionPage::Themes);
+    let off = themes(&state, model(Mode::Off), &ui);
+    assert!(has(&off, &Press::Schedule(Edit::Mode(Mode::Time))));
+    assert!(!has(&off, &Press::ScheduleMenu(Slot::Day)));
+
+    let on = themes(&state, model(Mode::Time), &ui);
+    assert_unique(&on);
+    // The theme's name, or its id when its file is gone.
+    let said = words(&on);
+    assert!(said.contains(&"LIGHT".to_string()) && said.contains(&"gone".to_string()));
+    assert!(has(&on, &Press::Schedule(Edit::Move(Slot::Night, 30))));
+    let system = themes(&state, model(Mode::System), &ui);
+    assert!(!has(&system, &Press::Schedule(Edit::Move(Slot::Night, 30))));
+
+    // A half's list opens, a second click closes it, and a pick closes it and is written.
+    let pick = Press::Schedule(Edit::Theme(Slot::Night, "midnight".into()));
+    let opened = |state: &State| has(&themes(state, model(Mode::Time), &ui), &pick);
+    let menu = Press::ScheduleMenu(Slot::Night);
+    assert!(state.press(&menu, true).is_none());
+    assert!(opened(&state));
+    assert_unique(&themes(&state, model(Mode::Time), &ui));
+    assert!(state.press(&menu, true).is_none());
+    assert!(!opened(&state));
+    state.press(&menu, true);
+    assert!(matches!(
+        state.press(&pick, true),
+        Some(Effect::Own(crate::ui::lunacord_page::Edit::ThemeSchedule(Edit::Theme(Slot::Night, id))))
+            if id == "midnight"
+    ));
+    assert!(!opened(&state));
+}
+
+#[test]
+fn the_animated_background_shows_its_settings_only_while_it_may_move() {
+    use crate::backdrop::Status;
+    use crate::backdrop::settings::{Choice, Edit, Settings, View};
+    use crate::theme::Effect as Moving;
+    let card = |choice, status| {
+        let settings = Settings {
+            choice,
+            ..Settings::default()
+        };
+        vec![backdrop_card(&View { settings, status }, &ui)]
+    };
+    let off = card(Choice::Off, Status::Idle);
+    for choice in Choice::all() {
+        assert!(has(&off, &Press::Backdrop(Edit::Choice(choice))));
+    }
+    assert!(!has(&off, &Press::Backdrop(Edit::Fps(5))));
+    let stars = card(Choice::Effect(Moving::Stars), Status::Failed);
+    assert_unique(&stars);
+    for edit in [Edit::Fps(-5), Edit::Panels(5), Edit::PauseUnfocused(false)] {
+        assert!(has(&stars, &Press::Backdrop(edit)), "{edit:?}");
+    }
+    assert!(words(&stars).iter().any(|w| w.contains("backdrop-failed")));
+    // A theme with a picture has set its own panels.
+    let theme = card(Choice::Theme, Status::Idle);
+    assert!(!has(&theme, &Press::Backdrop(Edit::Panels(5))));
+    let edit = Edit::Choice(Choice::Off);
+    assert!(matches!(
+        State::default().press(&Press::Backdrop(edit), true),
+        Some(Effect::Own(crate::ui::lunacord_page::Edit::Backdrop(e))) if e == edit
+    ));
+}
+
+#[test]
+fn a_theme_of_a_link_is_shown_before_it_is_installed() {
+    let (_t, paths) = {
+        let t = tempfile::tempdir().unwrap();
+        let paths = lunacord_transport::config::Paths {
+            config: t.path().join("config.toml"),
+            data: t.path().join("data"),
+        };
+        (t, paths)
+    };
+    let model = || themes_page::page(&paths, &|key| key.to_string(), false);
+    let mut state = State::default();
+    state.enter(SectionPage::Themes);
+    assert!(state.press(&Press::ThemeLook, true).is_none(), "no link");
+    state.typed(&FieldId::ThemeLink, " https://example.com/sea.toml ");
+    assert!(matches!(
+        state.press(&Press::ThemeLook, true),
+        Some(Effect::ThemeLook(link)) if link == "https://example.com/sea.toml"
+    ));
+    let text = b"name = \"Sea\"\n[colors]\ntext-default = \"#fff\"\n";
+    let found = crate::theme::link::read("https://example.com/sea.toml", text).unwrap();
+    state.pending = Some(Pending::ThemeInstall(Box::new(found)));
+    let page = themes(&state, model(), &ui);
+    assert_unique(&page);
+    assert!(split_modal(&page).1.is_some());
+    let Some(Effect::ThemeInstall(found)) = state.press(&Press::Yes, true) else {
+        panic!("nothing installed");
+    };
+    assert!(!state.theme_link.is_empty(), "it may still fail");
+    let id = crate::theme::link::install(&themes_page::folder(&paths), &found).unwrap();
+    state.theme_installed();
+    assert!(state.theme_link.is_empty());
+    let page = themes(&state, model(), &ui);
+    assert_unique(&page);
+    assert!(split_modal(&page).1.is_none());
+    assert!(has(&page, &Press::ThemeUpdate(id.clone())));
+    assert!(matches!(
+        state.press(&Press::ThemeAuto(id), true),
+        Some(Effect::ThemeAuto { on: true, .. })
+    ));
+}
+
+#[test]
+fn quick_css_is_typed_switched_and_its_mistakes_are_listed() {
+    let quick = themes_page::Quick {
+        on: true,
+        css: Some("#a {".into()),
+        problems: (0..10)
+            .map(|line| crate::theme::quick::Problem {
+                line,
+                why: format!("why{line}"),
+            })
+            .collect(),
+    };
+    let shown = vec![quick_css_card(&quick, &ui)];
+    assert_unique(&shown);
+    let said = words(&shown).join("|");
+    assert!(said.contains("why0") && said.contains("why7") && !said.contains("why8"));
+    let long = themes_page::Quick { css: None, ..quick };
+    assert!(!format!("{:?}", quick_css_card(&long, &ui)).contains("Field"));
+    let mut state = State::default();
+    assert!(matches!(
+        state.typed(&FieldId::QuickCss, "x"),
+        Some(Effect::QuickCss(css)) if css == "x"
+    ));
+    assert!(matches!(
+        state.press(&Press::QuickCss, false),
+        Some(Effect::Own(crate::ui::lunacord_page::Edit::Looks(
+            looks::Edit::QuickCss(false)
+        )))
+    ));
+    assert_eq!(FieldId::QuickCss.lines(), Some(12));
+    assert_eq!(FieldId::ThemeLink.lines(), None);
+}
+
+#[test]
+fn an_icon_pack_is_installed_from_a_link_and_one_is_in_use() {
+    let pack = |id: &str| crate::theme::icon_packs::Installed {
+        id: id.into(),
+        name: format!("{id} pack"),
+        author: "me".into(),
+        icons: 3,
+    };
+    let icons = themes_page::IconPacks {
+        packs: vec![pack("a"), pack("b")],
+        active: Some("b".into()),
+        off: Some("why-off".into()),
+    };
+    let mut state = State::default();
+    let shown = icon_packs(&state, &icons, &ui);
+    assert_unique(&shown);
+    let said = words(&shown).join("|");
+    assert!(said.contains("a pack") && said.contains("b pack") && said.contains("why-off"));
+    assert!(state.press(&Press::IconPackInstall, false).is_none());
+    let link = "https://a.example/p.zip";
+    assert!(state.typed(&FieldId::IconPackLink, link).is_none());
+    // The first time fails: the link is still there for the second.
+    for _ in 0..2 {
+        assert!(matches!(
+            state.press(&Press::IconPackInstall, false),
+            Some(Effect::IconPackInstall(l)) if l == link
+        ));
+    }
+    state.icons_installed("https://a.example/other.zip");
+    assert_eq!(state.icon_link, link);
+    state.icons_installed(link);
+    assert!(state.icon_link.is_empty());
+    for (on, id) in [(true, Some("a".to_string())), (false, None)] {
+        assert!(matches!(
+            state.press(&Press::IconPack("a".into()), on),
+            Some(Effect::Own(crate::ui::lunacord_page::Edit::Looks(
+                looks::Edit::IconPack(to)
+            ))) if to == id
+        ));
+    }
 }
 
 #[test]
@@ -780,6 +1077,49 @@ fn a_windows_rows_and_dropdown_press_their_actions() {
 }
 
 #[test]
+fn a_modal_opened_and_a_setting_reset_are_a_new_opening() {
+    let mut state = State::default();
+    let cog = Press::Cog("translate".into());
+    state.press(&cog, false);
+    let first = state.opening();
+    state.press(&cog, false);
+    assert_eq!(state.opening(), first, "a second click on the same icon");
+    let reset = Press::Reset {
+        plugin: "translate".into(),
+        key: "apiKey".into(),
+    };
+    state.press(&reset, false);
+    let reset = state.opening();
+    assert_ne!(reset, first);
+    state.press(&Press::Close, false);
+    state.press(&cog, false);
+    assert_ne!(state.opening(), reset);
+}
+
+/// The name typed for one session was saved to the next one too.
+#[test]
+fn what_is_typed_in_a_window_goes_with_one_press_only() {
+    let mut state = State::default();
+    let field = |plugin: &str| FieldId::Window {
+        plugin: plugin.into(),
+        field: "name".into(),
+    };
+    state.typed(&field("better_sessions"), "laptop");
+    state.typed(&field("other"), "kept");
+    let press = |plugin: &str| Press::Window {
+        plugin: plugin.into(),
+        action: "save".into(),
+    };
+    let mut sent = |plugin: &str| match state.press(&press(plugin), false) {
+        Some(Effect::Window { fields, .. }) => fields.into_iter().map(|(_, v)| v).collect(),
+        _ => vec!["no window effect".to_string()],
+    };
+    assert_eq!(sent("better_sessions"), ["laptop"]);
+    assert!(sent("better_sessions").is_empty());
+    assert_eq!(sent("other"), ["kept"]);
+}
+
+#[test]
 fn a_windows_list_lines_and_side_pane_are_on_its_page() {
     let window = lunacord_core::Modal::new("quest_master", "QuestMaster")
         .with(ModalItem::Muted("Pick quests to run".into()))
@@ -831,4 +1171,253 @@ fn a_windows_list_lines_and_side_pane_are_on_its_page() {
         "the side pane after the buttons"
     );
     assert_eq!(nodes.len(), 6);
+}
+
+/// The plugins with a card and their rows of `docs/PLUGINS.md`, which the site's pages are made
+/// from (`site/src/lib/plugins.ts`): slug to the Layer cell.
+fn site_pages() -> std::collections::HashMap<String, String> {
+    const TABLES: [&str; 3] = [
+        "Vencord plugins",
+        "Owner's userplugins",
+        "Other desktop plugins",
+    ];
+    let md = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/PLUGINS.md");
+    let md = std::fs::read_to_string(md).unwrap();
+    let mut read = false;
+    let mut pages = std::collections::HashMap::new();
+    for line in md.lines() {
+        if let Some(heading) = line.strip_prefix("## ") {
+            read = TABLES.iter().any(|t| heading.starts_with(t));
+        } else if read && line.starts_with('|') {
+            let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+            // No description holds a `|` before the Layer cell but an escaped one.
+            let layer = cells.iter().skip(3).find(|c| {
+                ["🌐", "🎨", "🖌", "⛔", "♻"]
+                    .iter()
+                    .any(|mark| c.starts_with(mark))
+            });
+            if let Some(layer) = layer {
+                pages.insert(site_slug(cells[1]), layer.to_string());
+            }
+        }
+    }
+    assert!(pages.len() > 150, "docs/PLUGINS.md was not read");
+    pages
+}
+
+#[test]
+fn every_plugins_links_open_a_page_and_a_file_that_exist() {
+    let pages = site_pages();
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../lunacord-plugins/src");
+    for plugin in lunacord_plugins::builtin() {
+        let m = plugin.manifest();
+        let file = source_file(&m.id);
+        assert!(src.join(&file).is_file(), "{}: no {file}", m.id);
+        // Lunacord Phoenix's own commands are no plugin of the site: their card has no page link.
+        if m.id != "commands" {
+            let slug = site_slug(m.vencord.as_deref().unwrap_or(&m.name));
+            assert!(pages.contains_key(&slug), "{}: no page {slug}", m.id);
+        }
+    }
+}
+
+/// The page's tags say what the site says, and what the plugin is seen to do: every plugin but two
+/// was "Network" alone, so "On screen" and "Theme" found nothing.
+#[test]
+fn every_plugins_layers_are_those_of_the_docs() {
+    use lunacord_core::Layer;
+    let pages = site_pages();
+    for plugin in lunacord_plugins::builtin() {
+        let m = plugin.manifest();
+        let Some(cell) = pages.get(&site_slug(m.vencord.as_deref().unwrap_or(&m.name))) else {
+            continue;
+        };
+        for (layer, mark) in [
+            (Layer::Network, "🌐"),
+            (Layer::Ui, "🎨"),
+            (Layer::Theme, "🖌"),
+        ] {
+            assert_eq!(
+                m.layers.contains(&layer),
+                cell.contains(mark),
+                "{}: {layer:?}, docs/PLUGINS.md says {cell}",
+                m.id
+            );
+        }
+        if !m.menu.is_empty() || !m.frames.is_empty() {
+            assert!(m.layers.contains(&Layer::Ui), "{}: has buttons", m.id);
+        }
+    }
+}
+
+#[test]
+fn an_accounts_switch_changes_only_its_own_id_in_the_list() {
+    let accounts = [(1, "main".to_string()), (2, "alt".to_string())];
+    let rows = |text: &str| {
+        let mut out = Vec::new();
+        account_switches(&mut out, ("p", "k"), text, &accounts, &ui);
+        out.into_iter()
+            .map(|node| match node {
+                Node::Switch {
+                    label,
+                    on,
+                    press: Press::Put { text, .. },
+                } => (label, on, text),
+                other => panic!("{other:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
+    // 77 is an account that is not signed in now.
+    assert_eq!(
+        rows("77\n2"),
+        [
+            ("main".to_string(), false, "77\n2\n1".to_string()),
+            ("alt".to_string(), true, "77".to_string()),
+        ]
+    );
+    let mut none = Vec::new();
+    account_switches(&mut none, ("p", "k"), "", &[], &ui);
+    assert!(matches!(none[..], [Node::Muted(_)]));
+}
+
+#[test]
+fn a_sounds_row_names_its_file_and_plays_only_one_that_is_set() {
+    let row = |path: &str| {
+        let control = settings::Control {
+            key: "message".into(),
+            label: "New message".into(),
+            kind: SettingKind::Text,
+            value: Val::Str(path.into()),
+            default: Val::Str(String::new()),
+            options: Vec::new(),
+            stored: Stored::Set,
+            text: path.into(),
+            min: None,
+            max: None,
+        };
+        let mut out = Vec::new();
+        sound_row(&mut out, control, None, &ui);
+        out
+    };
+    let named = |nodes: &[Node], text: &str| words(nodes)[0] == format!("New message: {text}");
+    let presses = |nodes: &[Node]| match nodes.last() {
+        Some(Node::Buttons(b)) => b.iter().map(|b| b.press.clone()).collect(),
+        _ => Vec::new(),
+    };
+    let own = row("");
+    assert!(named(&own, "phoenix-sound-own"));
+    let set = row(r"C:\sounds\ping.mp3");
+    assert!(named(&set, "ping.mp3"));
+    if crate::hooks::sounds::PLAYS_FILES {
+        let pick = Press::SoundPick("message".into());
+        assert_eq!(presses(&own), std::slice::from_ref(&pick));
+        let play = Press::SoundPlay {
+            key: "message".into(),
+            path: r"C:\sounds\ping.mp3".into(),
+        };
+        assert_eq!(presses(&set), [pick, play]);
+    }
+}
+
+#[test]
+fn text_replace_card_has_settings_cog_and_modal_renders_tester_and_sections() {
+    let mut cfg = Config::default();
+    let manifests = [Manifest::new(
+        lunacord_plugins::text_replace::PLUGIN_ID,
+        "TextReplace",
+        "1.0.0",
+        "Replace text",
+    )];
+    let src = Source {
+        manifests: &manifests,
+        packages: &[],
+        crashed: &Default::default(),
+        config: &cfg,
+        rights: &|_| vec![],
+        ui: &plain,
+        plugin_t: &|_, key| key.to_string(),
+    };
+    let mut state = State::default();
+    let page = plugins(&state, &src, true, &ui);
+    assert!(page.iter().any(|n| matches!(
+        n,
+        Node::Columns(cols) if cols.iter().any(|c| matches!(
+            c,
+            Node::Plugin(tile) if tile.name == "TextReplace" && tile.icon == CardIcon::Settings
+        ))
+    )));
+
+    assert!(
+        state
+            .press(
+                &Press::Cog(lunacord_plugins::text_replace::PLUGIN_ID.into()),
+                true
+            )
+            .is_none()
+    );
+    let open = plugins(&state, &src, true, &ui);
+    assert_unique(&open);
+    let modal = modal_of(&open).expect("TextReplace modal");
+    let text = words(&modal.children);
+    assert!(text.contains(&"phoenix-text-replace-test-title".to_string()));
+    assert!(text.contains(&"phoenix-text-replace-string-title".to_string()));
+    assert!(text.contains(&"phoenix-text-replace-regex-title".to_string()));
+    assert!(!text.contains(&"phoenix-plugins-settings-none".to_string()));
+
+    let Some(Effect::TextReplace(edit)) = state.press(
+        &Press::TextReplace(TextReplacePress::Add(TextReplaceRuleKind::String, 0)),
+        true,
+    ) else {
+        panic!("expected TextReplace Add effect");
+    };
+    apply_text_replace(&mut cfg, &edit).unwrap();
+    let Some(Effect::TextReplace(edit)) = state.typed(
+        &FieldId::TextReplace(TextReplaceField::Rule(TextReplaceRuleField::Find)),
+        "teh",
+    ) else {
+        panic!("expected TextReplace SetField effect");
+    };
+    apply_text_replace(&mut cfg, &edit).unwrap();
+    assert_eq!(text_replace::Rules::from_config(&cfg).string[0].find, "teh");
+}
+
+#[test]
+fn a_safe_start_has_its_card_on_the_pages_until_a_choice_is_made() {
+    let safe = crate::safe_mode::Safe {
+        at: 1,
+        why: crate::safe_mode::Why::Failed,
+        suspect: None,
+        watcher: 1,
+        choice: None,
+    };
+    let tr = lunacord_i18n::Localizer::new("en");
+    let mut state = State {
+        safe: Some(safe_mode::words(&safe, &tr, str::to_string)),
+        ..State::default()
+    };
+    let config = Config::default();
+    let page = lunacord(&state, &config, &ui);
+    assert_unique(&page);
+    for (choice, ..) in safe_mode::CHOICES {
+        assert!(has(&page, &Press::Safe(choice)));
+        assert!(has(&list(&state, &config, 0), &Press::Safe(choice)));
+    }
+    assert!(has(&page, &Press::SafeMode), "the switch");
+    let effect = state.press(&Press::Safe(Choice::KeepOff), true);
+    assert!(matches!(effect, Some(Effect::Safe(Choice::KeepOff))));
+    let page = lunacord(&state, &config, &ui);
+    assert!(!has(&page, &Press::Safe(Choice::BackOn)));
+    let off = state.press(&Press::SafeMode, false);
+    assert!(matches!(
+        off,
+        Some(Effect::Own(lunacord_page::Edit::SafeMode(false)))
+    ));
+}
+
+fn source_file(id: &str) -> String {
+    match id {
+        "quest_master" => "quest_master/mod.rs".into(),
+        "read_all_notifications_button" => "read_all_notifications.rs".into(),
+        id => format!("{id}.rs"),
+    }
 }

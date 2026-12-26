@@ -48,6 +48,10 @@
 //! argument at `+8`, so its detour passes `1` there. Read statically on 2.0.101321 (the
 //! formatter's `cmp byte [options + 8], 1` before the `.gif` or `&animated=true` suffix).
 //!
+//! **StickerServerIcons.** With `sticker_server_icons` on at start the server icon builder is
+//! detoured too, and a hash that is a whole address is narrowed to the hash inside it
+//! ([`super::sticker_server_icons`]).
+//!
 //! The URLs are not the whole story (#1010): `BaseUserProfileBanner` holds a still source and an
 //! animated one and draws the animated one only while hovered. The still source is an image the
 //! client does not tell to play, so it shows one frame whatever URL this hook handed out; the
@@ -56,6 +60,13 @@
 //! surface is not "hover only". The DM's user profile panel is hover only while it is not
 //! hovered, so its banner stayed still. AlwaysAnimate's fourth tweak (`hooks::tweaks`,
 //! `locate::animate::hover_patch`) makes the policy's hover gate ignore that flag.
+//!
+//! **EditUsers.** With the `edit_users` plugin on at start the avatar builder is detoured too, and
+//! the avatar and banner set for a user go before every other picture of theirs. The avatar
+//! builder also makes Discord's default avatar (a null hash), so a user without one is covered.
+//! A server's own avatar has another builder: the plugin takes that hash out of what the client is
+//! given instead. The pictures are read from the plugin's settings in this process
+//! ([`PictureOverrides::set_edited`]), so nothing comes over the pipe for them.
 //!
 //! The USRBG and Decor plugins (task 3.2.7) fill the overrides from their databases while the
 //! client runs, so the hook is installed when either is on at start, even with nothing to show
@@ -86,11 +97,11 @@ const MAX_ASSET: usize = 256;
 pub enum Builder {
     UserBanner,
     Decoration,
-    /// For AlwaysAnimate only (P.46).
+    /// For AlwaysAnimate (P.46) and EditUsers.
     Avatar,
     /// For AlwaysAnimate only (P.46).
     ChannelIcon,
-    /// For AlwaysAnimate only (P.46): the server icon of the rail and elsewhere.
+    /// For AlwaysAnimate (P.46) and StickerServerIcons: the server icon of the rail and elsewhere.
     GuildIcon,
     /// For AlwaysAnimate only (P.46): the server banner over the channel list.
     GuildBanner,
@@ -146,6 +157,8 @@ impl Builder {
 
 /// The AlwaysAnimate plugin (P.46), which installs the hook on its own.
 pub const ANIMATE_PLUGIN: &str = "always_animate";
+/// The StickerServerIcons plugin, whose fix is in the server icon's detour.
+pub const ICONS_PLUGIN: &str = super::sticker_server_icons::ID;
 
 /// The size of a builder's options record read and copied (`+0` u32, `+4` f32, `+8`, `+9`
 /// bytes, padded to 4).
@@ -165,14 +178,17 @@ pub fn banner_animated(client: u8, animate: bool) -> u8 {
     if animate { 1 } else { client }
 }
 
-/// The builders to detour for `cfg`: the swapping ones when a picture may be swapped, the
-/// AlwaysAnimate ones when it is on; each once.
-pub fn builders(swap: bool, animate: bool) -> Vec<Builder> {
+/// The builders to detour for `cfg`: the swapping ones when a picture may be swapped, the avatar's
+/// when users' avatars may be (`avatars`), the AlwaysAnimate ones when it is on, the server icon's
+/// for StickerServerIcons (`icons`); each once.
+pub fn builders(swap: bool, avatars: bool, animate: bool, icons: bool) -> Vec<Builder> {
     let mut out: Vec<Builder> = Vec::new();
     let wanted = swap
         .then_some(Builder::ALL.as_slice())
         .into_iter()
+        .chain(avatars.then_some([Builder::Avatar].as_slice()))
         .chain(animate.then_some(Builder::ANIMATE.as_slice()))
+        .chain(icons.then_some([Builder::GuildIcon].as_slice()))
         .flatten();
     for b in wanted {
         if !out.contains(b) {
@@ -182,20 +198,24 @@ pub fn builders(swap: bool, animate: bool) -> Vec<Builder> {
     out
 }
 
-/// The built-in plugins that fill the overrides (task 3.2.7).
-pub const PLUGINS: [&str; 2] = ["usrbg", "decor"];
+/// The built-in plugins that fill the overrides (task 3.2.7, EditUsers).
+pub const PLUGINS: [&str; 3] = ["usrbg", "decor", EDIT_USERS];
+/// The plugin that also changes avatars.
+pub const EDIT_USERS: &str = lunacord_plugins::edit_users::PLUGIN_ID;
 
 /// Whether one of [`PLUGINS`] is on.
 pub fn plugins_on(cfg: &Config) -> bool {
     PLUGINS.iter().any(|id| cfg.is_enabled(id))
 }
 
-/// Whether the user switched the hook on, or a plugin that fills it, or AlwaysAnimate.
+/// Whether the user switched the hook on, or a plugin that fills it, or AlwaysAnimate, or
+/// StickerServerIcons.
 pub fn wanted(cfg: &Config) -> bool {
     cfg.is_enabled(ID)
         || plugins_on(cfg)
         || cfg.is_enabled(ANIMATE_PLUGIN)
         || cfg.is_enabled("commands")
+        || cfg.is_enabled(ICONS_PLUGIN)
 }
 
 /// How many of the configured pictures were taken.
@@ -269,6 +289,7 @@ mod install {
     use crate::hooks::abi::Memory;
     use crate::hooks::gateway_send::{put_string, read_frame};
     use crate::hooks::guard::{Breaker, LogFn};
+    use crate::hooks::sticker_server_icons::{GuildIconFn, icon_hash};
     use lunacord_plugins::picture_overrides::PictureOverrides;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, OnceLock};
@@ -295,10 +316,14 @@ mod install {
     static BANNER_SERVED: AtomicBool = AtomicBool::new(false);
     /// The first animated CDN URL upgraded to the animated WebP response, logged once.
     static ANIMATION_URL_FORCED: AtomicBool = AtomicBool::new(false);
+    /// The first avatar of EditUsers was logged.
+    static AVATAR_SERVED: AtomicBool = AtomicBool::new(false);
     /// Whether AlwaysAnimate is on (set once, before the hooks are installed).
     static ANIMATE: AtomicBool = AtomicBool::new(false);
     /// Whether the banner detour swaps pictures (USRBG, Decor, the table).
     static SWAP: AtomicBool = AtomicBool::new(true);
+    /// Whether StickerServerIcons is on (set once, as [`ANIMATE`]).
+    static ICONS: AtomicBool = AtomicBool::new(false);
 
     type BannerFn = unsafe extern "C-unwind" fn(
         *mut usize,
@@ -328,16 +353,6 @@ mod install {
         *const u8,
     ) -> *mut usize;
 
-    type GuildIconFn = unsafe extern "C-unwind" fn(
-        *mut usize,
-        *const u8,
-        u64,
-        *const u8,
-        usize,
-        *const u8,
-        u8,
-    ) -> *mut usize;
-
     type GuildBannerFn = unsafe extern "C-unwind" fn(
         *mut usize,
         *const u8,
@@ -348,11 +363,13 @@ mod install {
         u8,
     ) -> *mut usize;
 
-    /// Sets what the detours do besides swapping: AlwaysAnimate (`animate`), and whether the
-    /// banner's picture may be swapped at all (`swap`). Call before the set is installed.
-    pub fn set_modes(animate: bool, swap: bool) {
+    /// Sets what the detours do besides swapping: AlwaysAnimate (`animate`), whether the banner's
+    /// picture may be swapped at all (`swap`), and StickerServerIcons (`icons`). Call before the
+    /// set is installed.
+    pub fn set_modes(animate: bool, swap: bool, icons: bool) {
         ANIMATE.store(animate, Ordering::Release);
         SWAP.store(swap, Ordering::Release);
+        ICONS.store(icons, Ordering::Release);
     }
 
     /// `options` itself, or, with AlwaysAnimate on, a copy of it in `copy` with animation
@@ -562,6 +579,11 @@ mod install {
                 Some(lunacord_plugins::commands::ICON_URL.to_string())
             });
         }
+        if replace(out as usize, |model| model.avatar(user))
+            && !AVATAR_SERVED.swap(true, Ordering::Relaxed)
+        {
+            say(&format!("{}: an edited user's avatar served", super::ID));
+        }
         returned
     }
 
@@ -596,7 +618,12 @@ mod install {
     ) -> *mut usize {
         let mut copy = [0u8; OPTIONS];
         let options = options_for(options, &mut copy);
-        // SAFETY: as in `user_banner`.
+        let (hash, hash_len) = if ICONS.load(Ordering::Acquire) {
+            icon_hash(hash, hash_len)
+        } else {
+            (hash, hash_len)
+        };
+        // SAFETY: as in `user_banner`; the hash is the client's own or a part of it.
         let returned = unsafe {
             let original: GuildIconFn = std::mem::transmute(GUILD_ICON.load(Ordering::Acquire));
             original(out, config, guild, hash, hash_len, options, lossless)
@@ -736,6 +763,32 @@ mod install {
             build(out, black_box(&text))
         }
 
+        #[allow(clippy::too_many_arguments)]
+        #[inline(never)]
+        unsafe extern "C-unwind" fn avatar_stand_in(
+            out: *mut usize,
+            _config: *const u8,
+            user: u64,
+            _hash: *const u8,
+            hash_len: usize,
+            _discriminator: *const u8,
+            discriminator_len: usize,
+            options: *const u8,
+        ) -> *mut usize {
+            let text = format!(
+                "cdn/avatar/{user}/{hash_len}/{discriminator_len}/{}",
+                options as usize
+            );
+            build(out, black_box(&text))
+        }
+
+        fn avatar_of(user: u64) -> String {
+            let f = black_box(avatar_stand_in as AvatarFn);
+            let null = std::ptr::null();
+            // SAFETY: the stand-in only writes the record.
+            taken(|out| unsafe { f(out, null, user, null, 0, null, 4, 5 as *const u8) })
+        }
+
         #[inline(never)]
         unsafe extern "C-unwind" fn decoration_stand_in(
             out: *mut usize,
@@ -851,6 +904,28 @@ mod install {
                 "the client's record is only read"
             );
             ANIMATE.store(false, Ordering::Release);
+            // StickerServerIcons: an address given for the hash is narrowed, only while it is on.
+            let address =
+                "https://cdn.discordapp.com/icons/42/0123456789abcdef0123456789abcdef.webp?size=48";
+            // SAFETY: as above.
+            let call_address = || {
+                taken(|out| unsafe {
+                    icon(
+                        out,
+                        null,
+                        42,
+                        address.as_ptr(),
+                        address.len(),
+                        record.as_ptr(),
+                        1,
+                    )
+                })
+            };
+            assert_eq!(call_address(), format!("cdn/icon/42/{}/0/1", address.len()));
+            ICONS.store(true, Ordering::Release);
+            assert_eq!(call_address(), "cdn/icon/42/32/0/1");
+            assert_eq!(call_icon(), "cdn/icon/42/34/0/1");
+            ICONS.store(false, Ordering::Release);
             set.uninstall_all().unwrap();
         }
 
@@ -861,6 +936,7 @@ mod install {
             let model = Arc::new(PictureOverrides::default());
             assert!(model.set_banner(7, "https://example.org/a-much-longer-banner-url.png"));
             assert!(model.set_decoration("a_asset", "https://e.org/d.png"));
+            model.set_edited([(9, (Some("https://e.org/avatar.png".into()), None))].into());
             let lines = Arc::new(Mutex::new(Vec::<String>::new()));
             let sink = lines.clone();
             let log: LogFn = Arc::new(move |l| sink.lock().unwrap().push(l.to_string()));
@@ -883,6 +959,12 @@ mod install {
                     &mut set,
                     Builder::Decoration,
                     decoration_stand_in as DecorationFn as usize,
+                )
+                .unwrap();
+                prepare(
+                    &mut set,
+                    Builder::Avatar,
+                    avatar_stand_in as AvatarFn as usize,
                 )
                 .unwrap();
                 assert!(prepare(&mut set, Builder::UserBanner, 1).is_err());
@@ -914,6 +996,15 @@ mod install {
                 assert_eq!(said.len(), 2, "{said:?}");
                 assert!(said[0].contains("built a user banner URL (first: user 7"));
                 assert!(said[1].contains("picture URL served: user 7's banner override"));
+                said.clear();
+            }
+            // An edited user's avatar, a user without one of their own (a null hash) too.
+            assert_eq!(avatar_of(9), "https://e.org/avatar.png");
+            assert_eq!(avatar_of(8), "cdn/avatar/8/0/4/5");
+            {
+                let mut said = lines.lock().unwrap();
+                assert_eq!(said.len(), 1, "{said:?}");
+                assert!(!said[0].contains('9'), "no user id: {said:?}");
                 said.clear();
             }
 
@@ -1015,9 +1106,9 @@ mod tests {
         assert_eq!(copy[ANIMATE_AT], 1);
         assert_eq!(copy[..ANIMATE_AT], record[..ANIMATE_AT]);
         assert_eq!(copy[ANIMATE_AT + 1..], record[ANIMATE_AT + 1..]);
-        assert_eq!(builders(true, false), Builder::ALL);
+        assert_eq!(builders(true, false, false, false), Builder::ALL);
         assert_eq!(
-            builders(false, true),
+            builders(false, false, true, false),
             [
                 Builder::Avatar,
                 Builder::UserBanner,
@@ -1027,7 +1118,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            builders(true, true),
+            builders(true, false, true, false),
             [
                 Builder::UserBanner,
                 Builder::Decoration,
@@ -1041,7 +1132,20 @@ mod tests {
         assert_eq!(banner_animated(0, false), 0);
         assert_eq!(banner_animated(1, false), 1);
         assert!(Builder::GuildIcon.picture().is_none() && Builder::GuildBanner.picture().is_none());
-        assert!(builders(false, false).is_empty());
+        assert_eq!(
+            builders(true, true, false, false),
+            [Builder::UserBanner, Builder::Decoration, Builder::Avatar]
+        );
+        assert!(builders(false, false, false, false).is_empty());
+        assert_eq!(
+            builders(false, false, false, true),
+            [Builder::GuildIcon],
+            "StickerServerIcons alone"
+        );
+        assert_eq!(builders(false, false, true, true), Builder::ANIMATE);
+        assert!(wanted(&config(
+            "[plugins.sticker_server_icons]\nenabled = true\n"
+        )));
         assert!(wanted(&config(
             "[plugins.always_animate]\nenabled = true\n"
         )));

@@ -226,7 +226,37 @@ fn take_store(isa: Isa, steps: &[Step], at: usize) -> Option<usize> {
         }
         laid_out |= offset == start;
     }
-    laid_out.then_some(code)
+    (laid_out && (!matches!(isa, Isa::X86_64 { .. }) || fresh_iterator(&steps[..at], base, start)))
+        .then_some(code)
+}
+
+/// Whether the stores that end `steps` lay out a `vec::IntoIter` nothing was taken from yet at
+/// `base + start`: its buffer and its next item, the first two words, are one pointer.
+///
+/// A log record also stores a 3 (the level `Info`) behind a few words and hands them to a call.
+/// Windows Canary since 2.0.102020 and Linux Canary 2.0.102037 have one two calls down from the
+/// chat state, in a function that compares something with 3 as well, and its level was taken for
+/// the count.
+fn fresh_iterator(steps: &[Step], base: Reg, start: isize) -> bool {
+    let word = |at: isize| {
+        steps
+            .iter()
+            .rev()
+            .map_while(|step| match step.op {
+                Op::Store {
+                    value,
+                    base: to,
+                    offset,
+                    size,
+                } if to == base => Some((value, offset, size)),
+                _ => None,
+            })
+            .find_map(|(value, offset, size)| match value {
+                Value::Reg(reg) if offset == at && size == 8 => Some(reg),
+                _ => None,
+            })
+    };
+    word(start).is_some_and(|buffer| word(start + 8) == Some(buffer))
 }
 
 /// The error a reaction future returns for a super reaction without Nitro.
@@ -688,7 +718,8 @@ impl ToggleFields {
 
 /// The picker's constructor: the one function sharing a callee with the
 /// toggle's model that ends by copying a whole picker into its result, a block
-/// copy just past the toggle byte (the picker's last fields).
+/// copy just past the toggle byte (the picker's last fields). Linux calls libc's `memcpy` for
+/// it, through a GOT slot the file leaves empty, where Windows calls its linked copy.
 fn picker_new(ix: &Index<'_>, model: &Func<'_>, on: isize) -> Found<usize> {
     /// A callee with more callers is a shared helper, not the picker's.
     const CALLERS_MOST: usize = 300;
@@ -721,6 +752,11 @@ fn picker_new(ix: &Index<'_>, model: &Func<'_>, on: isize) -> Found<usize> {
                     length = None;
                     whole && ix.is_block_copy(target)
                 }
+                _ if flow::calls(step) => {
+                    let whole = length.is_some_and(|n| on < n && n <= on + 0x10);
+                    length = None;
+                    whole && calls_import(ix, step)
+                }
                 _ => false,
             });
             if copies_picker {
@@ -731,6 +767,24 @@ fn picker_new(ix: &Index<'_>, model: &Func<'_>, on: isize) -> Found<usize> {
     news.sort_unstable();
     news.dedup();
     crate::one("reaction picker constructor", &news)
+}
+
+/// Whether a Linux x86-64 build's `step` is `call [rip + slot]` through a GOT slot holding no code
+/// in the file: an import the dynamic linker binds, such as `memcpy`.
+fn calls_import(ix: &Index<'_>, step: &Step) -> bool {
+    if ix.isa != (Isa::X86_64 { win64: false }) || ix.image.format != crate::image::Format::Elf {
+        return false;
+    }
+    let Some(code) = ix.image.read(step.at, usize::from(step.len)) else {
+        return false;
+    };
+    let insn = iced_x86::Decoder::with_ip(64, code, step.at as u64, 0).decode();
+    insn.is_call_near_indirect()
+        && insn.is_ip_rel_memory_operand()
+        && usize::try_from(insn.ip_rel_memory_address())
+            .ok()
+            .and_then(|slot| ix.image.read_usize(slot))
+            .is_some_and(|callee| !ix.image.is_code(callee))
 }
 
 /// The chat pane's source, whose reaction entry starts Discord's own super
@@ -848,4 +902,156 @@ fn reads_burst_arg(ix: &Index<'_>, steps: &[Step]) -> bool {
     steps
         .iter()
         .any(|step| matches!(step.op, Op::Load { base, offset: 0, size: 1, .. } if base == burst))
+}
+
+#[cfg(all(test, desktop_locators))]
+mod picker_new_tests {
+    use super::picker_new;
+    use crate::{
+        Found,
+        image::{Format, Segment, test_eh_frame},
+        index::{Index, Isa, test_image},
+    };
+
+    const TEXT: usize = test_image::BASE;
+    const NEW: usize = TEXT + 0x80;
+    const HELPER: usize = TEXT + 0x100;
+    const GOT: usize = 0x8000;
+    const EH: usize = 0xA000;
+    /// Where the made-up picker keeps its toggle byte.
+    const ON: isize = 0x15A2;
+
+    /// What [`picker_new`] finds in a made-up Linux image: the model and the constructor share a
+    /// helper, and the constructor calls through a GOT slot holding `bound` with `size` as the
+    /// third argument.
+    fn found(size: u32, bound: usize) -> Found<usize> {
+        let mut code = vec![0xCC_u8; 0x180];
+        let rel = |next: usize, to: usize| (to as i32 - next as i32).to_le_bytes();
+        let helper = |at: usize| {
+            let mut body = vec![0xE8];
+            body.extend(rel(at + 5, HELPER));
+            body
+        };
+        let mut model = helper(TEXT);
+        model.push(0xC3);
+        code[..model.len()].copy_from_slice(&model);
+        // call HELPER; mov edx, size; call [GOT]; ret
+        let mut new = helper(NEW);
+        new.push(0xBA);
+        new.extend(size.to_le_bytes());
+        new.extend([0xFF, 0x15]);
+        new.extend(rel(NEW + new.len() + 4, GOT));
+        new.push(0xC3);
+        code[0x80..][..new.len()].copy_from_slice(&new);
+        code[0x100] = 0xC3;
+        let funcs = [
+            (TEXT, TEXT + 0x20, None),
+            (NEW, NEW + 0x20, None),
+            (HELPER, HELPER + 1, None),
+        ];
+        let mut image = test_image::image(Format::Elf, code);
+        for (addr, bytes) in [
+            (GOT, bound.to_le_bytes().to_vec()),
+            (EH, test_eh_frame(EH, &funcs)),
+        ] {
+            image.segments.push(Segment {
+                addr,
+                bytes: bytes.into(),
+                executable: false,
+                writable: false,
+            });
+        }
+        image.eh_frame_hdr = Some(EH);
+        let ix = Index::new(&image, Isa::X86_64 { win64: false });
+        picker_new(&ix, &ix.func(TEXT)?, ON)
+    }
+
+    #[test]
+    fn a_linux_constructor_copies_the_picker_through_the_got() {
+        assert_eq!(found(0x15A8, 0), Ok(NEW));
+    }
+
+    #[test]
+    fn another_length_or_a_call_into_the_client_is_not_the_copy() {
+        assert!(found(0x1508, 0).is_err());
+        assert!(found(0x1600, 0).is_err());
+        assert!(found(0x15A8, HELPER).is_err());
+    }
+}
+
+#[cfg(test)]
+mod take_tests {
+    use super::*;
+    use crate::{
+        image::Format,
+        index::{op, test_image},
+    };
+
+    const WIN64: Isa = Isa::X86_64 { win64: true };
+    const SYSV: Isa = Isa::X86_64 { win64: false };
+
+    fn count_at(isa: Isa, stores: &[&[u8]]) -> Option<usize> {
+        let mut code = stores.concat();
+        // `call rel32`, which ends both shapes, to the image's own start.
+        let back = i32::try_from(code.len() + 5).unwrap();
+        code.push(0xE8);
+        code.extend((-back).to_le_bytes());
+        let end = test_image::BASE + code.len();
+        let format = if isa == WIN64 {
+            Format::Pe
+        } else {
+            Format::Elf
+        };
+        let image = test_image::image(format, code);
+        let steps = op::decode(&image, isa, test_image::BASE, end);
+        (0..steps.len()).find_map(|at| take_store(isa, &steps, at))
+    }
+
+    #[test]
+    fn the_count_behind_a_fresh_iterator_is_the_take() {
+        // `mov [rdx], rcx; mov [rdx+8], rcx; mov [rdx+16], rax; mov [rdx+24], r8;
+        // mov qword [rdx+32], 3`, as in Canary 2.0.102113.
+        let found = count_at(
+            WIN64,
+            &[
+                &[0x48, 0x89, 0x0A],
+                &[0x48, 0x89, 0x4A, 0x08],
+                &[0x48, 0x89, 0x42, 0x10],
+                &[0x4C, 0x89, 0x42, 0x18],
+                &[0x48, 0xC7, 0x42, 0x20, 3, 0, 0, 0],
+            ],
+        );
+        assert_eq!(found, Some(test_image::BASE + 3 + 4 * 3 + 4));
+    }
+
+    #[test]
+    fn the_level_of_a_log_record_is_not_the_take() {
+        // `mov qword [rdx], 1; mov [rdx+8], r9; mov qword [rdx+16], 3; mov [rdx+24], rax`, as in
+        // Canary 2.0.102113's "call for an ended sign-in" line.
+        let found = count_at(
+            WIN64,
+            &[
+                &[0x48, 0xC7, 0x02, 1, 0, 0, 0],
+                &[0x4C, 0x89, 0x4A, 0x08],
+                &[0x48, 0xC7, 0x42, 0x10, 3, 0, 0, 0],
+                &[0x48, 0x89, 0x42, 0x18],
+            ],
+        );
+        assert_eq!(found, None);
+    }
+
+    #[test]
+    fn a_linux_log_record_is_not_the_take_either() {
+        // The same two shapes with `self` in `rsi`: `mov [rsi], rcx; mov [rsi+8], rcx` before the
+        // count, and a record's `mov qword [rsi], 1; mov [rsi+8], r9`.
+        let count: &[u8] = &[0x48, 0xC7, 0x46, 0x10, 3, 0, 0, 0];
+        let fresh: [&[u8]; 3] = [&[0x48, 0x89, 0x0E], &[0x48, 0x89, 0x4E, 0x08], count];
+        let record: [&[u8]; 3] = [
+            &[0x48, 0xC7, 0x06, 1, 0, 0, 0],
+            &[0x4C, 0x89, 0x4E, 0x08],
+            count,
+        ];
+        assert_eq!(count_at(SYSV, &fresh), Some(test_image::BASE + 3 + 4 + 4));
+        assert_eq!(count_at(SYSV, &record), None);
+    }
 }

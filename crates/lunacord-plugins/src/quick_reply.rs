@@ -81,7 +81,7 @@ struct State {
     channels: HashMap<u64, Vec<Message>>,
     /// The channels in `channels`, the most recently used last.
     order: Vec<u64>,
-    /// channel -> its server, as messages told.
+    /// channel -> its server, for the channels in `channels`.
     guilds: HashMap<u64, u64>,
     pick: Option<Pick>,
 }
@@ -93,21 +93,36 @@ impl State {
         if self.order.len() > CHANNELS {
             let old = self.order.remove(0);
             self.channels.remove(&old);
+            self.guilds.remove(&old);
         }
         self.channels.insert(channel, messages);
+    }
+
+    /// A new session: what was sent and deleted since the last one was not told, so every channel
+    /// is read again when it is next needed. The reply already picked stays: it names its message.
+    fn reconnected(&mut self) {
+        self.channels.clear();
+        self.order.clear();
+        self.guilds.clear();
     }
 
     fn created(&mut self, m: &Val) {
         let Some(channel) = m.id_at(&["channel_id"]) else {
             return;
         };
-        if let Some(g) = m.id_at(&["guild_id"]) {
+        if let Some(g) = m.id_at(&["guild_id"])
+            && self.channels.contains_key(&channel)
+        {
             self.guilds.insert(channel, g);
         }
         let Some(message) = Message::from_val(m) else {
             return;
         };
         if let Some(list) = self.channels.get_mut(&channel) {
+            // Two accounts in one channel: each connection brings the message.
+            if list.iter().any(|known| known.id == message.id) {
+                return;
+            }
             list.insert(0, message);
             list.truncate(KEPT);
             // The pick stays on its message, which is one further from the newest now.
@@ -211,6 +226,7 @@ impl QuickReply {
             env!("CARGO_PKG_VERSION"),
             "Reply to the messages above with Ctrl+Up and Ctrl+Down",
         );
+        m.layers = vec![lunacord_core::Layer::Ui];
         m.authors = vec!["obscurity".into(), "Ven".into(), "pylix".into()];
         m.vencord = Some("QuickReply".into());
         m.menu = vec![
@@ -239,8 +255,11 @@ impl QuickReply {
             host.log(&format!("quick reply: no messages for channel {channel}"));
             return;
         };
+        // The messages of a history page name no server.
+        let told = list.iter().find_map(|m| m.id_at(&["guild_id"]));
+        let guild = told.or_else(|| host.channel_guild(channel));
         let mut state = self.shared.lock();
-        if let Some(g) = list.iter().find_map(|m| m.id_at(&["guild_id"])) {
+        if let Some(g) = guild {
             state.guilds.insert(channel, g);
         }
         let messages = list.iter().filter_map(Message::from_val).collect();
@@ -333,7 +352,9 @@ impl Plugin for QuickReply {
     fn wants(&self, event: &EventKind) -> bool {
         match event {
             EventKind::RestRequest { method, route } => send_channel(method, route).is_some(),
-            EventKind::Dispatch { name } => matches!(*name, "MESSAGE_CREATE" | "MESSAGE_DELETE"),
+            EventKind::Dispatch { name } => {
+                matches!(*name, "READY" | "MESSAGE_CREATE" | "MESSAGE_DELETE")
+            }
             EventKind::Ui { name } => matches!(*name, "shortcut_action" | "chat_bar_action"),
             _ => false,
         }
@@ -359,6 +380,7 @@ impl Plugin for QuickReply {
                 let data = crate::state::dispatch_data(payload);
                 let mut state = self.shared.lock();
                 match name {
+                    "READY" => state.reconnected(),
                     "MESSAGE_CREATE" => state.created(data),
                     "MESSAGE_DELETE" => state.deleted(data),
                     _ => {}
@@ -436,6 +458,37 @@ mod tests {
     }
 
     #[test]
+    fn only_channels_with_kept_messages_have_a_server_kept() {
+        let mut st = State::default();
+        for channel in 1..=CHANNELS as u64 + 500 {
+            st.created(&j(&format!(
+                r#"{{"id":"9","channel_id":"{channel}","guild_id":"5"}}"#
+            )));
+        }
+        assert!(st.guilds.is_empty());
+        for channel in 1..=CHANNELS as u64 + 5 {
+            st.keep(channel, Vec::new());
+            st.guilds.insert(channel, 5);
+        }
+        assert_eq!(st.guilds.len(), CHANNELS);
+    }
+
+    #[test]
+    fn a_history_page_without_a_server_takes_the_channels() {
+        let mut h = Rec::default();
+        h.channel_guilds.insert(C, G);
+        let mut answer = HostResponse::new(200);
+        answer.body = Some(j(
+            r#"[{"id":"103","type":0,"author":{"id":"1","username":"ann"}}]"#,
+        ));
+        h.rest_answers
+            .insert(format!("GET /channels/{C}/messages?limit={KEPT}"), answer);
+        let p = QuickReply::with(Arc::default());
+        p.load(&mut h, C);
+        assert_eq!(p.shared.lock().guilds.get(&C), Some(&G));
+    }
+
+    #[test]
     fn up_picks_the_newest_then_older_ones_and_down_comes_back() {
         let (chain, shared, mut h) = setup();
         assert_eq!(shared.label(), None);
@@ -467,6 +520,50 @@ mod tests {
         key(&chain, &mut h, DOWN);
         assert_eq!(shared.label(), None);
         assert_eq!(h.rest_calls.len(), 1);
+    }
+
+    /// With two accounts in the channel the same message comes twice.
+    #[test]
+    fn a_message_told_twice_is_one_step() {
+        let (chain, shared, mut h) = setup();
+        key(&chain, &mut h, UP);
+        assert_eq!(shared.label().as_deref(), Some("↩ Annie"));
+        for _ in 0..2 {
+            let mut m = j(&format!(
+                r#"{{"op":0,"t":"MESSAGE_CREATE","d":{{"id":"104","type":0,"channel_id":"{C}","author":{{"id":"4","username":"dan"}}}}}}"#
+            ));
+            chain.dispatch(&mut h, "MESSAGE_CREATE", &mut m, &mut Vec::new());
+        }
+        key(&chain, &mut h, DOWN);
+        assert_eq!(shared.label().as_deref(), Some("↩ dan"));
+        key(&chain, &mut h, UP);
+        assert_eq!(shared.label().as_deref(), Some("↩ Annie"));
+        key(&chain, &mut h, DOWN);
+        key(&chain, &mut h, DOWN);
+        assert_eq!(shared.label(), None);
+    }
+
+    #[test]
+    fn after_a_reconnect_the_messages_are_read_again() {
+        let (chain, shared, mut h) = setup();
+        key(&chain, &mut h, UP);
+        assert_eq!(shared.label().as_deref(), Some("↩ Annie"));
+        // The PC slept: a message came that no event told of.
+        let mut answer = HostResponse::new(200);
+        answer.body = Some(j(
+            r#"[{"id":"104","type":0,"author":{"id":"4","username":"dan"}},
+                {"id":"103","type":0,"author":{"id":"1","username":"ann"}}]"#,
+        ));
+        h.rest_answers
+            .insert(format!("GET /channels/{C}/messages?limit={KEPT}"), answer);
+        let mut ready = j(r#"{"op":0,"t":"READY","d":{}}"#);
+        chain.dispatch(&mut h, "READY", &mut ready, &mut Vec::new());
+        assert!(shared.label().is_some(), "the picked reply stays");
+        key(&chain, &mut h, DOWN);
+        assert_eq!(shared.label(), None);
+        key(&chain, &mut h, UP);
+        assert_eq!(shared.label().as_deref(), Some("↩ dan"));
+        assert_eq!(h.rest_calls.len(), 2);
     }
 
     #[test]

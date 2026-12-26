@@ -17,12 +17,13 @@ path = "src/main.rs"
 winresource.workspace = true
 
 [dependencies]
+lunacord-bypass.workspace = true
 lunacord-catalog = { path = "../lunacord-catalog" }
 lunacord-core.workspace = true
 lunacord-i18n = { path = "../lunacord-i18n" }
 lunacord-installer = { path = "../lunacord-installer" }
 # The supported Discord build's manifest (2.4.22); without the DLL itself.
-lunacord-loader = { path = "../lunacord-loader", default-features = false }
+lunacord-loader = { path = "../lunacord-loader", default-features = false, features = ["links"] }
 lunacord-plugin-runtime.workspace = true
 lunacord-plugins.workspace = true
 lunacord-proxy.workspace = true
@@ -41,6 +42,8 @@ serde_json = { workspace = true, features = ["float_roundtrip"] }
 # PDSTheme's UI sounds in the themes tab (pds/sound.py plays them with QtMultimedia): output and
 # WAV decoding only, no recording and no other formats.
 rodio = { version = "0.23", default-features = false, features = ["playback", "wav"] }
+# Writes `[bypass]` into config.toml with the user's comments kept (src/bypass.rs).
+toml_edit = "0.25"
 rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "tokio"] }
 
 [dev-dependencies]
@@ -87,8 +90,8 @@ template = "assets/installer/nsis/installer.nsi"
 installer-icon = "assets/icon/icon.ico"
 header-image = "assets/installer/nsis-header.bmp"
 sidebar-image = "assets/installer/nsis-sidebar.bmp"
-languages = ["English", "Russian"]
-# cargo-packager has no Russian strings for its own pages; without this they stay English.
+languages = ["English", "Russian", "Turkish"]
+# The strings of cargo-packager's own pages and Lunacord Phoenix's one; without these they stay English.
 # (`nsis.custom_language_files` in its docs; the kebab-case key is singular in 0.11.)
-custom-language-file = { Russian = "assets/installer/nsis/Russian.nsh" }
+custom-language-file = { Russian = "assets/installer/nsis/Russian.nsh", Turkish = "assets/installer/nsis/Turkish.nsh" }
 display-language-selector = true

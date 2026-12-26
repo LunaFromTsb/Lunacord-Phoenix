@@ -86,6 +86,7 @@ impl Mode {
                 start_menu: s.join("start-menu"),
                 applications_dir: s.join("applications"),
                 portable: false,
+                loader_dir: s.join("local/Lunacord Phoenix"),
             },
             None => Env::system()?,
         };
@@ -93,10 +94,29 @@ impl Mode {
         Ok(env)
     }
 
+    /// The desktop folder for shortcuts: `real`, or one inside the sandbox.
+    pub fn desktop(&self, real: PathBuf) -> PathBuf {
+        self.sandbox.as_ref().map_or(real, |s| s.join("desktop"))
+    }
+
+    /// Stands for the Flow driver in a dry run, where nothing real is installed.
+    fn flow_sandbox(&self) -> Option<PathBuf> {
+        self.sandbox.as_ref().map(|s| s.join("flow-driver.txt"))
+    }
+
+    /// The installed Flow service's version.
+    pub fn flow_driver(&self) -> Option<String> {
+        match self.flow_sandbox() {
+            Some(f) => std::fs::read_to_string(f).ok(),
+            None => lunacord_installer::flow::installed(),
+        }
+    }
+
     pub fn system(&self) -> Box<dyn System> {
         match &self.sandbox {
             Some(s) => Box::new(DrySystem {
                 store: s.join("trust-store.txt"),
+                root: s.clone(),
             }),
             None => Box::new(RealSystem),
         }
@@ -150,6 +170,8 @@ fn demo_clients() -> Vec<Client> {
 /// the sandbox, everything else succeeds without doing anything.
 struct DrySystem {
     store: PathBuf,
+    /// The sandbox: no file is written outside it.
+    root: PathBuf,
 }
 
 impl System for DrySystem {
@@ -197,10 +219,21 @@ impl System for DrySystem {
     fn systemd_disable(&self, _: &str) -> Result<()> {
         Ok(())
     }
+    fn systemd_restart(&self, _: &str) -> Result<()> {
+        Ok(())
+    }
     fn stop_proxies(&self, _: &[PathBuf]) -> Result<Vec<u32>> {
         Ok(Vec::new())
     }
     fn shortcut_create(&self, lnk: &Path, _: &Path, _: &str, _: &str) -> Result<()> {
+        anyhow::ensure!(
+            lnk.starts_with(&self.root),
+            "a dry run would write {}",
+            lnk.display()
+        );
+        if let Some(dir) = lnk.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
         std::fs::write(lnk, b"dry-run shortcut")?;
         Ok(())
     }
@@ -289,6 +322,10 @@ pub struct Status {
     /// Portable mode: nothing is installed on the PC, so every listed client is ready to open
     /// and there is nothing to repair or remove.
     pub portable: bool,
+    /// Safe starts of Discord Phoenix that wait for the user's choice, by client.
+    pub safe: Vec<(String, lunacord_loader::safe_mode::Safe)>,
+    /// The version of the installed Flow service (Windows, `lunacord_installer::flow`).
+    pub flow_driver: Option<String>,
 }
 
 impl Status {
@@ -388,6 +425,8 @@ pub fn read_status(mode: &Mode) -> Status {
                 )
             }),
         portable,
+        safe: lunacord_loader::safe_mode::waiting(&paths.data),
+        flow_driver: mode.flow_driver(),
     }
 }
 
@@ -416,7 +455,9 @@ pub enum Msg {
     DiscordAutostart(Result<(), String>),
     Launched(Result<(), Box<LaunchFailure>>),
     Plugin(crate::packages::Msg),
-    /// Lunacord's own update (`crate::update`).
+    /// A theme's link was fetched (`tabs/theme_link.rs`).
+    Theme(crate::tabs::theme_link::Done),
+    /// Lunacord Phoenix's own update (`crate::update`).
     Update(crate::update::Note),
     /// The "Check for updates" button finished.
     UpdateChecked(crate::update::CheckState),
@@ -424,6 +465,20 @@ pub enum Msg {
     DiscordBuild(crate::discord_build::Event),
     /// "Collect logs" finished: the zip, or why there is none.
     LogsCollected(Result<std::path::PathBuf, String>),
+    /// The Flow driver is being installed or removed (`tabs/bypass.rs`).
+    FlowDriver(FlowEvent),
+}
+
+/// How the job on the Flow driver goes.
+#[derive(Debug)]
+pub enum FlowEvent {
+    /// 0 to 100.
+    Progress(u8),
+    /// The size of the download in bytes, when it is known.
+    Size(Option<u64>),
+    /// How it went, and the version installed now.
+    Installed(Result<(), crate::bypass::Failure>, Option<String>),
+    Removed(Result<(), String>, Option<String>),
 }
 
 /// The window's handle on background work. Every job is a thread that ends by sending a message
@@ -553,6 +608,54 @@ impl Backend {
                 }
             })();
             b.send(Msg::DiscordAutostart(r.map_err(|e| format!("{e:#}"))));
+        });
+    }
+
+    /// Ask how big the Flow download is ([`FlowEvent::Size`]).
+    pub fn flow_size(&self) {
+        let dry = self.mode.is_dry();
+        self.spawn_job("flow-size", move || {
+            let size = if dry {
+                Some(2_100_000)
+            } else {
+                lunacord_installer::flow::package_size()
+            };
+            Some(Msg::FlowDriver(FlowEvent::Size(size)))
+        });
+    }
+
+    /// Download and install Flow: one administrator question, then [`FlowEvent`]s.
+    pub fn flow_install(&self) {
+        self.spawn("flow-install", move |b| {
+            let progress = |p: u8| b.send(Msg::FlowDriver(FlowEvent::Progress(p)));
+            let r = match b.mode.flow_sandbox() {
+                Some(f) => {
+                    for p in (0..=100).step_by(5) {
+                        progress(p);
+                        std::thread::sleep(Duration::from_millis(150));
+                    }
+                    std::fs::write(f, "0.0.0").map_err(Into::into)
+                }
+                None => lunacord_installer::flow::install(&progress),
+            };
+            b.send(Msg::FlowDriver(FlowEvent::Installed(
+                r.map_err(|e| crate::bypass::install_failure(&e)),
+                b.mode.flow_driver(),
+            )));
+        });
+    }
+
+    /// Take the Flow service, its driver and its folder off this PC.
+    pub fn flow_remove(&self) {
+        self.spawn("flow-remove", move |b| {
+            let r = match b.mode.flow_sandbox() {
+                Some(f) => std::fs::remove_file(f).map_err(Into::into),
+                None => lunacord_installer::flow::uninstall(),
+            };
+            b.send(Msg::FlowDriver(FlowEvent::Removed(
+                r.map_err(|e| format!("{e:#}")),
+                b.mode.flow_driver(),
+            )));
         });
     }
 
@@ -970,6 +1073,12 @@ mod tests {
             assert!(p.starts_with(t.path()), "{}", p.display());
         }
         assert!(m.paths().config.starts_with(t.path()));
+        assert!(m.desktop("C:/Users/x/Desktop".into()).starts_with(t.path()));
+        // Tests of the window broke the desktop shortcut of the PC they ran on.
+        let real = tempfile::tempdir().unwrap();
+        let lnk = real.path().join("x.lnk");
+        assert!(m.system().shortcut_create(&lnk, &lnk, "", "").is_err());
+        assert!(!lnk.exists());
     }
 
     #[test]

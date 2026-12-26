@@ -47,7 +47,7 @@
 //! the client's store happened to hold them.
 
 use crate::commands::{Args, FnCmd, Subcommand};
-use crate::state::{Guilds, Shared, VoiceStates, is_one_of};
+use crate::state::{Fed, Guilds, VoiceStates, is_one_of};
 use lunacord_core::modal::MAX_PARTS;
 use lunacord_core::{
     ButtonTone, Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Modal, ModalButton, Plugin,
@@ -145,7 +145,7 @@ struct State {
 
 pub struct VoiceChatUtilities {
     manifest: Manifest,
-    state: Shared<State>,
+    state: Fed<State>,
 }
 
 /// A channel id from `123` or `<#123>`.
@@ -236,8 +236,28 @@ pub fn non_voice_channels() -> Vec<u64> {
         .collect()
 }
 
+/// The name of a channel this process saw.
+pub(crate) fn channel_name(id: u64) -> Option<String> {
+    let guilds = shared_guilds().lock().unwrap_or_else(|e| e.into_inner());
+    guilds.channel(id).map(|c| c.name.clone())
+}
+
+/// Notes the channels a dispatch names, for the menu gate and [`channel_name`]. VoiceChannelLog
+/// feeds it too, as this plugin may be off.
+pub(crate) fn note_channels(name: &str, d: &Val) {
+    if is_one_of(name, Guilds::EVENTS) {
+        shared_guilds()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .observe(name, d);
+        if is_one_of(name, CHANNEL_EVENTS) {
+            crate::menu_gate::changed();
+        }
+    }
+}
+
 /// Gateway events that change which channels are known and of which kind.
-const CHANNEL_EVENTS: &[&str] = &[
+pub(crate) const CHANNEL_EVENTS: &[&str] = &[
     "READY",
     "GUILD_CREATE",
     "GUILD_DELETE",
@@ -247,6 +267,15 @@ const CHANNEL_EVENTS: &[&str] = &[
 ];
 
 impl State {
+    fn observe(&mut self, name: &str, d: &Val) {
+        if is_one_of(name, Guilds::EVENTS) {
+            self.guilds.observe(name, d);
+        }
+        if is_one_of(name, VoiceStates::EVENTS) {
+            self.voice.observe(name, d);
+        }
+    }
+
     fn guild_of(&self, host: &dyn Host, channel: u64) -> Option<u64> {
         host.channel_guild(channel)
             .or_else(|| self.guilds.channel(channel).map(|c| c.guild_id))
@@ -259,11 +288,22 @@ impl State {
             .is_none_or(|c| VOICE_KINDS.contains(&c.kind))
     }
 
-    /// One step of a job: PATCH the next member and schedule the one after it.
+    /// One step of a job: PATCH the next member and schedule the one after it. The script's
+    /// requests all leave at once; here a job takes a while, and someone who left the channel
+    /// meanwhile is no longer meant.
     fn step(&mut self, host: &mut dyn Host, id: u64) {
         let Some(pos) = self.jobs.iter().position(|j| j.id == id) else {
             return;
         };
+        let job = &mut self.jobs[pos];
+        while let Some(user) = job.users.get(job.next)
+            && self.voice.channel_of(*user) != Some(job.channel)
+        {
+            job.next += 1;
+        }
+        if job.next >= job.users.len() {
+            return self.finish(host, pos);
+        }
         let (user, guild, body, i) = {
             let j = &self.jobs[pos];
             (j.users[j.next], j.guild, j.body.clone(), j.next)
@@ -297,20 +337,22 @@ impl State {
         let job = &mut self.jobs[pos];
         job.next += 1;
         if job.next >= job.users.len() {
-            let (action, channel, n, bad) = (job.action, job.channel, job.users.len(), job.failed);
-            self.jobs.remove(pos);
-            host.log(&host.t(
-                "voice_chat_utilities-done",
-                &[
-                    ("action", action.name()),
-                    ("channel", &channel.to_string()),
-                    ("count", &n.to_string()),
-                    ("failed", &bad.to_string()),
-                ],
-            ));
-            return;
+            return self.finish(host, pos);
         }
         self.schedule(host, pos, wait.max(MIN_MS));
+    }
+
+    fn finish(&mut self, host: &mut dyn Host, pos: usize) {
+        let job = self.jobs.remove(pos);
+        host.log(&host.t(
+            "voice_chat_utilities-done",
+            &[
+                ("action", job.action.name()),
+                ("channel", &job.channel.to_string()),
+                ("count", &job.users.len().to_string()),
+                ("failed", &job.failed.to_string()),
+            ],
+        ));
     }
 
     fn failed(&mut self, host: &mut dyn Host, pos: usize, user: u64, why: &str) {
@@ -550,6 +592,7 @@ impl VoiceChatUtilities {
                     env!("CARGO_PKG_VERSION"),
                     "Move, mute, deafen or disconnect everyone in a voice channel",
                 );
+                m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
                 m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("VoiceChatUtilities".into());
                 m.menu = vec![
@@ -559,7 +602,7 @@ impl VoiceChatUtilities {
                 ];
                 m
             },
-            state: Shared::default(),
+            state: Fed::new(State::default(), State::observe),
         }
     }
 
@@ -617,19 +660,7 @@ fn parse_interaction(body: &Val) -> Option<(String, Args)> {
         .iter()
         .find(|o| o.get("type").and_then(Val::as_i64) == Some(1))?;
     let name = sub.get("name").and_then(text_of)?;
-    let options = sub
-        .get("options")
-        .map(Val::as_list)
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|o| {
-            let v = match o.get("value")? {
-                Val::Int(n) => n.to_string(),
-                v => text_of(v)?,
-            };
-            Some((text_of(o.get("name")?)?, v))
-        })
-        .collect();
+    let options = crate::commands::typed_options(sub);
     Some((name, Args { options }))
 }
 
@@ -707,29 +738,17 @@ impl Plugin for VoiceChatUtilities {
         if let Event::Dispatch { name, payload, .. } = event {
             // A gateway frame is `{"op","t","d"}`; accept a bare `d` too.
             let d = payload.get("d").unwrap_or(&*payload);
-            let mut st = self.state.lock();
             if name == TIMER_EVENT {
                 if let Some(id) = d
                     .str_at(&["tag"])
                     .and_then(|t| t.strip_prefix("vcu:"))
                     .and_then(|n| n.parse().ok())
                 {
-                    st.step(host, id);
+                    self.state.lock().step(host, id);
                 }
             } else {
-                if is_one_of(name, Guilds::EVENTS) {
-                    st.guilds.observe(name, d);
-                    shared_guilds()
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .observe(name, d);
-                    if is_one_of(name, CHANNEL_EVENTS) {
-                        crate::menu_gate::changed();
-                    }
-                }
-                if is_one_of(name, VoiceStates::EVENTS) {
-                    st.voice.observe(name, d);
-                }
+                note_channels(name, d);
+                self.state.feed(name, d);
             }
         }
         Verdict::Pass
@@ -1030,5 +1049,46 @@ mod tests {
         assert!(shown.contains("Started mute"), "{shown}");
         tick(&chain, &mut h, "vcu:1");
         assert_eq!(h.rest_calls.len(), 2);
+    }
+
+    #[test]
+    fn someone_who_left_the_channel_before_their_turn_is_left_alone() {
+        let (chain, mut h, cmd) = setup();
+        let a = args(&[("action", "disconnect"), ("channel", "100")]);
+        go(&chain, &mut h, cmd.as_ref(), &a);
+        assert_eq!(h.rest_calls.len(), 1, "user 7");
+        // User 8 moves to another channel of the server while the job waits.
+        let mut moved = j(
+            r#"{"op":0,"t":"VOICE_STATE_UPDATE","d":{"guild_id":"9","user_id":"8","channel_id":"200"}}"#,
+        );
+        chain.dispatch(&mut h, "VOICE_STATE_UPDATE", &mut moved, &mut Vec::new());
+        let tag = h.scheduled.last().unwrap().1.clone();
+        tick(&chain, &mut h, &tag);
+        assert_eq!(h.rest_calls.len(), 1);
+        assert!(h.logs.iter().any(|l| l.contains('2')), "done: {:?}", h.logs);
+    }
+
+    #[test]
+    fn the_answer_is_a_sentence_in_the_plugins_own_bundle() {
+        let p = VoiceChatUtilities::new();
+        let cmd = p.command();
+        let commands = crate::commands::Commands::empty().with(cmd);
+        let chain = lunacord_plugin_runtime::Chain::new(vec![
+            Box::new(p) as Box<dyn Plugin>,
+            Box::new(commands),
+        ]);
+        let mut h = crate::testutil::Scoped::default();
+        let args = Args {
+            options: vec![("action".into(), "nope".into())],
+        };
+        let mut body = crate::testutil::interaction("vcu", &args);
+        chain.rest_request(&mut h, "POST", "/interactions", Some(&mut body));
+        let answer = h.dispatched.last().expect("an answer");
+        assert_eq!(
+            answer.str_at(&["d", "content"]),
+            Some(
+                "Unknown action `nope`. Use disconnect, mute, unmute, deafen, undeafen, move, stop or status."
+            )
+        );
     }
 }

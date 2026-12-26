@@ -1,9 +1,15 @@
 //! `LUNACORD_SKIP`: parts of the loader left out of one launch, to find which one breaks something
 //! in the client. A comma-separated list of view render names (`app_render`,
-//! `member_row_render`, ..., `server_list`) and `observer`, `context_menu`, `patches` (every
-//! other hook and byte patch), `voice_card`, `call_timer_stack`, `panel_buttons` (the account
+//! `member_row_render`, ..., `server_list`) and `server_row`
+//! (HorizontalServerList's row), `observer`, `context_menu`, `patches` (every
+//! other hook and byte patch), `voice_card`, `voice_mark` (FakeDeafen's marks on your own voice
+//! row), `call_timer_stack`, `panel_buttons` (the account
 //! panel's plugin buttons), `owner_crown`, `open_server`, `element_ids` (the element ID
-//! recorder), `header_nodes` (the message header's name hooks on 2.0.x).
+//! recorder), `header_nodes` (the message header's name hooks on 2.0.x), `panel_room` (the lists' room
+//! under SpotifyControls' card), `hover_bar` (Translate's button in the client's message toolbar),
+//! `member_header` and `voice_colours` (RoleColorEverywhere's role headers and voice users),
+//! `dm_name` (UserVoiceShow's badge in the DM list), `send_limit` (SplitLargeMessages' way past the
+//! length check) and `format_bar` (FormattingBar's buttons).
 
 /// The environment variable.
 pub const VAR: &str = "LUNACORD_SKIP";

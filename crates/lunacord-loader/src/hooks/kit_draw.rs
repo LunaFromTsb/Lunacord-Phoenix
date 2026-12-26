@@ -16,6 +16,10 @@ use crate::ui::kit::{
 /// How opaque each surface's tint is.
 /// The dark theme's popout colour: the client's theme is not known here.
 const FLOATING_FILL: u32 = 0x232428;
+/// A tooltip: the client's own is near black in every dark theme.
+const TIP_FILL: u32 = 0x0011_1214;
+use crate::ui::kit::TIP_WIDTH;
+const TIP_GAP: f32 = 6.0;
 const CARD_FILL: f32 = 0.06;
 const CARD_EDGE: f32 = 0.22;
 const QUOTE_FILL: f32 = 0.05;
@@ -100,6 +104,27 @@ pub fn surface_style(surface: Surface, axis: Axis, gap: f32) -> Style {
             background: tint(Tone::Muted, BUTTON_FILL),
             radius: Some(8.0),
             pointer: true,
+            ..base
+        },
+        Surface::ActionHint => Style {
+            inset: Some([Some(34.0), None, None, Some(0.0)]),
+            width: Some(Length::Px(108.0)),
+            justify: Some(Justify::Center),
+            padding: Some(Edges::xy(6.0, 4.0)),
+            background: Some(Hsla::rgb(FLOATING_FILL, 1.0)),
+            radius: Some(5.0),
+            ..base
+        },
+        Surface::Over => Style {
+            inset: Some([Some(0.0), None, None, Some(0.0)]),
+            ..base
+        },
+        Surface::Tip { above, left } => Style {
+            inset: Some([None, None, Some(above + TIP_GAP), Some(left)]),
+            width: Some(Length::Px(TIP_WIDTH)),
+            padding: Some(Edges::xy(10.0, 6.0)),
+            background: Some(Hsla::rgb(TIP_FILL, 1.0)),
+            radius: Some(6.0),
             ..base
         },
         Surface::IconButton => Style {
@@ -258,6 +283,9 @@ pub struct KitDraw<'a> {
     pub builders: &'a Builders,
     /// What every click key of the tree is added to (`hooks::click::route`).
     pub key_base: usize,
+    /// A right press on a pressed box goes here (its own key base); `None` when only the click
+    /// listener is wanted.
+    pub secondary: Option<super::secondary::Secondary>,
 }
 
 impl KitDraw<'_> {
@@ -303,6 +331,13 @@ impl KitDraw<'_> {
                         })
                     }
                 })
+            }
+            // What only the pointer may show is left out where it cannot be hidden.
+            Node::Box(b)
+                if matches!(b.surface, Surface::Over | Surface::Tip { .. })
+                    && (self.builders.styling.is_none() || !self.builders.layout) =>
+            {
+                None
             }
             Node::Box(b) => {
                 let mut children = Vec::with_capacity(b.children.len() + 1);
@@ -395,6 +430,10 @@ impl KitDraw<'_> {
                 }
                 let hover = match b.hover {
                     Hover::None => BlockHover::None,
+                    Hover::Group(name) if b.surface == Surface::IconButton => BlockHover::Lift {
+                        group: name,
+                        until: 0.82,
+                    },
                     Hover::Group(name) => BlockHover::Group(name),
                     Hover::Reveal { group, until } => BlockHover::Reveal { group, until },
                 };
@@ -405,10 +444,27 @@ impl KitDraw<'_> {
                     hover,
                     id: None,
                 };
-                // SAFETY: forwarded from the caller's contract; each child is used once.
-                unsafe { self.builders.block(&block) }
-                    .ok()
-                    .map(|b| b.element)
+                let builders = self.builders;
+                let built = match (self.secondary, b.press.as_ref()) {
+                    (Some(secondary), Some(press)) => {
+                        // SAFETY: forwarded from the caller's contract; each child is used once.
+                        // The listener is written into the `Div` before it becomes an element.
+                        unsafe {
+                            builders.block_with(&block, |div| {
+                                super::secondary::attach(builders, div, secondary.base + press.key);
+                            })
+                        }
+                    }
+                    // SAFETY: forwarded from the caller's contract; each child is used once.
+                    _ => unsafe { builders.block(&block) },
+                };
+                built.ok().map(|built| {
+                    #[cfg(native_hooks)]
+                    if click.is_some_and(|c| super::toolbar::toolbar_key(c.key)) {
+                        super::toolbar::listener(&built);
+                    }
+                    built.element
+                })
             }
         }
     }
@@ -551,14 +607,16 @@ mod tests {
         let draw = KitDraw {
             builders: &with,
             key_base: 0,
+            secondary: None,
         };
         // SAFETY: the stand-in builders.
         assert!(matches!(unsafe { draw.draw(&node) }, Some(Child::Ready(_))));
         let seen = crate::hooks::image::stand_in::take();
-        assert_eq!(seen.built[0].3, [32.0, 32.0]);
+        assert_eq!(seen.built[0].3, [2.0, 2.0]);
         let without = KitDraw {
             builders: &BUILDERS,
             key_base: 0,
+            secondary: None,
         };
         // SAFETY: as above.
         assert!(unsafe { without.draw(&node) }.is_none());

@@ -1,0 +1,30 @@
+[package]
+name = "lunacord-flow"
+description = "Lunacord Phoenix Flow: the Windows service that runs Flowseal's winws2 for Discord (experimental)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[features]
+# Packages signed with the key of `examples/test_sign.rs` are accepted instead of Lunacord Phoenix's. For
+# the "Flow" workflow only; `scripts/package/flow-zip.py` refuses to pack such a build.
+test-key = ["lunacord-loader/flow-test-key"]
+
+[dependencies]
+lunacord-loader = { path = "../lunacord-loader", default-features = false, features = ["flow-service"] }
+
+[dev-dependencies]
+base64 = "0.23"
+blake2 = "0.11"
+ed25519-dalek = "3"
+tempfile = "3"
+
+[build-dependencies]
+winresource.workspace = true
+
+[lints]
+workspace = true

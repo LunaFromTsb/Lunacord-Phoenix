@@ -13,6 +13,7 @@
 //! locator misses here is looked up in the AOB table, and a miss in both turns off only the
 //! feature that needs it.
 
+use crate::kept::Kept;
 use crate::pe::Pe;
 use lunacord_sigs::{
     image::{DataHits, Format, Image, Pdata, Segment},
@@ -81,6 +82,16 @@ pub fn locate(pe: &Pe<'_>, base: usize, text: Option<&[u8]>) -> Option<Targets> 
     Some(Targets::locate(&ix))
 }
 
+/// Only the RVA of what holds message alerts back, for a gate-only start: the index and one
+/// locator (seconds in the background, the whole set takes many times that).
+pub fn alert_hold(pe: &Pe<'_>, base: usize) -> Result<usize, String> {
+    let image = image(pe, base, None).ok_or("not an x86-64 exe with a function table")?;
+    let ix = Index::new(&image, Isa::X86_64 { win64: true });
+    let hold = lunacord_sigs::locate::alert_hold::alert_hold(&ix)?;
+    hold.checked_sub(base)
+        .ok_or_else(|| format!("{hold:#x} is below the image"))
+}
+
 /// Where `send`'s request keeps its fields and how `poll` hands back its answer, as the REST
 /// detours read them (`hooks::abi`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,6 +130,8 @@ impl HttpLayout {
 
 /// What the structural locators found on the running build, once the loader ran them.
 static CURRENT: std::sync::OnceLock<Structural> = std::sync::OnceLock::new();
+/// The version of the build [`CURRENT`] was found on.
+static BUILD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// The running build's structural targets, once [`set_current`] was called (the loader, early in
 /// its start); `None` before, in tools, and on an exe they cannot read.
@@ -126,9 +139,16 @@ pub fn current() -> Option<&'static Structural> {
     CURRENT.get()
 }
 
-/// Makes `s` what [`current`] answers; a second call is ignored.
-pub fn set_current(s: Structural) {
+/// Makes `s`, found on the build of version `build` (empty when it has none), what [`current`]
+/// answers; a second call is ignored.
+pub fn set_current(s: Structural, build: &str) {
+    let _ = BUILD.set(build.to_owned());
     let _ = CURRENT.set(s);
+}
+
+/// The running build's version as [`set_current`] was told, empty when unknown.
+pub fn build() -> &'static str {
+    BUILD.get().map_or("", String::as_str)
 }
 
 /// The struct layouts decoded on the running build ([`lunacord_sigs::table::Layouts`]), for the
@@ -420,10 +440,11 @@ impl Lookup<'_> {
 /// The per-build cache, `%LOCALAPPDATA%\Lunacord Phoenix\locators.json`.
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Cache {
-    entries: Vec<Entry>,
+    /// One that another release wrote and this one cannot read stays as it is ([`Kept`]).
+    entries: Vec<Kept<Entry>>,
 }
 
-/// The most builds kept; the oldest go first.
+/// The most builds kept, unreadable entries among them; the oldest go first.
 const KEEP: usize = 8;
 
 impl Cache {
@@ -438,27 +459,39 @@ impl Cache {
 
     /// The cache at `path`; a missing or unreadable file is an empty cache.
     pub fn load(path: &Path) -> Cache {
-        std::fs::read(path)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
+        Cache::parse(std::fs::read(path).ok().as_deref())
+    }
+
+    fn parse(bytes: Option<&[u8]>) -> Cache {
+        bytes
+            .and_then(|b| serde_json::from_slice(b).ok())
             .unwrap_or_default()
+    }
+
+    /// The entries this release can read, the oldest first.
+    fn read(&self) -> impl DoubleEndedIterator<Item = &Entry> {
+        self.entries.iter().filter_map(Kept::read)
+    }
+
+    /// Changes the file at `path` as it is now: another process (the loader inside Discord takes no
+    /// [`crate::search::SearchLock`]) may have written it since it was last read.
+    pub fn change(path: &Path, change: impl Fn(&mut Cache)) -> std::io::Result<()> {
+        crate::search::change_whole(path, |old| {
+            let mut cache = Cache::parse(old);
+            change(&mut cache);
+            Ok(serde_json::to_vec_pretty(&cache)?)
+        })
     }
 
     /// Writes through a temporary file, so a crash never leaves half a file.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
-        std::fs::rename(&tmp, path)
+        crate::search::write_whole(path, &serde_json::to_vec_pretty(self)?)
     }
 
     /// What `source` (a locator source hash) found on `build`, written by this release; nothing
     /// otherwise. The fingerprint is not checked here ([`Cache::lookup`] does).
     pub fn get(&self, build: &str, source: &str) -> Option<&Targets> {
-        self.entries
-            .iter()
+        self.read()
             .find(|e| e.build == build && e.check_release(source, LUNACORD).is_ok())
             .map(|e| &e.targets)
     }
@@ -476,8 +509,14 @@ impl Cache {
         lunacord: &str,
         read: &ReadProbe<'_>,
     ) -> Lookup<'_> {
-        let Some(e) = self.entries.iter().find(|e| e.build == build) else {
-            return Lookup::Miss(match self.entries.last() {
+        // The entry of this very Lunacord Phoenix when there is one: an update that is still to be put in
+        // may have added its own.
+        let of_build = || self.read().filter(|e| e.build == build);
+        let Some(e) = of_build()
+            .find(|e| e.check_release(source, lunacord).is_ok())
+            .or_else(|| of_build().next_back())
+        else {
+            return Lookup::Miss(match self.read().next_back() {
                 Some(last) => format!(
                     "no entry for build {build}: a new Discord build, last cached {}",
                     last.build
@@ -513,15 +552,15 @@ impl Cache {
     fn one_of_version(&self, version: &str, source: &str) -> Option<&Entry> {
         let prefix = format!("{version}+");
         let mut hits = self
-            .entries
-            .iter()
+            .read()
             .filter(|e| e.build.starts_with(&prefix) && e.check_release(source, LUNACORD).is_ok());
         let first = hits.next()?;
         hits.next().is_none().then_some(first)
     }
 
-    /// Remembers `targets` for `build` and `source`, replacing that build's older entry; no
-    /// fingerprint.
+    /// Remembers `targets` for `build` and `source`, replacing what this release found there
+    /// before; no fingerprint. Another release's entry stays until it is among the oldest: a
+    /// Lunacord Phoenix update searches the client while the release before it still starts it.
     pub fn put(&mut self, build: &str, source: &str, targets: Targets) {
         self.put_with(build, source, targets, Vec::new());
     }
@@ -534,14 +573,19 @@ impl Cache {
         targets: Targets,
         fingerprint: Vec<Probe>,
     ) {
-        self.entries.retain(|e| e.build != build);
-        self.entries.push(Entry {
+        let own = [
+            ("build", build),
+            ("source", source),
+            ("lunacord-phoenix", LUNACORD),
+        ];
+        self.entries.retain(|e| !e.says(&own));
+        self.entries.extend(Kept::new(Entry {
             build: build.to_string(),
             source: source.to_string(),
             lunacord: LUNACORD.to_string(),
             fingerprint,
             targets,
-        });
+        }));
         let extra = self.entries.len().saturating_sub(KEEP);
         self.entries.drain(..extra);
     }
@@ -602,7 +646,7 @@ pub fn cached_checked(
     run: impl FnOnce() -> Option<Targets>,
 ) -> Option<(Targets, Source)> {
     let source = lunacord_sigs::SOURCE;
-    let mut stored = cache.map(Cache::load).unwrap_or_default();
+    let stored = cache.map(Cache::load).unwrap_or_default();
     let lookup = match stored.lookup(build, source, read) {
         Lookup::Hit(t) => return Some((t.clone(), Source::Cached)),
         other if cache.is_none() => format!("{} (no place to keep it)", other.describe()),
@@ -611,8 +655,10 @@ pub fn cached_checked(
     let targets = run()?;
     if let Some(path) = cache {
         let fingerprint = fingerprint(&targets, read);
-        stored.put_with(build, source, targets.clone(), fingerprint);
-        let _ = stored.save(path);
+        // Into the file as it is after the search, seconds later.
+        let _ = Cache::change(path, |stored| {
+            stored.put_with(build, source, targets.clone(), fingerprint.clone());
+        });
     }
     Some((targets, Source::Located { lookup }))
 }
@@ -627,10 +673,10 @@ pub fn cached_or(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn targets(send: usize) -> Targets {
+    pub(crate) fn targets(send: usize) -> Targets {
         fn miss<T>() -> Result<T, String> {
             Err("not in this test".to_string())
         }
@@ -661,10 +707,14 @@ mod tests {
             startup_splash: miss(),
             calls: miss(),
             collapse_channels: miss(),
-            sound_play: miss(),
+            sidebar_widths: miss(),
+            sounds: miss(),
+            loading_tip: miss(),
             gif_send: miss(),
             burst_toggle: miss(),
             autocomplete: miss(),
+            quick_switcher: miss(),
+            friends_page: miss(),
             voice_join: miss(),
             ctrl_enter: miss(),
             text_selection: miss(),
@@ -672,28 +722,41 @@ mod tests {
             pane_commands: miss(),
             user_menu: miss(),
             rail: miss(),
+            server_row: miss(),
+            rail_tooltips: miss(),
             open_server: miss(),
             server_tooltip: miss(),
             mosaic: miss(),
             folder_grid: miss(),
+            frame_draw: miss(),
             taskbar_overlay: miss(),
             tray_icon: miss(),
             mention_avatars: miss(),
             member_header: miss(),
+            voice_user_row: miss(),
+            voice_name_view: miss(),
             hover_bar: Err("not in this test".into()),
             avatar_viewer: miss(),
+            settings_menu: miss(),
             image_into_any: miss(),
             view_renders: Vec::new(),
             settings_page: Err("not in this test".into()),
             access_gate: Err("not in this test".into()),
             access_enforced: Err("not in this test".into()),
+            alert_hold: Err("not in this test".into()),
             access_enforced_inlined: Err("not in this test".into()),
             build_expiry: Err("not in this test".into()),
             element_ids: Err("not in this test".into()),
             element_rules: Err("not in this test".into()),
             add_fonts: Err("not in this test".into()),
+            name_font: Err("not in this test".into()),
             window_refresh: Err("not in this test".into()),
+            panel_height: Err("not in this test".into()),
             layout_bounds: Err("not in this test".into()),
+            read_from_primary: Err("not in this test".into()),
+            middle_press: Err("not in this test".into()),
+            text_area: Err("not in this test".into()),
+            bundled_icons: Err("not in this test".into()),
             table: Vec::new(),
             layouts: lunacord_sigs::table::Layouts::missed("not in this test"),
         }
@@ -748,6 +811,85 @@ mod tests {
         std::fs::write(&path, b"{not json").unwrap();
         let (_, hit) = cached_or(Some(&path), "0.1.0.2498+ab", || Some(targets(0x3000))).unwrap();
         assert!(!hit);
+    }
+
+    /// What 1.5.10 finds must outlive a save by 1.5.11, whatever shape it has.
+    #[test]
+    fn an_entry_of_an_unknown_shape_survives_a_save_beside_a_readable_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("locators.json");
+        let mut c = Cache::default();
+        c.put("2.0.1+aa", lunacord_sigs::SOURCE, targets(0x1000));
+        let mut file = serde_json::to_value(&c).unwrap();
+        // One without anything this release knows, one with targets it cannot read, and a readable
+        // one of another release with a field this one does not know.
+        let mut newer = file["entries"][0].clone();
+        newer["lunacord-phoenix"] = "99.0.0".into();
+        newer["more"] = serde_json::json!({ "n": [1, 2.5, null] });
+        let foreign = [
+            serde_json::json!({ "v": 9, "what": ["else", { "x": 1 }] }),
+            serde_json::json!({ "build": "2.0.1+aa", "source": "s", "lunacord-phoenix": "99.0.0", "targets": 7 }),
+            newer,
+        ];
+        file["entries"]
+            .as_array_mut()
+            .unwrap()
+            .extend(foreign.clone());
+        std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+        let (t, hit) = cached_or(Some(&path), "2.0.1+aa", || panic!("cached")).unwrap();
+        assert!(hit && t == targets(0x1000));
+        let (_, hit) = cached_or(Some(&path), "2.0.2+bb", || Some(targets(0x2000))).unwrap();
+        assert!(!hit);
+        let saved = || -> Vec<serde_json::Value> {
+            let text = std::fs::read(&path).unwrap();
+            let file: serde_json::Value = serde_json::from_slice(&text).unwrap();
+            file["entries"].as_array().unwrap().clone()
+        };
+        let now = saved();
+        assert_eq!(now.len(), 5);
+        assert_eq!(now[1..4], foreign, "as they were");
+        let c = Cache::load(&path);
+        for (build, send) in [("2.0.1+aa", 0x1000), ("2.0.2+bb", 0x2000)] {
+            assert_eq!(c.get(build, lunacord_sigs::SOURCE), Some(&targets(send)));
+        }
+        // They count, and go when they are the oldest.
+        for i in 0..KEEP - 3 {
+            cached_or(Some(&path), &format!("3.{i}+cc"), || Some(targets(i))).unwrap();
+        }
+        let now = saved();
+        assert_eq!(now.len(), KEEP);
+        assert_eq!(now[0], foreign[1]);
+    }
+
+    /// An own entry this release cannot read is replaced, not kept beside the new one.
+    #[test]
+    fn a_broken_entry_of_this_release_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("locators.json");
+        let broken = serde_json::json!({ "entries": [{
+            "build": "2.0.1+aa", "source": lunacord_sigs::SOURCE, "lunacord-phoenix": LUNACORD,
+        }]});
+        std::fs::write(&path, broken.to_string()).unwrap();
+        cached_or(Some(&path), "2.0.1+aa", || Some(targets(0x1000))).unwrap();
+        assert_eq!(Cache::load(&path).entries.len(), 1);
+    }
+
+    /// The loader inside Discord writes the file while another process still searches.
+    #[test]
+    fn what_another_process_saved_during_a_search_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("locators.json");
+        cached_or(Some(&path), "2.0.1+aa", || {
+            let mut other = Cache::load(&path);
+            other.put("2.0.2+bb", lunacord_sigs::SOURCE, targets(0x2000));
+            other.save(&path).unwrap();
+            Some(targets(0x1000))
+        })
+        .unwrap();
+        let c = Cache::load(&path);
+        for (build, send) in [("2.0.1+aa", 0x1000), ("2.0.2+bb", 0x2000)] {
+            assert_eq!(c.get(build, lunacord_sigs::SOURCE), Some(&targets(send)));
+        }
     }
 
     /// `DllMain` knows the version only: one cached build of it is used, two are not told apart.

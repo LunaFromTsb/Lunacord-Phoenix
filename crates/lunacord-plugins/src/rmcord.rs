@@ -72,11 +72,13 @@
 //! Not ported (on-screen, Phase 2): the floating panel, the button's progress bar,
 //! the guild, DM and "import dump" pickers (give channel ids instead; the picker only makes a
 //! selection), streamer mode, the log export, the date and type widgets. Regexes use Rust's
-//! `regex` syntax (no look-around or back-references); one it cannot compile is ignored, as the
-//! script ignores an invalid one. Pausing, like the script's, takes effect at the next loop check.
+//! `regex` syntax (no look-around or back-references). Unlike the script, which ignores an invalid
+//! one and then deletes everything, a filter that cannot be applied (a regex that does not compile,
+//! an option left empty, `mode` without a `regex`) stops the start with a message that names it,
+//! and nothing is deleted. Pausing, like the script's, takes effect at the next loop check.
 
 use crate::commands::{Args, FnCmd, Subcommand};
-use crate::state::{Guilds, Shared, Users, is_one_of};
+use crate::state::{Fed, Guilds, Users, is_one_of, private_channels};
 use lunacord_core::{
     ButtonTone, Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Modal, ModalButton, Plugin,
     TIMER_EVENT, UiEvent, Val, Verdict,
@@ -132,6 +134,7 @@ const TYPES: [&str; 8] = [
 /// Dispatches that tell which channels, threads and DMs exist.
 const EVENTS: &[&str] = &[
     "READY",
+    "READY_SUPPLEMENTAL",
     "GUILD_CREATE",
     "GUILD_UPDATE",
     "GUILD_DELETE",
@@ -308,7 +311,7 @@ fn days_in_month(y: i64, m: i64) -> i64 {
 }
 
 /// The local UTC offset in seconds at this unix time (0 when the system will not say).
-fn local_offset(unix_secs: i64) -> i64 {
+pub(crate) fn local_offset(unix_secs: i64) -> i64 {
     time::OffsetDateTime::from_unix_timestamp(unix_secs)
         .ok()
         .and_then(|t| time::UtcOffset::local_offset_at(t).ok())
@@ -318,7 +321,7 @@ fn local_offset(unix_secs: i64) -> i64 {
 /// What JavaScript's `new Date(text).getTime()` gives for the shapes the panel's date inputs make:
 /// `YYYY-MM-DD` (UTC), `YYYY-MM-DDTHH:MM[:SS[.fff]]` (local time), and the same with `Z` or
 /// `+HH:MM` (that zone). `None` for anything else.
-fn parse_date(text: &str) -> Option<i64> {
+pub(crate) fn parse_date(text: &str) -> Option<i64> {
     let text = text.trim();
     let (date, rest) = match text.split_once(['T', ' ']) {
         Some((d, r)) => (d, Some(r)),
@@ -375,7 +378,7 @@ fn parse_date(text: &str) -> Option<i64> {
     Some(naive - offset * 1000)
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64)
@@ -429,7 +432,7 @@ fn num(v: &Val) -> Option<f64> {
 }
 
 /// X of "rate limited: ... retry in X.Xs".
-fn retry_in(err: &str) -> Option<f64> {
+pub(crate) fn retry_in(err: &str) -> Option<f64> {
     if !err.contains("rate limited") {
         return None;
     }
@@ -503,6 +506,9 @@ enum Next {
     Threads,
 }
 
+/// Channels a report names as given up.
+const SKIPPED_SHOWN: usize = 5;
+
 struct Delays {
     search: f64,
     delete: f64,
@@ -519,6 +525,8 @@ struct Progress {
     filtered: u64,
     /// Messages left in place, by why.
     kept: std::collections::BTreeMap<Kept, u64>,
+    /// Channels given up before they were searched to the end, a line each.
+    skipped: Vec<String>,
     total: i64,
     current: Option<String>,
     eta: Option<String>,
@@ -638,7 +646,12 @@ impl State {
             "READY" => {
                 self.users.observe(name, d);
                 self.dms.clear();
-                for c in d.get("private_channels").map(Val::as_list).unwrap_or(&[]) {
+                for c in private_channels(d) {
+                    self.put_dm(c);
+                }
+            }
+            "READY_SUPPLEMENTAL" => {
+                for c in private_channels(d) {
                     self.put_dm(c);
                 }
             }
@@ -690,8 +703,13 @@ fn t(host: &dyn Host, key: &str, args: &[(&str, &str)]) -> String {
 
 /// Add a progress line (the script's `infoLog` / `messageLog`) and write it to the log.
 fn note(host: &mut dyn Host, job: &mut Job, text: String) {
-    let line = format!("{} {text}", clock(now_ms()));
     host.log(&format!("rmcord: {text}"));
+    keep_line(job, text);
+}
+
+/// Add a progress line that is not for the log.
+fn keep_line(job: &mut Job, text: String) {
+    let line = format!("{} {text}", clock(now_ms()));
     job.progress.logs.push_back(line);
     while job.progress.logs.len() > LOG_LINES {
         job.progress.logs.pop_front();
@@ -762,9 +780,17 @@ fn report(host: &dyn Host, p: &Progress) -> String {
                 ("reasons", &reasons.join(", ")),
             ],
         ));
-    } else {
+    } else if p.skipped.is_empty() {
         out.push(' ');
         out.push_str(&t(host, "rmcord-report-all", &[]));
+    }
+    // A run over many channels names the first few; the log has them all.
+    for line in p.skipped.iter().take(SKIPPED_SHOWN) {
+        out.push(' ');
+        out.push_str(line);
+    }
+    if p.skipped.len() > SKIPPED_SHOWN {
+        out.push_str(&format!(" (+{})", p.skipped.len() - SKIPPED_SHOWN));
     }
     if p.filtered > 0 {
         out.push(' ');
@@ -870,6 +896,7 @@ fn message_log(host: &mut dyn Host, job: &mut Job, kept: Option<Kept>, msg: &Val
         .as_ref()
         .map_or_else(|| channel.to_string(), |c| c.label.clone());
     let when = msg.str_at(&["timestamp"]).unwrap_or("");
+    let refused = kept.is_some();
     let text = match kept {
         None => {
             job.progress.deleted += 1;
@@ -894,7 +921,11 @@ fn message_log(host: &mut dyn Host, job: &mut Job, kept: Option<Kept>, msg: &Val
             )
         }
     };
-    note(host, job, text);
+    // The line quotes the message: it is shown on request, and the log gets its id only.
+    let id = msg.id_at(&["id"]).unwrap_or(0);
+    let what = if refused { "not deleted" } else { "deleted" };
+    host.log(&format!("rmcord: message {id} in {channel} {what}"));
+    keep_line(job, text);
 }
 
 /// One step of the engine: the script's loops from where the last timer left off until the next
@@ -930,6 +961,7 @@ fn step(host: &mut dyn Host, st: &mut State) {
                 };
                 let Some((guild, label)) = found else {
                     let text = t(host, "rmcord-log-not-found", &[("id", &id.to_string())]);
+                    job.progress.skipped.push(text.clone());
                     note(host, job, text);
                     continue;
                 };
@@ -989,6 +1021,7 @@ fn step(host: &mut dyn Host, st: &mut State) {
                         "rmcord-log-search-error",
                         &[("status", &status), ("label", &label)],
                     );
+                    job.progress.skipped.push(text.clone());
                     note(host, job, text);
                     end_channel(job);
                     job.next = Next::Channel;
@@ -1677,7 +1710,7 @@ fn text_of(v: &Val) -> Option<String> {
 }
 
 /// `(subcommand, options)` of a `/lunacord-phoenix <sub>` interaction.
-fn parse_interaction(body: &Val) -> Option<(String, Vec<(String, String)>)> {
+pub(crate) fn parse_interaction(body: &Val) -> Option<(String, Vec<(String, String)>)> {
     let data = body.get("data")?;
     if data.get("name").and_then(text_of).as_deref() != Some("lunacord-phoenix") {
         return None;
@@ -1688,27 +1721,15 @@ fn parse_interaction(body: &Val) -> Option<(String, Vec<(String, String)>)> {
         .iter()
         .find(|o| o.get("type").and_then(Val::as_i64) == Some(1))?;
     let name = sub.get("name").and_then(text_of)?;
-    let options = sub
-        .get("options")
-        .map(Val::as_list)
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|o| {
-            let v = match o.get("value")? {
-                Val::Int(n) => n.to_string(),
-                v => text_of(v)?,
-            };
-            Some((text_of(o.get("name")?)?, v))
-        })
-        .collect();
+    let options = crate::commands::typed_options(sub);
     Some((name, options))
 }
 
-fn is_interaction(method: &str, route: &str) -> bool {
+pub(crate) fn is_interaction(method: &str, route: &str) -> bool {
     method == "POST" && route.trim_end_matches('/') == "/interactions"
 }
 
-fn opt<'a>(options: &'a [(String, String)], name: &str) -> Option<&'a str> {
+pub(crate) fn opt<'a>(options: &'a [(String, String)], name: &str) -> Option<&'a str> {
     options
         .iter()
         .find(|(k, _)| k == name)
@@ -1729,9 +1750,24 @@ fn parse_channels(text: &str) -> Vec<u64> {
     out
 }
 
-/// The panel's filters from the command's options; `Err` is the text to show.
-fn parse_filters(host: &dyn Host, options: &[(String, String)]) -> Result<(Filters, bool), String> {
+/// The panel's filters from the command's options; `Err` is the text to show. Every filter given
+/// is applied or refused, never left out: without it the job would delete more than was asked.
+fn parse_filters(host: &dyn Host, options: &[(String, String)]) -> Result<Filters, String> {
     let mut f = Filters::default();
+    // A regex of spaces is a regex; the others are read trimmed.
+    let given = |name: &str| options.iter().find(|(k, _)| k == name).map(|(_, v)| v);
+    for name in ["from", "to", "types", "regex", "mode"] {
+        let empty = |v: &String| match name {
+            "regex" => v.is_empty(),
+            "types" => v
+                .split(|c: char| c == ',' || c.is_whitespace())
+                .all(str::is_empty),
+            _ => v.trim().is_empty(),
+        };
+        if given(name).is_some_and(empty) {
+            return Err(t(host, "rmcord-empty-filter", &[("filter", name)]));
+        }
+    }
     for (name, slot) in [("from", 0), ("to", 1)] {
         if let Some(v) = opt(options, name) {
             let Some(ms) = parse_date(v) else {
@@ -1756,23 +1792,25 @@ fn parse_filters(host: &dyn Host, options: &[(String, String)]) -> Result<(Filte
             };
             f.types[i] = true;
         }
-        if f.types.iter().all(|t| !*t) {
-            f.types = [true; 8];
-        }
     }
     match opt(options, "mode").map(str::to_lowercase).as_deref() {
         None | Some("include") => {}
         Some("exclude") => f.include = false,
         Some(other) => return Err(t(host, "rmcord-bad-mode", &[("mode", other)])),
     }
-    let mut ignored = false;
-    if let Some(src) = opt(options, "regex") {
-        match Regex::new(src) {
-            Ok(re) => f.regex = Some(re),
-            Err(_) => ignored = true,
+    match given("regex").map(|src| Regex::new(src)) {
+        Some(Ok(re)) => f.regex = Some(re),
+        Some(Err(e)) => {
+            // The last line says what is wrong; the ones before draw the pattern.
+            let e = e.to_string();
+            let why = e.lines().last().unwrap_or_default().trim();
+            let why = why.strip_prefix("error: ").unwrap_or(why);
+            return Err(t(host, "rmcord-bad-regex", &[("error", why)]));
         }
+        None if given("mode").is_some() => return Err(t(host, "rmcord-mode-alone", &[])),
+        None => {}
     }
-    Ok((f, ignored))
+    Ok(f)
 }
 
 fn status_reply(host: &dyn Host, st: &State) -> String {
@@ -1861,7 +1899,7 @@ fn handle(host: &mut dyn Host, st: &mut State, options: &[(String, String)]) -> 
             if channels.is_empty() {
                 return t(host, "rmcord-no-channels", &[]);
             }
-            let (filters, regex_ignored) = match parse_filters(host, options) {
+            let filters = match parse_filters(host, options) {
                 Ok(f) => f,
                 Err(e) => return e,
             };
@@ -1902,10 +1940,6 @@ fn handle(host: &mut dyn Host, st: &mut State, options: &[(String, String)]) -> 
                 });
                 t(host, "rmcord-scheduled", &[("when", &utc_text(at))])
             };
-            if regex_ignored {
-                out.push('\n');
-                out.push_str(&t(host, "rmcord-regex-ignored", &[]));
-            }
             out.push('\n');
             out.push_str(&t(host, "rmcord-warning", &[]));
             out
@@ -1990,7 +2024,7 @@ fn handle(host: &mut dyn Host, st: &mut State, options: &[(String, String)]) -> 
 
 pub struct Rmcord {
     manifest: Manifest,
-    state: Shared<State>,
+    state: Fed<State>,
 }
 
 impl Rmcord {
@@ -2003,6 +2037,7 @@ impl Rmcord {
                     env!("CARGO_PKG_VERSION"),
                     "Bulk delete your own Discord messages (search, filters, schedule)",
                 );
+                m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
                 m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("rmcord".into());
                 m.menu = vec![
@@ -2013,7 +2048,7 @@ impl Rmcord {
                 ];
                 m
             },
-            state: Shared::new(State::default()),
+            state: Fed::new(State::default(), State::observe),
         }
     }
 
@@ -2147,7 +2182,7 @@ impl Plugin for Rmcord {
                     }
                 } else {
                     let d = payload.get("d").unwrap_or(&*payload);
-                    self.state.lock().observe(name, d);
+                    self.state.feed(name, d);
                 }
                 Verdict::Pass
             }
@@ -2261,6 +2296,30 @@ mod tests {
     fn answer(h: Rec, key: &str, status: u16, body: &str) -> Rec {
         let (m, r) = key.split_once(' ').unwrap();
         h.answer(m, r, status, body)
+    }
+
+    #[test]
+    fn a_dm_that_comes_after_ready_has_its_name() {
+        let p = plugin();
+        assert!(p.wants(&EventKind::Dispatch {
+            name: "READY_SUPPLEMENTAL"
+        }));
+        let mut f = j(
+            r#"{"op":0,"t":"READY_SUPPLEMENTAL","d":{"lazy_private_channels":[{"id":"21","type":1,"recipient_ids":["8"]}]}}"#,
+        );
+        p.on_event(
+            &mut host(),
+            Event::Dispatch {
+                name: "READY_SUPPLEMENTAL",
+                payload: &mut f,
+                extra: &mut Vec::new(),
+            },
+        );
+        let st = p.state.lock();
+        for id in [20, 21] {
+            let label = lookup(&host(), (&st.guilds, &st.users, &st.dms), id);
+            assert_eq!(label, Some((None, "DM > Bob".into())), "{id}");
+        }
     }
 
     #[test]
@@ -2501,6 +2560,37 @@ mod tests {
             ..Filters::default()
         };
         assert!(matches_filters(&j(r#"{"content":"hello"}"#), &f));
+    }
+
+    #[test]
+    fn a_filter_that_cannot_be_applied_starts_nothing_and_is_named() {
+        for action in ["start", "schedule"] {
+            for (filters, named) in [
+                (&[("regex", "foo(?=bar)")][..], "`regex`"),
+                (&[("regex", "(")], "`regex`"),
+                (&[("regex", "")], "`regex`"),
+                (&[("types", " , ")], "`types`"),
+                (&[("from", " ")], "`from`"),
+                (&[("mode", "exclude")], "`mode`"),
+                (&[("mode", "include")], "`mode`"),
+                (&[("to", "yesterday")], "yesterday"),
+            ] {
+                let p = plugin();
+                let mut h = answer(host(), SEARCH, 200, &page(&hit("100", "hi"), 1));
+                let mut options = vec![("action", action), ("channels", "9")];
+                options.push(("at", "2999-01-01T00:00Z"));
+                options.extend(filters);
+                let reply = run(&p, &mut h, &options);
+                assert!(reply.contains(named), "{filters:?}: {reply}");
+                assert!(h.scheduled.is_empty(), "{filters:?}");
+                tick(&p, &mut h, "step");
+                assert!(h.rest_calls.is_empty(), "{filters:?}");
+            }
+        }
+        // A regex of spaces is one, and reaches the job untrimmed.
+        let options = [("regex".to_string(), " x".to_string())];
+        let f = parse_filters(&host(), &options).unwrap_or_default();
+        assert_eq!(f.regex.unwrap().as_str(), " x");
     }
 
     #[test]
@@ -2757,6 +2847,20 @@ mod tests {
         h.notes.last().map(|n| n.1.clone()).unwrap_or_default()
     }
 
+    /// Discord refused the search, or the channel is not known: nothing was looked at, so the
+    /// report does not say that nothing is left.
+    #[test]
+    fn a_channel_that_could_not_be_searched_is_in_the_report() {
+        let p = plugin();
+        let mut h = host().answer("GET", &format!("{}0", &DM_SEARCH[4..]), 403, "{}");
+        run(&p, &mut h, &[("action", "start"), ("channels", "20,999")]);
+        drain(&p, &mut h, 20);
+        let report = report_of(&h);
+        assert!(!report.contains("Nothing of yours was left"), "{report}");
+        assert!(report.contains("Search error (403)"), "{report}");
+        assert!(report.contains("Channel 999 not found"), "{report}");
+    }
+
     #[test]
     fn a_rate_limit_is_no_failed_attempt() {
         // Four 429s in a row on one message used to use up its three attempts and leave it.
@@ -2835,11 +2939,7 @@ mod tests {
             "{report}"
         );
         assert!(report.contains("1 where Discord refused"), "{report}");
-        assert!(
-            h.logs
-                .iter()
-                .any(|l| l.contains("Not deleted in") && l.contains("refused"))
-        );
+        assert!(h.logs.iter().any(|l| l.contains("not deleted")));
     }
 
     #[test]

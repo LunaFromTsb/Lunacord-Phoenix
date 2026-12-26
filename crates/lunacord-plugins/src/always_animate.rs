@@ -72,6 +72,7 @@ impl AlwaysAnimate {
             env!("CARGO_PKG_VERSION"),
             "Animates anything that can be animated",
         );
+        m.layers = vec![lunacord_core::Layer::Ui];
         m.authors = vec!["FieryFlames".into()];
         m.vencord = Some("AlwaysAnimate".into());
         AlwaysAnimate {

@@ -28,12 +28,12 @@ use lunacord_core::{
 };
 
 /// The message context menu entry (Phoenix, task 2.4.2 d): the clicked message's raw JSON.
-const MENU_VIEW: &str = "view_raw";
+pub const MENU_VIEW: &str = "view_raw";
 /// The same "View Raw" in the user and channel menus (2.3.11).
 const MENU_VIEW_USER: &str = "view_raw_user";
 const MENU_VIEW_CHANNEL: &str = "view_raw_channel";
 
-const PLUGIN_ID: &str = "view_raw";
+pub const PLUGIN_ID: &str = "view_raw";
 const SUB: &str = "viewraw";
 /// Discord's message length limit.
 const MAX_LEN: usize = 2000;
@@ -62,6 +62,7 @@ impl ViewRaw {
                     env!("CARGO_PKG_VERSION"),
                     "View the raw JSON of a message, channel, server, role or user",
                 );
+                m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
                 m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("ViewRaw".into());
                 m.menu = vec![

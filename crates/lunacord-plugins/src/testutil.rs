@@ -1,6 +1,7 @@
 //! Test helpers shared by the plugins' unit tests.
 
-use lunacord_core::{Host, Val};
+use crate::commands::{Args, Subcommand};
+use lunacord_core::{Event, EventKind, Host, Plugin, Val};
 use std::collections::HashMap;
 
 /// A [`Host`] with settings, a log and a plugin on/off table, nothing else.
@@ -77,10 +78,100 @@ pub fn tr(lang: &str, key: &str, args: &[(&str, &str)]) -> String {
     key.to_string()
 }
 
+/// The `POST /interactions` body of `/lunacord-phoenix <sub>`.
+pub fn interaction(sub: &str, args: &Args) -> Val {
+    let options: Vec<_> = args
+        .options
+        .iter()
+        .map(|(k, v)| serde_json::json!({"type": 3, "name": k, "value": v}))
+        .collect();
+    Val::from_json(serde_json::json!({
+        "type": 2,
+        "data": {"name": "lunacord-phoenix", "options": [{"type": 1, "name": sub, "options": options}]},
+    }))
+}
+
+/// `/lunacord-phoenix <cmd>` as the client runs it: `plugin` reads `POST /interactions` and does the work
+/// as itself (unless it is off), then the command shows its answer.
+pub fn slash(
+    plugin: &dyn Plugin,
+    cmd: &dyn Subcommand,
+    host: &mut dyn Host,
+    args: &Args,
+) -> String {
+    assert!(plugin.wants(&EventKind::RestRequest {
+        method: "POST",
+        route: "/interactions",
+    }));
+    let mut body = interaction(cmd.name(), args);
+    if host.plugin_enabled(&plugin.manifest().id) != Some(false) {
+        plugin.on_event(
+            host,
+            Event::RestRequest {
+                method: "POST",
+                route: "/interactions",
+                body: Some(&mut body),
+            },
+        );
+    }
+    cmd.run(host, args)
+}
+
+/// A host that scopes the store and the strings to the plugin the chain is running, as the real
+/// one does ([`Rec`] has one store for all, and finds a string in any bundle).
+#[derive(Default)]
+pub struct Scoped {
+    plugin: String,
+    kv: HashMap<(String, String), Val>,
+    /// Every frame passed to `emit_dispatch`.
+    pub dispatched: Vec<Val>,
+}
+
+impl Host for Scoped {
+    fn setting(&self, _: &str) -> Option<Val> {
+        None
+    }
+    fn kv_get(&self, key: &str) -> Option<Val> {
+        self.kv.get(&(self.plugin.clone(), key.into())).cloned()
+    }
+    fn kv_set(&mut self, key: &str, value: Val) {
+        self.kv.insert((self.plugin.clone(), key.into()), value);
+    }
+    fn self_id(&self) -> Option<u64> {
+        None
+    }
+    fn notify(&mut self, _: &str, _: &str) {}
+    fn log(&mut self, _: &str) {}
+    fn emit_send(&mut self, _: i64, _: Val) {}
+    fn emit_dispatch(&mut self, payload: Val) {
+        self.dispatched.push(payload);
+    }
+    fn guild_emojis(&self, _: u64) -> Vec<u64> {
+        Vec::new()
+    }
+    fn channel_guild(&self, _: u64) -> Option<u64> {
+        None
+    }
+    fn t(&self, key: &str, args: &[(&str, &str)]) -> String {
+        let strings = lunacord_i18n::PluginStrings::new();
+        crate::register_strings(&strings);
+        strings.t(&self.plugin, "en", key, args)
+    }
+}
+
+impl lunacord_core::ChainHost for Scoped {
+    fn begin_plugin(&mut self, id: &str) {
+        self.plugin = id.into();
+    }
+}
+
 /// A value from JSON text.
 pub fn j(s: &str) -> Val {
     Val::from_json(serde_json::from_str(s).unwrap())
 }
+
+/// Runs inside a scripted network call, told what is asked.
+pub type OnCall = Box<dyn Fn(&str) + Send + Sync>;
 
 /// One recorded `fetch_with` call: `("METHOD url", headers, body)`.
 pub type FetchCall = (String, Vec<(String, String)>, Option<Val>);
@@ -102,6 +193,8 @@ pub struct Rec {
     pub self_id: Option<u64>,
     /// The client's other accounts (`Host::self_ids` adds them to `self_id`).
     pub other_accounts: Vec<u64>,
+    /// The accounts on screen (`Host::shown_accounts`).
+    pub shown: Vec<u64>,
     pub plugins: HashMap<String, bool>,
     /// `"METHOD route"` -> answer; a call with no entry gets status 404.
     pub rest_answers: HashMap<String, lunacord_core::plugin::HostResponse>,
@@ -111,6 +204,11 @@ pub struct Rec {
     /// `"METHOD route"`): a route that answers differently on each call.
     pub rest_queue:
         HashMap<String, std::collections::VecDeque<lunacord_core::plugin::HostResponse>>,
+    /// Called with `"METHOD route"` on each `rest`: what happens while the answer is awaited.
+    pub on_rest: Option<OnCall>,
+    /// Why `rest` refuses, when it does (the host's own limits); such a call is not in
+    /// [`Rec::rest_calls`].
+    pub rest_refused: Option<String>,
     /// Language `Host::t` answers in (`""` = English).
     pub lang: &'static str,
     /// Every `schedule` call as `(after_ms, tag)`, in order (cancelled ones stay listed).
@@ -133,6 +231,8 @@ pub struct Rec {
     pub channel_guilds: HashMap<u64, u64>,
     /// Every `message_command` the host ran, in order.
     pub message_commands: Vec<(lunacord_core::MessageCommand, u64)>,
+    /// Every link `open_link_in_client` took, in order.
+    pub client_links: Vec<lunacord_core::client_link::ClientLink>,
     /// Why `message_command` refuses, when it does.
     pub commands_refused: Option<String>,
     /// What `guild_emojis` answers, by guild.
@@ -219,6 +319,9 @@ impl Host for Rec {
             .chain(self.other_accounts.iter().copied())
             .collect()
     }
+    fn shown_accounts(&self) -> Vec<u64> {
+        self.shown.clone()
+    }
     fn request_query(&self) -> Option<String> {
         self.query.clone()
     }
@@ -247,6 +350,11 @@ impl Host for Rec {
     fn channel_guild(&self, channel: u64) -> Option<u64> {
         self.channel_guilds.get(&channel).copied()
     }
+    fn open_link_in_client(&mut self, url: &str) -> Result<(), String> {
+        let link = lunacord_core::client_link::ClientLink::parse(url).ok_or("not a link")?;
+        self.client_links.push(link);
+        Ok(())
+    }
     fn message_command(
         &mut self,
         command: lunacord_core::MessageCommand,
@@ -264,8 +372,14 @@ impl Host for Rec {
         route: &str,
         body: Option<&Val>,
     ) -> Result<lunacord_core::plugin::HostResponse, String> {
+        if let Some(why) = &self.rest_refused {
+            return Err(why.clone());
+        }
         let key = format!("{method} {route}");
         self.rest_calls.push((key.clone(), body.cloned()));
+        if let Some(f) = &self.on_rest {
+            f(&key);
+        }
         if let Some(r) = self.rest_queue.get_mut(&key).and_then(|q| q.pop_front()) {
             return Ok(r);
         }
@@ -374,6 +488,21 @@ impl Host for DuringFetch<'_> {
         (self.during)(self.rec);
         self.rec.fetch_with(method, url, headers, body)
     }
+}
+
+/// Hands `p` the dispatch `name` with the data `d` as one of the account `me`; the host it saw.
+pub(crate) fn as_account(p: &dyn lunacord_core::Plugin, me: u64, name: &str, d: &str) -> Rec {
+    let mut h = Rec {
+        self_id: Some(me),
+        ..Rec::default()
+    };
+    let event = lunacord_core::Event::Dispatch {
+        name,
+        payload: &mut j(&format!(r#"{{"op":0,"d":{d}}}"#)),
+        extra: &mut Vec::new(),
+    };
+    p.on_event(&mut h, event);
+    h
 }
 
 #[cfg(test)]

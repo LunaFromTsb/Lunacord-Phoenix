@@ -12,7 +12,7 @@
 
 use lunacord_core::Val;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 /// A tracker shared between a plugin and its command. Never poisons the plugin: a panic in
 /// another holder only loses that update.
@@ -24,6 +24,63 @@ impl<T> Shared<T> {
     }
     pub fn lock(&self) -> MutexGuard<'_, T> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// [`Shared`] state that follows the gateway, and that the plugin's own timer holds while it asks
+/// Discord. The gateway must not wait for that: a dispatch that finds the state held is kept, and
+/// the next [`Fed::lock`] notes it first.
+pub struct Fed<T> {
+    state: Shared<T>,
+    missed: Shared<Vec<(String, Val)>>,
+    note: fn(&mut T, &str, &Val),
+}
+
+impl<T> Fed<T> {
+    /// `note` puts a dispatch (its name and data) into the state.
+    pub fn new(state: T, note: fn(&mut T, &str, &Val)) -> Fed<T> {
+        Fed {
+            state: Shared::new(state),
+            missed: Shared::default(),
+            note,
+        }
+    }
+
+    pub fn lock(&self) -> MutexGuard<'_, T> {
+        let mut state = self.state.lock();
+        self.catch_up(&mut state);
+        state
+    }
+
+    /// Notes a dispatch, now or as soon as the state is free. Never waits.
+    pub fn feed(&self, name: &str, d: &Val) {
+        match self.state.0.try_lock() {
+            Ok(mut state) => {
+                self.catch_up(&mut state);
+                (self.note)(&mut state, name, d);
+            }
+            Err(TryLockError::Poisoned(e)) => (self.note)(&mut e.into_inner(), name, d),
+            Err(TryLockError::WouldBlock) => {
+                self.missed.lock().push((name.to_string(), d.clone()));
+            }
+        }
+    }
+
+    fn catch_up(&self, state: &mut T) {
+        let missed = std::mem::take(&mut *self.missed.lock());
+        for (name, d) in &missed {
+            (self.note)(state, name, d);
+        }
+    }
+}
+
+impl<T> Clone for Fed<T> {
+    fn clone(&self) -> Self {
+        Fed {
+            state: self.state.clone(),
+            missed: self.missed.clone(),
+            note: self.note,
+        }
     }
 }
 
@@ -235,6 +292,38 @@ impl Guilds {
     }
 }
 
+/// The direct messages and groups a login lists: `READY`'s `private_channels` and
+/// `READY_SUPPLEMENTAL`'s `lazy_private_channels`. Discord may leave the first empty and send them
+/// all in the second, so a reader takes both events, and only `READY` starts its list over.
+pub fn private_channels(d: &Val) -> impl Iterator<Item = &Val> {
+    ["private_channels", "lazy_private_channels"]
+        .into_iter()
+        .flat_map(|key| d.get(key).map(Val::as_list).unwrap_or(&[]))
+}
+
+/// The other people of a direct message or group: its `recipient_ids`, else its `recipients`
+/// (user objects, or ids).
+pub fn recipient_ids(channel: &Val) -> Vec<u64> {
+    let ids = |key: &str| -> Vec<u64> {
+        let list = channel.get(key).map(Val::as_list).unwrap_or(&[]);
+        list.iter()
+            .filter_map(|u| u.id_at(&["id"]).or_else(|| u.snowflake()))
+            .collect()
+    };
+    let found = ids("recipient_ids");
+    if found.is_empty() {
+        ids("recipients")
+    } else {
+        found
+    }
+}
+
+/// The ids of the objects in `d[key]`.
+fn listed(d: &Val, key: &str) -> BTreeSet<u64> {
+    let list = d.get(key).map(Val::as_list).unwrap_or(&[]);
+    list.iter().filter_map(|o| o.id_at(&["id"])).collect()
+}
+
 /// User accounts send `properties.name` in `READY`, bots and older payloads `name`.
 fn guild_name(d: &Val) -> Option<&str> {
     d.str_at(&["properties", "name"])
@@ -248,6 +337,8 @@ pub struct VoiceStates {
     users: HashMap<u64, (u64, u64)>,
     /// Who of them is muted or deafened (by themselves or by the server).
     quiet: HashMap<u64, Quiet>,
+    /// The DM calls told since the last `READY`: they go on, whatever DMs come after it.
+    calls: BTreeSet<u64>,
 }
 
 /// How someone in voice is silenced; deafened is shown over muted, as the client does.
@@ -282,16 +373,34 @@ impl VoiceStates {
 
     /// Updates the table; returns the change for `VOICE_STATE_UPDATE`.
     pub fn observe(&mut self, name: &str, d: &Val) -> Option<VoiceChange> {
+        let change = self.apply(name, d);
+        // Muting is kept of people in voice only: everyone who leaves takes theirs along.
+        if self.quiet.len() > self.users.len() {
+            let users = &self.users;
+            self.quiet.retain(|user, _| users.contains_key(user));
+        }
+        change
+    }
+
+    fn apply(&mut self, name: &str, d: &Val) -> Option<VoiceChange> {
         match name {
             "READY" => {
+                // A call in one of this account's DMs is told anew (`CALL_CREATE`): one that ended
+                // while the connection was away is not. The other account's DMs are not listed.
+                self.calls.clear();
+                self.forget_calls(d);
                 for g in d.get("guilds").map(Val::as_list).unwrap_or(&[]) {
                     self.load_guild(g);
                 }
                 None
             }
-            // Every server's calls as of login, so it replaces what a reconnect missed.
+            // The calls of every server of this account as of login, so it replaces what a
+            // reconnect missed there. The client's other account has servers of its own.
             "READY_SUPPLEMENTAL" => {
-                self.users.retain(|_, &mut (guild, _)| guild == 0);
+                self.forget_calls(d);
+                let guilds = listed(d, "guilds");
+                self.users
+                    .retain(|_, &mut (guild, _)| !guilds.contains(&guild));
                 for g in d.get("guilds").map(Val::as_list).unwrap_or(&[]) {
                     self.load_guild(g);
                 }
@@ -342,6 +451,7 @@ impl VoiceStates {
                 None
             }
             "CALL_CREATE" => {
+                self.calls.extend(d.id_at(&["channel_id"]));
                 for vs in d.get("voice_states").map(Val::as_list).unwrap_or(&[]) {
                     self.set(vs, 0);
                 }
@@ -351,6 +461,7 @@ impl VoiceStates {
                 if d.get("unavailable").and_then(Val::as_bool) != Some(true)
                     && let Some(channel) = d.id_at(&["channel_id"])
                 {
+                    self.calls.remove(&channel);
                     self.users.retain(|_, &mut (_, c)| c != channel);
                 }
                 None
@@ -362,6 +473,9 @@ impl VoiceStates {
                 self.note_quiet(user, d);
                 match d.id_at(&["channel_id"]) {
                     Some(to) => {
+                        if guild == 0 {
+                            self.calls.insert(to);
+                        }
                         self.users.insert(user, (guild, to));
                         match before {
                             None => Some(VoiceChange::Joined { user, channel: to }),
@@ -371,12 +485,23 @@ impl VoiceStates {
                     }
                     None => {
                         self.users.remove(&user);
+                        self.quiet.remove(&user);
                         before.map(|channel| VoiceChange::Left { user, channel })
                     }
                 }
             }
             _ => None,
         }
+    }
+
+    /// Drops the calls of the DMs a login lists, but the ones told since its `READY`.
+    fn forget_calls(&mut self, d: &Val) {
+        let dms: BTreeSet<u64> = private_channels(d)
+            .filter_map(|c| c.id_at(&["id"]))
+            .filter(|id| !self.calls.contains(id))
+            .collect();
+        self.users
+            .retain(|_, &mut (guild, channel)| guild != 0 || !dms.contains(&channel));
     }
 
     /// One voice state of `guild` (0: a DM call); without a channel the user left.
@@ -391,6 +516,7 @@ impl VoiceStates {
             }
             None => {
                 self.users.remove(&user);
+                self.quiet.remove(&user);
             }
         }
     }
@@ -454,6 +580,7 @@ impl VoiceStates {
 #[derive(Debug)]
 pub struct Users {
     names: HashMap<u64, String>,
+    usernames: HashMap<u64, String>,
     order: VecDeque<u64>,
     cap: usize,
 }
@@ -479,6 +606,7 @@ impl Users {
     pub fn with_capacity(cap: usize) -> Users {
         Users {
             names: HashMap::new(),
+            usernames: HashMap::new(),
             order: VecDeque::new(),
             cap: cap.max(1),
         }
@@ -523,21 +651,31 @@ impl Users {
     /// Learn one user object (`id`, `global_name`, `username`).
     pub fn learn(&mut self, u: &Val) {
         let Some(id) = u.id_at(&["id"]) else { return };
+        let username = u.str_at(&["username"]);
         let Some(name) = u
             .str_at(&["global_name"])
             .filter(|s| !s.is_empty())
-            .or_else(|| u.str_at(&["username"]))
+            .or(username)
         else {
             return;
         };
+        if let Some(username) = username {
+            self.usernames.insert(id, username.to_string());
+        }
         if self.names.insert(id, name.to_string()).is_none() {
             self.order.push_back(id);
             while self.order.len() > self.cap {
                 if let Some(old) = self.order.pop_front() {
                     self.names.remove(&old);
+                    self.usernames.remove(&old);
                 }
             }
         }
+    }
+
+    /// The account's own name (`username`), whatever name it shows.
+    pub fn username(&self, id: u64) -> Option<&str> {
+        self.usernames.get(&id).map(String::as_str)
     }
 
     pub fn name(&self, id: u64) -> Option<&str> {
@@ -613,6 +751,11 @@ impl<K: Copy + Eq + std::hash::Hash, V> Bounded<K, V> {
         Some(value)
     }
 
+    /// Every entry, in no order.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&K, &mut V)> {
+        self.items.iter_mut().map(|(key, (_, value))| (key, value))
+    }
+
     pub fn retain(&mut self, mut keep: impl FnMut(&K) -> bool) {
         let order = &mut self.order;
         self.items.retain(|key, (age, _)| {
@@ -635,6 +778,17 @@ impl<K: Copy + Eq + std::hash::Hash, V> Bounded<K, V> {
 
     pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
         self.items.iter().map(|(k, (_, v))| (k, v))
+    }
+
+    /// Every entry, the oldest first: the order they go in when the cap is reached.
+    pub fn oldest_first(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.order
+            .values()
+            .filter_map(|k| self.items.get(k).map(|(_, v)| (k, v)))
+    }
+
+    pub fn is_full(&self) -> bool {
+        self.items.len() >= self.cap
     }
 
     pub fn len(&self) -> usize {
@@ -866,6 +1020,38 @@ impl<T> Ring<T> {
 mod tests {
     use super::*;
     use crate::testutil::j;
+
+    #[test]
+    fn a_dispatch_does_not_wait_for_state_that_is_held_and_is_noted_after() {
+        let fed: Fed<Vec<String>> = Fed::new(Vec::new(), |seen, name, _| seen.push(name.into()));
+        fed.feed("A", &Val::Null);
+        {
+            let held = fed.lock();
+            // On this thread a wait would never end.
+            fed.feed("B", &Val::Null);
+            assert_eq!(*held, ["A"]);
+        }
+        fed.feed("C", &Val::Null);
+        assert_eq!(*fed.lock(), ["A", "B", "C"]);
+    }
+
+    #[test]
+    fn a_second_accounts_login_keeps_the_first_ones_calls() {
+        let mut v = VoiceStates::default();
+        let login = |guild: u64, user: u64| {
+            j(&format!(
+                r#"{{"guilds":[{{"id":"{guild}","voice_states":[{{"user_id":"{user}","channel_id":"{guild}0"}}]}}]}}"#
+            ))
+        };
+        v.observe("READY_SUPPLEMENTAL", &login(1, 5));
+        v.observe("READY_SUPPLEMENTAL", &login(2, 6));
+        assert_eq!(v.channel_of(5), Some(10));
+        assert_eq!(v.channel_of(6), Some(20));
+        // The same account again: who left while it was away is gone.
+        v.observe("READY_SUPPLEMENTAL", &login(1, 7));
+        assert_eq!(v.channel_of(5), None);
+        assert_eq!(v.channel_of(6), Some(20));
+    }
 
     #[test]
     fn dispatch_data_reads_d_or_the_bare_payload() {
@@ -1125,6 +1311,35 @@ mod tests {
     }
 
     #[test]
+    fn who_left_voice_muted_is_not_kept() {
+        let mut v = VoiceStates::default();
+        let state = |user: u64, channel: &str| {
+            j(&format!(
+                r#"{{"guild_id":"1","user_id":"{user}","channel_id":{channel},"self_mute":true}}"#
+            ))
+        };
+        v.observe("VOICE_STATE_UPDATE", &state(7, "\"12\""));
+        for user in 100..200 {
+            v.observe("VOICE_STATE_UPDATE", &state(user, "\"12\""));
+            v.observe("VOICE_STATE_UPDATE", &state(user, "null"));
+        }
+        assert_eq!(v.quiet.len(), 1);
+        for user in 200..300 {
+            v.observe("VOICE_STATE_UPDATE", &state(user, "\"12\""));
+        }
+        let gone: Vec<String> = (200..300).map(|u| format!(r#""{u}""#)).collect();
+        let gone = format!(
+            r#"{{"guild_id":"1","removed_voice_states":[{}]}}"#,
+            gone.join(",")
+        );
+        v.observe("PASSIVE_UPDATE_V2", &j(&gone));
+        assert_eq!(v.quiet.len(), 1);
+        assert_eq!(v.quiet_of(7), Some(Quiet::Muted));
+        v.observe("GUILD_DELETE", &j(r#"{"id":"1"}"#));
+        assert!(v.quiet.is_empty());
+    }
+
+    #[test]
     fn voice_states_come_from_supplemental_batches_passive_updates_and_calls() {
         let val = |s: &str| crate::testutil::j(s);
         let mut v = VoiceStates::default();
@@ -1159,5 +1374,63 @@ mod tests {
         assert_eq!((v.channel_of(9), v.channel_of(5)), (None, Some(99)));
         v.observe("CALL_DELETE", &val(r#"{"channel_id":"99"}"#));
         assert_eq!(v.channel_of(5), None);
+    }
+
+    #[test]
+    fn a_login_replaces_the_calls_of_the_dms_that_come_after_ready() {
+        let mut v = VoiceStates::default();
+        let call = |channel: u64, user: u64| {
+            crate::testutil::j(&format!(
+                r#"{{"channel_id":"{channel}","voice_states":[{{"user_id":"{user}","channel_id":"{channel}"}}]}}"#
+            ))
+        };
+        let j = crate::testutil::j;
+        v.observe("CALL_CREATE", &call(30, 8));
+        v.observe("CALL_CREATE", &call(31, 9));
+        v.observe("CALL_CREATE", &call(40, 10));
+        v.observe("READY", &j(r#"{"private_channels":[]}"#));
+        // Call 31 goes on: it is told again before the DMs come.
+        v.observe("CALL_CREATE", &call(31, 9));
+        v.observe(
+            "READY_SUPPLEMENTAL",
+            &j(r#"{"lazy_private_channels":[{"id":"30"},{"id":"31"}]}"#),
+        );
+        assert_eq!(v.channel_of(8), None, "ended while away");
+        assert_eq!(v.channel_of(9), Some(31));
+        assert_eq!(v.channel_of(10), Some(40), "another account's");
+    }
+
+    #[test]
+    fn a_login_replaces_the_calls_of_its_own_servers_and_dms_only() {
+        let mut v = VoiceStates::default();
+        let mut see = |name: &str, d: &str| {
+            v.observe(name, &crate::testutil::j(d));
+        };
+        see(
+            "READY_SUPPLEMENTAL",
+            r#"{"guilds":[{"id":"1","voice_states":[{"user_id":"7","channel_id":"12"}]}]}"#,
+        );
+        see(
+            "CALL_CREATE",
+            r#"{"channel_id":"30","voice_states":[{"user_id":"8","channel_id":"30"}]}"#,
+        );
+        // The second account logs in: server 2 and DM 31 are its own.
+        see(
+            "READY",
+            r#"{"guilds":[{"id":"2"}],"private_channels":[{"id":"31"}]}"#,
+        );
+        see("READY_SUPPLEMENTAL", r#"{"guilds":[{"id":"2"}]}"#);
+        // The first one again, after both hung up unseen.
+        let before = (v.channel_of(7), v.channel_of(8));
+        assert_eq!(before, (Some(12), Some(30)));
+        let mut see = |name: &str, d: &str| {
+            v.observe(name, &crate::testutil::j(d));
+        };
+        see(
+            "READY",
+            r#"{"guilds":[{"id":"1"}],"private_channels":[{"id":"30"}]}"#,
+        );
+        see("READY_SUPPLEMENTAL", r#"{"guilds":[{"id":"1"}]}"#);
+        assert_eq!((v.channel_of(7), v.channel_of(8)), (None, None));
     }
 }

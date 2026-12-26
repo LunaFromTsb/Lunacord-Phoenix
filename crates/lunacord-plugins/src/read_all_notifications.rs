@@ -13,7 +13,7 @@
 //! `PASSIVE_UPDATE_V2`, `CHANNEL_UNREAD_UPDATE`: Discord sends those servers no `MESSAGE_CREATE`)
 //! and the client's own acks (`POST …/messages/{id}/ack`, `POST
 //! /read-states/ack-bulk`), and keeps only ids: for each channel the last message id and the
-//! last read id. A channel counts as unread when its last message is newer than the last read
+//! last read id, for each account of the client (the account switcher keeps several). A channel counts as unread when its last message is newer than the last read
 //! one. A server channel or thread Discord sent no read state for counts as read up to the moment
 //! you joined the server (or the thread), as the client counts it; a DM without one is left alone.
 //!
@@ -34,9 +34,9 @@
 //! the server list on Phoenix, drawn by the loader. A click runs the same ack as the command and
 //! tells you the result in a notification.
 
-use crate::commands::{FnCmd, Subcommand};
+use crate::commands::{Kept, Subcommand, invocation, is_interaction, kept_answer};
 use crate::quest_master::parse_iso;
-use crate::state::{Shared, dispatch_data};
+use crate::state::{Shared, dispatch_data, private_channels};
 use lunacord_core::plugin::TIMER_EVENT;
 use lunacord_core::{
     Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Plugin, UiEvent, Val, Verdict,
@@ -46,6 +46,7 @@ use std::time::{Duration, Instant};
 
 const PLUGIN_ID: &str = "read_all_notifications_button";
 const TITLE: &str = "ReadAllNotificationsButton";
+const SUB: &str = "readall";
 const BATCH: i64 = 100;
 /// The server list button's entry id.
 pub const BUTTON: &str = "read_all";
@@ -60,6 +61,7 @@ const DM: i64 = 1;
 const GROUP_DM: i64 = 3;
 const EVENTS: &[&str] = &[
     "READY",
+    "READY_SUPPLEMENTAL",
     "GUILD_CREATE",
     "GUILD_DELETE",
     "CHANNEL_CREATE",
@@ -187,6 +189,14 @@ impl Run {
 const STALE: Duration = Duration::from_secs(5 * 60);
 
 impl Reads {
+    /// Whether the account has `channel`, or a channel of `guild` (`0`: not asked).
+    fn has(&self, guild: u64, channel: u64) -> bool {
+        self.chans.contains_key(&channel)
+            || (guild != 0
+                && (self.joined.contains_key(&guild)
+                    || self.chans.values().any(|c| c.guild == guild)))
+    }
+
     fn add_channel(&mut self, guild: u64, c: &Val) {
         let Some(id) = c.id_at(&["id"]) else { return };
         let kind = c.get("type").and_then(Val::as_i64);
@@ -233,16 +243,22 @@ impl Reads {
         }
     }
 
-    fn observe(&mut self, name: &str, d: &Val, me: &[u64]) {
+    fn observe(&mut self, name: &str, d: &Val, me: Option<u64>) {
         match name {
             "READY" => {
                 for g in d.get("guilds").map(Val::as_list).unwrap_or(&[]) {
                     self.add_guild(g);
                 }
-                for c in d.get("private_channels").map(Val::as_list).unwrap_or(&[]) {
+                for c in private_channels(d) {
                     self.add_channel(0, c);
                 }
                 self.load_read_states(d);
+            }
+            // The DMs `READY` left out; their read states came with it.
+            "READY_SUPPLEMENTAL" => {
+                for c in private_channels(d) {
+                    self.add_channel(0, c);
+                }
             }
             "GUILD_CREATE" => self.add_guild(d),
             "GUILD_DELETE" => {
@@ -287,7 +303,7 @@ impl Reads {
                 let (Some(ch), Some(mid)) = (d.id_at(&["channel_id"]), d.id_at(&["id"])) else {
                     return;
                 };
-                let mine = d.id_at(&["author", "id"]).is_some_and(|a| me.contains(&a));
+                let mine = me.is_some() && d.id_at(&["author", "id"]) == me;
                 let c = match self.chans.get_mut(&ch) {
                     Some(c) => c,
                     // A DM Lunacord Phoenix had not seen (a new one, or one READY left out): it was
@@ -407,6 +423,72 @@ impl Reads {
             (Val::Str("t".into()), Val::Str("MESSAGE_ACK".into())),
             (Val::Str("d".into()), d),
         ])
+    }
+}
+
+/// The [`Reads`] of each account of the client: each has its own read states, servers and DMs, and
+/// a click marks its own account's only.
+#[derive(Clone, Default)]
+struct Accounts(Shared<HashMap<Option<u64>, Shared<Reads>>>);
+
+impl Accounts {
+    /// The reads of `account`. What was noted before any account was known is the first one's.
+    fn of(&self, account: Option<u64>) -> Shared<Reads> {
+        let mut all = self.0.lock();
+        if account.is_some()
+            && !all.contains_key(&account)
+            && let Some(unnamed) = all.remove(&None)
+        {
+            all.insert(account, unnamed);
+        }
+        all.entry(account).or_default().clone()
+    }
+
+    /// The accounts that have `channel` or a channel of `guild` (`0`: not asked).
+    fn having(&self, guild: u64, channel: u64) -> Vec<Option<u64>> {
+        let all = self.0.lock();
+        let having = all.iter().filter(|(_, r)| r.lock().has(guild, channel));
+        having.map(|(id, _)| *id).collect()
+    }
+
+    /// The accounts a dispatch or an ack about `channel` (or `guild`) is for: `account`, whose
+    /// event it is, unless only others have the place (the in-process transport does not know the
+    /// connection and names the newest account).
+    fn about(&self, account: Option<u64>, guild: u64, channel: u64) -> Vec<Option<u64>> {
+        if self.0.lock().len() < 2 {
+            return vec![account];
+        }
+        let having = self.having(guild, channel);
+        if having.is_empty() || having.contains(&account) {
+            return vec![account];
+        }
+        having
+    }
+
+    fn observe(&self, name: &str, d: &Val, account: Option<u64>) {
+        let channel = match name {
+            "MESSAGE_CREATE" | "MESSAGE_ACK" => d.id_at(&["channel_id"]),
+            _ => None,
+        };
+        let guild = match name {
+            "READY" => None,
+            "GUILD_CREATE" | "GUILD_DELETE" => d.id_at(&["id"]),
+            _ => d.id_at(&["guild_id"]),
+        };
+        let (guild, channel) = (guild.unwrap_or(0), channel.unwrap_or(0));
+        let mut about = self.about(account, guild, channel);
+        // A channel's newest message is the same for every account that has the channel.
+        if matches!(
+            name,
+            "MESSAGE_CREATE" | "PASSIVE_UPDATE_V1" | "PASSIVE_UPDATE_V2" | "CHANNEL_UNREAD_UPDATE"
+        ) {
+            about.extend(self.having(guild, channel));
+            about.sort_unstable();
+            about.dedup();
+        }
+        for id in about {
+            self.of(id).lock().observe(name, d, id);
+        }
     }
 }
 
@@ -608,7 +690,9 @@ fn mark_all(host: &mut dyn Host, reads: &Shared<Reads>) -> String {
 
 pub struct ReadAllNotificationsButton {
     manifest: Manifest,
-    reads: Shared<Reads>,
+    reads: Accounts,
+    /// What `/lunacord-phoenix readall` shows.
+    kept: Kept,
 }
 
 impl ReadAllNotificationsButton {
@@ -621,6 +705,7 @@ impl ReadAllNotificationsButton {
                     env!("CARGO_PKG_VERSION"),
                     "Read all server notifications at once",
                 );
+                m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
                 m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("ReadAllNotificationsButton".into());
                 m.menu = vec![
@@ -628,18 +713,19 @@ impl ReadAllNotificationsButton {
                 ];
                 m
             },
-            reads: Shared::default(),
+            reads: Accounts::default(),
+            kept: Kept::default(),
         }
     }
 
-    /// `/lunacord-phoenix readall`. Register it with `Commands::with`.
+    /// `/lunacord-phoenix readall`. Register it with `Commands::with`. The run itself starts in
+    /// [`Plugin::on_event`]: the timer of its next requests has to be this plugin's own.
     pub fn command(&self) -> Box<dyn Subcommand> {
-        let reads = self.reads.clone();
-        FnCmd::new(
+        kept_answer(
             PLUGIN_ID,
-            "readall",
+            SUB,
             "Mark all unread channels and DMs as read",
-            move |host, _args| mark_all(host, &reads),
+            &self.kept,
         )
         .boxed()
     }
@@ -661,7 +747,9 @@ impl Plugin for ReadAllNotificationsButton {
             EventKind::Dispatch { name } => EVENTS.contains(name) || *name == TIMER_EVENT,
             EventKind::Ui { name } => *name == "server_list_action",
             EventKind::RestRequest { method, route } => {
-                acked(method, route).is_some() || is_bulk_ack(method, route)
+                acked(method, route).is_some()
+                    || is_bulk_ack(method, route)
+                    || is_interaction(method, route)
             }
             _ => false,
         }
@@ -675,7 +763,8 @@ impl Plugin for ReadAllNotificationsButton {
         match event {
             Event::Ui(UiEvent::ServerListAction { entry }) => {
                 if entry == BUTTON {
-                    let said = mark_all(host, &self.reads);
+                    let reads = self.reads.of(host.self_id());
+                    let said = mark_all(host, &reads);
                     host.notify(TITLE, &said);
                 }
             }
@@ -685,24 +774,35 @@ impl Plugin for ReadAllNotificationsButton {
                 body,
             } => {
                 if let Some((c, m)) = acked(method, route) {
-                    self.reads.lock().read(c, m);
+                    for id in self.reads.about(host.self_id(), 0, c) {
+                        self.reads.of(id).lock().read(c, m);
+                    }
                 } else if is_bulk_ack(method, route)
                     && let Some(b) = body
                 {
-                    self.reads.lock().bulk_read(b);
+                    self.reads.of(host.self_id()).lock().bulk_read(b);
+                } else if is_interaction(method, route)
+                    && body
+                        .and_then(|b| invocation(b))
+                        .is_some_and(|i| i.sub == SUB)
+                {
+                    let reads = self.reads.of(host.self_id());
+                    let said = mark_all(host, &reads);
+                    *self.kept.lock() = Some(said);
                 }
             }
             Event::Dispatch { name, payload, .. } if name == TIMER_EVENT => {
                 let d = dispatch_data(payload);
-                if d.str_at(&["tag"]) == Some(NEXT)
-                    && let Some(said) = round(host, &self.reads, false)
-                {
-                    host.notify(TITLE, &said);
+                if d.str_at(&["tag"]) == Some(NEXT) {
+                    let reads = self.reads.of(host.self_id());
+                    if let Some(said) = round(host, &reads, false) {
+                        host.notify(TITLE, &said);
+                    }
                 }
             }
             Event::Dispatch { name, payload, .. } => {
-                let me = host.self_ids();
-                self.reads.lock().observe(name, dispatch_data(payload), &me);
+                self.reads
+                    .observe(name, dispatch_data(payload), host.self_id());
             }
             _ => {}
         }
@@ -729,6 +829,13 @@ mod tests {
         );
     }
 
+    /// The reads of the one account a test has.
+    fn only(p: &ReadAllNotificationsButton) -> Shared<Reads> {
+        let all = p.reads.0.lock();
+        assert_eq!(all.len(), 1);
+        all.values().next().unwrap().clone()
+    }
+
     fn tick(p: &ReadAllNotificationsButton, h: &mut Rec) {
         let mut frame = Rec::timer_frame(NEXT);
         p.on_event(
@@ -743,6 +850,39 @@ mod tests {
 
     fn click(p: &ReadAllNotificationsButton, h: &mut Rec) {
         p.on_event(h, Event::Ui(UiEvent::ServerListAction { entry: BUTTON }));
+    }
+
+    /// `/lunacord-phoenix readall` as the client sends it, and the answer shown.
+    fn readall(p: &ReadAllNotificationsButton, h: &mut Rec) -> String {
+        let mut body = j(
+            r#"{"type":2,"data":{"name":"lunacord-phoenix","options":[{"type":1,"name":"readall","options":[]}]}}"#,
+        );
+        p.on_event(
+            h,
+            Event::RestRequest {
+                method: "POST",
+                route: "/interactions",
+                body: Some(&mut body),
+            },
+        );
+        p.command().run(h, &Args { options: vec![] })
+    }
+
+    /// The command's further requests are timers of this plugin, so they come (a subcommand's
+    /// own body runs as `commands`).
+    #[test]
+    fn the_commands_run_starts_in_the_plugin_itself() {
+        let p = ReadAllNotificationsButton::new();
+        assert!(p.wants(&EventKind::RestRequest {
+            method: "POST",
+            route: "/interactions"
+        }));
+        let mut h = Rec::default().answer("POST", "/read-states/ack-bulk", 204, "{}");
+        feed(&p, &mut h, "READY", READY);
+        let unasked = p.command().run(&mut h, &Args { options: vec![] });
+        assert!(h.rest_calls.is_empty(), "not from the command's body");
+        assert!(!unasked.contains("Marked"), "{unasked}");
+        assert_eq!(readall(&p, &mut h), "Marked 1 channels as read.");
     }
 
     fn acked_ids(body: &Val) -> Vec<(String, String)> {
@@ -760,7 +900,7 @@ mod tests {
     }
 
     fn unread_ids(p: &ReadAllNotificationsButton) -> Vec<(u64, u64)> {
-        p.reads
+        only(p)
             .lock()
             .unread()
             .iter()
@@ -780,7 +920,7 @@ mod tests {
         let p = ReadAllNotificationsButton::new();
         let mut h = Rec::default().answer("POST", "/read-states/ack-bulk", 204, "{}");
         feed(&p, &mut h, "READY", READY);
-        let out = p.command().run(&mut h, &Args { options: vec![] });
+        let out = readall(&p, &mut h);
         assert_eq!(out, "Marked 1 channels as read.");
         let body = h.rest_calls[0].1.clone().unwrap();
         assert_eq!(acked_ids(&body), [("10".into(), "500".into())]);
@@ -797,7 +937,7 @@ mod tests {
         assert_eq!(f.str_at(&["d", "channel_id"]), Some("10"));
         assert_eq!(f.str_at(&["d", "message_id"]), Some("500"));
         // Now nothing is left, and no second request goes out.
-        let out = p.command().run(&mut h, &Args { options: vec![] });
+        let out = readall(&p, &mut h);
         assert_eq!(out, "Nothing unread.");
         assert_eq!(h.rest_calls.len(), 1);
     }
@@ -834,6 +974,10 @@ mod tests {
         let mut h = Rec::default().answer("POST", "/read-states/ack-bulk", 204, "{}");
         let mut frame = j(&format!(r#"{{"op":0,"t":"READY","s":1,"d":{READY}}}"#));
         chain.dispatch(&mut h, "READY", &mut frame, &mut Vec::new());
+        let mut body = j(
+            r#"{"type":2,"data":{"name":"lunacord-phoenix","options":[{"type":1,"name":"readall","options":[]}]}}"#,
+        );
+        chain.rest_request(&mut h, "POST", "/interactions", Some(&mut body));
         let out = cmd.run(&mut h, &Args { options: vec![] });
         assert_eq!(out, "Marked 1 channels as read.");
     }
@@ -874,7 +1018,7 @@ mod tests {
         let p = ReadAllNotificationsButton::new();
         let mut h = Rec::default().answer("POST", "/read-states/ack-bulk", 204, "{}");
         feed(&p, &mut h, "READY", PHOENIX_READY);
-        let unread = p.reads.lock().unread();
+        let unread = only(&p).lock().unread();
         let got: Vec<(u64, bool)> = unread.iter().map(|u| (u.channel, u.known)).collect();
         assert_eq!(
             got,
@@ -895,7 +1039,7 @@ mod tests {
         click(&p, &mut h);
         assert_eq!(h.rest_calls.len(), 1);
         assert_eq!(h.dispatched.len(), 5);
-        assert!(p.reads.lock().unread().is_empty());
+        assert!(only(&p).lock().unread().is_empty());
         // A new message in a read channel makes it unread again; one in your own name does not.
         let me = Rec {
             self_id: Some(900_000_000_000_000_001),
@@ -918,6 +1062,31 @@ mod tests {
             unread_ids(&p),
             [(1_100_000_000_000_000_011, 1_300_000_000_000_001_000)]
         );
+    }
+
+    #[test]
+    fn dms_that_come_after_ready_count() {
+        let p = ReadAllNotificationsButton::new();
+        let mut h = Rec::default();
+        feed(
+            &p,
+            &mut h,
+            "READY",
+            r#"{"private_channels":[{"id":"20","type":1,"last_message_id":"50"}],
+                "read_state":{"entries":[{"id":"20","last_message_id":"40"},{"id":"21","last_message_id":"40"}]}}"#,
+        );
+        assert!(p.wants(&EventKind::Dispatch {
+            name: "READY_SUPPLEMENTAL"
+        }));
+        feed(
+            &p,
+            &mut h,
+            "READY_SUPPLEMENTAL",
+            r#"{"lazy_private_channels":[{"id":"21","type":1,"last_message_id":"60"}]}"#,
+        );
+        let mut unread = unread_ids(&p);
+        unread.sort_unstable();
+        assert_eq!(unread, [(20, 50), (21, 60)]);
     }
 
     #[test]
@@ -1159,7 +1328,7 @@ mod tests {
         assert_eq!(h.rest_calls.len(), 3);
         assert_eq!(h.notes.last().unwrap().1, "Marked 5 channels as read.");
         assert_eq!(h.dispatched.len(), 5);
-        assert!(p.reads.lock().run.is_none());
+        assert!(only(&p).lock().run.is_none());
     }
 
     #[test]
@@ -1198,7 +1367,7 @@ mod tests {
             [("10".into(), "9000000000000000000".into())]
         );
         assert_eq!(h.notes.last().unwrap().1, "Marked 1 channels as read.");
-        assert!(p.reads.lock().unread().is_empty(), "11 is not tried again");
+        assert!(only(&p).lock().unread().is_empty(), "11 is not tried again");
     }
 
     #[test]
@@ -1207,11 +1376,11 @@ mod tests {
         let mut h = Rec::default();
         feed(&p, &mut h, "READY", READY);
         // No answer scripted: the 404 is reported and nothing is marked read.
-        let out = p.command().run(&mut h, &Args { options: vec![] });
+        let out = readall(&p, &mut h);
         assert!(out.contains("404"), "{out}");
         assert_eq!(unread_ids(&p).len(), 1);
         assert!(h.dispatched.is_empty());
-        assert!(p.reads.lock().run.is_none(), "a failure ends the run");
+        assert!(only(&p).lock().run.is_none(), "a failure ends the run");
         for junk in [
             r#"null"#,
             r#"{"guilds":"x","read_state":5}"#,
@@ -1279,7 +1448,7 @@ mod tests {
         let p = ReadAllNotificationsButton::new();
         let mut h = Rec::default();
         feed(&p, &mut h, "READY", READY);
-        let reads = p.reads.clone();
+        let reads = only(&p);
 
         let (started_tx, started_rx) = std::sync::mpsc::channel();
         let (go_tx, go_rx) = std::sync::mpsc::channel();
@@ -1295,7 +1464,7 @@ mod tests {
         started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
 
         // The second click, on this thread, while the first is still in flight.
-        let second = mark_all(&mut h, &p.reads);
+        let second = mark_all(&mut h, &only(&p));
         assert_eq!(second, "Already marking channels as read; one moment.");
         assert!(h.rest_calls.is_empty(), "turned away before any request");
 
@@ -1324,5 +1493,50 @@ mod tests {
                 "members":[{"id":"40","user_id":"7"}]}"#,
         );
         assert_eq!(unread_ids(&p), [(40, 50)], "41 is not joined");
+    }
+
+    /// Two accounts in one client, both in server 1: each has read states of its own.
+    #[test]
+    fn a_click_marks_what_its_own_account_has_unread() {
+        let p = ReadAllNotificationsButton::new();
+        let as_account = |id: u64| {
+            let host = Rec {
+                self_id: Some(id),
+                other_accounts: vec![101, 202],
+                ..Rec::default()
+            };
+            host.answer("POST", "/read-states/ack-bulk", 204, "{}")
+        };
+        let (mut first, mut second) = (as_account(101), as_account(202));
+        let ready = |own: &str, read: &str| {
+            format!(
+                r#"{{"guilds":[
+                    {{"id":"1","channels":[{{"id":"10","type":0,"last_message_id":"500"}}]}},
+                    {{"id":"{own}","channels":[{{"id":"{own}0","type":0,"last_message_id":"600"}}]}}],
+                    "read_state":{{"entries":[{{"id":"10","last_message_id":"{read}"}},
+                        {{"id":"{own}0","last_message_id":"1"}}]}}}}"#
+            )
+        };
+        feed(&p, &mut first, "READY", &ready("2", "500"));
+        feed(&p, &mut second, "READY", &ready("3", "400"));
+        let acks = |h: &mut Rec| {
+            click(&p, h);
+            let calls = std::mem::take(&mut h.rest_calls);
+            let bodies = calls.into_iter().filter_map(|(_, body)| body);
+            bodies.flat_map(|b| acked_ids(&b)).collect::<Vec<_>>()
+        };
+        assert_eq!(acks(&mut first), [("20".into(), "600".into())]);
+        let both = [("10".into(), "500".into()), ("30".into(), "600".into())];
+        assert_eq!(acks(&mut second), both, "not marked by the first's click");
+        // The first writes in the shared channel: read for it, unread for the second.
+        let message = r#"{"id":"700","channel_id":"10","guild_id":"1","author":{"id":"101"}}"#;
+        feed(&p, &mut first, "MESSAGE_CREATE", message);
+        assert!(acks(&mut first).is_empty());
+        assert_eq!(acks(&mut second), [("10".into(), "700".into())]);
+        // In-process a dispatch may come under the newest account's name: the server says whose.
+        let message = r#"{"id":"800","channel_id":"20","guild_id":"2","author":{"id":"5"}}"#;
+        feed(&p, &mut second, "MESSAGE_CREATE", message);
+        assert!(acks(&mut second).is_empty());
+        assert_eq!(acks(&mut first), [("20".into(), "800".into())]);
     }
 }

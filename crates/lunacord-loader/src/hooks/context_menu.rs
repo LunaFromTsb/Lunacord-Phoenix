@@ -47,7 +47,7 @@ use crate::hook::{HookError, HookSet};
 use crate::linux::detour::redirect_call;
 use crate::ui::context_menu::{self as layout, ClosureIds, ITEM_MAX};
 use lunacord_core::{MenuKind, MenuWhen};
-use lunacord_plugins::{permissions_viewer, pin_dms};
+use lunacord_plugins::{fake_deafen, permissions_viewer, pin_dms, timezone_db, volume_booster};
 use lunacord_transport::menu::MenuClick;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -82,6 +82,7 @@ macro_rules! sysv_saved {
 }
 
 mod grow;
+mod place;
 
 /// Where a menu's ids come from.
 pub enum IdSource {
@@ -129,28 +130,22 @@ pub struct Records {
 }
 
 /// The record size the 2.0.x server menu's record-to-item pass at `entry` multiplies its Vec's
-/// length by: the immediate of its `imul reg, [records + 0x10], size` among its first bytes (what
-/// `lunacord-sigs` checked against the builder). The records are the second argument: `rdx` on
-/// Windows, `rsi` on Linux.
+/// length by, from its first bytes (what `lunacord-sigs` checked against the builder): in one
+/// `imul`, or as 0x500 on Canary 2.0.102222 in a `lea` and a `shl`. The records are the second
+/// argument: `rdx` on Windows, `rsi` on Linux.
 pub fn record_pass_size(mem: &dyn Memory, entry: usize) -> Option<usize> {
+    use lunacord_sigs::x86::{Register, vec_stride};
     const PROLOGUE: usize = 0x60;
-    /// The ModRM bits of `[records + disp8]`.
-    const RECORDS_DISP8: u8 = if cfg!(target_os = "linux") {
-        0x46
+    let records = if cfg!(target_os = "linux") {
+        Register::RSI
     } else {
-        0x42
+        Register::RDX
     };
     let mut code = [0u8; PROLOGUE];
     if !mem.read(entry, &mut code) {
         return None;
     }
-    // REX.W (any of R/X/B), 69 /r, ModRM mod=01 rm=records (disp8), disp8 0x10, imm32.
-    code.windows(8).find_map(|w| {
-        let rex_w = w[0] & 0xf8 == 0x48;
-        let records = w[2] & 0xc7 == RECORDS_DISP8;
-        (rex_w && w[1] == 0x69 && records && w[3] == 0x10)
-            .then(|| u32::from_le_bytes([w[4], w[5], w[6], w[7]]) as usize)
-    })
+    vec_stride(&code, records)
 }
 
 /// One menu to hook, as absolute addresses in the running client.
@@ -195,6 +190,7 @@ pub struct HideDeleted {
 /// An entry Lunacord made a record for once; kept for the life of the process, because the
 /// client may still hold its label and handler.
 struct Slot {
+    index: usize,
     plugin: String,
     entry: String,
     label: &'static str,
@@ -214,10 +210,7 @@ struct Slot {
 /// of a native one, so without writing it they show that entry's icon (the speaker of "Speak
 /// Message" on 2.0.101321).
 pub struct MenuIcons {
-    /// The icon `u16` in a record.
-    pub field: usize,
-    /// The client's no-icon value.
-    pub none: u16,
+    pub fields: layout::IconFields,
     /// The id of an icon name, `None` for a name the client has no icon of.
     pub id: IconId,
 }
@@ -309,9 +302,58 @@ const MAX_GROUPS: usize = 64;
 static STATE: OnceLock<State> = OnceLock::new();
 /// The build function of the message menu (the old target of the patched `call`).
 static BUILDER: AtomicUsize = AtomicUsize::new(0);
-/// The ids of the last message menu built (0: unknown).
-static CHANNEL: AtomicU64 = AtomicU64::new(0);
-static MESSAGE: AtomicU64 = AtomicU64::new(0);
+thread_local! {
+    // One coherent snapshot from this builder call, never a row render.
+    static BUILD_TARGET: std::cell::Cell<Option<layout::MenuTarget>> = const { std::cell::Cell::new(None) };
+}
+
+/// The client may retain a handler after another message's menu is built.
+/// Give each (action, channel, message) an immutable identity using the same
+/// pinned Rc layout as refresh(). Never recycle a live pointer for a new
+/// target. Rebuilding the same menu each frame allocates nothing here.
+#[derive(Default)]
+struct MessageHandlers(std::collections::BTreeMap<(usize, u64, u64), usize>);
+
+impl MessageHandlers {
+    fn handler(&mut self, rc: usize, index: Option<usize>, click: MenuClick) -> Option<usize> {
+        let MenuClick::Message {
+            channel_id,
+            message_id,
+        } = click
+        else {
+            return Some(rc);
+        };
+        let key = (rc, channel_id, message_id);
+        if let Some(&known) = self.0.get(&key) {
+            return Some(known);
+        }
+        let index = index?;
+        if self.0.len() >= 65536 {
+            return None;
+        }
+        let pinned = Box::leak(Box::new([1u64 << 40, 1 << 40, index as u64, 0]));
+        let addr = pinned.as_ptr() as usize;
+        self.0.insert(key, addr);
+        Some(addr)
+    }
+}
+
+fn handler_for(slot: &Slot, index: Option<usize>, click: MenuClick) -> Option<usize> {
+    let rc = slot.rc;
+    if slot.plugin != lunacord_plugins::translate::ID {
+        return Some(rc);
+    }
+    if !matches!(click, MenuClick::Message { .. }) {
+        return Some(rc);
+    }
+    static HANDLERS: OnceLock<Mutex<MessageHandlers>> = OnceLock::new();
+    HANDLERS
+        .get_or_init(Mutex::default)
+        .lock()
+        .ok()?
+        .handler(rc, index, click)
+}
+
 /// Where this build's message menu build context keeps the channel and message ids
 /// ([`layout::BuildContext`], set by [`prepare`]).
 static CONTEXT_CHANNEL_AT: AtomicUsize = AtomicUsize::new(layout::CONTEXT_CHANNEL);
@@ -462,6 +504,11 @@ const LOG_PANE: u32 = 1 << 22;
 #[cfg_attr(not(windows), allow(dead_code))]
 const LOG_FIRST_DM: u32 = 1 << 23;
 const LOG_TARGET_AT: u32 = 1 << 24;
+const LOG_TRANSLATE_OFFER: u32 = 1 << 25;
+const LOG_TRANSLATE_APPEND: u32 = 1 << 26;
+const LOG_DISMISS_APPEND: u32 = 1 << 27;
+const LOG_HANDLERS_FULL: u32 = 1 << 28;
+const LOG_OWNED: u32 = 1 << 29;
 
 /// How often the entry list is asked for again (plugins turned on or off, a language change).
 const REFRESH: Duration = Duration::from_secs(3);
@@ -626,6 +673,11 @@ pub unsafe fn prepare(
             "the entry record of {item_size:#x} bytes does not fit the hook's buffers"
         )));
     }
+    let Some(item_shape) = layout::RecordShape::item(item_size) else {
+        return Err(HookError::Detour(format!(
+            "the entry records are {item_size:#x} bytes, a size no build was read with"
+        )));
+    };
     let vtable: &'static [usize; 6] = Box::leak(Box::new([
         noop_drop as *const () as usize,
         16, // size of the value: the slot index and a spare word
@@ -687,7 +739,7 @@ pub unsafe fn prepare(
                 continue;
             }
         };
-        let mut shape = layout::RecordShape::ITEM.sized(item_size);
+        let mut shape = item_shape;
         let mut dispatched = false;
         let closure = match t.ids {
             IdSource::BuildCall(site, context) => {
@@ -773,8 +825,8 @@ pub unsafe fn prepare(
     if grows {
         grow::GROW_SIZE.store(item_size, Ordering::Release);
     }
-    let icons = icons.filter(|i| i.field.checked_add(2).is_some_and(|end| end <= item_size));
-    let group_shape = submenu_shape(item_size, icons.as_ref().map(|i| i.field), &log);
+    let icons = icons.filter(|i| i.fields.inside(&(0..item_size)));
+    let group_shape = submenu_shape(item_size, icons.as_ref().map(|i| i.fields), &log);
     let state = State {
         sink,
         log,
@@ -925,7 +977,7 @@ pub unsafe fn prepare(
 /// line saying why) leaves Lunacord Phoenix's entries flat, as before.
 fn submenu_shape(
     item_size: usize,
-    icon: Option<usize>,
+    icon: Option<layout::IconFields>,
     log: &LogFn,
 ) -> Option<layout::SubmenuShape> {
     let found = crate::structural::layouts().map(|l| &l.menu_submenu);
@@ -1015,6 +1067,7 @@ fn refresh() {
                     _ => None,
                 };
                 let s = Arc::new(Slot {
+                    index,
                     plugin: item.plugin,
                     entry: item.entry,
                     label: Box::leak(item.label.into_boxed_str()),
@@ -1061,8 +1114,9 @@ unsafe extern "C" fn build_entry() {
 }
 
 #[cfg(windows)]
-/// The detour on the user menu's builder: keeps the user's id (`rdx`) and the server's (`r9`),
-/// then runs the builder with every argument register as it came.
+/// The detour on the user menu's builder: keeps the user's id (`rdx`) and the server's (`r9`)
+/// and whether its options (the fifth argument) say it is a voice row's, then runs the builder
+/// with every argument register as it came.
 #[unsafe(naked)]
 unsafe extern "C" fn user_entry() {
     std::arch::naked_asm!(
@@ -1073,6 +1127,8 @@ unsafe extern "C" fn user_entry() {
         "sub rsp, 0x28",
         "mov rcx, rdx",
         "mov rdx, r9",
+        // The fifth argument, the menu's options (see `dm_inline_entry`).
+        "mov r8, qword ptr [rsp + 0x70]",
         "call {hook}",
         "add rsp, 0x28",
         "pop r9",
@@ -1133,12 +1189,13 @@ unsafe extern "C" fn build_entry() {
     );
 }
 
-/// Linux: the user menu's builder takes the user's id in `rsi` and the server's in `rcx`.
+/// Linux: the user menu's builder takes the user's id in `rsi`, the server's in `rcx` and its
+/// options in `r8`.
 #[cfg(target_os = "linux")]
 #[unsafe(naked)]
 unsafe extern "C" fn user_entry() {
     std::arch::naked_asm!(
-        sysv_saved!("mov rdi, rsi", "mov rsi, rcx"; "{hook}"),
+        sysv_saved!("mov rdi, rsi", "mov rsi, rcx", "mov rdx, r8"; "{hook}"),
         "jmp qword ptr [rip + {original}]",
         hook = sym on_user,
         original = sym USER_ORIGINAL,
@@ -1164,7 +1221,111 @@ unsafe extern "C" fn dispatch_entry() {
     );
 }
 
-/// The longest element id compared with Lunacord's (theirs are shorter than an inline id).
+/// Saves the AAPCS64 argument registers (`x0`..`x8`, `q0`..`q7`) and the frame around a call of
+/// `$hook` with `$setup` moving its arguments in, then leaves them as they came, the hook's `x0`
+/// kept in `x9` (a scratch register no argument uses). `0xe0` bytes keep `sp` 16-byte aligned;
+/// the caller's stack arguments stay where they were.
+#[cfg(target_os = "macos")]
+macro_rules! aapcs_saved {
+    ($($setup:literal),*; $hook:literal) => {
+        concat!(
+            "stp x29, x30, [sp, #-0xe0]!\n", "mov x29, sp\n",
+            "stp x0, x1, [sp, #0x10]\n", "stp x2, x3, [sp, #0x20]\n",
+            "stp x4, x5, [sp, #0x30]\n", "stp x6, x7, [sp, #0x40]\n",
+            "str x8, [sp, #0x50]\n",
+            "stp q0, q1, [sp, #0x60]\n", "stp q2, q3, [sp, #0x80]\n",
+            "stp q4, q5, [sp, #0xa0]\n", "stp q6, q7, [sp, #0xc0]\n",
+            $($setup, "\n",)*
+            "bl ", $hook, "\n",
+            "mov x9, x0\n",
+            "ldp q0, q1, [sp, #0x60]\n", "ldp q2, q3, [sp, #0x80]\n",
+            "ldp q4, q5, [sp, #0xa0]\n", "ldp q6, q7, [sp, #0xc0]\n",
+            "ldr x8, [sp, #0x50]\n",
+            "ldp x0, x1, [sp, #0x10]\n", "ldp x2, x3, [sp, #0x20]\n",
+            "ldp x4, x5, [sp, #0x30]\n", "ldp x6, x7, [sp, #0x40]\n",
+            "ldp x29, x30, [sp], #0xe0\n",
+        )
+    };
+}
+
+/// Jumps to the function whose address `$slot` (a `sym`) holds, through `x16`.
+#[cfg(target_os = "macos")]
+macro_rules! aapcs_jump {
+    ($slot:literal) => {
+        concat!(
+            "adrp x16, ",
+            $slot,
+            "@PAGE\n",
+            "ldr x16, [x16, ",
+            $slot,
+            "@PAGEOFF]\n",
+            "br x16\n",
+        )
+    };
+}
+
+/// macOS arm64: the message menu's build function itself is detoured (a `bl` reaches only
+/// ±128 MiB, so the call is not redirected as on Windows and Linux). It returns its `Vec` through
+/// `x8`; the context comes in `x0` and the weak pair in `x1` (2.0.101321).
+#[cfg(target_os = "macos")]
+#[unsafe(naked)]
+unsafe extern "C" fn build_entry() {
+    std::arch::naked_asm!(
+        aapcs_saved!(; "{hook}"),
+        aapcs_jump!("{builder}"),
+        hook = sym on_build,
+        builder = sym BUILDER,
+    );
+}
+
+/// macOS arm64: the user menu's builder takes the user's id in `x0` and the server's in `x2`
+/// (its return slot in `x8`).
+#[cfg(target_os = "macos")]
+#[unsafe(naked)]
+unsafe extern "C" fn user_entry() {
+    std::arch::naked_asm!(
+        aapcs_saved!("mov x1, x2", "mov x2, xzr"; "{hook}"),
+        aapcs_jump!("{original}"),
+        hook = sym on_user,
+        original = sym USER_ORIGINAL,
+    );
+}
+
+/// macOS arm64: the server menu's id dispatcher takes the server's id in `x3` and the element id
+/// in `x4` (pointer) and `x5` (length); `w0 = 0xff` answers "nothing to do".
+#[cfg(target_os = "macos")]
+#[unsafe(naked)]
+unsafe extern "C" fn dispatch_entry() {
+    std::arch::naked_asm!(
+        aapcs_saved!("mov x0, x4", "mov x1, x5", "mov x2, x3"; "{hook}"),
+        "cbnz w9, 2f",
+        aapcs_jump!("{original}"),
+        "2:",
+        "mov w0, #0xff",
+        "ret",
+        hook = sym on_dispatch,
+        original = sym DISPATCH_ORIGINAL,
+    );
+}
+
+/// macOS arm64: the submenu builder returns its `Vec` through `x8` and takes the opening record's
+/// element id in `x2` (pointer) and `x3` (length).
+#[cfg(target_os = "macos")]
+#[unsafe(naked)]
+unsafe extern "C" fn submenu_entry() {
+    std::arch::naked_asm!(
+        aapcs_saved!("mov x0, x8", "mov x1, x2", "mov x2, x3"; "{hook}"),
+        "cbnz w9, 2f",
+        aapcs_jump!("{original}"),
+        "2:",
+        "mov x0, x8",
+        "ret",
+        hook = sym on_submenu,
+        original = sym SUBMENU_ORIGINAL,
+    );
+}
+
+/// The longest element id compared with Lunacord Phoenix's (theirs are shorter than an inline id).
 const DISPATCH_ID_MAX: usize = 64;
 
 /// Whether the id at `id_ptr` (`id_len` bytes) is one of Lunacord's server menu entries; when it
@@ -1554,7 +1715,62 @@ fn insert_record(state: &State, vec: usize) {
     }
 }
 
-extern "C" fn on_user(user: u64, guild: u64) {
+/// The offset of the byte that says so in a user menu's options, plus one ([`know_voice_menus`]);
+/// 0: not known on this build.
+static VOICE_MENU_AT: AtomicUsize = AtomicUsize::new(0);
+/// The offset of the word that says the options name a voice channel, plus one
+/// ([`know_voice_channels`]); 0: not known on this build.
+static VOICE_CHANNEL_AT: AtomicUsize = AtomicUsize::new(0);
+/// The user menu built last is a voice row's.
+static VOICE_MENU: AtomicBool = AtomicBool::new(false);
+
+/// The options of the user menu's builder (its fifth argument) say at `+at` whether the menu is a
+/// voice row's (`lunacord_sigs::table::voice::voice_menu`).
+pub fn know_voice_menus(at: usize) {
+    VOICE_MENU_AT.store(at + 1, Ordering::Relaxed);
+}
+
+/// The options of the user menu's builder name a voice channel when the word at `+at` is 1, its id
+/// the next word: how a row of Discord's new channel list says it is a voice row's
+/// (`lunacord_sigs::table::voice::voice_menu_channel`).
+pub fn know_voice_channels(at: usize) {
+    VOICE_CHANNEL_AT.store(at + 1, Ordering::Relaxed);
+}
+
+/// Whether the `options` a user menu is built with name a voice channel; `known` is
+/// [`VOICE_CHANNEL_AT`].
+fn names_voice_channel(mem: &dyn Memory, options: usize, known: usize) -> bool {
+    let word = |at: usize| mem.word(options.checked_add(at)?);
+    options != 0
+        && known
+            .checked_sub(1)
+            .is_some_and(|at| word(at) == Some(1) && word(at + 8).is_some_and(|id| id != 0))
+}
+
+/// Whether the `options` a user menu is built with say it is a voice row's; `known` is
+/// [`VOICE_MENU_AT`].
+fn is_voice_menu(mem: &dyn Memory, options: usize, known: usize) -> bool {
+    let mut byte = [0u8];
+    options != 0
+        && known
+            .checked_sub(1)
+            .and_then(|at| options.checked_add(at))
+            .is_some_and(|at| mem.read(at, &mut byte))
+        && byte[0] == 1
+}
+
+/// Whether the open user menu is a voice row's.
+pub(super) fn voice_menu_open() -> bool {
+    VOICE_MENU.load(Ordering::Relaxed)
+}
+
+/// Whether FakeDeafen's entry for your own voice row goes in the user menu of `user`: a voice
+/// row's (`voice`), of your account in the call.
+fn own_voice_row(user: u64, voice: bool, own: Option<fake_deafen::OwnVoice>) -> bool {
+    voice && own.is_some_and(|own| own.user == user)
+}
+
+extern "C" fn on_user(user: u64, guild: u64, options: usize) {
     count_call(CALL_USER);
     let Some(state) = STATE.get() else { return };
     state.breaker.guard(
@@ -1562,6 +1778,18 @@ extern "C" fn on_user(user: u64, guild: u64) {
         || (),
         || {
             remember_user(user, guild);
+            VOICE_MENU.store(
+                is_voice_menu(
+                    &ProcessMemory,
+                    options,
+                    VOICE_MENU_AT.load(Ordering::Relaxed),
+                ) || names_voice_channel(
+                    &ProcessMemory,
+                    options,
+                    VOICE_CHANNEL_AT.load(Ordering::Relaxed),
+                ),
+                Ordering::Relaxed,
+            );
             note_user_built();
             DM_CHANNEL.store(0, Ordering::Relaxed);
             // A user menu, not a DM row's: where one function builds both (Canary 2.0.102037), a
@@ -1612,6 +1840,7 @@ extern "C" fn on_dm(user: u64, channel: u64) {
         || (),
         || {
             remember_user(user, 0);
+            VOICE_MENU.store(false, Ordering::Relaxed);
             note_user_built();
             let channel = if layout::plausible_user_id(channel) {
                 channel
@@ -1768,6 +1997,10 @@ fn remember_user(user: u64, guild: u64) {
 extern "C" fn on_build(ctx: usize, pair: usize) {
     count_call(CALL_BUILD);
     let Some(state) = STATE.get() else { return };
+    BUILD_TARGET.set(None);
+    if let Ok(mut current) = state.current.lock() {
+        current[kind_index(MenuKind::Message)] = None;
+    }
     state.breaker.guard(
         &state.log,
         || (),
@@ -1782,7 +2015,6 @@ extern "C" fn on_build(ctx: usize, pair: usize) {
                 message: CONTEXT_MESSAGE_AT.load(Ordering::Relaxed),
             };
             let target = layout::read_target(ctx, first, |a| ProcessMemory.word(a));
-            let (c, m) = target.map_or((0, 0), |(t, _)| (t.channel_id, t.message_id));
             match target {
                 None => once(state, LOG_NO_TARGET, || {
                     format!(
@@ -1803,8 +2035,7 @@ extern "C" fn on_build(ctx: usize, pair: usize) {
                     )
                 }),
             }
-            CHANNEL.store(c, Ordering::Relaxed);
-            MESSAGE.store(m, Ordering::Relaxed);
+            BUILD_TARGET.set(target.map(|(target, _)|target));
             // The build call's third argument holds the chat pane's weak handle, which the
             // reply and edit commands of MessageClickActions need (2.4.18).
             if crate::hooks::message_command::shared().offer_pair(&ProcessMemory, pair) {
@@ -1817,13 +2048,16 @@ extern "C" fn on_build(ctx: usize, pair: usize) {
 }
 
 /// Sends the message menu's build call at `site` through [`build_entry`]; returns where
-/// [`build_entry`] goes on to (the build function, or its relocated opening).
+/// [`build_entry`] goes on to (the build function, or its relocated opening). [`BUILDER`] is set
+/// first: the call is live from the moment it is redirected, and a right click then would jump
+/// to 0.
 ///
 /// # Safety
 /// `site` must be the call of the message menu's build function in the client's code.
 #[cfg(not(target_os = "macos"))]
 unsafe fn hook_build(_set: &mut HookSet, site: usize, entry: usize) -> Result<usize, HookError> {
     note_site("message menu build call", site);
+    BUILDER.store(build_target(site)?, Ordering::Release);
     // SAFETY: forwarded from the caller's contract.
     unsafe { redirect_call(site, entry) }
 }
@@ -1855,17 +2089,28 @@ unsafe fn hook_build(set: &mut HookSet, site: usize, entry: usize) -> Result<usi
 /// build function in the client's code, whose opening the detour engine can relocate.
 #[cfg(not(target_os = "macos"))]
 unsafe fn hook_builder(set: &mut HookSet, site: usize, entry: usize) -> Result<usize, HookError> {
-    let builder = [5, 6]
-        .into_iter()
-        .find_map(|len| called_before(&ProcessMemory, site + len))
-        .ok_or_else(|| {
-            HookError::Detour(format!("the build call at {site:#x} is not a call to read"))
-        })?;
+    let builder = build_target(site)?;
     // SAFETY: forwarded from the caller's contract; `entry` ([`grow::build_entry_after`]) passes
     // every argument register and eight stack words on to the original.
     let hook = unsafe { set.add(builder as *const (), entry as *const ()) }?;
     note_site("message menu builder", builder);
     Ok(hook.original() as usize)
+}
+
+/// The function the call at `site` (`call rel32`, or `call [rip + slot]` on Linux) enters now.
+#[cfg(not(target_os = "macos"))]
+fn build_target(site: usize) -> Result<usize, HookError> {
+    // Told by the opcode at `site`: bytes before a call may look like one too.
+    let mut opcode = [0u8; 1];
+    let len = match ProcessMemory.read(site, &mut opcode).then_some(opcode) {
+        Some([0xE8]) => Some(5),
+        Some([0xFF]) => Some(6),
+        _ => None,
+    };
+    len.and_then(|len| called_before(&ProcessMemory, site + len))
+        .ok_or_else(|| {
+            HookError::Detour(format!("the build call at {site:#x} is not a call to read"))
+        })
 }
 
 /// macOS arm64: [`hook_build`] already detours the build function.
@@ -2126,7 +2371,7 @@ fn hide_deleted(state: &State, helper: usize, vec: usize, ret: usize) -> bool {
     let Some((index, hide)) = state.hide else {
         return false;
     };
-    let message = MESSAGE.load(Ordering::Relaxed);
+    let message = BUILD_TARGET.get().map_or(0, |t| t.message_id);
     if helper != index || message == 0 || !(hide.deleted)(message) || !in_builder(ret) {
         return false;
     }
@@ -2200,13 +2445,10 @@ fn click_of(menu: &Menu, template: &[u8]) -> Option<MenuClick> {
         });
     }
     let Some(offsets) = &menu.closure else {
-        let (c, m) = (
-            CHANNEL.load(Ordering::Relaxed),
-            MESSAGE.load(Ordering::Relaxed),
-        );
-        return (c != 0 && m != 0).then_some(MenuClick::Message {
-            channel_id: c,
-            message_id: m,
+        let target = BUILD_TARGET.get()?;
+        return Some(MenuClick::Message {
+            channel_id: target.channel_id,
+            message_id: target.message_id,
         });
     };
     let rc = usize::from_le_bytes(
@@ -2235,15 +2477,35 @@ fn click_of(menu: &Menu, template: &[u8]) -> Option<MenuClick> {
 /// Whether `slot` belongs in the menu of `click`: PinDMs shows the lines of
 /// `pin_dms::menu_lines` (Vencord's "Pin DMs" submenu: one where `grouped`, the build's
 /// Submenu record known, flat and shorter otherwise),
-/// PermissionsViewer's user entry needs a server (Vencord adds it only with a `guildId`), and
+/// PermissionsViewer's user entry needs a server (Vencord adds it only with a `guildId`),
+/// ExportMessages' user entry is for a DM, so it needs no server,
+/// FakeDeafen's is only in your own voice row's menu ([`own_voice_row`]), and
 /// some entries fit only some messages or channels ([`super::menu_gate`]), and a message entry may
 /// declare a condition ([`MenuWhen`]).
 fn offered(slot: &Slot, click: &MenuClick, grouped: bool) -> bool {
     let target = match click {
         MenuClick::Message { message_id, .. } => Some(*message_id),
         MenuClick::Channel { channel_id, .. } => Some(*channel_id),
+        MenuClick::User {
+            user_id,
+            guild_id,
+            channel_id,
+        } => lunacord_plugins::menu_gate::user_target(
+            &slot.plugin,
+            &slot.entry,
+            *user_id,
+            *guild_id,
+            *channel_id,
+        ),
         _ => None,
     };
+    if let MenuClick::Message { message_id, .. } = click
+        && slot.plugin == lunacord_plugins::translate::ID
+        && (lunacord_plugins::message_logger::shared_marks().is_deleted(*message_id)
+            || !lunacord_plugins::translate::shared_translations().offers(&slot.entry, *message_id))
+    {
+        return false;
+    }
     // Only a message menu has conditions ([`MenuWhen`]).
     let when = match click {
         MenuClick::Message { .. } => slot.when,
@@ -2257,6 +2519,20 @@ fn offered(slot: &Slot, click: &MenuClick, grouped: bool) -> bool {
     match click {
         MenuClick::User { guild_id: None, .. } if slot.plugin == permissions_viewer::PLUGIN_ID => {
             false
+        }
+        // Vencord has "View Banner" in a server's menu only; the profile's banner runs this entry.
+        MenuClick::User { .. }
+            if slot.plugin == lunacord_plugins::view_icons::PLUGIN_ID
+                && slot.entry == lunacord_plugins::view_icons::MENU_BANNER =>
+        {
+            false
+        }
+        // ExportMessages' user entry is for a DM's menu; a server's channels have their own.
+        MenuClick::User {
+            guild_id: Some(_), ..
+        } if slot.plugin == lunacord_plugins::export_messages::PLUGIN_ID => false,
+        MenuClick::User { user_id, .. } if slot.plugin == fake_deafen::PLUGIN_ID => {
+            own_voice_row(*user_id, voice_menu_open(), fake_deafen::own_voice())
         }
         MenuClick::User {
             user_id,
@@ -2279,6 +2555,22 @@ fn offered(slot: &Slot, click: &MenuClick, grouped: bool) -> bool {
             )
         }
         _ => true,
+    }
+}
+
+/// What `slot`'s entry says in the menu of `click`: its own label, except TimezoneDB's, which has
+/// the user's local time in it, and VolumeBooster's, which have their volume. `None` leaves the entry out.
+fn label_for(slot: &Slot, click: &MenuClick) -> Option<&'static str> {
+    match *click {
+        MenuClick::User { user_id, .. }
+            if slot.plugin == timezone_db::PLUGIN_ID && slot.entry == timezone_db::MENU_TIME =>
+        {
+            super::user_time::label(slot.label, user_id)
+        }
+        MenuClick::User { user_id, .. } if slot.plugin == volume_booster::PLUGIN_ID => {
+            super::user_volume::label(&slot.entry, slot.label, user_id, voice_menu_open())
+        }
+        _ => Some(slot.label),
     }
 }
 
@@ -2340,7 +2632,23 @@ fn append(state: &State, menu: &Menu, vec: usize) {
     append_from(state, menu, vec, None);
 }
 
-/// Appends Lunacord's entries to `vec`, each a copy of the record at `template_at` (the anchor),
+// Grow builds have no separator push helper. Require the known Action ABI and
+// two instances of the payload-free variant in the finished native vector.
+// Never clone the uninitialised payload or use an empty element id as proof.
+fn section_boundary(tags: &[usize], anchor: usize, size: usize) -> Option<(Vec<u8>, bool)> {
+    let tag = lunacord_sigs::layout::MENU_ITEM_SEPARATOR_TAG;
+    if !matches!(size, 0x220 | 0x270)
+        || tags.get(anchor) != Some(&2)
+        || tags.iter().filter(|&&t| t == tag as usize).count() < 2
+    {
+        return None;
+    }
+    let mut record = vec![0; size];
+    record[..8].copy_from_slice(&tag.to_le_bytes());
+    Some((record, tags.get(anchor + 1) == Some(&(tag as usize))))
+}
+
+/// Appends Lunacord Phoenix's entries to `vec`, each a copy of the record at `template_at` (the anchor),
 /// or of the last record when `None`, so they take its row height and layout.
 fn append_from(state: &State, menu: &Menu, vec: usize, template_at: Option<usize>) {
     if already_appended(state, &menu.shape, vec) {
@@ -2422,6 +2730,15 @@ fn append_from(state: &State, menu: &Menu, vec: usize, template_at: Option<usize
     } else {
         template
     };
+    // A copy of a record that owns memory would free it a second time.
+    if !shape.copyable(look) {
+        return once(state, LOG_OWNED, || {
+            format!(
+                "context menu: the {} menu's copied entry holds a field Lunacord Phoenix cannot copy; its Lunacord Phoenix entries are left out",
+                menu.kind.name()
+            )
+        });
+    }
     if shown.iter().any(|s| s.plugin == pin_dms::PLUGIN_ID) {
         log_pin_menu(state, &click);
     }
@@ -2462,12 +2779,24 @@ fn append_from(state: &State, menu: &Menu, vec: usize, template_at: Option<usize
             )
         });
     }
-    let entries: Vec<&Arc<Slot>> = shown
+    let (entries, labels): (Vec<&Arc<Slot>>, Vec<&'static str>) = shown
         .iter()
         .filter(|s| !menu.dispatched && s.menu == menu.kind && offered(s, &click, sub.is_some()))
-        .collect();
+        .filter_map(|s| Some((s, label_for(s, &click)?)))
+        .unzip();
+    let action = entries
+        .iter()
+        .find(|s| s.plugin == lunacord_plugins::translate::ID && s.menu == MenuKind::Message);
+    if let Some(slot) = action {
+        once(state, LOG_TRANSLATE_OFFER, || {
+            if slot.icon.is_some() {
+                "translate: menu action prepared with icon".into()
+            } else {
+                "translate: menu action prepared without icon".into()
+            }
+        });
+    }
     let rows = if sub.is_some() {
-        let labels: Vec<&'static str> = entries.iter().map(|s| s.label).collect();
         layout::rows(&labels)
     } else {
         (0..entries.len()).map(layout::Row::Entry).collect()
@@ -2479,15 +2808,37 @@ fn append_from(state: &State, menu: &Menu, vec: usize, template_at: Option<usize
     {
         looks[kind_index(menu.kind)] = Some(look.to_vec());
     }
-    for row in rows {
+    let boundary = if action.is_some() && template_at.is_some() && len <= 128 {
+        let tags: Option<Vec<_>> = (0..len)
+            .map(|i| mem.word(ptr.checked_add(i.checked_mul(size)?)?))
+            .collect();
+        tags.and_then(|tags| section_boundary(&tags, at, size))
+    } else {
+        None
+    };
+    let count = rows.len();
+    for (index, row) in rows.into_iter().enumerate() {
         let records = match row {
-            layout::Row::Entry(i) => vec![entry_record(
-                state,
-                menu,
-                look,
-                entries[i],
-                entries[i].label,
-            )],
+            layout::Row::Entry(i) => {
+                let Some(record) = entry_record(state, menu, look, entries[i], labels[i], click)
+                else {
+                    continue;
+                };
+                if let Some((separator, next)) = &boundary
+                    && entries[i].plugin == lunacord_plugins::translate::ID
+                {
+                    let mut group = vec![separator.clone(), record];
+                    if index + 1 < count || !next {
+                        group.push(separator.clone());
+                    }
+                    once(state, 1 << 29, || {
+                        "translate: native section prepared".into()
+                    });
+                    group
+                } else {
+                    vec![record]
+                }
+            }
             layout::Row::Submenu {
                 group,
                 entries: items,
@@ -2498,7 +2849,9 @@ fn append_from(state: &State, menu: &Menu, vec: usize, template_at: Option<usize
                     // No row (too many groups): the group's entries flat, as before.
                     None => items
                         .iter()
-                        .map(|&i| entry_record(state, menu, look, entries[i], entries[i].label))
+                        .filter_map(|&i| {
+                            entry_record(state, menu, look, entries[i], labels[i], click)
+                        })
                         .collect(),
                 }
             }
@@ -2507,6 +2860,35 @@ fn append_from(state: &State, menu: &Menu, vec: usize, template_at: Option<usize
             // SAFETY: see above; `record` is a complete record of the menu's size for the call.
             unsafe { push(vec, record.as_ptr()) };
             n += 1;
+        }
+    }
+    if let Some(slot) = action
+        && LOGGED.load(Ordering::Relaxed)
+            & (if slot.entry == lunacord_plugins::translate::MENU_DISMISS {
+                LOG_DISMISS_APPEND
+            } else {
+                LOG_TRANSLATE_APPEND
+            })
+            == 0
+        && let (Some(base), Some(after)) = (mem.word(vec + 8), mem.word(vec + 0x10))
+        && after > len
+        && after <= len.saturating_add(n)
+        && (len..after).any(|i| {
+            let mut record = [0u8; ITEM_MAX];
+            i.checked_mul(size)
+                .and_then(|offset| base.checked_add(offset))
+                .is_some_and(|at| mem.read(at, &mut record[..size]))
+                && shape.id_of(&record[..size]) == Some(layout::element_id(slot.index).as_str())
+        })
+    {
+        if slot.entry == lunacord_plugins::translate::MENU_DISMISS {
+            once(state, LOG_DISMISS_APPEND, || {
+                "translate: dismiss record appended".into()
+            });
+        } else {
+            once(state, LOG_TRANSLATE_APPEND, || {
+                "translate: translate record appended".into()
+            });
         }
     }
     if menu.appends_said.fetch_add(1, Ordering::Relaxed) < APPENDS_SAID {
@@ -2565,10 +2947,17 @@ fn entry_record(
     look: &[u8],
     slot: &Slot,
     label: &'static str,
-) -> Vec<u8> {
+    click: MenuClick,
+) -> Option<Vec<u8>> {
+    let Some(rc) = handler_for(slot, Some(slot.index), click) else {
+        once(state, LOG_HANDLERS_FULL, || {
+            "message menu: handler capacity reached".into()
+        });
+        return None;
+    };
     let mut record = menu.shape.build(
         look,
-        (slot.rc, state.vtable),
+        (rc, state.vtable),
         label.as_ptr() as usize,
         label.len(),
         &slot.id,
@@ -2576,9 +2965,9 @@ fn entry_record(
     if !menu.dispatched
         && let Some(icons) = &state.icons
     {
-        layout::write_icon(&mut record, icons.field, slot.icon.unwrap_or(icons.none));
+        icons.fields.write(&mut record, slot.icon);
     }
-    record
+    Some(record)
 }
 
 /// The submenu row of the group `name` in a `kind` menu: a Submenu record made from `look` (a
@@ -2622,7 +3011,6 @@ fn group_row(
             }
         }
     };
-    let icon = state.icons.as_ref().map(|i| icon.unwrap_or(i.none));
     let record = shape.build(
         look,
         (group.rc, state.group_vtable),
@@ -2717,7 +3105,9 @@ fn fill_group(state: &State, out: usize, value: usize) {
     let push: unsafe extern "C" fn(usize, *const u8) = unsafe { std::mem::transmute(menu.append) };
     let mut n = 0;
     for (slot, own) in items.iter().take(layout::SUBMENU_MAX) {
-        let record = entry_record(state, menu, &look, slot, own);
+        let Some(record) = entry_record(state, menu, &look, slot, own, click) else {
+            continue;
+        };
         // SAFETY: see above; `record` is a complete record of the menu's size.
         unsafe { push(out, record.as_ptr()) };
         n += 1;
@@ -2763,8 +3153,8 @@ extern "C" fn on_click(value: *const u64, _event: usize, window: usize, app: usi
         &state.log,
         || (),
         || {
-            // SAFETY: the client calls this with `self` = the value of an `RcBox` Lunacord made in
-            // `refresh` (leaked, so always valid); its first word is the slot index.
+            // SAFETY: the client supplies the value of our pinned handler RcBox.
+            // Both refresh and MessageHandlers store the slot index first.
             let index = unsafe { *value } as usize;
             let slot = {
                 let slots = state.slots.lock().unwrap_or_else(|e| e.into_inner());
@@ -2784,7 +3174,15 @@ extern "C" fn on_click(value: *const u64, _event: usize, window: usize, app: usi
                     "context menu: a click without the menu's ids; not sent".into()
                 });
             };
-            // PinDMs: the pin applies to Lunacord's own pins here, so the client's next draw of
+            if slot.menu == MenuKind::Message
+                && slot.plugin == lunacord_plugins::translate::ID
+                && handler_for(&slot, None, click).and_then(|rc| rc.checked_add(16))
+                    != Some(value as usize)
+            {
+                (state.log)("message menu: stale callback ignored");
+                return;
+            }
+            // PinDMs: the pin applies to Lunacord Phoenix's own pins here, so the client's next draw of
             // the DM list has it; the plugin (in the proxy) writes the store a moment later.
             // Nothing of the client's is touched from this handler (it crashed, 2026-12-10).
             if let MenuClick::User {
@@ -2797,18 +3195,36 @@ extern "C" fn on_click(value: *const u64, _event: usize, window: usize, app: usi
                 pin_dms::shared_pins().click_now(&slot.entry, user_id, guild_id, channel_id);
             }
             let sink = state.sink.clone();
-            if slot.plugin == "translate"
-                && slot.entry == "translate"
+            if slot.plugin == lunacord_plugins::translate::ID
+                && matches!(
+                    slot.entry.as_str(),
+                    lunacord_plugins::translate::MENU_TRANSLATE
+                        | lunacord_plugins::translate::MENU_DISMISS
+                )
                 && let MenuClick::Message { message_id, .. } = click
             {
+                (state.log)("translate: native message menu clicked");
                 // The translation is drawn under this row: wake it now and while the answer is
                 // on its way (P.96).
                 // SAFETY: a click runs on the UI thread with the client's own app, outside a draw.
-                unsafe { crate::hooks::row_ui::wake_row(app, message_id) };
+                unsafe {
+                    crate::hooks::row_ui::wake_row(
+                        window,
+                        app,
+                        message_id,
+                        slot.entry == lunacord_plugins::translate::MENU_DISMISS,
+                    )
+                };
             }
             let _ = std::thread::Builder::new()
                 .name("lunacord-menu-click".into())
-                .spawn(move || sink.click(&slot.plugin, &slot.entry, click));
+                .spawn(move || {
+                    sink.click(&slot.plugin, &slot.entry, click);
+                    // Its label says what the next click does.
+                    if slot.plugin == fake_deafen::PLUGIN_ID {
+                        refresh();
+                    }
+                });
             // The plugin may open a modal on that thread: watch the next frames for it.
             // SAFETY: a click handler runs on the client's UI thread, outside a draw, with its
             // own window.
@@ -3018,6 +3434,21 @@ mod tests {
         code[12] = 0x51;
         assert_eq!(record_pass_size(&Code(code), 0x1000), None);
         assert_eq!(record_pass_size(&Code(vec![0; 8]), 0x1000), None);
+        // Canary 2.0.102222: `mov r9, [rdx + 8]; mov rdx, [rdx + 0x10]; lea r10, [rdx + rdx*4];
+        // shl r10, 8; add r10, r9`, Linux: the same from `rsi`.
+        let mut code = if cfg!(target_os = "linux") {
+            vec![
+                0x48, 0x8b, 0x7e, 0x08, 0x48, 0x8b, 0x76, 0x10, 0x4c, 0x8d, 0x04, 0xb6, 0x49, 0xc1,
+                0xe0, 0x08, 0x49, 0x01, 0xf8,
+            ]
+        } else {
+            vec![
+                0x4c, 0x8b, 0x4a, 0x08, 0x48, 0x8b, 0x52, 0x10, 0x4c, 0x8d, 0x14, 0x92, 0x49, 0xc1,
+                0xe2, 0x08, 0x4d, 0x01, 0xca,
+            ]
+        };
+        code.resize(0x60, 0xcc);
+        assert_eq!(record_pass_size(&Code(code), 0x1000), Some(0x500));
     }
 
     fn user_menu() -> Menu {
@@ -3037,8 +3468,131 @@ mod tests {
     }
 
     #[test]
-    fn the_permissions_entry_of_a_user_menu_needs_a_server() {
+    fn a_voice_rows_menu_is_told_by_the_known_byte_of_its_options() {
+        let voice = |byte: u8, known| {
+            let mut options = [0u8; 0xc0];
+            options[0xb6] = byte;
+            let options = std::hint::black_box(options);
+            is_voice_menu(&ProcessMemory, options.as_ptr() as usize, known)
+        };
+        assert!(voice(1, 0xb7));
+        assert!(!voice(0, 0xb7));
+        assert!(!voice(0x40, 0xb7), "not a bool");
+        assert!(!voice(1, 0), "not known on this build");
+        assert!(!is_voice_menu(&ProcessMemory, 0, 0xb7));
+    }
+
+    #[test]
+    fn a_voice_rows_menu_is_told_by_the_channel_its_options_name() {
+        let names = |tag: usize, id: usize, known| {
+            let mut options = [0usize; 0x18];
+            (options[14], options[15]) = (tag, id);
+            let options = std::hint::black_box(options);
+            names_voice_channel(&ProcessMemory, options.as_ptr() as usize, known)
+        };
+        assert!(names(1, 77, 0x71));
+        assert!(!names(0, 77, 0x71), "no channel");
+        assert!(!names(1, 0, 0x71));
+        assert!(!names(1, 77, 0), "not known on this build");
+        assert!(!names_voice_channel(&ProcessMemory, 0, 0x71));
+    }
+
+    #[test]
+    fn the_fake_deafen_entry_is_in_your_own_voice_rows_menu_only() {
+        let own = Some(fake_deafen::OwnVoice {
+            user: 7,
+            mute: false,
+            deaf: false,
+        });
+        assert!(own_voice_row(7, true, own));
+        assert!(!own_voice_row(7, false, own), "your name in chat");
+        assert!(!own_voice_row(8, true, own), "someone else's row");
+        assert!(!own_voice_row(7, true, None), "no call known");
+    }
+
+    #[test]
+    fn message_menu_handlers_never_retarget_an_old_callback() {
+        let mut handlers = MessageHandlers::default();
+        let click = |channel_id, message_id| MenuClick::Message {
+            channel_id,
+            message_id,
+        };
+        let a = click(1, 2);
+        let b = click(1, 3);
+        let first = handlers.handler(12, Some(0), a).unwrap();
+        assert_eq!(handlers.handler(12, Some(0), a), Some(first));
+        assert_eq!(handlers.handler(12, None, b), None);
+        let next = handlers.handler(12, Some(0), b).unwrap();
+        assert_ne!(first, next);
+        assert_ne!(handlers.handler(12, None, click(4, 2)), Some(first));
+        assert_ne!(handlers.handler(13, Some(1), a), Some(first));
+        assert_eq!(handlers.handler(12, None, a), Some(first));
+    }
+
+    #[test]
+    fn translate_section_requires_native_witnesses_and_reuses_the_next_boundary() {
+        let (record, next) = section_boundary(&[4, 2, 4, 2], 1, 0x220).unwrap();
+        assert!(next);
+        assert_eq!(record.len(), 0x220);
+        assert_eq!(record[0], 4);
+        assert!(record[1..].iter().all(|&b| b == 0));
+        assert!(!section_boundary(&[4, 2, 2, 4], 1, 0x220).unwrap().1);
+        assert!(section_boundary(&[2, 4], 0, 0x220).is_none());
+        assert!(section_boundary(&[4, 2, 4], 1, 0x218).is_none());
+        assert!(section_boundary(&[4, 1, 4], 1, 0x220).is_none());
+        // Canary 2.0.102222's records.
+        assert_eq!(
+            section_boundary(&[4, 2, 4], 1, 0x270).unwrap().0.len(),
+            0x270
+        );
+    }
+
+    #[test]
+    fn translate_menu_tracks_only_the_clicked_message() {
+        use lunacord_plugins::translate::{self, MessageTranslation};
+        let model = translate::shared_translations();
+        let id = 700_111_000_123_456_789;
         let slot = |plugin: &str, entry: &str| Slot {
+            index: 0,
+            plugin: plugin.into(),
+            entry: entry.into(),
+            label: "test",
+            menu: MenuKind::Message,
+            icon_name: None,
+            icon: None,
+            when: MenuWhen::Always,
+            rc: 0,
+            id: Default::default(),
+        };
+        let click = |message_id| MenuClick::Message {
+            channel_id: 8,
+            message_id,
+        };
+        let ask = slot(translate::ID, translate::MENU_TRANSLATE);
+        let hide = slot(translate::ID, translate::MENU_DISMISS);
+        model.put(
+            id,
+            MessageTranslation::Translated {
+                native: false,
+                text: "ok".into(),
+                source_language: "en".into(),
+            },
+        );
+        for grouped in [false, true] {
+            assert!(!offered(&ask, &click(id), grouped));
+            assert!(offered(&hide, &click(id), grouped));
+            assert!(offered(&ask, &click(id + 1), grouped));
+            assert!(!offered(&hide, &click(id + 1), grouped));
+            assert!(offered(&slot("other", "translate"), &click(id), grouped));
+        }
+        model.dismiss(id);
+        assert!(offered(&ask, &click(id), false));
+    }
+
+    #[test]
+    fn the_permissions_entry_of_a_user_menu_needs_a_server_and_the_export_a_dm() {
+        let slot = |plugin: &str, entry: &str| Slot {
+            index: 0,
             plugin: plugin.into(),
             entry: entry.into(),
             label: "label",
@@ -3062,6 +3616,10 @@ mod tests {
             "a DM or the friends list"
         );
         assert!(offered(&other, &click(None), false));
+        // The other way round: a DM's export has no place in a server.
+        let export = slot(lunacord_plugins::export_messages::PLUGIN_ID, "export_dm");
+        assert!(offered(&export, &click(None), false));
+        assert!(!offered(&export, &click(Some(3)), false));
     }
 
     /// What the stand-in originals below were called with.
@@ -3147,6 +3705,36 @@ mod tests {
             called_before(&ProcessMemory, other.as_ptr() as usize + 5),
             None
         );
+    }
+
+    /// The redirected call is live before [`hook_build`]'s caller goes on, so where
+    /// [`build_entry`] jumps to must be known by then.
+    #[test]
+    #[cfg(windows)]
+    fn a_build_call_reaches_its_builder_as_soon_as_it_is_redirected() {
+        extern "C" fn builder(a: usize) -> usize {
+            a + 7
+        }
+        let page = alloc_near(builder as *const () as usize).unwrap();
+        // `sub rsp, 0x28; call builder; add rsp, 0x28; ret`.
+        let site = page + 4;
+        let rel = i32::try_from(builder as *const () as i64 - (site as i64 + 5)).unwrap();
+        let mut code = vec![0x48, 0x83, 0xEC, 0x28, 0xE8];
+        code.extend(rel.to_le_bytes());
+        code.extend([0x48, 0x83, 0xC4, 0x28, 0xC3]);
+        // SAFETY: a fresh executable page of ours; the code is a function of one argument.
+        let call: extern "C" fn(usize) -> usize = unsafe {
+            std::ptr::copy_nonoverlapping(code.as_ptr(), page as *mut u8, code.len());
+            std::mem::transmute(page)
+        };
+        assert_eq!(call(1), 8);
+        // SAFETY: `site` is the call above, of a function taking the entry's arguments.
+        let old =
+            unsafe { hook_build(&mut HookSet::new(), site, build_entry as *const () as usize) };
+        assert_eq!(old.unwrap(), builder as *const () as usize);
+        assert_eq!(call(1), 8, "through the entry");
+        // Not a call: refused, nothing redirected.
+        assert!(build_target(page).is_err());
     }
 
     #[test]

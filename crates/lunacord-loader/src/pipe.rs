@@ -32,8 +32,8 @@ use windows_sys::Win32::{
     Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX},
     System::{
         Pipes::{
-            ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
-            PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+            ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId, PIPE_READMODE_BYTE,
+            PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
         },
         Threading::{GetCurrentProcess, OpenProcessToken},
     },
@@ -98,7 +98,8 @@ pub fn current_user_sid() -> io::Result<String> {
 
 /// The pipe path for the current user: `\\.\pipe\lunacord-<SID>`; in a portable run (the proxy
 /// of a portable folder, or the client it started: `LUNACORD_PORTABLE_ROOT`) its own
-/// `...-p<hash of the root>`, so it never meets an installed Lunacord Phoenix's pipe.
+/// `...-p<hash of the root>`, so it never meets an installed Lunacord Phoenix's pipe. A safe start has
+/// its own too ([`crate::safe_mode::own_pipe`]).
 pub fn current_pipe_name() -> io::Result<String> {
     let sid = current_user_sid()?;
     let root = lunacord_core::portable::current()
@@ -108,10 +109,10 @@ pub fn current_pipe_name() -> io::Result<String> {
                 .filter(|v| !v.is_empty())
                 .map(std::path::PathBuf::from)
         });
-    Ok(match root {
+    Ok(crate::safe_mode::own_pipe(match root {
         Some(r) => crate::ipc::portable_pipe_name(&sid, &r),
         None => crate::ipc::pipe_name(&sid),
-    })
+    }))
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -217,6 +218,15 @@ impl PipeServer {
     }
 }
 
+/// The process at the other end of `conn`, a connection [`PipeServer::accept`] gave. The system
+/// tells it, so it holds for a loader of any version.
+pub fn peer_pid(conn: &File) -> Option<u32> {
+    let mut pid = 0;
+    // SAFETY: `conn` is an open handle for the whole call, and the call writes one `u32`.
+    let ok = unsafe { GetNamedPipeClientProcessId(conn.as_raw_handle(), &mut pid) };
+    (ok != 0 && pid != 0).then_some(pid)
+}
+
 /// Opens the pipe as a client. Does not wait: no server gives `NotFound`, a server whose
 /// instances are all busy gives `ERROR_PIPE_BUSY` (231); the caller retries.
 pub fn connect(name: &str) -> io::Result<File> {
@@ -302,6 +312,19 @@ pub fn request_until(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_client_is_known_also_when_it_has_gone_already() {
+        let name = format!(r"\\.\pipe\lunacord-peer-test-{}", std::process::id());
+        let mut server = PipeServer::bind(&name).unwrap();
+        let client = connect(&name).unwrap();
+        let conn = server.accept().unwrap();
+        assert_eq!(peer_pid(&conn), Some(std::process::id()));
+        drop((client, conn));
+        send_all(&name, &[]).unwrap();
+        let conn = server.accept().unwrap();
+        assert_eq!(peer_pid(&conn), Some(std::process::id()));
+    }
 
     #[test]
     fn a_busy_pipe_is_waited_for() {

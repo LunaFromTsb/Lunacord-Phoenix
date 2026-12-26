@@ -98,6 +98,15 @@ pub struct State {
     greeted: bool,
 }
 
+/// An opened project without a background picture on another computer: reading it would sign the
+/// user in there, and the file may be anybody's. A picture the user picks is not touched.
+fn without_network_picture(mut project: Project) -> Project {
+    if lunacord_loader::theme::is_network_path(&project.settings.bg_image) {
+        project.settings.set("bgImage", &Value::from(""));
+    }
+    project
+}
+
 impl State {
     /// The project kept from the last start, or PDSTheme's defaults.
     pub fn load(stored: Option<String>) -> State {
@@ -496,10 +505,11 @@ impl App {
                 if let Some(Ok(img)) = baked {
                     // The toml above has no id to name the picture after yet; `save_new` just
                     // claimed one, so the picture is saved now and the file rewritten with it.
-                    let name = format!("{id}.bg.png");
-                    if img.save(dir.join(&name)).is_ok() {
-                        let with_bg = lunacord_theme::to_toml(&s, Some(&name));
-                        let _ = std::fs::write(dir.join(format!("{id}.toml")), with_bg);
+                    if let Err(e) = lunacord_theme::save_picture(&dir, &id, &s, &img) {
+                        self.sounds.play(Sfx::Error);
+                        let t = self.tr.f("gui-theme-save-failed", &[("error", &e)]);
+                        self.toast(ctx, t, Tone::Danger);
+                        return;
                     }
                 }
 
@@ -537,6 +547,7 @@ impl App {
                     .map_err(|e| e.to_string())
                     .and_then(|t| {
                         Project::from_json_over(&t, self.themes.s().clone())
+                            .map(without_network_picture)
                             .map_err(|e| e.to_string())
                     });
                 match loaded {
@@ -1455,6 +1466,19 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/pds")
             .join(name)
+    }
+
+    #[test]
+    fn an_opened_project_keeps_no_picture_of_another_computer() {
+        let picture = |path: &str| {
+            let text = serde_json::json!({ "settings": { "bgImage": path } }).to_string();
+            without_network_picture(Project::from_json(&text).unwrap())
+                .settings
+                .bg_image
+                .clone()
+        };
+        assert_eq!(picture(r"\\server\share\x.png"), "");
+        assert_eq!(picture(r"C:\x.png"), r"C:\x.png");
     }
 
     #[test]

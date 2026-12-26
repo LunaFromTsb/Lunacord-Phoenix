@@ -25,6 +25,7 @@ impl SendAndForget {
             env!("CARGO_PKG_VERSION"),
             "Stays in the current channel after forwarding a message to one channel or DM (Phoenix)",
         );
+        m.layers = vec![lunacord_core::Layer::Ui];
         m.authors = vec!["LunaRBX".into()];
         SendAndForget { manifest: m }
     }

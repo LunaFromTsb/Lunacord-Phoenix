@@ -4,7 +4,7 @@
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
 mod debug;
-mod flow;
+pub(crate) mod flow;
 
 use self::flow::{Abi, Body, Flow, Val, decode};
 use crate::{
@@ -646,7 +646,10 @@ fn in_vtable_slot(ix: &Index<'_>, func: usize, slot: i64) -> bool {
 
 /// The calls `func` makes through a vtable slot, with each call's address: a call through
 /// Windows' control-flow-guard dispatch pointer (a `jmp rax`), its `rax` loaded from
-/// `[vtable + slot]` directly or through one register move.
+/// `[vtable + slot]` directly or through one register move. System V needs no guard: the slot
+/// is called in place, or, where the arguments are set up after its load (Linux 2.0.101989),
+/// through the register it was loaded into. The vtable itself may sit in `rbp` there (Linux
+/// Canary 2.0.102113), which only a function with a frame pointer keeps for its frame.
 fn dyn_calls(ix: &Index<'_>, func: &Func<'_>) -> Vec<(usize, i64)> {
     let Some(code) = decode(ix, *func) else {
         return Vec::new();
@@ -665,16 +668,16 @@ fn dyn_calls(ix: &Index<'_>, func: &Func<'_>) -> Vec<(usize, i64)> {
     let mut info = iced_x86::InstructionInfoFactory::new();
     // System V calls a method straight through its slot: `call [rax + slot]`.
     let sysv = ix.isa == (Isa::X86_64 { win64: false });
+    let framed = !sysv || flow::frames_rbp(&code);
+    let on_frame = |base: Register| base == Register::RSP || (framed && base == Register::RBP);
     for insn in &code {
         if sysv
             && insn.flow_control() == iced_x86::FlowControl::IndirectCall
             && insn.op0_kind() == OpKind::Memory
             && !insn.is_ip_rel_memory_operand()
             && insn.memory_index() == Register::None
-            && !matches!(
-                insn.memory_base(),
-                Register::RSP | Register::RBP | Register::None
-            )
+            && insn.memory_base() != Register::None
+            && !on_frame(insn.memory_base())
         {
             found.push((
                 insn.ip() as usize,
@@ -682,6 +685,21 @@ fn dyn_calls(ix: &Index<'_>, func: &Func<'_>) -> Vec<(usize, i64)> {
             ));
             loaded.clear();
             continue;
+        }
+        // `mov r10, [vtable + slot]`, the arguments, `call r10`.
+        if sysv
+            && insn.flow_control() == iced_x86::FlowControl::IndirectCall
+            && insn.op0_kind() == OpKind::Register
+        {
+            if let Some(&slot) = loaded.get(&insn.op0_register()) {
+                found.push((insn.ip() as usize, slot));
+            }
+            loaded.clear();
+            continue;
+        }
+        if sysv && flow::is_call(insn) {
+            // What a call may clobber no longer holds the slot.
+            loaded.retain(|reg, _| !crate::x86::Abi::SysV.volatile().contains(reg));
         }
         if dispatches(insn) {
             if let Some(&slot) = loaded.get(&Register::RAX) {
@@ -694,7 +712,7 @@ fn dyn_calls(ix: &Index<'_>, func: &Func<'_>) -> Vec<(usize, i64)> {
         let value = if is_mov && insn.op1_kind() == OpKind::Memory {
             (!insn.is_ip_rel_memory_operand()
                 && insn.memory_index() == Register::None
-                && !matches!(insn.memory_base(), Register::RSP | Register::RBP)
+                && !on_frame(insn.memory_base())
                 && insn.memory_size().size() == 8)
                 .then(|| insn.memory_displacement64().cast_signed())
         } else if is_mov && insn.op1_kind() == OpKind::Register {
@@ -823,13 +841,15 @@ fn clickable_wrapper(ix: &Index<'_>, abi: Abi, render: usize) -> Found<usize> {
 /// wrapper's body itself, which reads `!playing` through its second argument
 /// rather than as a byte argument. The body is what this returns there.
 fn inlined_clickable(ix: &Index<'_>, render: Func<'_>) -> Found<usize> {
+    // 0x3a0 bytes on Linux Stable 2.0.102170, 0x4c6 on Linux Canary 2.0.102198.
+    const CLOSURE: usize = 2048;
     let found = render
         .calls()
         .into_iter()
         .filter_map(|callee| {
             let code = ix
                 .function(callee)
-                .filter(|func| func.size() <= 1024)
+                .filter(|func| func.size() <= CLOSURE)
                 .and_then(|func| decode(ix, func))?;
             code.iter().enumerate().find_map(|(at, load)| {
                 let loads_byte = load.op0_kind() == OpKind::Register
@@ -1193,10 +1213,24 @@ pub fn poster(ix: &Index<'_>, found: &FavoriteMedia) -> Found<PosterStar> {
     poster_star(ix, Abi::of(ix.isa)?, found.render, video)
 }
 
-fn poster_star(ix: &Index<'_>, abi: Abi, render: usize, video: &VideoStar) -> Found<PosterStar> {
+/// The backend component path exists even without the optional GIF star.
+pub(crate) struct ComponentPath {
+    pub push: usize,
+    pub keyed: usize,
+    pub vtable: usize,
+    builder_at: usize,
+}
+
+pub(crate) fn backend_component(ix: &Index<'_>) -> Found<ComponentPath> {
+    let abi = Abi::of(ix.isa)?;
+    let layouts = serialized_layouts(ix).or_else(|_| debug_layouts(ix))?;
+    let render = attachment_renderer(ix, layouts.animation)?;
     let body = Body::at(ix, abi, render).ok_or("attachment renderer is unreadable")?;
-    let flow = body.flow(ix);
-    let at = video_builder_call(ix, &body, &flow)?;
+    component_path(ix, abi, &body, &body.flow(ix))
+}
+
+fn component_path(ix: &Index<'_>, abi: Abi, body: &Body, flow: &Flow) -> Found<ComponentPath> {
+    let at = video_builder_call(ix, body, flow)?;
     let Some(Val::Frame(out)) = flow.calls[at].int(0) else {
         return Err("video builder has no return slot".to_owned());
     };
@@ -1210,11 +1244,6 @@ fn poster_star(ix: &Index<'_>, abi: Abi, render: usize, video: &VideoStar) -> Fo
     let builder_at = flow.calls[at].target.ok_or("video builder is unreadable")?;
     let builder = Body::at(ix, abi, builder_at).ok_or("video builder is unreadable")?;
     let builder_flow = builder.flow(ix);
-    let (context_clone, context_size) =
-        context_clone(&builder_flow).map_err(|err| format!("{err} ({builder_at:#x})"))?;
-    if context_size > POSTER_CONTEXT_CAP {
-        return Err(format!("accessory context is {context_size:#x} bytes"));
-    }
     // Its last call before returning wraps the closure in a component; the
     // calls after the return unwind.
     let ret = builder
@@ -1230,6 +1259,30 @@ fn poster_star(ix: &Index<'_>, abi: Abi, render: usize, video: &VideoStar) -> Fo
         .and_then(|c| c.target)
         .ok_or("video builder makes no component")?;
     let (keyed, vtable) = keyed_component(ix, abi, wrapper)?;
+    Ok(ComponentPath {
+        push,
+        keyed,
+        vtable,
+        builder_at,
+    })
+}
+
+fn poster_star(ix: &Index<'_>, abi: Abi, render: usize, video: &VideoStar) -> Found<PosterStar> {
+    let body = Body::at(ix, abi, render).ok_or("attachment renderer is unreadable")?;
+    let flow = body.flow(ix);
+    let ComponentPath {
+        push,
+        keyed,
+        vtable,
+        builder_at,
+    } = component_path(ix, abi, &body, &flow)?;
+    let builder = Body::at(ix, abi, builder_at).ok_or("video builder is unreadable")?;
+    let builder_flow = builder.flow(ix);
+    let (context_clone, context_size) =
+        context_clone(&builder_flow).map_err(|err| format!("{err} ({builder_at:#x})"))?;
+    if context_size > POSTER_CONTEXT_CAP {
+        return Err(format!("accessory context is {context_size:#x} bytes"));
+    }
     let shared = ix
         .function(keyed)
         .and_then(|f| f.calls().first().copied())
@@ -1458,7 +1511,7 @@ fn node_new(ix: &Index<'_>, render: usize) -> Found<usize> {
 /// Whether `func`, past leading jumps (build 2383 chains two thunks), takes
 /// nothing and first tries its pool, `call; test rax, rax`. macOS keeps frame
 /// pointers, so its thunks push and pop `rbp` around the jump.
-fn pooled(ix: &Index<'_>, mut func: usize) -> bool {
+pub(crate) fn pooled(ix: &Index<'_>, mut func: usize) -> bool {
     const THUNKS: usize = 4;
     for _ in 0..THUNKS {
         let Ok(head) = ix.func(func).map(|f| f.head(4)) else {
@@ -1539,7 +1592,7 @@ fn keyed_component(ix: &Index<'_>, abi: Abi, wrapper: usize) -> Found<(usize, us
 
 /// The functions `func` calls before its last return. Linux builds put
 /// unwind cleanup after it, Windows builds in separate funclets.
-fn returning_calls(func: Func<'_>) -> Vec<usize> {
+pub(crate) fn returning_calls(func: Func<'_>) -> Vec<usize> {
     let end = func
         .steps()
         .iter()
@@ -1559,7 +1612,7 @@ fn returning_calls(func: Func<'_>) -> Vec<usize> {
 /// several byte-for-byte equivalent copies of it where Windows folds them,
 /// so the copy nearest the keyed constructor, from the same codegen unit,
 /// stands for them all.
-fn node_component(ix: &Index<'_>, abi: Abi, keyed: usize) -> Found<usize> {
+pub(crate) fn node_component(ix: &Index<'_>, abi: Abi, keyed: usize) -> Found<usize> {
     let calls = returning_calls(
         ix.function(keyed)
             .ok_or("keyed component constructor is not a function")?,
@@ -1632,7 +1685,7 @@ fn context_drop(ix: &Index<'_>, vtable: usize, context: usize) -> Found<usize> {
 
 /// The push boxes the component by copying it whole with `rep movsb` in its
 /// first callee.
-fn element_size(ix: &Index<'_>, push: usize) -> Found<usize> {
+pub(crate) fn element_size(ix: &Index<'_>, push: usize) -> Found<usize> {
     let steps = ix
         .function(push)
         .and_then(|f| ix.function(*f.calls().first()?))
@@ -1798,5 +1851,70 @@ mod tests {
             0x58
         );
         assert!(GifLayout::new([0, 0x18, 0x48, 0x4c, 0x50], Some(0x40)).is_err());
+    }
+}
+
+#[cfg(all(test, desktop_locators))]
+mod dyn_call_tests {
+    use super::dyn_calls;
+    use crate::{
+        image::Format,
+        index::{Index, Isa, test_image},
+    };
+
+    /// The vtable slots `code` calls through, read as a Linux build's function.
+    fn slots(code: &[u8]) -> Vec<i64> {
+        let mut image = test_image::image(Format::Elf, code.to_vec());
+        let base = test_image::BASE;
+        let eh = base + 0x1000;
+        image.segments.push(crate::image::Segment {
+            addr: eh,
+            bytes: crate::image::test_eh_frame(eh, &[(base, base + code.len(), None)]).into(),
+            executable: false,
+            writable: false,
+        });
+        image.eh_frame_hdr = Some(eh);
+        let ix = Index::new(&image, Isa::X86_64 { win64: false });
+        let func = ix.func(base).unwrap();
+        dyn_calls(&ix, &func)
+            .into_iter()
+            .map(|(_, slot)| slot)
+            .collect()
+    }
+
+    #[test]
+    fn a_linux_method_is_called_in_place_or_through_a_register() {
+        // call [r13+0x38]; mov r10, [r13+0x70]; mov rcx, rbp; push rax; call r10; ret
+        let code = [
+            0x41, 0xFF, 0x55, 0x38, 0x4D, 0x8B, 0x55, 0x70, 0x48, 0x89, 0xE9, 0x50, 0x41, 0xFF,
+            0xD2, 0xC3,
+        ];
+        assert_eq!(slots(&code), [0x38, 0x70]);
+    }
+
+    #[test]
+    fn a_linux_vtable_may_sit_in_rbp_unless_it_is_the_frame_pointer() {
+        // mov r10, [rbp+0x70]; call r10; call [rbp+0x38]; ret
+        let body = [
+            0x4C, 0x8B, 0x55, 0x70, 0x41, 0xFF, 0xD2, 0xFF, 0x55, 0x38, 0xC3,
+        ];
+        assert_eq!(slots(&body), [0x70, 0x38]);
+        // push rbp; mov rbp, rsp; the same
+        let framed = [&[0x55, 0x48, 0x89, 0xE5][..], &body].concat();
+        assert!(slots(&framed).is_empty());
+    }
+
+    #[test]
+    fn a_register_written_since_the_load_is_no_slot() {
+        // mov r10, [r13+0x70]; mov r10, rcx; call r10; ret
+        let code = [
+            0x4D, 0x8B, 0x55, 0x70, 0x49, 0x89, 0xCA, 0x41, 0xFF, 0xD2, 0xC3,
+        ];
+        assert!(slots(&code).is_empty());
+        // mov r10, [r13+0x70]; call $+5, which may clobber r10; call r10; ret
+        let code = [
+            0x4D, 0x8B, 0x55, 0x70, 0xE8, 0x00, 0x00, 0x00, 0x00, 0x41, 0xFF, 0xD2, 0xC3,
+        ];
+        assert!(slots(&code).is_empty());
     }
 }

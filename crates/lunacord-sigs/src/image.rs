@@ -3,7 +3,7 @@ use std::{
     collections::HashMap,
     fmt,
     path::Path,
-    sync::{LazyLock, PoisonError},
+    sync::{OnceLock, PoisonError},
 };
 
 use memchr::memmem;
@@ -123,14 +123,66 @@ pub enum Format {
 /// Most threads one byte search runs on. `memmem` is bound by memory
 /// bandwidth, which stops paying for more threads past about 8 (measured on
 /// an M5 Pro).
-static SEARCH_THREADS: LazyLock<usize> = LazyLock::new(|| {
-    std::thread::available_parallelism().map_or(1, |threads| threads.get().min(8))
-});
+fn search_threads() -> usize {
+    crate::threads().min(8)
+}
 
 /// [`Image::find_data`]'s results by needle. Locators share anchor strings,
 /// so a cold start would otherwise scan the whole image for one several times.
 #[derive(Default)]
-pub struct DataHits(std::sync::Mutex<HashMap<Box<[u8]>, Vec<usize>>>);
+pub struct DataHits {
+    needles: std::sync::Mutex<HashMap<Box<[u8]>, Vec<usize>>>,
+    pointers: OnceLock<Option<Pointers>>,
+    grams: OnceLock<Vec<Block>>,
+}
+
+/// Which 4-byte sequences start in one block of a segment, or a little past its end: a search for
+/// a string skips the blocks that miss one of the string's. Without it each of some 300 strings
+/// takes a read of the whole image, 600 MB, as fast as the memory gives it.
+struct Block {
+    /// The segment, and the block's bytes in it.
+    segment: usize,
+    start: usize,
+    end: usize,
+    /// A bit per hash of a sequence.
+    seen: Box<[u64; Self::WORDS]>,
+}
+
+impl Block {
+    /// Bytes of a block, and the bits kept for it.
+    const LEN: usize = 1 << 16;
+    const WORDS: usize = Self::LEN / 64;
+    /// How far past the block's end the sequences of a string starting in it are kept.
+    const PAST: usize = 256;
+
+    const fn bit(gram: [u8; 4]) -> (usize, u64) {
+        let hash = u32::from_le_bytes(gram).wrapping_mul(0x9E37_79B1) >> 16;
+        ((hash / 64) as usize, 1 << (hash % 64))
+    }
+
+    fn new(segment: usize, bytes: &[u8], start: usize) -> Self {
+        let end = (start + Self::LEN).min(bytes.len());
+        let mut seen = Box::new([0; Self::WORDS]);
+        for gram in bytes[start..(end + Self::PAST + 3).min(bytes.len())].windows(4) {
+            let (word, bit) = Self::bit([gram[0], gram[1], gram[2], gram[3]]);
+            seen[word] |= bit;
+        }
+        Self {
+            segment,
+            start,
+            end,
+            seen,
+        }
+    }
+}
+
+/// Every pointer into the image that data keeps in an aligned slot, as `(target << 32 | slot)`
+/// offsets from `base`, sorted: hundreds of [`Image::pointers_to`] questions for one read of the
+/// data.
+struct Pointers {
+    base: usize,
+    slots: Vec<u64>,
+}
 
 /// Where an image's `LC_FUNCTION_STARTS` data sits, decoded on first use, since
 /// dyld reports hundreds of images and only the target is ever searched.
@@ -140,7 +192,7 @@ pub struct FunctionStarts {
     pub len: usize,
     /// `__TEXT`'s address, which the first delta counts from.
     pub text: usize,
-    decoded: std::sync::OnceLock<Vec<usize>>,
+    decoded: OnceLock<Vec<usize>>,
 }
 
 impl FunctionStarts {
@@ -150,7 +202,7 @@ impl FunctionStarts {
             data,
             len,
             text,
-            decoded: std::sync::OnceLock::new(),
+            decoded: OnceLock::new(),
         }
     }
 
@@ -178,6 +230,19 @@ impl FunctionStarts {
             }
             starts
         })
+    }
+}
+
+impl Pointers {
+    /// The slots holding `target`, in address order.
+    fn to(&self, target: usize) -> Vec<usize> {
+        let target = (target - self.base) as u64;
+        let from = self.slots.partition_point(|&key| key >> 32 < target);
+        self.slots[from..]
+            .iter()
+            .take_while(|&&key| key >> 32 == target)
+            .map(|&key| self.base + (key & 0xFFFF_FFFF) as usize)
+            .collect()
     }
 }
 
@@ -241,16 +306,21 @@ impl Image<'_> {
     pub fn find_data(&self, needle: &[u8]) -> Vec<usize> {
         let lock = || {
             self.data_hits
-                .0
+                .needles
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
         };
         if let Some(hits) = lock().get(needle) {
             return hits.clone();
         }
-        let hits = self.find_in(needle, |segment| {
-            self.format != Format::MachO || !segment.executable
-        });
+        let keep = |segment: &Segment<'_>| self.format != Format::MachO || !segment.executable;
+        // A few strings are found sooner than the blocks are read.
+        const FEW: usize = 4;
+        let hits = if lock().len() < FEW {
+            self.find_in(needle, keep)
+        } else {
+            self.find_in_blocks(needle, keep)
+        };
         lock().insert(needle.into(), hits.clone());
         hits
     }
@@ -267,12 +337,94 @@ impl Image<'_> {
     #[must_use]
     pub fn pointers_to(&self, target: usize) -> Vec<usize> {
         let width = self.pointer_width;
-        self.find_in(&target.to_le_bytes()[..width], |segment| {
-            !segment.executable
+        let needle = &target.to_le_bytes()[..width];
+        // A search steps over a match that begins inside another one, the table does not.
+        let overlaps = (1..width).any(|by| needle[by..] == needle[..width - by]);
+        if !overlaps
+            && self.in_segments(target)
+            && let Some(found) = self.data_hits.pointers.get_or_init(|| self.pointers())
+        {
+            return found.to(target);
+        }
+        self.find_in(needle, |segment| !segment.executable)
+            .into_iter()
+            .filter(|slot| slot % width == 0)
+            .collect()
+    }
+
+    fn in_segments(&self, addr: usize) -> bool {
+        self.segments.iter().any(|segment| segment.contains(addr))
+    }
+
+    /// Reads [`Pointers`]; `None` for an image of 4 GB or more, one whose pointers are not
+    /// 8 bytes wide, or one whose segments are out of order.
+    fn pointers(&self) -> Option<Pointers> {
+        const WIDTH: usize = 8;
+        const PIECE: usize = 4 << 20;
+        let ends = |segment: &Segment<'_>| segment.addr + segment.bytes.len();
+        let base = self.segments.iter().map(|segment| segment.addr).min()?;
+        let end = self.segments.iter().map(ends).max()?;
+        let small = u32::try_from(end - base).is_ok();
+        // The table answers in address order, as a search does over segments in that order.
+        let in_order = self
+            .segments
+            .windows(2)
+            .all(|pair| ends(&pair[0]) <= pair[1].addr);
+        if self.pointer_width != WIDTH || !small || !in_order {
+            return None;
+        }
+        // Each piece starts at an aligned slot.
+        let pieces = self
+            .segments
+            .iter()
+            .filter(|segment| !segment.executable)
+            .flat_map(|segment| {
+                let skip = segment.addr.next_multiple_of(WIDTH) - segment.addr;
+                let bytes = segment.bytes.get(skip..).unwrap_or_default();
+                bytes
+                    .chunks(PIECE)
+                    .enumerate()
+                    .map(move |(at, piece)| (segment.addr + skip + at * PIECE - base, piece))
+            })
+            .collect::<Vec<_>>();
+        let taken = std::sync::atomic::AtomicUsize::new(0);
+        let runs = std::sync::Mutex::new(Vec::new());
+        let work = || {
+            loop {
+                let at = taken.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(&(slot, piece)) = pieces.get(at) else {
+                    break;
+                };
+                let mut run = piece
+                    .as_chunks::<WIDTH>()
+                    .0
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(at, word)| {
+                        let target = usize::try_from(u64::from_le_bytes(*word)).ok()?;
+                        (base..end)
+                            .contains(&target)
+                            .then(|| ((target - base) as u64) << 32 | (slot + at * WIDTH) as u64)
+                    })
+                    .collect::<Vec<u64>>();
+                run.sort_unstable();
+                runs.lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(run);
+            }
+        };
+        std::thread::scope(|scope| {
+            for _ in 1..crate::threads().min(pieces.len()) {
+                // A helper that cannot start leaves its share to this thread.
+                drop(std::thread::Builder::new().spawn_scoped(scope, work));
+            }
+            work();
+        });
+        let runs = runs.into_inner().unwrap_or_else(PoisonError::into_inner);
+        Some(Pointers {
+            base,
+            slots: crate::sorted::join(runs),
         })
-        .into_iter()
-        .filter(|slot| slot % width == 0)
-        .collect()
     }
 
     fn find_in(&self, needle: &[u8], keep: impl Fn(&Segment<'_>) -> bool) -> Vec<usize> {
@@ -280,8 +432,88 @@ impl Image<'_> {
         self.find_in_pieces(needle, keep, PIECE)
     }
 
+    /// [`Image::find_in`], reading only the blocks that can hold `needle`.
+    fn find_in_blocks(&self, needle: &[u8], keep: impl Fn(&Segment<'_>) -> bool) -> Vec<usize> {
+        /// More blocks than this are read on several threads instead.
+        const MOST: usize = 256;
+        if needle.len() < 4 {
+            return self.find_in(needle, keep);
+        }
+        let blocks = self.data_hits.grams.get_or_init(|| self.blocks());
+        let bits = needle
+            .windows(4)
+            .take(Block::PAST)
+            .map(|gram| Block::bit([gram[0], gram[1], gram[2], gram[3]]))
+            .collect::<Vec<_>>();
+        let hold = blocks
+            .iter()
+            .filter(|block| {
+                bits.iter().all(|&(word, bit)| block.seen[word] & bit != 0)
+                    && keep(&self.segments[block.segment])
+            })
+            .take(MOST + 1)
+            .collect::<Vec<_>>();
+        if hold.len() > MOST {
+            return self.find_in(needle, keep);
+        }
+        let finder = memmem::Finder::new(needle);
+        let mut out = Vec::new();
+        // Past the last match, as one search over the whole segment goes on from there.
+        let mut next = (0, 0);
+        for block in hold {
+            let segment = &self.segments[block.segment];
+            let from = match next {
+                (at, next) if at == block.segment => block.start.max(next),
+                _ => block.start,
+            };
+            let to = (block.end + needle.len() - 1).min(segment.bytes.len());
+            for at in finder.find_iter(segment.bytes.get(from..to).unwrap_or_default()) {
+                out.push(segment.addr + from + at);
+                next = (block.segment, from + at + needle.len());
+            }
+        }
+        out
+    }
+
+    /// Every [`Block`] of the image, in order.
+    fn blocks(&self) -> Vec<Block> {
+        let starts = self
+            .segments
+            .iter()
+            .enumerate()
+            .flat_map(|(index, segment)| {
+                (0..segment.bytes.len())
+                    .step_by(Block::LEN)
+                    .map(move |start| (index, start))
+            })
+            .collect::<Vec<_>>();
+        let chunk = starts.len().div_ceil(crate::threads()).max(1);
+        let read = |part: &[(usize, usize)]| {
+            part.iter()
+                .map(|&(index, start)| Block::new(index, &self.segments[index].bytes, start))
+                .collect::<Vec<_>>()
+        };
+        if chunk >= starts.len() {
+            return read(&starts);
+        }
+        std::thread::scope(|scope| {
+            let read = &read;
+            let parts = starts
+                .chunks(chunk)
+                .map(|part| scope.spawn(move || read(part)))
+                .collect::<Vec<_>>();
+            parts
+                .into_iter()
+                .flat_map(|part| {
+                    part.join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                })
+                .collect()
+        })
+    }
+
     /// [`Image::find_in`] with the kept segments cut into `piece`-byte pieces
-    /// that up to [`SEARCH_THREADS`] threads, one per `piece` bytes kept, take
+    /// that up to [`search_threads`] threads, one per `piece` bytes kept, take
     /// in turn. A piece's own matches are the serial scan's unless a match from
     /// the piece before runs into it, and then that piece is scanned again from
     /// the match's end, so the result never depends on thread timing.
@@ -323,8 +555,8 @@ impl Image<'_> {
         };
         let found = pieces
             .iter()
-            .map(|_| std::sync::OnceLock::new())
-            .collect::<Vec<std::sync::OnceLock<Vec<usize>>>>();
+            .map(|_| OnceLock::new())
+            .collect::<Vec<OnceLock<Vec<usize>>>>();
         let taken = std::sync::atomic::AtomicUsize::new(0);
         let work = || {
             loop {
@@ -340,7 +572,7 @@ impl Image<'_> {
             .map(|segment| segment.bytes.len())
             .sum::<usize>();
         std::thread::scope(|scope| {
-            for _ in 1..SEARCH_THREADS.min(kept.div_ceil(piece.max(1))) {
+            for _ in 1..search_threads().min(kept.div_ceil(piece.max(1))) {
                 // A helper that cannot start leaves its share to this thread.
                 drop(std::thread::Builder::new().spawn_scoped(scope, work));
             }

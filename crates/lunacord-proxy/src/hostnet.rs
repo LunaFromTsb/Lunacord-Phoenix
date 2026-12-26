@@ -26,7 +26,7 @@ use rustls::pki_types::ServerName;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 pub use lunacord_transport::host::GLOBAL_PER_SECOND;
 pub use lunacord_transport::net_rules::{
@@ -71,14 +71,30 @@ struct Kept {
 
 type KeptKey = (String, u16, Option<egress::Upstream>);
 /// A kept connection and since when it is idle.
-type Idle = (SendRequest<ReqBody>, Instant);
+type Idle = (SendRequest<ReqBody>, Since);
+
+/// A moment on both clocks: on macOS and Linux `Instant` stands still while the computer sleeps.
+#[derive(Clone, Copy)]
+struct Since(Instant, SystemTime);
+
+impl Since {
+    fn now() -> Since {
+        Since(Instant::now(), SystemTime::now())
+    }
+
+    /// Whether a connection idle since then may still be used at `now`.
+    fn fresh(self, now: Since) -> bool {
+        now.0.saturating_duration_since(self.0) < KEEP_IDLE
+            && now.1.duration_since(self.1).unwrap_or_default() < KEEP_IDLE
+    }
+}
 
 impl Kept {
     fn take(&self, key: &KeptKey) -> Option<SendRequest<ReqBody>> {
         let mut idle = self.idle.lock().unwrap();
         let list = idle.get_mut(key)?;
         while let Some((s, since)) = list.pop() {
-            if !s.is_closed() && s.is_ready() && since.elapsed() < KEEP_IDLE {
+            if !s.is_closed() && s.is_ready() && since.fresh(Since::now()) {
                 return Some(s);
             }
         }
@@ -88,8 +104,9 @@ impl Kept {
     fn put(&self, key: KeptKey, s: SendRequest<ReqBody>) {
         let mut idle = self.idle.lock().unwrap();
         let list = idle.entry(key).or_default();
-        list.retain(|(s, since)| !s.is_closed() && since.elapsed() < KEEP_IDLE);
-        list.push((s, Instant::now()));
+        let now = Since::now();
+        list.retain(|(s, since)| !s.is_closed() && since.fresh(now));
+        list.push((s, now));
         if list.len() > KEEP_PER_HOST {
             list.remove(0);
         }
@@ -119,7 +136,7 @@ impl Net {
         self.state.sessions.observe(host, path, &text(headers));
     }
 
-    /// Forget the session (the client signed out, Discord said 401, …).
+    /// Forget every session (the client signed out).
     pub fn clear(&self) {
         self.state.sessions.clear();
     }
@@ -128,9 +145,10 @@ impl Net {
         self.state.sessions.signed_in()
     }
 
-    /// A Discord API call as the client's own session.
+    /// A Discord API call as the client's own session of `account` (`None`: the newest).
     pub fn rest(
         &self,
+        account: Option<u64>,
         method: &str,
         path: &str,
         body: Option<&Val>,
@@ -138,6 +156,7 @@ impl Net {
     ) -> Result<HostResponse, String> {
         let json = net_rules::encode_body(body)?;
         self.rest_raw(
+            account,
             method,
             path,
             json.map(|b| (b, "application/json".to_string())),
@@ -148,6 +167,7 @@ impl Net {
     /// A Discord API call with files as `multipart/form-data` (`payload_json` + `files[n]`).
     pub fn rest_files(
         &self,
+        account: Option<u64>,
         method: &str,
         path: &str,
         payload: Option<&Val>,
@@ -155,17 +175,18 @@ impl Net {
         upstream: Option<egress::Upstream>,
     ) -> Result<HostResponse, String> {
         let (body, content_type) = multipart(payload, files, &net_rules::new_boundary())?;
-        self.rest_raw(method, path, Some((body, content_type)), upstream)
+        self.rest_raw(account, method, path, Some((body, content_type)), upstream)
     }
 
     fn rest_raw(
         &self,
+        account: Option<u64>,
         method: &str,
         path: &str,
         body: Option<(Vec<u8>, String)>,
         upstream: Option<egress::Upstream>,
     ) -> Result<HostResponse, String> {
-        let call = self.state.begin_rest(method, path)?;
+        let call = self.state.begin_rest(account, method, path)?;
         let mut headers = HeaderMap::new();
         for (n, v) in &call.headers {
             headers.insert(
@@ -273,7 +294,15 @@ impl Net {
             .enable_all()
             .build()
             .map_err(|e| format!("cannot start the network runtime: {e}"))?;
-        Ok(self.rt.get_or_init(|| rt))
+        // Plugins ask at the same time right after READY. The runtime that came second must not be
+        // dropped here: on a worker of the proxy's runtime that panics, and the plugin that asked
+        // is off for the session.
+        if let Err(second) = self.rt.set(rt) {
+            second.shutdown_background();
+        }
+        self.rt
+            .get()
+            .ok_or_else(|| "the network runtime is gone".to_string())
     }
 
     fn run(
@@ -321,22 +350,34 @@ fn to_method(m: &'static str) -> Method {
 /// The proxy's [`Network`] for the transport boundary: the client's session headers, rate limits
 /// and the (optionally upstream-proxied) HTTPS above.
 impl lunacord_transport::host::Network for Net {
+    fn discord_locale(&self, user: Option<u64>) -> Option<String> {
+        self.state.sessions.discord_locale(user)
+    }
     fn signed_in(&self) -> bool {
         Net::signed_in(self)
     }
 
     fn rest(
         &self,
+        account: Option<u64>,
         method: &str,
         route: &str,
         body: Option<&Val>,
         upstream: Option<&str>,
     ) -> Result<HostResponse, String> {
-        Net::rest(self, method, route, body, parse_upstream(upstream)?)
+        Net::rest(
+            self,
+            account,
+            method,
+            route,
+            body,
+            parse_upstream(upstream)?,
+        )
     }
 
     fn rest_files(
         &self,
+        account: Option<u64>,
         method: &str,
         route: &str,
         payload: Option<&Val>,
@@ -345,6 +386,7 @@ impl lunacord_transport::host::Network for Net {
     ) -> Result<HostResponse, String> {
         Net::rest_files(
             self,
+            account,
             method,
             route,
             payload,
@@ -527,7 +569,10 @@ async fn open(
                 .with_context(|| format!("connecting to {}", url.host))?,
             Some(tls_live),
         ),
-        Target::Test { addr, tls } => (tokio::net::TcpStream::connect(addr).await?, tls.clone()),
+        Target::Test { addr, tls } => (
+            tokio::net::TcpStream::connect(addr).await?.into(),
+            tls.clone(),
+        ),
     };
     tcp.set_nodelay(true).ok();
     let name = ServerName::try_from(url.host.clone()).map_err(|e| anyhow!("{e}"))?;
@@ -577,4 +622,48 @@ async fn read(resp: hyper::Response<hyper::body::Incoming>) -> Result<(Raw, bool
         },
         !close,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_connection_from_before_a_sleep_is_not_used() {
+        let since = Since::now();
+        let second = Duration::from_secs(1);
+        assert!(since.fresh(Since(since.0 + second, since.1 + second)));
+        assert!(!since.fresh(Since(since.0 + KEEP_IDLE, since.1 + KEEP_IDLE)));
+        // Asleep for an hour: only the wall clock went on.
+        let hour = Duration::from_secs(3600);
+        assert!(!since.fresh(Since(since.0 + second, since.1 + hour)));
+    }
+
+    /// 1.5.8 dropped the runtime of whoever came second on the proxy's own worker, which panics:
+    /// SpotifyControls and GlobalBadges were off for the session.
+    #[test]
+    fn plugins_asking_at_once_share_one_runtime() {
+        let proxy = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(8)
+            .build()
+            .unwrap();
+        for _ in 0..20 {
+            let net = Arc::new(Net::new());
+            let start = Arc::new(std::sync::Barrier::new(8));
+            let asks: Vec<_> = (0..8)
+                .map(|_| {
+                    let (net, start) = (net.clone(), start.clone());
+                    proxy.spawn(async move {
+                        start.wait();
+                        net.runtime().map(|rt| std::ptr::from_ref(rt).addr())
+                    })
+                })
+                .collect();
+            let got: Vec<usize> = asks
+                .into_iter()
+                .map(|a| proxy.block_on(a).expect("no panic").unwrap())
+                .collect();
+            assert!(got.iter().all(|rt| *rt == got[0]));
+        }
+    }
 }

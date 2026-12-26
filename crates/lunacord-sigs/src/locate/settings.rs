@@ -314,7 +314,11 @@ pub fn settings_section(ix: &Index<'_>) -> Found<Section> {
     } else {
         load(b"privacy-loading").and(&load(b"accessibility-loading"))
     }
-    .one("settings page loading ids load")?;
+    .one("settings page loading ids load")
+    .or_else(|why| {
+        let loaders = LOADING_IDS.map(|id| load(id).iter().map(|func| func.start).collect());
+        ix.func(most_loading(&loaders).ok_or(why)?)
+    })?;
     // The hidden return pointer takes the first argument register on x86-64
     // and x8 on arm64, so `self` arrives second or first.
     let this = ix.isa.slot_arg(0).ok_or("no self register")?;
@@ -323,16 +327,26 @@ pub fn settings_section(ix: &Index<'_>) -> Found<Section> {
     // Canary 2.0.102028 asks whether the page is ready before it reads the byte, past the
     // first 96 steps: the longer head is read only where the short one finds nothing.
     let mut missed = String::new();
-    for len in [HEAD, LONGER] {
+    // The byte the render picks its page by, where it does so through a jump table: the first
+    // byte read off the state may be another flag, and past the longer head only this one counts.
+    let switched = page_tables(ix, &func, &steps);
+    let switched = match switched[..] {
+        [(offset, _), ref rest @ ..] if rest.iter().all(|&(other, _)| other == offset) => {
+            Some(offset)
+        }
+        _ => None,
+    };
+    for len in [HEAD, LONGER, steps.len()] {
         let head = &steps[..steps.len().min(len)];
-        if let Some(page_offset) = page_byte(ix, head, this) {
+        let far = len > LONGER;
+        if let Some(page_offset) = page_byte(ix, head, this, switched, far) {
             return Ok(Section {
                 func: func.start,
                 page_offset,
                 captures: None,
             });
         }
-        match section_captures(ix, head) {
+        match section_captures(ix, head, switched, far) {
             Ok(Some((page_offset, captures))) => {
                 return Ok(Section {
                     func: func.start,
@@ -350,7 +364,12 @@ pub fn settings_section(ix: &Index<'_>) -> Found<Section> {
 /// Linux 2.0.101652 takes a `u16` second and its captures third: the render's state is the
 /// captures' first word (`mov r12, [rbx]` after `mov rbx, rdx`). The page byte it reads off
 /// that word and where the captures hold the window and the context, if `head` reads one.
-fn section_captures(ix: &Index<'_>, head: &[Step]) -> Found<Option<(usize, RenderCaptures)>> {
+fn section_captures(
+    ix: &Index<'_>,
+    head: &[Step],
+    switched: Option<usize>,
+    far: bool,
+) -> Found<Option<(usize, RenderCaptures)>> {
     let outer = ix.isa.slot_arg(1).ok_or("no third argument register")?;
     let mut loads = Vec::new();
     flow::follow(ix.isa, head, outer, |step, holds| {
@@ -366,10 +385,10 @@ fn section_captures(ix: &Index<'_>, head: &[Step]) -> Found<Option<(usize, Rende
         }
     });
     let after = |at: usize| head.iter().position(|step| step.at == at).map(|i| i + 1);
-    let Some((page_offset, this)) = loads
-        .iter()
-        .find_map(|&(at, reg, offset)| Some((page_byte(ix, &head[after(at)?..], reg)?, offset)))
-    else {
+    let Some((page_offset, this)) = loads.iter().find_map(|&(at, reg, offset)| {
+        let page = page_byte(ix, &head[after(at)?..], reg, switched, far)?;
+        Some((page, offset))
+    }) else {
         return Ok(None);
     };
     // The context is the capture whose own first word is read next (the `&mut App`,
@@ -399,9 +418,16 @@ fn section_captures(ix: &Index<'_>, head: &[Step]) -> Found<Option<(usize, Rende
     )))
 }
 
-/// The first page byte `steps` read off `this` or a copy of it.
-fn page_byte(ix: &Index<'_>, steps: &[Step], this: Reg) -> Option<usize> {
-    let mut page_offset = None;
+/// The page byte `steps` read off `this` or a copy of it: the `switched` one if they read it,
+/// else the first byte, unless `far`.
+fn page_byte(
+    ix: &Index<'_>,
+    steps: &[Step],
+    this: Reg,
+    switched: Option<usize>,
+    far: bool,
+) -> Option<usize> {
+    let mut read = Vec::new();
     flow::follow(ix.isa, steps, this, |step, holds| {
         match step.op {
             // Build 2383 compares the byte in place.
@@ -416,13 +442,100 @@ fn page_byte(ix: &Index<'_>, steps: &[Step], this: Reg) -> Option<usize> {
                 offset,
                 size: 1,
                 ..
-            } if page_offset.is_none() && holds(base) && (0x100..0x2000).contains(&offset) => {
-                page_offset = usize::try_from(offset).ok();
+            } if holds(base) && (0x100..0x2000).contains(&offset) => {
+                read.extend(usize::try_from(offset));
             }
             _ => {}
         }
     });
-    page_offset
+    let first = read.first().copied().filter(|_| !far);
+    switched.filter(|page| read.contains(page)).or(first)
+}
+
+/// Settings pages' loading placeholders, which only [`settings_section`] names several of. Every
+/// build drops or moves a few: `account-loading`, `notifications-loading` and `privacy-loading`
+/// are gone from 2.0.101989.
+const LOADING_IDS: [&[u8]; 6] = [
+    b"accessibility-loading",
+    b"family-center-loading",
+    b"overlay-loading",
+    b"billing-loading",
+    b"notifications-loading",
+    b"privacy-loading",
+];
+
+/// The function in the most of `loaders`, each the loaders of one id: two ids at least, and more
+/// than any other function.
+fn most_loading(loaders: &[Vec<usize>]) -> Option<usize> {
+    let mut counts = HashMap::<usize, usize>::new();
+    for &func in loaders.iter().flatten() {
+        *counts.entry(func).or_default() += 1;
+    }
+    let most = counts.values().copied().max().filter(|&most| most >= 2)?;
+    let mut top = counts.into_iter().filter(|&(_, count)| count == most);
+    let (func, _) = top.next()?;
+    top.next().is_none().then_some(func)
+}
+
+/// `(offset, table)` for each byte `func` picks a jump table entry by: `movzx page, byte [state +
+/// offset]; lea table; movsxd rel, [table + page * 4]`, with an entry inside `func` for every
+/// page up to [`DEVELOPER_PAGE`].
+fn page_tables(ix: &Index<'_>, func: &Func<'_>, steps: &[Step]) -> Vec<(usize, usize)> {
+    let mut found = Vec::new();
+    if !matches!(ix.isa, crate::index::Isa::X86_64 { .. }) {
+        return found;
+    }
+    for (at, step) in steps.iter().enumerate() {
+        let Op::Load {
+            reg: page,
+            offset,
+            size: 1,
+            ..
+        } = step.op
+        else {
+            continue;
+        };
+        let near = &steps[at + 1..steps.len().min(at + 5)];
+        let Some((table_reg, table)) = near.iter().find_map(|step| match step.op {
+            Op::Addr { reg, target } => Some((reg, target)),
+            _ => None,
+        }) else {
+            continue;
+        };
+        // The first step that writes the page's register over is the one that reads the entry by it,
+        // or comes behind it.
+        let kept = near
+            .iter()
+            .position(|step| step.writes & 1 << page != 0)
+            .map_or(near.len(), |over| over + 1);
+        let indexed = near[..kept].iter().any(|step| {
+            matches!(step.op, Op::LoadIndexed { base, index, scale: 4, size: 4, .. }
+                if base == table_reg && index == page)
+        });
+        let inside = || {
+            (0..=usize::from(DEVELOPER_PAGE)).all(|page| {
+                page_entry(ix, table, page)
+                    .is_ok_and(|entry| (func.start..func.end).contains(&entry))
+            })
+        };
+        if indexed
+            && let Ok(offset) = usize::try_from(offset)
+            && inside()
+        {
+            found.push((offset, table));
+        }
+    }
+    found
+}
+
+/// Where the jump table at `table` sends `page`.
+fn page_entry(ix: &Index<'_>, table: usize, page: usize) -> Found<usize> {
+    let bytes = ix
+        .image
+        .read(table + 4 * page, 4)
+        .ok_or("the page table is out of the image")?;
+    let rel = i32::from_le_bytes(bytes.try_into().map_err(|_| "a short entry")?);
+    Ok(table.wrapping_add_signed(rel as isize))
 }
 
 /// The developer page, which a mod's page has been shown on: it loads nothing.
@@ -437,52 +550,22 @@ const CARRIER_LAST: usize = 30;
 /// draws itself, so a hook on it sees the page. Read from the render's jump
 /// table on the page byte: the entry most pages share is the default (pages
 /// the render leaves to views of their own); [`DEVELOPER_PAGE`] where it has
-/// its own entry, else [`SYSTEM_PAGE`] where that has.
+/// its own entry, else [`SYSTEM_PAGE`] where that has, else the development page
+/// ([`development_page`]) where that has one no other page shares: Windows Canary since
+/// 2.0.102020 leaves the first two to the default, which draws nothing.
 pub fn settings_carrier(ix: &Index<'_>, section: &Section) -> Found<u8> {
     if !matches!(ix.isa, crate::index::Isa::X86_64 { .. }) {
         return Err("the page table is read on x86-64 only".to_owned());
     }
     let func = ix.func(section.func)?;
-    let steps = func.flat_steps();
-    let offset = isize::try_from(section.page_offset).map_err(|e| e.to_string())?;
-    let mut tables = Vec::new();
-    for (at, step) in steps.iter().enumerate() {
-        let Op::Load {
-            reg: page,
-            offset: read,
-            size: 1,
-            ..
-        } = step.op
-        else {
-            continue;
-        };
-        if read != offset {
-            continue;
-        }
-        let near = &steps[at + 1..steps.len().min(at + 5)];
-        let Some((table_reg, table)) = near.iter().find_map(|step| match step.op {
-            Op::Addr { reg, target } => Some((reg, target)),
-            _ => None,
-        }) else {
-            continue;
-        };
-        if near.iter().any(|step| {
-            matches!(step.op, Op::LoadIndexed { base, index, scale: 4, size: 4, .. }
-                if base == table_reg && index == page)
-        }) {
-            tables.push(table);
-        }
-    }
+    let tables = page_tables(ix, &func, &func.flat_steps())
+        .into_iter()
+        .filter(|&(offset, _)| offset == section.page_offset)
+        .map(|(_, table)| table)
+        .collect();
     let table = only(tables, "settings page jump table")?;
     let targets = (0..=CARRIER_LAST)
-        .map(|page| {
-            let bytes = ix
-                .image
-                .read(table + 4 * page, 4)
-                .ok_or("the page table is out of the image")?;
-            let rel = i32::from_le_bytes(bytes.try_into().map_err(|_| "a short entry")?);
-            Ok(table.wrapping_add_signed(rel as isize))
-        })
+        .map(|page| page_entry(ix, table, page))
         .collect::<Found<Vec<usize>>>()?;
     let mut counts = HashMap::<usize, usize>::new();
     for &target in &targets {
@@ -493,10 +576,83 @@ pub fn settings_carrier(ix: &Index<'_>, section: &Section) -> Found<u8> {
         .max_by_key(|&(target, count)| (*count, std::cmp::Reverse(*target)))
         .map(|(&target, _)| target)
         .ok_or("an empty page table")?;
-    [DEVELOPER_PAGE, SYSTEM_PAGE]
+    // An entry outside the render is past the end of a shorter table.
+    let own = |page: u8| {
+        let target = targets[usize::from(page)];
+        target != default && (func.start..func.end).contains(&target)
+    };
+    if let Some(page) = [DEVELOPER_PAGE, SYSTEM_PAGE]
         .into_iter()
-        .find(|&page| targets[usize::from(page)] != default)
-        .ok_or_else(|| "neither the developer nor the system page has its own entry".to_owned())
+        .find(|&page| own(page))
+    {
+        return Ok(page);
+    }
+    let missed = "neither the developer nor the system page has its own entry";
+    let page = development_page(ix).map_err(|why| format!("{missed}; {why}"))?;
+    if own(page) && counts[&targets[usize::from(page)]] == 1 {
+        Ok(page)
+    } else {
+        Err(format!("{missed}, nor has the development page ({page})"))
+    }
+}
+
+/// The page named "Phoenix Dev" (25 on Canary 2.0.102196), which Discord lists for its own
+/// developers only and loads nothing for.
+///
+/// Read from the page-name function's jump table on the page: the one page whose arm loads the
+/// name's id.
+fn development_page(ix: &Index<'_>) -> Found<u8> {
+    const ID: &[u8] = b"DESKTOP_PHOENIX_DEV";
+    // The table's address, and at most a few instructions before the entry is read by it.
+    const NEAR: usize = 4;
+
+    let func = ix.func(settings_label(ix)?.func)?;
+    let steps = func.flat_steps();
+    let inside = |target: &usize| (func.start..func.end).contains(target);
+    let tables = steps
+        .iter()
+        .enumerate()
+        .filter_map(|(at, step)| {
+            let Op::LoadIndexed {
+                base,
+                scale: 4,
+                size: 4,
+                ..
+            } = step.op
+            else {
+                return None;
+            };
+            let set = steps[at.saturating_sub(NEAR)..at]
+                .iter()
+                .rfind(|step| step.writes & 1 << base != 0)?;
+            match set.op {
+                Op::Addr { target, .. } => Some(target),
+                _ => None,
+            }
+        })
+        .collect::<Vec<_>>();
+    let table = only(tables, "settings page name table")?;
+    let arms = (0..=CARRIER_LAST)
+        .map_while(|page| page_entry(ix, table, page).ok().filter(inside))
+        .collect::<Vec<_>>();
+    // An arm runs up to the next one.
+    let named = |&start: &usize| {
+        let end = arms.iter().copied().filter(|&arm| arm > start).min();
+        let end = end.unwrap_or(func.end);
+        steps
+            .iter()
+            .filter(|step| (start..end).contains(&step.at))
+            .any(|step| {
+                matches!(step.op, Op::Addr { target, .. }
+                    if ix.image.read(target, ID.len()) == Some(ID))
+            })
+    };
+    let pages = (0_u8..)
+        .zip(&arms)
+        .filter(|(_, arm)| named(arm))
+        .map(|(page, _)| page)
+        .collect::<Vec<_>>();
+    only(pages, "development page name")
 }
 
 /// The User Settings sidebar's entry list, which a mod's row joins.
@@ -1676,4 +1832,213 @@ pub fn settings_layer(ix: &Index<'_>) -> Found<usize> {
         .filter(names_layer)
         .one("settings layer render")
         .map(|func| func.start)
+}
+
+#[cfg(test)]
+mod section_tests {
+    use std::borrow::Cow;
+
+    use super::*;
+    use crate::{
+        image::{DataHits, Image, Pdata, Segment},
+        index::Isa,
+    };
+
+    const BASE: usize = 0x1_4000_0000;
+    const TEXT: usize = BASE + 0x1000;
+    const RDATA: usize = BASE + 0x8000;
+    const PDATA: usize = BASE + 0x9000;
+    /// The settings render, and a function of another page that names one placeholder.
+    const RENDER: usize = TEXT;
+    const OTHER: usize = TEXT + 0x200;
+    const TABLE: usize = RDATA + 0x400;
+    const PAGE: u32 = 0x3C8;
+    /// The page-name function, its table and the texts it loads.
+    const NAMES: usize = TEXT + 0x400;
+    const NAME_TABLE: usize = RDATA + 0x600;
+    const DEV_NAME: usize = RDATA + 0x200;
+    const DEV_ID: usize = DEV_NAME + b"Phoenix Dev".len();
+    const TIME_ID: usize = RDATA + 0x240;
+
+    /// `opcode` with a rel32 to `to` behind it.
+    fn rel(code: &mut Vec<u8>, at: usize, opcode: &[u8], to: usize) {
+        code.extend(opcode);
+        let next = at + code.len() + 4;
+        let rel = i32::try_from(to as isize - next as isize).unwrap();
+        code.extend(rel.to_le_bytes());
+    }
+
+    /// What is found in an image whose render names `ids` and first reads the state's byte at
+    /// `flag`, where one is given, and whose page table sends `own` pages to code of their own.
+    fn find(ids: &[&str], flag: Option<u32>, own: &[u8]) -> Found<(Section, Found<u8>)> {
+        find_named(ids, flag, own, &[])
+    }
+
+    /// [`find`], with a page-name function that names the pages `dev` "Phoenix Dev", where any
+    /// are given.
+    fn find_named(
+        ids: &[&str],
+        flag: Option<u32>,
+        own: &[u8],
+        dev: &[u8],
+    ) -> Found<(Section, Found<u8>)> {
+        let mut data = vec![0_u8; 0x800];
+        let mut text = vec![0xCC_u8; 0x1000];
+        let text_at = |index: usize| RDATA + 0x40 * index;
+        for (index, id) in ids.iter().enumerate() {
+            data[0x40 * index..0x40 * index + id.len()].copy_from_slice(id.as_bytes());
+        }
+        let mut code = Vec::new();
+        for offset in flag.into_iter().chain([PAGE]) {
+            // `movzx eax, byte [rdx + offset]`.
+            code.extend([0x0F, 0xB6, 0x82]);
+            code.extend(offset.to_le_bytes());
+        }
+        // `lea rcx, [table]; movsxd rax, [rcx + rax * 4]; add rax, rcx; jmp rax`.
+        rel(&mut code, RENDER, &[0x48, 0x8D, 0x0D], TABLE);
+        code.extend([0x48, 0x63, 0x04, 0x81, 0x48, 0x01, 0xC8, 0xFF, 0xE0]);
+        let shared = RENDER + code.len();
+        code.push(0xC3);
+        let page = RENDER + code.len();
+        for index in 0..ids.len() {
+            rel(&mut code, RENDER, &[0x48, 0x8D, 0x0D], text_at(index));
+        }
+        code.push(0xC3);
+        let render_end = RENDER + code.len();
+        text[..code.len()].copy_from_slice(&code);
+        let mut code = Vec::new();
+        rel(
+            &mut code,
+            OTHER,
+            &[0x48, 0x8D, 0x0D],
+            text_at(ids.len() - 1),
+        );
+        code.push(0xC3);
+        text[OTHER - TEXT..][..code.len()].copy_from_slice(&code);
+        for value in 0..=u8::try_from(CARRIER_LAST).unwrap() {
+            let to = if own.contains(&value) { page } else { shared };
+            let entry = i32::try_from(to as isize - TABLE as isize).unwrap();
+            let at = TABLE - RDATA + 4 * usize::from(value);
+            data[at..at + 4].copy_from_slice(&entry.to_le_bytes());
+        }
+        let mut funcs = vec![(RENDER, render_end), (OTHER, OTHER + code.len())];
+        if !dev.is_empty() {
+            for (at, bytes) in [
+                (DEV_NAME, &b"Phoenix DevDESKTOP_PHOENIX_DEV"[..]),
+                (TIME_ID, b"LANGUAGE_AND_TIME"),
+            ] {
+                data[at - RDATA..][..bytes.len()].copy_from_slice(bytes);
+            }
+            // `movzx eax, dl; lea rcx, [table]; movsxd rax, [rcx + rax * 4]; add rax, rcx;
+            // jmp rax`.
+            let mut code = vec![0x0F, 0xB6, 0xC2];
+            rel(&mut code, NAMES, &[0x48, 0x8D, 0x0D], NAME_TABLE);
+            code.extend([0x48, 0x63, 0x04, 0x81, 0x48, 0x01, 0xC8, 0xFF, 0xE0]);
+            let other = NAMES + code.len();
+            rel(&mut code, NAMES, &[0x48, 0x8D, 0x0D], TIME_ID);
+            code.push(0xC3);
+            let named = NAMES + code.len();
+            rel(&mut code, NAMES, &[0x48, 0x8D, 0x0D], DEV_NAME);
+            rel(&mut code, NAMES, &[0x48, 0x8D, 0x0D], DEV_ID);
+            code.push(0xC3);
+            text[NAMES - TEXT..][..code.len()].copy_from_slice(&code);
+            for value in 0..=u8::try_from(CARRIER_LAST).unwrap() {
+                let to = if dev.contains(&value) { named } else { other };
+                let entry = i32::try_from(to as isize - NAME_TABLE as isize).unwrap();
+                let at = NAME_TABLE - RDATA + 4 * usize::from(value);
+                data[at..at + 4].copy_from_slice(&entry.to_le_bytes());
+            }
+            funcs.push((NAMES, NAMES + code.len()));
+        }
+        let mut pdata = Vec::new();
+        for (start, end) in funcs {
+            for word in [start - BASE, end - BASE, 0] {
+                pdata.extend(u32::try_from(word).unwrap().to_le_bytes());
+            }
+        }
+        let len = pdata.len();
+        let segment = |addr, bytes: Vec<u8>, executable| Segment {
+            addr,
+            bytes: Cow::Owned(bytes),
+            executable,
+            writable: false,
+        };
+        let image = Image {
+            path: String::new(),
+            format: Format::Pe,
+            build_id: None,
+            segments: vec![
+                segment(TEXT, text, true),
+                segment(RDATA, data, false),
+                segment(PDATA, pdata, false),
+            ],
+            eh_frame_hdr: None,
+            arm_exidx: None,
+            pdata: Pdata::new(0x8664, BASE, PDATA, len),
+            pointer_width: 8,
+            function_starts: None,
+            data_hits: DataHits::default(),
+        };
+        let ix = Index::new(&image, Isa::X86_64 { win64: true });
+        let section = settings_section(&ix)?;
+        assert_eq!(section.func, RENDER);
+        Ok((section, settings_carrier(&ix, &section)))
+    }
+
+    const NOW: [&str; 2] = ["accessibility-loading", "billing-loading"];
+
+    #[test]
+    fn the_page_byte_is_the_one_the_render_picks_its_page_by() {
+        for flag in [None, Some(0x200)] {
+            let (section, carrier) = find(&NOW, flag, &[SYSTEM_PAGE]).unwrap();
+            assert_eq!(section.page_offset, PAGE as usize);
+            assert_eq!(carrier, Ok(SYSTEM_PAGE));
+        }
+    }
+
+    #[test]
+    fn the_render_is_found_without_the_accessibility_placeholder() {
+        // `billing-loading` is named by the other function too.
+        let (section, _) = find(&["overlay-loading", "billing-loading"], None, &[]).unwrap();
+        assert_eq!(section.page_offset, PAGE as usize);
+        // One placeholder alone, or two functions with as many, is no match.
+        assert!(find(&["billing-loading"], None, &[]).is_err());
+        assert_eq!(most_loading(&[vec![1, 2], vec![2, 1], vec![3]]), None);
+        assert_eq!(most_loading(&[vec![1, 2], vec![2, 3]]), Some(2));
+    }
+
+    #[test]
+    fn no_page_of_its_own_is_no_carrier() {
+        let (_, carrier) = find(&NOW, None, &[6, 7]).unwrap();
+        assert!(carrier.is_err());
+    }
+
+    #[test]
+    fn the_development_page_carries_where_the_other_two_are_not_drawn() {
+        for page in [24, 25] {
+            let (_, carrier) = find_named(&NOW, None, &[page], &[page]).unwrap();
+            assert_eq!(carrier, Ok(page));
+        }
+        // The other two come first, as before.
+        for page in [DEVELOPER_PAGE, SYSTEM_PAGE] {
+            let (_, carrier) = find_named(&NOW, None, &[page, 25], &[25]).unwrap();
+            assert_eq!(carrier, Ok(page));
+        }
+    }
+
+    #[test]
+    fn a_development_page_that_is_not_certain_is_no_carrier() {
+        for (own, dev, why) in [
+            // Left to the default.
+            (&[6][..], &[25][..], "nor has the development page (25)"),
+            // Drawn by code another page shares.
+            (&[6, 25], &[25], "nor has the development page (25)"),
+            // Two pages of that name.
+            (&[25], &[24, 25], "development page name"),
+        ] {
+            let (_, carrier) = find_named(&NOW, None, own, dev).unwrap();
+            let missed = carrier.unwrap_err();
+            assert!(missed.contains(why), "{missed}");
+        }
+    }
 }

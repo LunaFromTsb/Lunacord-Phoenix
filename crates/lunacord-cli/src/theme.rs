@@ -1,5 +1,17 @@
-//! `lunacord-phoenix theme import <vencord-theme.css> [--out <file>] [--name <name>]` (task 2.3.2): a
-//! Vencord CSS theme to a Lunacord `theme.toml`. The work is in `lunacord_loader::theme::import`.
+//! `lunacord theme import <vencord-theme.css> [--out <file>] [--name <name>]` (task 2.3.2): a
+//! Vencord CSS theme to a Lunacord Phoenix `theme.toml`. The work is in `lunacord_loader::theme::import`.
+//!
+//! `lunacord theme install <link> [--yes] [--apply]`: a theme from an `https` link, a `theme.toml`
+//! or a CSS theme converted as `import` converts one, shown before it is installed. The work is in
+//! `lunacord_loader::theme::{link, fetch}`.
+//!
+//! `lunacord theme quick-css on|off|path`: the user's own CSS over the theme
+//! (`lunacord_loader::theme::quick`), off from here also when it hid the page that has its switch.
+//!
+//! `lunacord theme elements on|off|dump|reset|tree [--out <file>] [--under <id>]`: the element ID
+//! recorder of the running client's loader (`lunacord_loader::element_ids`), through the control
+//! file and the dump in Lunacord Phoenix's data folder. `tree` prints the dump as an indented tree with
+//! each container's bounds, place and style.
 
 use crate::tf;
 use anyhow::{Context, Result};
@@ -7,7 +19,10 @@ use clap::Subcommand;
 use lunacord_i18n::Localizer;
 use lunacord_loader::element_ids::{self as rec, Control, Dump};
 use lunacord_loader::theme::import::import;
-use lunacord_proxy::config::Paths;
+use lunacord_loader::theme::{fetch, icon_packs, link, looks, quick, user_theme_path};
+use lunacord_loader::ui::themes;
+use lunacord_proxy::config::{Config, Paths};
+use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -21,6 +36,23 @@ pub enum ThemeCmd {
         #[arg(long, value_name = "NAME")]
         name: Option<String>,
     },
+    /// Install a theme from an https link: a Lunacord Phoenix theme.toml or a Vencord CSS theme.
+    Install {
+        url: String,
+        /// Install without asking.
+        #[arg(long)]
+        yes: bool,
+        /// Make it the active theme too.
+        #[arg(long)]
+        apply: bool,
+    },
+    /// The user's own CSS over any theme: where it is, and whether it is used.
+    QuickCss { action: QuickAction },
+    /// Icon packs: the client's icons drawn from someone's SVG files.
+    Icons {
+        #[command(subcommand)]
+        cmd: IconsCmd,
+    },
     /// Record the element IDs Discord lays out (for porting CSS themes).
     Elements {
         action: ElementsAction,
@@ -31,6 +63,29 @@ pub enum ThemeCmd {
         #[arg(long, value_name = "ID")]
         under: Option<String>,
     },
+}
+
+#[derive(clap::Subcommand)]
+pub enum IconsCmd {
+    /// The installed packs; `*` marks the one in use.
+    List,
+    /// Install a pack from an https link, a zip, a manifest.json or a folder.
+    Install { from: String },
+    /// Use this pack, or `none`.
+    Use { id: String },
+    /// Delete a pack.
+    Remove { id: String },
+}
+
+/// What `lunacord theme quick-css` does.
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum QuickAction {
+    /// Use it.
+    On,
+    /// Keep the file, and do not use it.
+    Off,
+    /// Print where the file is.
+    Path,
 }
 
 /// What `lunacord theme elements` asks of the loader.
@@ -57,6 +112,30 @@ pub fn run(cmd: ThemeCmd, paths: &Paths, l10n: &Localizer) -> Result<()> {
     match cmd {
         ThemeCmd::Elements { action, out, under } => {
             elements(&paths.data, action, out, under.as_deref(), l10n)
+        }
+        ThemeCmd::Install { url, yes, apply } => install(paths, &url, yes, apply, l10n),
+        ThemeCmd::Icons { cmd } => icons(paths, cmd, l10n),
+        ThemeCmd::QuickCss { action } => {
+            let on = match action {
+                QuickAction::Path => {
+                    println!("{}", quick::path(&paths.config).display());
+                    return Ok(());
+                }
+                QuickAction::On => true,
+                QuickAction::Off => false,
+            };
+            let mut config = config(paths)?;
+            looks::apply(&mut config, &looks::Edit::QuickCss(on));
+            config.save(&paths.config)?;
+            println!(
+                "{}",
+                l10n.t(if on {
+                    "cli-quick-css-on"
+                } else {
+                    "cli-quick-css-off"
+                })
+            );
+            Ok(())
         }
         ThemeCmd::Import { css, out, name } => {
             let text = std::fs::read_to_string(&css).with_context(|| {
@@ -115,6 +194,118 @@ pub fn run(cmd: ThemeCmd, paths: &Paths, l10n: &Localizer) -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn icons(paths: &Paths, cmd: IconsCmd, l10n: &Localizer) -> Result<()> {
+    let say = |key: &str, args: &[(&str, &str)]| tf(l10n, key, args);
+    let failed = |e: icon_packs::PackError| anyhow::anyhow!(e.text(&say));
+    let dir = icon_packs::folder(&paths.data);
+    let mut config = config(paths)?;
+    let active = looks::Looks::read(&config).icon_pack;
+    let mut switch = |to: Option<String>| -> Result<()> {
+        looks::apply(&mut config, &looks::Edit::IconPack(to));
+        config.save(&paths.config)
+    };
+    match cmd {
+        IconsCmd::List => {
+            for pack in icon_packs::list(&dir) {
+                let mark = if active.as_ref() == Some(&pack.id) {
+                    "*"
+                } else {
+                    " "
+                };
+                println!(
+                    "{mark} {}\t{}\t{}\t{}",
+                    pack.id, pack.name, pack.author, pack.icons
+                );
+            }
+        }
+        IconsCmd::Install { from } => {
+            let is_link = from
+                .get(..8)
+                .is_some_and(|s| s.eq_ignore_ascii_case("https://"));
+            let pack = match is_link {
+                true => icon_packs::from_link(&from, &fetch::via(config.upstream.as_deref())),
+                false => icon_packs::from_path(std::path::Path::new(&from)),
+            };
+            let pack = pack.map_err(failed)?;
+            let id = icon_packs::install(&dir, &pack).map_err(failed)?;
+            let count = pack.icons.len().to_string();
+            println!(
+                "{}",
+                say("cli-icons-installed", &[("id", &id), ("count", &count)])
+            );
+            for (name, why) in &pack.refused {
+                println!(
+                    "{}",
+                    say("cli-icons-refused", &[("name", name), ("why", why)])
+                );
+            }
+        }
+        IconsCmd::Use { id } if id == "none" => switch(None)?,
+        IconsCmd::Use { id } => {
+            icon_packs::load(&dir, &id).map_err(failed)?;
+            switch(Some(id))?;
+        }
+        IconsCmd::Remove { id } => {
+            icon_packs::remove(&dir, &id).map_err(failed)?;
+            if active == Some(id) {
+                switch(None)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn config(paths: &Paths) -> Result<Config> {
+    match paths.config.is_file() {
+        true => Config::load(&paths.config),
+        false => Ok(Config::default()),
+    }
+}
+
+/// `lunacord theme install`: what the link holds, the question, then the theme in Lunacord Phoenix's
+/// themes folder.
+fn install(paths: &Paths, url: &str, yes: bool, apply: bool, l10n: &Localizer) -> Result<()> {
+    let say = |key: &str, args: &[(&str, &str)]| tf(l10n, key, args);
+    let failed = |e: link::LinkError| anyhow::anyhow!(e.text(&say));
+    let config = config(paths)?;
+    eprintln!("{}", l10n.t("cli-theme-link-reading"));
+    let get = fetch::via(config.upstream.as_deref());
+    let found = link::look(url, &get).map_err(failed)?;
+    println!("{}", found.name);
+    for line in found.lines(&say) {
+        println!("  {line}");
+    }
+    if !yes {
+        // As `lunacord install`: without a terminal a script must say yes on purpose.
+        if !std::io::stdin().is_terminal() {
+            anyhow::bail!(l10n.t("cli-theme-link-needs-yes"));
+        }
+        print!(
+            "{} ",
+            tf(l10n, "cli-theme-link-confirm", &[("name", &found.name)])
+        );
+        std::io::stdout().flush()?;
+        let mut line = String::new();
+        std::io::stdin().lock().read_line(&mut line)?;
+        if !crate::catalog::is_yes(&line) {
+            println!("{}", l10n.t("cli-theme-link-no"));
+            return Ok(());
+        }
+    }
+    let dir = paths.data.join("themes");
+    let id = link::install(&dir, &found).map_err(failed)?;
+    let path = dir.join(format!("{id}.toml")).display().to_string();
+    let done = match apply {
+        true => {
+            themes::select(&dir, &id, &user_theme_path(&paths.config))?;
+            "cli-theme-link-applied"
+        }
+        false => "cli-theme-link-done",
+    };
+    println!("{}", tf(l10n, done, &[("path", &path)]));
+    Ok(())
 }
 
 /// `lunacord theme elements`: writes the control file, then waits for the loader's dump that

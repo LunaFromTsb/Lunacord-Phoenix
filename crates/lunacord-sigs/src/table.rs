@@ -15,6 +15,8 @@ pub mod misc;
 pub mod pictures;
 pub mod settings;
 pub mod views;
+pub mod voice;
+pub mod voice_over;
 pub mod volume;
 
 /// The table names [`locate`] covers, in the order it reports them.
@@ -108,6 +110,7 @@ pub const NAMES: &[&str] = &[
     "banner_render_4",
     "profile_roles_render",
     "composer_buttons_render",
+    "edit_field_render",
     "gif_picker_render",
     "server_tooltip_render",
     "message_body_render",
@@ -297,6 +300,10 @@ pub fn locate(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Foun
     found
 }
 
+/// The most bytes a text field may take: the buffer `hooks::input` has the client build one in
+/// (0x310 on 2.0.101321, 0x328 on Canary 2.0.102196, with room for it to grow).
+pub const TEXT_FIELD_MAX: usize = 0x400;
+
 /// The text field as `hooks::input` builds and reads one: `TextInput`'s size (what its
 /// constructor writes), its placeholder and the `FieldState`'s `pending_value`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -345,6 +352,7 @@ pub const LAYOUT_NAMES: &[&str] = &[
     "viewer layout",
     "text field",
     "interactivity",
+    "element writes",
     "modifier state",
     "avatar",
     "member nodes",
@@ -354,16 +362,21 @@ pub const LAYOUT_NAMES: &[&str] = &[
     "message author",
     "pending delete",
     "gif picker start",
+    "send limit",
+    "format bar",
     "attach button",
     "dm name",
+    "voice row flags",
+    "voice menu flag",
+    "voice menu channel",
+    "voice list row",
+    "voice row over",
 ];
 
 /// The struct layouts the loader's hooks read, decoded from the code of a build without a
 /// hand-written entry. Each is on its own: a miss keeps only its hooks off.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Layouts {
-    #[serde(default = "not_decoded")]
-    pub scroll_handle: Found<locate::scroll::ScrollHandle>,
     #[serde(default = "not_decoded")]
     pub selectable_text: Found<locate::selectable::Selectable>,
     pub switch_row: Found<SwitchRow>,
@@ -374,7 +387,7 @@ pub struct Layouts {
     #[serde(default = "not_decoded")]
     pub settings_render_captures: Found<Option<locate::settings::RenderCaptures>>,
     /// The client page a mod's settings page is shown on
-    /// ([`locate::settings::settings_carrier`]). Not in the report.
+    /// ([`locate::settings::settings_carrier`]). An optional line of the report.
     #[serde(default = "not_decoded")]
     pub settings_carrier: Found<u8>,
     /// `TextInput`'s size, which the settings search bar is built with.
@@ -391,6 +404,14 @@ pub struct Layouts {
     /// (`hooks::context_menu`, issue #497).
     #[serde(default = "not_decoded")]
     pub menu_icon: Found<locate::menu::MenuIcon>,
+    /// GPUI's `ScrollHandle` (`locate::scroll`), for the bar of a long list
+    /// (`hooks::modal::scrollbar`); its functions as RVAs.
+    #[serde(default = "not_decoded")]
+    pub scroll_handle: Found<locate::scroll::ScrollHandle>,
+    /// The role menus, for BetterRoleContext's entries in them (`locate::role_menu`,
+    /// `hooks::role_menu`): their functions and the click that opens a role's settings, as RVAs.
+    #[serde(default = "not_decoded")]
+    pub role_menus: Found<locate::role_menu::RoleMenus>,
     /// `MenuItem::Submenu` beside `MenuItem::Action` in one menu record, for Lunacord Phoenix's own
     /// submenus in the 0x210-record menus (`hooks::context_menu`, PinDMs' "Pin DMs ›").
     #[serde(default = "not_decoded")]
@@ -415,6 +436,10 @@ pub struct Layouts {
     /// The `Interactivity` offsets `hooks::element` writes into Lunacord's divs.
     #[serde(default = "not_decoded")]
     pub interactivity: Found<elements::InteractivityLayout>,
+    /// Where this build keeps what the loader writes into its own divs (`hooks::style`,
+    /// `hooks::element`, `hooks::click`), to compare with the offsets it writes at.
+    #[serde(default = "not_decoded")]
+    pub element: Found<elements::ElementWrites>,
     /// Where `modifier_update` keeps Shift (`hooks::behaviour`, ShowAllMessageButtons): the
     /// argument pointing to the window input state and the Shift byte in it.
     #[serde(default = "not_decoded")]
@@ -461,6 +486,18 @@ pub struct Layouts {
     /// (`locate::gif_picker_start`, `hooks::gif_picker_start`), the constructor as an RVA.
     #[serde(default = "not_decoded")]
     pub gif_picker_start: Found<locate::gif_picker_start::GifPickerStart>,
+    /// The check of a message's length in the message box, for SplitLargeMessages
+    /// (`locate::send_limit`, `hooks::send_limit`), as RVAs.
+    #[serde(default = "not_decoded")]
+    pub send_limit: Found<locate::send_limit::SendLimit>,
+    /// The bar over selected text in the message box, for FormattingBar (`locate::format_bar`,
+    /// `hooks::format_bar`), as RVAs.
+    #[serde(default = "not_decoded")]
+    pub format_bar: Found<locate::format_bar::FormatBar>,
+    /// The search box's menu, for BetterSearch's filters in it (`locate::search_menu`,
+    /// `hooks::search_menu`): its list, a row's drawing and its choice, as RVAs.
+    #[serde(default = "not_decoded")]
+    pub search_menu: Found<locate::search_menu::SearchMenu>,
     /// The chat box's "+" click and the pane's menu slot, for BetterUploadButton
     /// (`locate::attach_button`, `hooks::upload_button`), the click as an RVA.
     #[serde(default = "not_decoded")]
@@ -469,10 +506,35 @@ pub struct Layouts {
     /// serializer of Phoenix's `Vec<Codec>` as an RVA and the codec struct's field offsets.
     #[serde(default = "not_decoded")]
     pub codec_list: Found<locate::codecs::CodecList>,
+    /// What a stream's quality and sound go through on their way to the engine and the voice
+    /// server (`locate::stream_policy`, `hooks::stream_policy`, WebScreenShare), as RVAs.
+    #[serde(default = "not_decoded")]
+    pub stream_policy: Found<locate::stream_policy::StreamPolicy>,
     /// The DM list's name call and the recipient in the row's frame, for the marks after a DM's
     /// name (`hooks::dm_name`, UserVoiceShow's badge) on 2.0.x Windows; the call as an RVA.
     #[serde(default = "not_decoded")]
     pub dm_name: Found<views::DmName>,
+    /// Where a voice row's member record keeps the mute and deafen flags its icons are drawn by
+    /// (`hooks::voice_user_row`, FakeDeafen's mark on your own row) on 2.0.x Windows and Linux.
+    #[serde(default = "not_decoded")]
+    pub voice_row: Found<voice::VoiceRowFlags>,
+    /// Where the options of the user menu's builder (its fifth argument) say that the menu is a
+    /// voice row's (`hooks::context_menu`, FakeDeafen's entry in your own) on 2.0.x Windows and
+    /// Linux.
+    #[serde(default = "not_decoded")]
+    pub voice_menu: Found<usize>,
+    /// Where they keep the voice channel a row's menu of the new channel list names
+    /// ([`voice::voice_menu_channel`]) on 2.0.x Windows and Linux.
+    #[serde(default = "not_decoded")]
+    pub voice_menu_channel: Found<usize>,
+    /// What makes a voice row's values out of its member record in the new channel list
+    /// ([`voice::list_row`], `hooks::voice_user_row`) on 2.0.x Windows and Linux, as an RVA.
+    #[serde(default = "not_decoded")]
+    pub voice_list_row: Found<usize>,
+    /// The layer over a voice row of the new channel list ([`voice_over::voice_row_over`],
+    /// `hooks::voice_row_over`, CallTimer's hover card) on 2.0.x Windows, its render as an RVA.
+    #[serde(default = "not_decoded")]
+    pub voice_row_over: Found<voice_over::VoiceRowOver>,
 }
 
 /// The message body's builder as `hooks::body_tint` hooks it: `build` an RVA (its first argument
@@ -545,7 +607,6 @@ impl Layouts {
     #[must_use]
     pub fn missed(why: &str) -> Layouts {
         Layouts {
-            scroll_handle: Err(why.to_owned()),
             selectable_text: Err(why.to_owned()),
             switch_row: Err(why.to_owned()),
             settings_page_byte: Err(why.to_owned()),
@@ -555,6 +616,8 @@ impl Layouts {
             menu_item_size: Err(why.to_owned()),
             menu_push_grows: Err(why.to_owned()),
             menu_icon: Err(why.to_owned()),
+            scroll_handle: Err(why.to_owned()),
+            role_menus: Err(why.to_owned()),
             menu_submenu: Err(why.to_owned()),
             sidebar_captures: Err(why.to_owned()),
             sidebar_list_call: Err(why.to_owned()),
@@ -562,6 +625,7 @@ impl Layouts {
             viewer_layout: Err(why.to_owned()),
             text_field: Err(why.to_owned()),
             interactivity: Err(why.to_owned()),
+            element: Err(why.to_owned()),
             modifier_state: Err(why.to_owned()),
             avatar: Err(why.to_owned()),
             member_nodes: Err(why.to_owned()),
@@ -573,9 +637,18 @@ impl Layouts {
             message_author: Err(why.to_owned()),
             pending_delete: Err(why.to_owned()),
             gif_picker_start: Err(why.to_owned()),
+            send_limit: Err(why.to_owned()),
+            format_bar: Err(why.to_owned()),
+            search_menu: Err(why.to_owned()),
             attach_button: Err(why.to_owned()),
             codec_list: Err(why.to_owned()),
+            stream_policy: Err(why.to_owned()),
             dm_name: Err(why.to_owned()),
+            voice_row: Err(why.to_owned()),
+            voice_menu: Err(why.to_owned()),
+            voice_menu_channel: Err(why.to_owned()),
+            voice_list_row: Err(why.to_owned()),
+            voice_row_over: Err(why.to_owned()),
         }
     }
 
@@ -583,12 +656,8 @@ impl Layouts {
     pub fn locate(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Layouts {
         let menu = locate::menu::message_context_menu(ix);
         let section = locate::settings::settings_section(ix);
+        let voice_row = voice::voice_row(ix);
         Layouts {
-            scroll_handle: locate::scroll::scroll_handle(ix).map(|mut found| {
-                found.new = rva(found.new);
-                found.set_offset = rva(found.set_offset);
-                found
-            }),
             selectable_text: locate::selectable::selectable(ix).map(|mut found| {
                 found.text_into_any = rva(found.text_into_any);
                 found.handle_new = rva(found.handle_new);
@@ -622,12 +691,30 @@ impl Layouts {
                 )
             }),
             menu_icon: menu.and_then(|m| locate::menu::menu_icon(ix, &m)),
+            scroll_handle: locate::scroll::scroll_handle(ix).map(|found| {
+                locate::scroll::ScrollHandle {
+                    new: rva(found.new),
+                    set_offset: rva(found.set_offset),
+                    ..found
+                }
+            }),
+            role_menus: locate::role_menu::role_menus(ix).map(|m| locate::role_menu::RoleMenus {
+                copy_id: rva(m.copy_id),
+                open: rva(m.open),
+                mention: rva(m.mention),
+                settings: rva(m.settings),
+                workspace: m.workspace.map(|w| locate::role_menu::Workspace {
+                    update: rva(w.update),
+                    type_id: rva(w.type_id),
+                }),
+            }),
             sidebar_captures: settings::captures(ix),
             sidebar_list_call: settings::list_call(ix).map(rva),
             view_layout: views::view_layout(ix),
             viewer_layout: views::viewer_layout(ix),
             text_field: text_field(ix),
             interactivity: elements::interactivity_layout(ix),
+            element: elements::element_writes(ix),
             modifier_state: elements::modifier_update(ix).map(|update| update.state),
             avatar: elements::avatar_layout(ix),
             member_nodes: views::member_nodes(ix, rva),
@@ -656,6 +743,26 @@ impl Layouts {
                     ..start
                 }
             }),
+            send_limit: locate::send_limit::send_limit(ix).map(|l| locate::send_limit::SendLimit {
+                limit: rva(l.limit),
+                compose: rva(l.compose),
+                expand: rva(l.expand),
+                sent: rva(l.sent),
+            }),
+            format_bar: locate::format_bar::format_bar(ix).map(|b| locate::format_bar::FormatBar {
+                list: rva(b.list),
+                label: rva(b.label),
+                active: rva(b.active),
+                wrap: rva(b.wrap),
+            }),
+            search_menu: locate::search_menu::search_menu(ix).map(|m| {
+                locate::search_menu::SearchMenu {
+                    rows: rva(m.rows),
+                    draw: rva(m.draw),
+                    choose: rva(m.choose),
+                    free: rva(m.free),
+                }
+            }),
             attach_button: locate::attach_button::attach_button(ix).map(|b| {
                 locate::attach_button::AttachButton {
                     click: rva(b.click),
@@ -666,7 +773,16 @@ impl Layouts {
                 serialize: rva(c.serialize),
                 ..c
             }),
+            stream_policy: locate::stream_policy::stream_policy(ix).map(|p| p.map(rva)),
             dm_name: views::dm_name(ix, rva),
+            voice_menu: voice::voice_menu(ix),
+            voice_menu_channel: voice::voice_menu_channel(ix),
+            voice_list_row: voice::list_row(ix, &voice_row).map(rva),
+            voice_row_over: voice_over::voice_row_over(ix).map(|o| voice_over::VoiceRowOver {
+                render: rva(o.render),
+                ..o
+            }),
+            voice_row,
         }
     }
 
@@ -699,12 +815,23 @@ impl Layouts {
                 }),
             ),
             (
+                "role menus",
+                self.role_menus
+                    .as_ref()
+                    .map(|v| format!("{v:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            (
                 "menu icon",
                 self.menu_icon
                     .as_ref()
                     .map(|i| {
+                        let second = i
+                            .second
+                            .map(|at| format!(" and {at:#x}"))
+                            .unwrap_or_default();
                         format!(
-                            "field {:#x}, none {:#x}, {} names",
+                            "field {:#x}{second}, none {:#x}, {} names",
                             i.field,
                             i.none,
                             i.names.len()
@@ -754,6 +881,16 @@ impl Layouts {
                     .as_ref()
                     .map(|v| format!("{v:x?}"))
                     .map_err(Clone::clone),
+            ),
+            (
+                "element writes",
+                self.element.as_ref().map_err(Clone::clone).and_then(|e| {
+                    let (clicks, id) = (e.click_listeners.clone()?, e.element_id.clone()?);
+                    Ok(format!(
+                        "clicks {clicks:#x}, id {id:#x}, {:x?}, {:x?}",
+                        e.div, e.style
+                    ))
+                }),
             ),
             (
                 "modifier state",
@@ -826,6 +963,27 @@ impl Layouts {
                     .map_err(Clone::clone),
             ),
             (
+                "send limit",
+                self.send_limit
+                    .as_ref()
+                    .map(|v| format!("{v:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "format bar",
+                self.format_bar
+                    .as_ref()
+                    .map(|v| format!("{v:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "search menu",
+                self.search_menu
+                    .as_ref()
+                    .map(|v| format!("{v:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            (
                 "attach button",
                 self.attach_button
                     .as_ref()
@@ -840,8 +998,32 @@ impl Layouts {
                     .map_err(Clone::clone),
             ),
             (
+                "stream policy",
+                self.stream_policy
+                    .as_ref()
+                    .map(|v| format!("{v:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            (
                 "dm name",
                 self.dm_name
+                    .as_ref()
+                    .map(|v| format!("{v:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "voice row flags",
+                self.voice_row
+                    .as_ref()
+                    .map(|v| format!("{v:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            ("voice menu flag", hex(&self.voice_menu)),
+            ("voice menu channel", hex(&self.voice_menu_channel)),
+            ("voice list row", hex(&self.voice_list_row)),
+            (
+                "voice row over",
+                self.voice_row_over
                     .as_ref()
                     .map(|v| format!("{v:x?}"))
                     .map_err(Clone::clone),
@@ -872,4 +1054,67 @@ fn switch_row(ix: &Index<'_>) -> Found<SwitchRow> {
         labelled,
         on_change: switch.on_change,
     })
+}
+
+/// Check a local desktop image without loading or executing its code.
+#[cfg(all(test, feature = "file"))]
+#[test]
+#[ignore = "requires PHOENIX_EXE"]
+fn check_message_menu_image() {
+    let path = std::env::var("PHOENIX_EXE").unwrap();
+    let data = std::fs::read(&path).unwrap();
+    let file = crate::file::BinaryFile::parse(&path, &data).unwrap();
+    let ix = Index::new(file.image(), file.desktop_isa().unwrap());
+    let t = crate::targets::Targets::locate(&ix);
+    let has = |key: &str| {
+        t.table
+            .iter()
+            .any(|(name, r)| name == key && r.as_ref().is_ok_and(|&v| v != 0))
+    };
+    let l = &t.layouts;
+    let size = l.menu_item_size.as_ref().ok().copied().unwrap_or_default();
+    let menu = crate::locate::menu::message_context_menu(&ix).unwrap();
+    let mount = t.hover_bar.as_ref().is_ok_and(|h| h.mount.is_some());
+    println!("menu-check hover mount={mount}");
+    assert!(mount, "Win64 toolbar node ABI not verified");
+    let path = crate::locate::favorite_media::backend_component(&ix).unwrap();
+    let addr = ix.image.read_usize(path.vtable + 40).unwrap();
+    let gpui = crate::locate::gpui::gpui(&ix).unwrap();
+    // Check the renderer itself, independently of the component's node tag.
+    assert!(
+        ix.func(addr).unwrap().calls().contains(&gpui.div_into_any),
+        "component renderer has no GPUI AnyElement conversion"
+    );
+    let component = t.hover_bar.as_ref().is_ok_and(|h| h.component.is_some());
+    println!("menu-check hover component={component}");
+    let names = crate::locate::menu::icon_names(ix.image).unwrap();
+    for name in ["Language", "Undo"] {
+        assert!(
+            names.iter().any(|icon| icon == name),
+            "missing toolbar icon {name}"
+        );
+    }
+    assert!(component, "Win64 GPUI component ABI not verified");
+    let pair = (menu.channel_id_offset, menu.message_id_offset);
+    if matches!(size, 0x220 | 0x270) {
+        assert_eq!(pair, (0x90, 0x98));
+    }
+    let push = has("message_menu_push");
+    let build = has("message_menu_build_call");
+    let icon = l.menu_icon.is_ok();
+    let row = l.message_row.is_ok();
+    let text = has("element_text");
+    let grows = l.menu_push_grows.as_ref().ok();
+    println!(
+        "menu-check size={size:#x} push={push} build={build} grows={grows:?} icon={icon} row={row} text={text}"
+    );
+    assert!(
+        matches!(size, 0x210 | 0x218 | 0x220 | 0x270)
+            && push
+            && build
+            && grows.is_some()
+            && row
+            && text
+            && icon
+    );
 }

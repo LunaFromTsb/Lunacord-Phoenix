@@ -86,7 +86,7 @@ fn remove_dir(path: &Path) -> Result<Outcome> {
 }
 
 /// Undo one `step`; `entries` is the whole log (a loader copy checks the hashes recorded for it).
-fn undo(step: &Step, entries: &[Entry], sys: &dyn System) -> Result<Outcome> {
+fn undo(env: &Env, step: &Step, entries: &[Entry], sys: &dyn System) -> Result<Outcome> {
     match step {
         Step::Dir { path } => remove_dir(path),
         Step::File { path } => remove_file(path),
@@ -119,7 +119,20 @@ fn undo(step: &Step, entries: &[Entry], sys: &dyn System) -> Result<Outcome> {
             }
             Ok(Outcome::Removed)
         }
-        Step::SystemdUnit { unit } => sys.systemd_disable(unit).map(|()| Outcome::Removed),
+        Step::SystemdUnit { unit } => {
+            let disabled = sys.systemd_disable(unit);
+            let file = crate::autostart::unit_path(env);
+            if disabled.is_err() && !file.exists() {
+                // systemd refuses a unit whose file is gone, and would every time: what is left of
+                // it is the link `enable` made. The proxy itself is stopped already.
+                let link = file.with_file_name("default.target.wants").join(unit);
+                match std::fs::remove_file(link) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                    _ => return Ok(Outcome::Removed),
+                }
+            }
+            disabled.map(|()| Outcome::Removed)
+        }
         // Only a record of the user's choice: nothing on disk to undo.
         Step::LoaderWanted { .. } => Ok(Outcome::Removed),
         // Ours only while it still holds bytes Lunacord wrote there (this copy or a later update of
@@ -140,6 +153,20 @@ pub fn stop_proxies(env: &Env, sys: &dyn System) -> Result<Vec<u32>> {
     sys.stop_proxies(&proxy_exes(env, &entries))
 }
 
+/// After an update put new files in place (macOS, Linux): stop the proxies, so the ones that start
+/// at sign-in run the new build. launchd starts its own again (`KeepAlive`); systemd takes the stop
+/// for a clean exit (`Restart=on-failure`), so its unit is started here.
+pub fn restart_proxies(env: &Env, sys: &dyn System) -> Result<()> {
+    let entries = InstallLog::in_dir(&env.data_dir).read()?;
+    let stopped = sys.stop_proxies(&proxy_exes(env, &entries));
+    for e in &entries {
+        if let Step::SystemdUnit { unit } = &e.step {
+            sys.systemd_restart(unit)?;
+        }
+    }
+    stopped.map(|_| ())
+}
+
 /// Undo everything the installer logged, newest step first.
 pub fn uninstall_all(env: &Env, sys: &dyn System) -> Result<UninstallReport> {
     let log = InstallLog::in_dir(&env.data_dir);
@@ -150,13 +177,39 @@ pub fn uninstall_all(env: &Env, sys: &dyn System) -> Result<UninstallReport> {
         Ok(pids) => report.stopped = pids,
         Err(e) => report.stop_failed = Some(format!("{e:#}")),
     }
+    // The flow service (docs/BYPASS.md) is outside the user's folders and never logged: its own
+    // folder says whether it is there. A refused administrator question leaves it, and is told.
+    match sys.remove_flow() {
+        Ok(Some(path)) => report.removed.push(Step::Dir { path }),
+        Ok(None) => {}
+        Err(e) => {
+            let path = PathBuf::from("Lunacord Phoenix Flow");
+            report.failed.push((Step::Dir { path }, format!("{e:#}")));
+        }
+    }
     let mut failed: Vec<Entry> = Vec::new(); // newest first
     remove_own_ca_files(env, &entries, &mut report);
-    // The Phoenix check cache (2.2.8) is written by `launch`, never logged: Lunacord's by definition.
+    // A search that still runs holds its lock and would write its result after it was removed. One
+    // that cannot be ended leaves that behind, nothing else.
+    let ended = sys
+        .stop_warming(&proxy_exes(env, &entries))
+        .is_ok_and(|pids| !pids.is_empty());
+    remove_loader_files(env, ended, &mut report);
+    // The Phoenix check cache (2.2.8) is written by `launch`, never logged: Lunacord Phoenix's by definition.
     if crate::phoenix::remove_cache(&env.data_dir) {
         report.removed.push(Step::File {
             path: env.data_dir.join(crate::phoenix::CACHE_FILE),
         });
+    }
+    // The counts of safe mode, written by `launch` too.
+    let safe_mode = lunacord_loader::safe_mode::folder(&env.data_dir);
+    if safe_mode.is_dir() {
+        match std::fs::remove_dir_all(&safe_mode) {
+            Ok(()) => report.removed.push(Step::Dir { path: safe_mode }),
+            Err(e) => report
+                .failed
+                .push((Step::Dir { path: safe_mode }, e.to_string())),
+        }
     }
     // The loader in early-access Phoenix: every `Discord\phoenix-*` folder, also those Discord
     // made after the log's last copy (the logged ones are undone below as well).
@@ -190,7 +243,7 @@ pub fn uninstall_all(env: &Env, sys: &dyn System) -> Result<UninstallReport> {
             report.kept.push((entry.step.clone(), Kept::HoldsLog));
             None
         } else {
-            Some(undo(&entry.step, &entries, sys))
+            Some(undo(env, &entry.step, &entries, sys))
         };
         match outcome {
             None => {}
@@ -270,30 +323,101 @@ fn remove_own_ca_files(env: &Env, entries: &[Entry], report: &mut UninstallRepor
             report.removed.push(Step::File { path });
         }
     }
-    // Made while Lunacord runs, never logged, and Lunacord's own: the dev console token, the launch
-    // log, the window's onboarding marker (a reinstall shows the onboarding again) and the update
-    // state with any downloaded installer. `plugins/` goes only when empty.
+    // Made while Lunacord Phoenix runs, never logged, and Lunacord Phoenix's own: the dev console token, the launch
+    // log, the window's onboarding marker (a reinstall shows the onboarding again). By name, never
+    // by pattern: whatever else is in the folder is the user's. `plugins/` goes only when empty.
     for name in [
         "dev-token",
+        // The certificates a Phoenix started on Linux trusts, Lunacord Phoenix's among them.
+        lunacord_proxy::trust::BUNDLE_FILE,
+        crate::phoenix_release::LOCK_FILE,
+        crate::loader::PRELOAD_LINK,
         "launch.log",
         "proxy.log",
         "proxy.log.old",
         lunacord_core::verbose::MARKER,
         "onboarded",
         crate::discord_autostart::OPT_OUT_FILE,
+        // `lunacord-cli`: what a start without a window and `phoenix-update` print.
+        "lunacord.log",
+        "phoenix-update.log",
+        // The bypass (`lunacord-bypass`): its last state and what worked on which network.
+        "bypass-status.json",
+        "bypass-networks.json",
+        crate::phoenix_release::DEVELOPMENT_NOTICE,
     ] {
         let path = env.data_dir.join(name);
         if std::fs::remove_file(&path).is_ok() {
             report.removed.push(Step::File { path });
         }
     }
-    let updates = env.data_dir.join(crate::update::DIR);
-    if std::fs::remove_dir_all(&updates).is_ok() {
-        report.removed.push(Step::Dir { path: updates });
+    // Whole folders only Lunacord Phoenix writes to: downloads and unpacked builds of Discord waiting to be
+    // installed, check results, and the re-signed copy of Discord on macOS (its account data is in
+    // Discord's own folder).
+    for name in [
+        crate::update::DIR,
+        crate::discord_build::DIR,
+        crate::phoenix_release::UPDATE_DIR,
+        crate::phoenix_release::CHECKS_DIR,
+    ] {
+        let path = env.data_dir.join(name);
+        if std::fs::remove_dir_all(&path).is_ok() {
+            report.removed.push(Step::Dir { path });
+        }
     }
-    let plugins = env.data_dir.join("plugins");
-    if std::fs::remove_dir(&plugins).is_ok() {
-        report.removed.push(Step::Dir { path: plugins });
+    // The user's own plugins and themes stay: only an empty folder goes.
+    for name in ["plugins", "themes"] {
+        let path = env.data_dir.join(name);
+        if std::fs::remove_dir(&path).is_ok() {
+            report.removed.push(Step::Dir { path });
+        }
+    }
+}
+
+/// What the loader inside Discord and the search ahead of its start write, all of it Lunacord Phoenix's own
+/// and by name: the log, what was found in a build, what is off there. The folder goes with them
+/// when it is empty; with the program in it, the setup's uninstaller removes it last.
+fn remove_loader_files(env: &Env, ended: bool, report: &mut UninstallReport) {
+    for name in [
+        "loader.log",
+        "loader.log.old",
+        "locators.json",
+        "locators.json.tmp",
+        "structural-ready.json",
+        "structural-ready.json.tmp",
+        lunacord_loader::search::LOCK_FILE,
+        lunacord_loader::search::HURRY_FILE,
+        "access-gate.json",
+        "alert-hold.json",
+        "parts-off.json",
+    ] {
+        // `parts-off.json` is in the data folder everywhere; on Linux and macOS all of them are.
+        for dir in [&env.loader_dir, &env.data_dir] {
+            let path = dir.join(name);
+            if remove_file_of(&path, ended) {
+                report.removed.push(Step::File { path });
+            }
+        }
+    }
+    if env.loader_dir != env.data_dir && std::fs::remove_dir(&env.loader_dir).is_ok() {
+        report.removed.push(Step::Dir {
+            path: env.loader_dir.clone(),
+        });
+    }
+}
+
+/// Removes `path`; `ended`: its holder was just ended, and Windows takes a moment to let go of it.
+fn remove_file_of(path: &Path, ended: bool) -> bool {
+    let began = std::time::Instant::now();
+    loop {
+        match std::fs::remove_file(path) {
+            Ok(()) => return true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return false,
+            Err(_) if ended && began.elapsed() < std::time::Duration::from_secs(2) => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(_) => return false,
+        }
     }
 }
 
@@ -347,6 +471,26 @@ mod tests {
         walk(root, root, &mut v);
         v.sort();
         v
+    }
+
+    #[test]
+    fn the_flow_service_goes_too_and_a_refusal_is_told() {
+        let t = tempfile::tempdir().unwrap();
+        let e = env(Os::Windows, t.path());
+        let sys = FakeSystem::default();
+        install(&e, &sys).unwrap();
+        let folder = PathBuf::from("Program Files/Lunacord Phoenix Flow");
+        *sys.flow.borrow_mut() = Some(folder.clone());
+        *sys.fail_on.borrow_mut() = Some("remove_flow".into());
+        let r = uninstall_all(&e, &sys).unwrap();
+        // Only Flow is left: everything else was undone.
+        assert_eq!(r.failed.len(), 1);
+        assert!(r.failed[0].1.contains("remove_flow"));
+        assert_eq!(tree(t.path()), Vec::<String>::new());
+        *sys.fail_on.borrow_mut() = None;
+        let r = uninstall_all(&e, &sys).unwrap();
+        assert!(r.is_clean());
+        assert!(r.removed.contains(&Step::Dir { path: folder }));
     }
 
     #[test]
@@ -429,20 +573,118 @@ mod tests {
     }
 
     #[test]
+    fn a_systemd_unit_whose_file_is_gone_is_undone() {
+        let t = tempfile::tempdir().unwrap();
+        let e = env(Os::Linux, t.path());
+        let sys = FakeSystem::default();
+        install(&e, &sys).unwrap();
+        let unit = crate::autostart::unit_path(&e);
+        // What `systemctl enable` leaves (a link; a file does for the test).
+        let link = unit
+            .with_file_name("default.target.wants")
+            .join("lunacord.service");
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::fs::write(&link, b"").unwrap();
+        *sys.fail_on.borrow_mut() = Some("systemd_disable".into());
+        // With the file there, a failure is one.
+        let r = uninstall_all(&e, &sys).unwrap();
+        assert!(!r.is_clean());
+        assert!(link.exists());
+        // The file went in that run, so systemd refuses for good.
+        assert!(!unit.exists());
+        let r = uninstall_all(&e, &sys).unwrap();
+        assert!(r.is_clean(), "{:?}", r.failed);
+        assert!(!link.exists());
+    }
+
+    #[test]
+    fn after_an_update_the_systemd_unit_runs_again() {
+        for (os, restarted) in [(Os::Linux, true), (Os::MacOs, false)] {
+            let t = tempfile::tempdir().unwrap();
+            let e = env(os, t.path());
+            let sys = FakeSystem::default();
+            install(&e, &sys).unwrap();
+            restart_proxies(&e, &sys).unwrap();
+            let calls = sys.calls();
+            let stop = calls.iter().position(|c| c.starts_with("stop_proxies"));
+            let start = calls
+                .iter()
+                .position(|c| c == "systemd_restart lunacord.service");
+            assert!(stop.is_some());
+            assert_eq!(start.is_some(), restarted, "{os:?}");
+            assert!(start.is_none() || stop < start, "stopped first");
+        }
+        // No autostart: nothing is started.
+        let t = tempfile::tempdir().unwrap();
+        let sys = FakeSystem::default();
+        restart_proxies(&env(Os::Linux, t.path()), &sys).unwrap();
+        assert_eq!(sys.calls().len(), 1);
+    }
+
+    #[test]
+    fn what_the_loader_and_the_search_wrote_goes_from_the_folder_it_is_in() {
+        let t = tempfile::tempdir().unwrap();
+        let e = env(Os::Windows, t.path());
+        let sys = FakeSystem::default();
+        install(&e, &sys).unwrap();
+        std::fs::create_dir_all(&e.loader_dir).unwrap();
+        for f in [
+            "locators.json",
+            "structural-ready.json",
+            "locators.lock",
+            "locators.hurry",
+            "loader.log",
+            "access-gate.json",
+        ] {
+            std::fs::write(e.loader_dir.join(f), b"x").unwrap();
+        }
+        // The program is in the same folder by default: that is the setup's.
+        let program = e.loader_dir.join("lunacord-phoenix.exe");
+        std::fs::write(&program, b"x").unwrap();
+        *sys.warming.borrow_mut() = vec![7];
+        let r = uninstall_all(&e, &sys).unwrap();
+        assert!(r.is_clean(), "{:?}", r.failed);
+        assert!(sys.calls().contains(&"stop_warming".to_string()));
+        assert_eq!(
+            tree(t.path()),
+            [
+                "local",
+                "local/Lunacord Phoenix",
+                "local/Lunacord Phoenix/lunacord-phoenix.exe"
+            ]
+        );
+        // Installed somewhere else, the folder goes too.
+        std::fs::remove_file(&program).unwrap();
+        uninstall_all(&e, &sys).unwrap();
+        assert!(!e.loader_dir.exists());
+    }
+
+    #[test]
     fn removes_ca_files_made_by_launch_and_keeps_the_users_config() {
         let t = tempfile::tempdir().unwrap();
         let e = env(Os::Linux, t.path());
         // `launch` made the CA before `setup` ran, so the log never claimed it.
         lunacord_proxy::ca::Authority::load_or_create(&e.data_dir).unwrap();
         std::fs::write(e.data_dir.join("config.toml"), b"x").unwrap();
-        // What a running Lunacord leaves: none of it is in the log.
-        for f in ["dev-token", "launch.log", "onboarded"] {
+        // What a running Lunacord Phoenix leaves: none of it is in the log.
+        for f in [
+            "dev-token",
+            "launch.log",
+            "onboarded",
+            "phoenix-update.lock",
+            "ca-bundle.pem",
+            "loader.log",
+            "loader.log.old",
+            "locators.json",
+            "parts-off.json",
+        ] {
             std::fs::write(e.data_dir.join(f), b"x").unwrap();
         }
         std::fs::create_dir_all(e.data_dir.join("updates")).unwrap();
         std::fs::write(e.data_dir.join("updates/state.json"), b"{}").unwrap();
         std::fs::create_dir_all(e.data_dir.join("plugins")).unwrap();
         std::fs::create_dir_all(e.data_dir.join("plugins/mine")).unwrap();
+        std::fs::create_dir_all(e.data_dir.join("themes")).unwrap();
         let sys = FakeSystem::default();
         install(&e, &sys).unwrap();
         let r = uninstall_all(&e, &sys).unwrap();
@@ -454,6 +696,12 @@ mod tests {
             "dev-token",
             "launch.log",
             "onboarded",
+            "phoenix-update.lock",
+            "ca-bundle.pem",
+            "loader.log",
+            "loader.log.old",
+            "locators.json",
+            "parts-off.json",
         ] {
             assert!(!e.data_dir.join(gone).exists(), "{gone} left");
             assert!(
@@ -465,10 +713,52 @@ mod tests {
             );
         }
         assert!(!e.data_dir.join("updates").exists());
+        assert!(!e.data_dir.join("themes").exists(), "empty");
         // The user's config and plugin packages stay.
         assert!(e.data_dir.join("config.toml").is_file());
         assert!(e.data_dir.join("plugins/mine").is_dir());
         assert!(e.data_dir.exists());
+    }
+
+    #[test]
+    fn removes_logs_and_builds_lunacord_made_and_keeps_what_is_the_users() {
+        let t = tempfile::tempdir().unwrap();
+        let e = env(Os::Windows, t.path());
+        let sys = FakeSystem::default();
+        install(&e, &sys).unwrap();
+        let own = [
+            "lunacord.log",
+            "phoenix-update.log",
+            "bypass-status.json",
+            "bypass-networks.json",
+            "phoenix-development-notice",
+            "discord/2.0.1.distro",
+            "phoenix-update/discord/2.0.1/Discord.exe",
+            "phoenix-checks/2.0.1",
+            "phoenix-macos/source.txt",
+        ];
+        let users = [
+            "config.toml",
+            "theme.toml",
+            "themes/mine.toml",
+            "plugins/mine/plugin.toml",
+            "my-notes.log",
+            "discord-backup/x",
+        ];
+        for f in own.iter().chain(&users) {
+            let path = e.data_dir.join(f);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"x").unwrap();
+        }
+        let r = uninstall_all(&e, &sys).unwrap();
+        assert!(r.is_clean(), "{:?}", r.failed);
+        for f in own {
+            let top = f.split('/').next().unwrap();
+            assert!(!e.data_dir.join(top).exists(), "{top} left");
+        }
+        for f in users {
+            assert!(e.data_dir.join(f).is_file(), "{f} gone");
+        }
     }
 
     #[test]

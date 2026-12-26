@@ -26,15 +26,18 @@ pub enum Tab {
     Plugins,
     Themes,
     Settings,
+    /// Reaching Discord on blocked networks (experimental).
+    Bypass,
     About,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [
+    pub const ALL: [Tab; 6] = [
         Tab::Install,
         Tab::Plugins,
         Tab::Themes,
         Tab::Settings,
+        Tab::Bypass,
         Tab::About,
     ];
     fn index(self) -> usize {
@@ -46,6 +49,7 @@ impl Tab {
             Tab::Plugins => icon::PUZZLE_PIECE,
             Tab::Themes => icon::PALETTE,
             Tab::Settings => icon::GEAR_SIX,
+            Tab::Bypass => icon::GLOBE_HEMISPHERE_WEST,
             Tab::About => icon::INFO,
         }
     }
@@ -55,6 +59,7 @@ impl Tab {
             Tab::Plugins => "gui-tab-plugins",
             Tab::Themes => "gui-tab-themes",
             Tab::Settings => "gui-tab-settings",
+            Tab::Bypass => "gui-tab-bypass",
             Tab::About => "gui-tab-about",
         }
     }
@@ -111,11 +116,15 @@ pub enum Dialog {
     StartFailed(Box<crate::backend::LaunchFailure>),
     /// Reset the theme project to PDSTheme's defaults.
     ResetTheme,
+    /// Before Flow is downloaded and installed: what it puts on the PC.
+    FlowInstall,
     /// Delete one of the user's saved Lunacord Phoenix themes (its folder file).
     DeleteTheme {
         id: String,
         name: String,
     },
+    /// Install a Lunacord Phoenix theme from a link (`tabs/theme_link.rs`).
+    ThemeLink(crate::tabs::theme_link::State),
     /// The result of "Import plugins from Vencord" (the text shown).
     VencordDone(String),
     /// No Vencord settings found: offer a file picker.
@@ -178,6 +187,8 @@ pub struct App {
     pub reduce_motion: bool,
     /// PDSTheme's UI sounds, played by the themes tab (`crate::sound`).
     pub sounds: crate::sound::Sounds,
+    /// The Bypass tab (`tabs/bypass.rs`).
+    pub bypass: crate::tabs::bypass::State,
     /// The themes tab (`tabs/themes.rs`).
     pub themes: crate::tabs::themes::State,
     /// Lunacord's own updates: the latest note and the last error (`crate::update`).
@@ -274,6 +285,7 @@ impl App {
             window_tries: 0,
             reduce_motion,
             sounds: crate::sound::Sounds::new(sounds_on),
+            bypass: Default::default(),
             themes: crate::tabs::themes::State::load(
                 cc.storage
                     .and_then(|s| s.get_string(crate::tabs::themes::STORE_KEY)),
@@ -293,11 +305,17 @@ impl App {
         #[cfg(debug_assertions)]
         {
             if let Some(i) = crate::devshot::tab() {
-                app.tab = Tab::ALL[i.min(Tab::ALL.len() - 1)];
+                let tabs = app.tabs();
+                app.tab = tabs[i.min(tabs.len() - 1)];
             }
             if crate::devshot::main_window() {
                 app.onboarding = None;
                 app.terms_needed = false;
+            }
+            match crate::devshot::flow().as_deref() {
+                Some("dialog") => app.dialog = Some(Dialog::FlowInstall),
+                Some(what) => app.bypass.pretend(what),
+                None => {}
             }
             if let Some(s) = crate::devshot::step() {
                 app.onboarding = Some(s.min(crate::onboarding::DONE));
@@ -339,6 +357,11 @@ impl App {
         }
         self.toast(ctx, text, tone);
         self.update_note = Some(n);
+    }
+
+    /// The tabs this window has, in order.
+    fn tabs(&self) -> Vec<Tab> {
+        Tab::ALL.into_iter().collect()
     }
 
     pub fn reload_plugins(&mut self) {
@@ -448,6 +471,7 @@ impl App {
     fn handle(&mut self, ctx: &egui::Context, m: Msg) {
         match m {
             Msg::Update(n) => self.update_noted(ctx, n),
+            Msg::FlowDriver(e) => self.flow_driver(ctx, e),
             Msg::LogsCollected(r) => self.logs_collected(ctx, r),
             Msg::UpdateChecked(st) => {
                 // No toast: the answer is on the button's line in Settings.
@@ -546,6 +570,7 @@ impl App {
                     Err(e) => self.open_dialog(Dialog::StartFailed(e)),
                 }
             }
+            Msg::Theme(done) => self.theme_fetched(ctx, done),
             Msg::Plugin(p) => {
                 self.plugin_busy = false;
                 match p {
@@ -677,7 +702,8 @@ impl App {
                 vec2(w - inset * 2.0, item_h),
             )
         };
-        let sel = self.tab.index();
+        let tabs = self.tabs();
+        let sel = tabs.iter().position(|t| *t == self.tab).unwrap_or(0);
         let target = item(sel);
         let id = Id::new("sidebar");
         let y = motion::tween(
@@ -722,7 +748,7 @@ impl App {
             color::ROSE,
         );
         let mut picked = None;
-        for (i, tab) in Tab::ALL.iter().enumerate() {
+        for (i, tab) in tabs.iter().enumerate() {
             let r = item(i);
             let label = self.tr.t(tab.key());
             let resp = ui.interact(r, id.with(i), Sense::click());
@@ -794,8 +820,8 @@ impl App {
             }
             widgets::focus_ring(ui, &resp, r, theme::R_CONTROL);
         }
-        // Up and down move between tabs when one has focus; Ctrl (Cmd) + 1–5 from anywhere.
-        let focused = (0..Tab::ALL.len()).any(|i| ctx.memory(|m| m.has_focus(id.with(i))));
+        // Up and down move between tabs when one has focus; Ctrl (Cmd) + 1–7 from anywhere.
+        let focused = (0..tabs.len()).any(|i| ctx.memory(|m| m.has_focus(id.with(i))));
         if focused {
             let (up, dn) = ctx.input(|i| {
                 (
@@ -806,7 +832,7 @@ impl App {
             if up && sel > 0 {
                 picked = Some(sel - 1);
             }
-            if dn && sel + 1 < Tab::ALL.len() {
+            if dn && sel + 1 < tabs.len() {
                 picked = Some(sel + 1);
             }
             if let Some(n) = picked {
@@ -820,15 +846,17 @@ impl App {
                 egui::Key::Num3,
                 egui::Key::Num4,
                 egui::Key::Num5,
+                egui::Key::Num6,
+                egui::Key::Num7,
             ];
-            for (i, k) in keys.iter().enumerate() {
+            for (i, k) in keys.iter().enumerate().take(tabs.len()) {
                 if ctx.input_mut(|inp| inp.consume_key(egui::Modifiers::COMMAND, *k)) {
                     picked = Some(i);
                 }
             }
         }
         if let Some(i) = picked {
-            self.go(&ctx, Tab::ALL[i]);
+            self.go(&ctx, tabs[i]);
         }
 
         // Footer: the dry-run badge, the proxy's state, the version.
@@ -956,6 +984,7 @@ impl App {
                             Tab::Install => self.install_tab(ui),
                             Tab::Plugins => self.plugins_tab(ui),
                             Tab::Settings => self.settings_tab(ui),
+                            Tab::Bypass => self.bypass_tab(ui),
                             Tab::About => self.about_tab(ui),
                             Tab::Themes => {}
                         }
@@ -1142,7 +1171,7 @@ impl App {
 
     /// Ask before closing the window while a job changes the machine.
     fn busy(&self) -> bool {
-        matches!(self.flow, Flow::Installing { .. } | Flow::Uninstalling)
+        matches!(self.flow, Flow::Installing { .. } | Flow::Uninstalling) || self.bypass.busy()
     }
 }
 

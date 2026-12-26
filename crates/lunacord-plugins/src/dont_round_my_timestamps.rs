@@ -30,6 +30,7 @@ impl DontRoundMyTimestamps {
             env!("CARGO_PKG_VERSION"),
             "Always rounds relative timestamps down, so 7.6y becomes 7y instead of 8y (Phoenix)",
         );
+        m.layers = vec![lunacord_core::Layer::Ui];
         m.authors = vec!["LunaRBX".into()];
         m.vencord = Some("DontRoundMyTimestamps".into());
         DontRoundMyTimestamps { manifest: m }

@@ -7,6 +7,7 @@
 //! `GUILD_CREATE`, `GUILD_MEMBERS_CHUNK` (`presences`), `PRESENCES_REPLACE`,
 //! `GUILD_MEMBER_LIST_UPDATE` (each member's `presence`) and `PRESENCE_UPDATE`; your own
 //! platforms come from your sessions (`READY`'s `sessions`, `SESSIONS_REPLACE`), as in Vencord.
+//! A presence without `client_status` keeps the devices known before, unless it says offline.
 //! Traffic is never changed.
 //!
 //! # For a UI (task 2.4.9)
@@ -26,6 +27,7 @@
 use crate::commands::{Args, FnCmd, Subcommand};
 use crate::state::{Bounded, Users, dispatch_data, is_one_of};
 use lunacord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 const PLUGIN_ID: &str = "platform_indicators";
@@ -167,14 +169,16 @@ impl Platforms {
 }
 
 struct State {
-    online: Bounded<u64, Platforms>,
+    /// With the account whose connection told it: only that one's next session replaces it.
+    online: Bounded<u64, (Platforms, Option<u64>)>,
     /// Each user's status as the client shows it (the presence's own `status`), bots included:
     /// RadialStatus's ring (P.85). A bot's presence often has no `client_status` at all.
-    shown: Bounded<u64, Status>,
+    shown: Bounded<u64, (Status, Option<u64>)>,
     bots: Bounded<u64, ()>,
-    /// Your id and what your sessions say; kept apart, and never forgotten.
+    /// The account the last event came for.
     me: Option<u64>,
-    mine: Option<Platforms>,
+    /// What the sessions of each of your accounts say; kept apart, and never forgotten.
+    mine: HashMap<u64, Platforms>,
     users: Users,
 }
 
@@ -185,10 +189,20 @@ impl Default for State {
             shown: Bounded::new(CAP),
             bots: Bounded::new(CAP),
             me: None,
-            mine: None,
+            mine: HashMap::new(),
             users: Users::default(),
         }
     }
+}
+
+/// Drops what `account`'s connection told, and what came before any account was known.
+fn forget<V>(told: &mut Bounded<u64, (V, Option<u64>)>, account: Option<u64>) {
+    let old: HashSet<u64> = told
+        .iter()
+        .filter(|(_, (_, by))| by.is_none() || *by == account)
+        .map(|(user, _)| *user)
+        .collect();
+    told.retain(|user| !old.contains(user));
 }
 
 impl State {
@@ -196,7 +210,7 @@ impl State {
         if p.is_empty() {
             self.online.remove(&user);
         } else {
-            self.online.insert(user, p);
+            self.online.insert(user, (p, self.me));
         }
     }
 
@@ -213,22 +227,35 @@ impl State {
         if let Some(u) = p.get("user") {
             self.learn(u);
         }
-        if let Some(id) = p.id_at(&["user", "id"]).or_else(|| p.id_at(&["user_id"])) {
-            let platforms = Platforms::from_presence(p);
-            // The presence's own status, else the most present platform's.
-            match p
-                .str_at(&["status"])
-                .map(Status::from_id)
-                .unwrap_or_else(|| platforms.indicators().iter().map(|i| i.status).min())
-            {
-                Some(status) => {
-                    self.shown.insert(id, status);
-                }
-                None => {
-                    self.shown.remove(&id);
-                }
+        let Some(id) = p.id_at(&["user", "id"]).or_else(|| p.id_at(&["user_id"])) else {
+            return;
+        };
+        let status = p.str_at(&["status"]);
+        // An empty object: on no device. No object at all (member lists, many updates) says
+        // nothing about the devices.
+        let told = matches!(p.get("client_status"), Some(Val::Map(_)))
+            .then(|| Platforms::from_presence(p));
+        // The presence's own status, else the most present platform's.
+        let shown = match (status, &told) {
+            (Some(status), _) => Some(Status::from_id(status)),
+            (None, Some(on)) => Some(on.indicators().iter().map(|i| i.status).min()),
+            (None, None) => None,
+        };
+        match shown {
+            Some(Some(status)) => {
+                self.shown.insert(id, (status, self.me));
             }
-            self.set(id, platforms);
+            Some(None) => {
+                self.shown.remove(&id);
+            }
+            None => {}
+        }
+        match told {
+            Some(platforms) => self.set(id, platforms),
+            None if matches!(status, Some("offline" | "invisible")) => {
+                self.set(id, Platforms::default());
+            }
+            None => {}
         }
     }
 
@@ -257,7 +284,11 @@ impl State {
         match name {
             "PRESENCE_UPDATE" => self.presence(d),
             "PRESENCES_REPLACE" => self.presences(Some(d)),
-            "SESSIONS_REPLACE" => self.mine = Some(Platforms::from_sessions(d)),
+            "SESSIONS_REPLACE" => {
+                if let Some(me) = self.me {
+                    self.mine.insert(me, Platforms::from_sessions(d));
+                }
+            }
             "GUILD_CREATE" | "GUILD_MEMBERS_CHUNK" => {
                 for m in d.get("members").map(Val::as_list).unwrap_or(&[]) {
                     if let Some(u) = m.get("user") {
@@ -278,11 +309,18 @@ impl State {
             }
             "READY" | "READY_SUPPLEMENTAL" => {
                 if name == "READY" {
-                    // A new session: what the old one said no longer holds.
-                    self.online.clear();
-                    self.shown.clear();
+                    // A new session: what the account's old one said no longer holds. Another
+                    // account's stays.
                     self.me = d.id_at(&["user", "id"]).or(self.me);
-                    self.mine = d.get("sessions").map(Platforms::from_sessions);
+                    let me = self.me;
+                    forget(&mut self.online, me);
+                    forget(&mut self.shown, me);
+                    if let Some(me) = me {
+                        self.mine.remove(&me);
+                        if let Some(sessions) = d.get("sessions") {
+                            self.mine.insert(me, Platforms::from_sessions(sessions));
+                        }
+                    }
                     for u in d.get("users").map(Val::as_list).unwrap_or(&[]) {
                         self.learn(u);
                     }
@@ -302,9 +340,9 @@ impl State {
     /// The status the client shows for `user` (bots too): your own from your sessions, else the
     /// last presence's.
     fn shown_of(&self, user: u64) -> Option<Status> {
-        match self.mine {
-            Some(mine) if self.me == Some(user) => mine.indicators().iter().map(|i| i.status).min(),
-            _ => self.shown.get(&user).copied(),
+        match self.mine.get(&user) {
+            Some(mine) => mine.indicators().iter().map(|i| i.status).min(),
+            None => self.shown.get(&user).map(|&(status, _)| status),
         }
     }
 
@@ -312,16 +350,16 @@ impl State {
         if self.bots.get(&user).is_some() {
             return Platforms::default();
         }
-        match self.mine {
-            Some(mine) if self.me == Some(user) => mine,
-            _ => self.online.get(&user).copied().unwrap_or_default(),
+        match self.mine.get(&user) {
+            Some(mine) => *mine,
+            None => self.online.get(&user).map(|&(p, _)| p).unwrap_or_default(),
         }
     }
 
     /// Everyone with an icon, sorted by id.
     fn listed(&self) -> Vec<u64> {
-        let mine = self.me.filter(|_| self.mine.is_some());
-        let mut ids: Vec<u64> = self.online.keys().copied().chain(mine).collect();
+        let mine = self.mine.keys();
+        let mut ids: Vec<u64> = self.online.keys().chain(mine).copied().collect();
         ids.sort_unstable();
         ids.dedup();
         ids.retain(|&id| !self.platforms_of(id).is_empty());
@@ -401,6 +439,7 @@ impl PlatformIndicators {
                     env!("CARGO_PKG_VERSION"),
                     "Desktop, mobile and web indicators (collects client status)",
                 );
+                m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
                 m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("PlatformIndicators".into());
                 m
@@ -586,6 +625,37 @@ mod tests {
         assert!(all.contains("cy: desktop (idle)"));
     }
 
+    /// The second account signs in (or reconnects): the people the first one sees keep their
+    /// icons, and each account shows its own platforms.
+    #[test]
+    fn a_second_account_signing_in_forgets_nobody() {
+        let model = Presences::default();
+        let ready = |me: u64, client: &str| {
+            let d = format!(
+                r#"{{"user":{{"id":"{me}"}},"sessions":[{{"status":"online","client_info":{{"client":"{client}"}}}}]}}"#
+            );
+            model.observe("READY", &j(&d), Some(me));
+        };
+        let friend = |id: u64, me: u64| {
+            let d = format!(
+                r#"{{"user":{{"id":"{id}"}},"status":"dnd","client_status":{{"web":"dnd"}}}}"#
+            );
+            model.observe("PRESENCE_UPDATE", &j(&d), Some(me));
+        };
+        ready(1, "desktop");
+        friend(10, 1);
+        ready(2, "mobile");
+        friend(20, 2);
+        assert_eq!(model.indicators(10).len(), 1);
+        assert_eq!(model.status(10), Some(Status::DoNotDisturb));
+        assert_eq!(model.indicators(1)[0].platform, Platform::Desktop);
+        assert_eq!(model.indicators(2)[0].platform, Platform::Mobile);
+        // Its own next session replaces what it said.
+        ready(2, "mobile");
+        assert_eq!((model.status(20), model.indicators(20).len()), (None, 0));
+        assert_eq!(model.indicators(10).len(), 1);
+    }
+
     #[test]
     fn malformed_payloads_do_not_panic() {
         let chain = Chain::new(vec![Box::new(PlatformIndicators::new())]);
@@ -656,6 +726,57 @@ mod tests {
             ]
         );
         assert_eq!(icons(&model, 6), []);
+    }
+
+    /// Member lists and many presence updates say the status and nothing about the devices.
+    #[test]
+    fn a_presence_without_devices_keeps_the_known_ones() {
+        let model = Presences::default();
+        let tell = |name: &str, d: &str| model.observe(name, &j(d), None);
+        let known = [(Platform::Mobile, Status::Online)];
+        tell(
+            "PRESENCE_UPDATE",
+            r#"{"user":{"id":"5"},"status":"online","client_status":{"mobile":"online"}}"#,
+        );
+        tell(
+            "GUILD_MEMBER_LIST_UPDATE",
+            r#"{"guild_id":"9","ops":[{"op":"UPDATE","index":1,"item":{"member":{"user":{"id":"5"},
+               "presence":{"user":{"id":"5"},"status":"idle"}}}}]}"#,
+        );
+        assert_eq!(icons(&model, 5), known);
+        assert_eq!(model.status(5), Some(Status::Idle), "the ring follows");
+        tell(
+            "PRESENCE_UPDATE",
+            r#"{"user":{"id":"5"},"status":"dnd","client_status":null}"#,
+        );
+        assert_eq!(icons(&model, 5), known);
+        // Only the user changed (a new name): neither the devices nor the status.
+        tell("PRESENCE_UPDATE", r#"{"user":{"id":"5","username":"ann"}}"#);
+        assert_eq!(icons(&model, 5), known);
+        assert_eq!(model.status(5), Some(Status::DoNotDisturb));
+        // Nothing known, nothing made up.
+        tell(
+            "PRESENCE_UPDATE",
+            r#"{"user":{"id":"6"},"status":"online"}"#,
+        );
+        assert_eq!(icons(&model, 6), []);
+        assert_eq!(model.status(6), Some(Status::Online));
+        // Offline without devices, and no device at all, both end it.
+        tell(
+            "PRESENCE_UPDATE",
+            r#"{"user":{"id":"5"},"status":"offline"}"#,
+        );
+        assert_eq!((icons(&model, 5), model.status(5)), (vec![], None));
+        tell(
+            "PRESENCE_UPDATE",
+            r#"{"user":{"id":"5"},"status":"online","client_status":{"web":"online"}}"#,
+        );
+        assert_eq!(icons(&model, 5).len(), 1);
+        tell(
+            "PRESENCE_UPDATE",
+            r#"{"user":{"id":"5"},"client_status":{}}"#,
+        );
+        assert_eq!((icons(&model, 5), model.status(5)), (vec![], None));
     }
 
     #[test]

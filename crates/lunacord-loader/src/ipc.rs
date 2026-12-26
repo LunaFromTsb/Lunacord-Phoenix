@@ -24,9 +24,16 @@
 //! | `avatars.push` | proxy → loader | `users`: pairs of user id and nullable avatar hash; empty for keep-alive |
 //! | `profile.get` | loader → proxy | `id`, `user` |
 //! | `profile.data` | proxy → loader | `id`, `url?`, `body?` (JSON text) |
-//! | `modal.op` | proxy → loader | `id`, `op?` ([`ModalOp`]: a plugin's window opened or closed) |
+//! | `modal.op` | proxy → loader | `id`, `op?` ([`ModalOp`]: a plugin's window opened or closed, a channel or message link to go to, or a toast) |
 //! | `timeout.get` | loader → proxy | `id`, `message` |
 //! | `timeout.value` | proxy → loader | `id`, `until_ms?`, `hover_only` |
+//! | `rickroll.get` | loader → proxy | `id`, `message` |
+//! | `rickroll.value` | proxy → loader | `id`, `found`, `custom`, `channel` (never the link) |
+//! | `zone.get` | loader → proxy | `id`, `message` |
+//! | `zone.user.get` | loader → proxy | `id`, `user` (whose context menu is open); answered with `zone.value` |
+//! | `zone.value` | proxy → loader | `id`, `offset_min?`, `h24`, `pending` (TimezoneDB's clock of the message's author) |
+//! | `volume.get` | loader → proxy | `id`, `user` (whose context menu is open) |
+//! | `volume.value` | proxy → loader | `id`, `on` (whether the volume entries are for this user), `voice`, `streaming`, `user`, `stream` (percent; VolumeBooster), `typed` (how many volumes were typed) |
 //! | `reactions.get` | loader → proxy | `message` (one message row being drawn) |
 //! | `reactions.value` | proxy → loader | `message`, `shown` ([`WireReaction`]), `pending` |
 //! | `menu.show.get` | loader → proxy | `id`, `code`, `target` (a message or channel id) |
@@ -35,11 +42,18 @@
 //! | `menu.gate.push` | proxy → loader | `kind`, `reset?`, `add`, `remove` (ids of one set of `lunacord_plugins::menu_gate::Kind`; `reset` replaces the set) |
 //! | `account.get` | loader → proxy | `id` |
 //! | `account.value` | proxy → loader | `id`, `user_id?` |
+//! | `names.get` | loader → proxy | `id` |
+//! | `names.value` | proxy → loader | `id`, `facts` (`lunacord_plugins::names::Fact`: accounts, servers with roles and owner, members, users), `more` (another `names.value` with this `id` follows) |
 //! | `members.get` | loader → proxy | `id`, `guild` |
 //! | `members.value` | proxy → loader | `id`, `guild`, `members?`, `online?` (MemberCount's counts of a server) |
 //! | `plugins.list` | proxy → loader | `id`, `plugins` ([`PluginInfo`]), `more` (another `plugins.list` with this `id` follows) |
 //! | `pictures.sub` | loader → proxy | `banner` (the picture URL hook's banner detour is in); the proxy keeps this connection and pushes `pictures.push` lines on it until it closes |
 //! | `pictures.push` | proxy → loader | `reset?`, `banners` (pairs of user id and URL, put), `remove` (user ids that no longer have one); see [`pictures_lines`] |
+//! | `channel.shown` | loader → proxy | `channel` (the one on screen now); the loader keeps the connection open and says each change on it |
+//! | `mic.sub` | loader → proxy | `pid?`; the loader can add sounds to the microphone; the proxy keeps this connection and pushes `mic.push` lines on it |
+//! | `mic.push` | proxy → loader | `id`, `until?`, `gain?`, `samples?`, `more?` (SoundboardToVoice: play a sound, or without `gain` ask about the microphone) |
+//! | `mic.done` | loader → proxy | `id`, `mic` ([`WireMic`]), `full?` (the answer, on its own connection) |
+//! | `voice.outcome` | loader → proxy | `works` (whether the voice server answered, for the bypass ladder) |
 //!
 //! A line longer than [`MAX_LINE`] bytes, invalid JSON, an unknown `type` or another `v` is an
 //! error, and the receiver drops the connection.
@@ -127,6 +141,60 @@ pub enum Msg {
         #[serde(default)]
         hover_only: bool,
     },
+    /// Ask whether a message being drawn holds a rickroll link (AntiRickroll): the loader's own
+    /// copy sees new messages only, not the history.
+    #[serde(rename = "rickroll.get")]
+    RickrollGet { id: u64, message: u64 },
+    /// The proxy's answer to `rickroll.get`: whether one was found, whether one of the user's own
+    /// filters matched it, and the message's channel (for the "Details" click). Not the link.
+    #[serde(rename = "rickroll.value")]
+    RickrollValue {
+        id: u64,
+        found: bool,
+        #[serde(default)]
+        custom: bool,
+        #[serde(default)]
+        channel: u64,
+    },
+    /// Ask for the clock of a drawn message's author (TimezoneDB, which needs the network and so
+    /// runs in the proxy only).
+    #[serde(rename = "zone.get")]
+    ZoneGet { id: u64, message: u64 },
+    /// Ask for the clock of the user whose context menu is open (TimezoneDB's entry there).
+    #[serde(rename = "zone.user.get")]
+    ZoneUserGet { id: u64, user: u64 },
+    /// The proxy's answer to `zone.get` and `zone.user.get`: the author's offset from UTC in minutes (absent: no
+    /// zone known), the clock's form, and whether the zone is still being looked up.
+    #[serde(rename = "zone.value")]
+    ZoneValue {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offset_min: Option<i32>,
+        #[serde(default)]
+        h24: bool,
+        #[serde(default)]
+        pending: bool,
+    },
+    /// Ask for the volumes of the user whose context menu is open (VolumeBooster's entries there).
+    #[serde(rename = "volume.get")]
+    VolumeGet { id: u64, user: u64 },
+    /// The proxy's answer to `volume.get`: whether there are entries for this user, whether they are
+    /// in voice and stream there, and both volumes in percent.
+    #[serde(rename = "volume.value")]
+    VolumeValue {
+        id: u64,
+        on: bool,
+        #[serde(default)]
+        voice: bool,
+        #[serde(default)]
+        streaming: bool,
+        #[serde(default)]
+        user: u32,
+        #[serde(default)]
+        stream: u32,
+        #[serde(default)]
+        typed: u32,
+    },
     /// One visible message. Only the plugin knows its channel and reactions.
     #[serde(rename = "reactions.get")]
     ReactionsGet { message: u64 },
@@ -172,6 +240,31 @@ pub enum Msg {
         id: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         user_id: Option<u64>,
+        /// Every account the proxy saw, with its servers (the account switcher).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        accounts: Vec<(u64, Vec<u64>)>,
+        /// The account that last opened a channel.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shown: Option<u64>,
+        /// The account of the proxy's first `READY`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        first: Option<u64>,
+    },
+    /// Ask for what the proxy's names model knows (servers, roles, nicknames, names): on the first
+    /// start of a build the observer goes in after the `READY`s.
+    #[serde(rename = "names.get")]
+    NamesGet { id: u64 },
+    /// The proxy's answer to `names.get`, in as many lines as [`MAX_LINE`] needs ([`names_lines`]).
+    #[serde(rename = "names.value")]
+    NamesValue {
+        id: u64,
+        /// `lunacord_plugins::names::Fact`s, `quick_switcher_filter::Told`s and
+        /// `better_friend_list::Told`s as JSON, each read on its own: a kind this side does not know is skipped.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        facts: Vec<Value>,
+        /// Another `names.value` of this `id` follows.
+        #[serde(default)]
+        more: bool,
     },
     /// Ask who owns a server: the loader's names model reads the gateway only, and a server it
     /// never read an owner for has no crown. The proxy reads the REST answers too.
@@ -302,6 +395,16 @@ pub enum Msg {
     /// hook gave up its pending delete). One line, no answer; an older proxy drops it.
     #[serde(rename = "logger.kept_own")]
     LoggerKeptOwn { message: u64 },
+    /// The client's account panel shows this account now (ActiveAccountNotifications). The loader
+    /// keeps the connection open and says each change on it; the account counts as on screen until
+    /// the connection ends. No answer; an older proxy drops the connection.
+    #[serde(rename = "account.shown")]
+    AccountShown { user: u64 },
+    /// The channel the client shows now (VoiceMessages: where a take goes, and that it ends when
+    /// another one is opened). The loader keeps the connection open and says each change on it; its
+    /// end says that the client is gone. No answer; an older proxy drops the connection.
+    #[serde(rename = "channel.shown")]
+    ChannelShown { channel: u64 },
     /// A change to MessageLogger's marks (pushed on a `logger.sub` connection): `reset` first
     /// empties the loader's copy; `marks` are put (a new one or a changed one, whole), `remove`
     /// are ids that no longer have one. A line with nothing in it is a keep-alive.
@@ -368,6 +471,199 @@ pub enum Msg {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         channels: Vec<(u64, u64)>,
     },
+    /// The loader is in the voice engine and can add sounds to the microphone (SoundboardToVoice,
+    /// P.72): on a proxy launch the plugin runs in the proxy. The proxy keeps this connection and
+    /// pushes `mic.push` lines on it. An older proxy drops it (an unknown `type`).
+    #[serde(rename = "mic.sub")]
+    MicSub {
+        /// The client's process: several clients can share one proxy.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pid: Option<u32>,
+    },
+    /// A question to the loader's mixer (pushed on `mic.sub`), answered with `mic.done` on a
+    /// connection of its own. No `gain`: what is the microphone doing? With one: play this sound
+    /// that much louder; `samples` (`lunacord_plugins::soundboard_to_voice::pack`, at most
+    /// [`MIC_FRAMES`]) go on in the
+    /// next line while `more`. `id` 0 is a keep-alive.
+    #[serde(rename = "mic.push")]
+    MicPush {
+        id: u64,
+        /// A sound's last moment, in [`unix_ms`]: read later than this, it is not played.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gain: Option<f32>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        samples: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        more: bool,
+    },
+    /// The answer to `mic.push` `id` (loader → proxy; one line, no answer). A sound was taken when
+    /// the microphone is `live` and the mixer not `full`.
+    #[serde(rename = "mic.done")]
+    MicDone {
+        id: u64,
+        mic: WireMic,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        full: bool,
+    },
+    /// Whether the voice server answered this client, for the bypass ladder (`docs/BYPASS.md`).
+    /// Sent once for each voice connection. No address. One line, no answer; an older proxy drops
+    /// the connection.
+    #[serde(rename = "voice.outcome")]
+    VoiceOutcome { works: bool },
+    /// Subscribe to the emoji and stickers FakeNitro found in received messages: the loader's rows
+    /// draw them as pictures, and while this connection stays open the proxy's plugin hides the
+    /// embeds that would show them twice (`View::show_images`).
+    #[serde(rename = "fakenitro.sub")]
+    FakeNitroSub,
+    /// A change to them (pushed on `fakenitro.sub`): `reset` first forgets every message,
+    /// `entries` are put, `remove` are forgotten. Empty is a keep-alive.
+    #[serde(rename = "fakenitro.push")]
+    FakeNitroPush {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reset: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        entries: Vec<WireFake>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remove: Vec<u64>,
+    },
+    /// Subscribe to the track SpotifyControls asked Spotify for while your status is Invisible or
+    /// the track is paused (no gateway event names it then): the loader's card shows it. An older proxy drops the
+    /// connection.
+    #[serde(rename = "spotify.sub")]
+    SpotifySub,
+    /// The whole answer each time (pushed on `spotify.sub`); without `track` none plays, or you are
+    /// visible. The same again is a keep-alive.
+    #[serde(rename = "spotify.push")]
+    SpotifyPush {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        track: Option<WireTrack>,
+        /// Whether shuffle is on, and Spotify's word for what repeat is at; without them, off.
+        #[serde(default)]
+        shuffle: bool,
+        #[serde(default)]
+        repeat: String,
+    },
+    /// The loader can draw VoiceTimeMachine's red mark in this client: only while this connection
+    /// stays open does the proxy keep the client's sound. An older proxy drops the connection.
+    #[serde(rename = "replay.sub")]
+    ReplaySub,
+    /// What the proxy keeps now (pushed on `replay.sub`), sent before a capture begins and after it
+    /// ended. The same again is a keep-alive.
+    #[serde(rename = "replay.push")]
+    ReplayPush { state: WireReplay, seconds: u32 },
+}
+
+/// What VoiceTimeMachine does for a client.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireReplay {
+    /// The plugin is off, or its notice was not shown yet.
+    #[default]
+    Off,
+    /// It waits for a call.
+    Idle,
+    /// Sound is being kept.
+    Recording,
+    /// The call ended, its last seconds can still be saved.
+    Left,
+}
+
+/// `lunacord_plugins::spotify_controls::Links` on the wire.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireLinks {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album: Option<String>,
+    /// Each artist's name and ID.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artists: Vec<(String, Option<String>)>,
+}
+
+/// `lunacord_plugins::spotify_controls::Track` on the wire (this module is built without that crate
+/// too).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireTrack {
+    pub title: String,
+    pub artists: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album: Option<String>,
+    /// The cover's hash; its link is always built on Spotify's image host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
+    #[serde(default)]
+    pub links: WireLinks,
+    /// Unix milliseconds.
+    pub start_ms: u64,
+    pub end_ms: u64,
+    /// When it was found paused; without it the track plays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused_ms: Option<u64>,
+}
+
+/// `lunacord_plugins::soundboard_to_voice::Mic` on the wire.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireMic {
+    OutOfReach,
+    Silent,
+    Muted,
+    Live,
+}
+
+/// Milliseconds since 1970, the clock both ends of the pipe share.
+pub fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// The samples of one `mic.push` line: four bytes each before base64, well under [`MAX_LINE`].
+pub const MIC_FRAMES: usize = 10_000;
+
+/// The most emoji and stickers of one message a row draws, and a [`WireFake`] carries.
+pub const FAKE_EMOJIS: usize = 16;
+pub const FAKE_STICKERS: usize = 3;
+
+/// The emoji and stickers of one message, by id only: no name, no link and no text.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireFake {
+    pub id: u64,
+    /// The emoji's id, and whether it is animated.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub emojis: Vec<(u64, bool)>,
+    /// The sticker's id, and whether it is a GIF.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stickers: Vec<(u64, bool)>,
+}
+
+/// The most [`WireFake`]s in one line (each under 700 bytes).
+const FAKE_CHUNK: usize = 64;
+
+/// The `fakenitro.push` lines that put `entries` and remove `remove`; `reset` on the first.
+pub fn fake_lines(reset: bool, entries: &[WireFake], remove: &[u64]) -> Vec<Msg> {
+    let put = entries.chunks(FAKE_CHUNK).map(|c| (c.to_vec(), Vec::new()));
+    let gone = remove.chunks(GATE_CHUNK).map(|c| (Vec::new(), c.to_vec()));
+    let mut lines: Vec<Msg> = put
+        .chain(gone)
+        .map(|(entries, remove)| Msg::FakeNitroPush {
+            reset: false,
+            entries,
+            remove,
+        })
+        .collect();
+    if reset && lines.is_empty() {
+        lines.push(Msg::FakeNitroPush {
+            reset: true,
+            entries: Vec::new(),
+            remove: Vec::new(),
+        });
+    } else if let Some(Msg::FakeNitroPush { reset: r, .. }) = lines.first_mut() {
+        *r = reset;
+    }
+    lines
 }
 
 /// One message translation pushed over IPC.
@@ -384,6 +680,8 @@ pub struct WireTranslation {
 pub enum WireTranslationState {
     Translating,
     Translated {
+        #[serde(default)]
+        native: bool,
         text: String,
         source_language: String,
     },
@@ -730,14 +1028,40 @@ pub struct PluginInfo {
     /// A WASM package (else built in).
     #[serde(default)]
     pub package: bool,
-    /// Turned off for this run by a panic.
+    /// Turned off for this run by a panic or a package's fault.
     #[serde(default)]
     pub crashed: bool,
+    /// Why (`lunacord_plugin_runtime::StopKind` by name); absent from an older proxy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<String>,
     /// The rights a package's `plugin.toml` asks for, as written there.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rights: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub settings: Vec<SettingInfo>,
+    /// Where it works ([`layer_name`]): the Plugins page's tags. Empty from an older proxy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<String>,
+    /// The Vencord plugin it mirrors, which names its page on the site; absent from an older proxy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vencord: Option<String>,
+}
+
+const LAYERS: [(lunacord_core::Layer, &str); 3] = [
+    (lunacord_core::Layer::Network, "network"),
+    (lunacord_core::Layer::Theme, "theme"),
+    (lunacord_core::Layer::Ui, "ui"),
+];
+
+/// How a layer is called in [`PluginInfo::layers`], as in a package's `plugin.toml`; `None` for
+/// one this build has no name for.
+pub fn layer_name(layer: lunacord_core::Layer) -> Option<&'static str> {
+    LAYERS.iter().find(|(l, _)| *l == layer).map(|(_, n)| *n)
+}
+
+/// The layer called `name`; `None` for one of a newer proxy.
+pub fn layer_named(name: &str) -> Option<lunacord_core::Layer> {
+    LAYERS.iter().find(|(_, n)| *n == name).map(|(l, _)| *l)
 }
 
 /// One setting as `SettingSpec` describes it; `kind` is `SettingKind::name`.
@@ -794,6 +1118,37 @@ pub fn option_text(t: &dyn Fn(&str) -> String, label: &str, value: &str) -> Stri
     }
 }
 
+/// The bytes of facts one `names.value` line carries at most, well under [`MAX_LINE`].
+const NAMES_BUDGET: usize = 48 * 1024;
+
+/// `facts` as `names.value` answers request `id`, in order, each line at most [`MAX_LINE`] bytes;
+/// always at least one line, the last without `more`. A fact that alone does not fit is left out.
+pub fn names_lines(id: u64, facts: Vec<Value>) -> Vec<Msg> {
+    let mut out: Vec<Vec<Value>> = vec![Vec::new()];
+    let mut used = 0;
+    for fact in facts {
+        let size = fact.to_string().len() + 1;
+        if size > NAMES_BUDGET {
+            continue;
+        }
+        if used + size > NAMES_BUDGET {
+            out.push(Vec::new());
+            used = 0;
+        }
+        used += size;
+        out.last_mut().expect("never empty").push(fact);
+    }
+    let n = out.len();
+    out.into_iter()
+        .enumerate()
+        .map(|(i, facts)| Msg::NamesValue {
+            id,
+            facts,
+            more: i + 1 < n,
+        })
+        .collect()
+}
+
 /// `plugins` as `plugins.list` replies to request `id`, each line at most [`MAX_LINE`] bytes. A
 /// plugin that alone does not fit is left out (and named in the `Err` list, for the log).
 pub fn plugins_lines(id: u64, plugins: Vec<PluginInfo>) -> (Vec<Msg>, Vec<String>) {
@@ -842,7 +1197,8 @@ pub struct MenuItem {
     /// `chat_bar` (a chat bar button, no ids).
     #[serde(default = "message_menu")]
     pub menu: String,
-    /// A switch's button: whether it is on (absent for other entries).
+    /// A switch's button: whether it is on (absent for other entries). VoiceMessages' button:
+    /// whether a take is being recorded, absent where the proxy has no microphone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<bool>,
     /// The client icon a context menu shows beside it, by name (absent: none, and from older
@@ -853,13 +1209,27 @@ pub struct MenuItem {
     /// from older proxies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when: Option<String>,
+    /// FakeDeafen's button: your account in the call and what of its voice state is faked
+    /// (absent: in no call, for every other entry, and from older proxies).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<OwnVoice>,
+}
+
+/// `lunacord_plugins::fake_deafen::OwnVoice` on the wire (this module is built without that crate
+/// too).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnVoice {
+    pub user: u64,
+    pub mute: bool,
+    pub deaf: bool,
 }
 
 fn message_menu() -> String {
     "message".into()
 }
 
-/// The ids of the menu a click was in; which ones are set depends on `menu`.
+/// The ids of the menu a click was in; which ones are set depends on `menu`. A chat bar click has
+/// the channel on screen, when it is known.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Click {
     pub menu: String,
@@ -908,12 +1278,43 @@ pub fn parse_menu_action(payload: &Value) -> Option<(String, String, Click)> {
     Some((s("plugin")?, s("entry")?, click))
 }
 
-/// A plugin's window opening or closing, as the proxy tells the loader.
+/// What a plugin in the proxy asks of the client: its window opening or closing, a place to go
+/// to (`Host::open_link_in_client`), or a toast.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum ModalOp {
-    Open { plugin: String, modal: WireModal },
-    Close { plugin: String, modal: String },
+    Open {
+        plugin: String,
+        modal: WireModal,
+    },
+    Close {
+        plugin: String,
+        modal: String,
+    },
+    Link {
+        plugin: String,
+        /// A channel or message link; the loader reads it again.
+        url: String,
+        account: u64,
+        /// Whether another account is known beside it.
+        several: bool,
+    },
+    /// A toast at the top of the window (`lunacord_plugins::outside::toast_or_notify`).
+    Toast {
+        kind: WireToast,
+        text: String,
+        /// Of the desktop notification it becomes where it cannot be drawn.
+        title: String,
+    },
+}
+
+/// `lunacord_plugins::outside::ToastKind` on the wire.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireToast {
+    Wait,
+    Success,
+    Critical,
 }
 
 /// A [`Modal`] on the wire.
@@ -924,6 +1325,11 @@ pub struct WireModal {
     /// The left pane of a two-pane window ([`Modal::side`]); absent from an older proxy.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub side: Vec<WireItem>,
+    /// [`Modal::card`] and [`Modal::calls`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub card: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub calls: bool,
     #[serde(default)]
     pub body: Vec<WireItem>,
     #[serde(default)]
@@ -1129,6 +1535,8 @@ impl From<&Modal> for WireModal {
             id: m.id.clone(),
             title: m.title.clone(),
             side: m.side.iter().filter_map(WireItem::from_item).collect(),
+            card: m.card,
+            calls: m.calls,
             body: m.body.iter().filter_map(WireItem::from_item).collect(),
             buttons: m
                 .buttons
@@ -1153,6 +1561,9 @@ impl From<&Modal> for WireModal {
 impl From<WireModal> for Modal {
     fn from(w: WireModal) -> Modal {
         let mut m = Modal::new(w.id, w.title);
+        if w.card {
+            m = m.as_card(w.calls);
+        }
         for item in w.side {
             m = m.with_side(item.into_item());
         }
@@ -1239,6 +1650,29 @@ pub fn parse_modal_event(payload: &Value) -> Option<(&str, UiEvent<'_>)> {
         _ => return None,
     };
     Some((plugin, event))
+}
+
+thread_local! {
+    static SERVED: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// Runs `f`, which serves the client process `client`: what happens in it on this thread (a
+/// plugin's answer to a click) is that client's ([`served_client`]).
+pub fn serving<T>(client: Option<u32>, f: impl FnOnce() -> T) -> T {
+    struct Back(Option<u32>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            SERVED.set(self.0);
+        }
+    }
+    let _back = Back(SERVED.replace(client));
+    f()
+}
+
+/// The client process whose message this thread handles; `None` outside of one (a timer, a
+/// gateway event, an in-process launch).
+pub fn served_client() -> Option<u32> {
+    SERVED.get()
 }
 
 /// A message on the wire.
@@ -1450,6 +1884,89 @@ mod tests {
     }
 
     #[test]
+    fn the_row_marks_cross_the_pipe_as_ids_and_numbers() {
+        use super::Msg;
+        for msg in [
+            Msg::RickrollGet { id: 1, message: 9 },
+            Msg::RickrollValue {
+                id: 1,
+                found: true,
+                custom: false,
+                channel: 5,
+            },
+            Msg::ZoneGet { id: 1, message: 9 },
+            Msg::ZoneUserGet { id: 1, user: 9 },
+            Msg::VolumeGet { id: 1, user: 9 },
+            Msg::VolumeValue {
+                id: 1,
+                on: true,
+                voice: true,
+                streaming: false,
+                user: 137,
+                stream: 100,
+                typed: 2,
+            },
+            Msg::FakeNitroSub,
+            Msg::FakeNitroPush {
+                reset: true,
+                entries: vec![WireFake {
+                    id: 9,
+                    emojis: vec![(1, true)],
+                    stickers: vec![(2, false)],
+                }],
+                remove: vec![8],
+            },
+            Msg::ZoneValue {
+                id: 1,
+                offset_min: Some(-210),
+                h24: true,
+                pending: false,
+            },
+            Msg::ZoneValue {
+                id: 1,
+                offset_min: None,
+                h24: false,
+                pending: true,
+            },
+        ] {
+            let wire = super::encode_line(&msg).unwrap();
+            assert!(wire.len() < 128);
+            assert_eq!(super::decode_line(&wire).unwrap(), msg);
+        }
+    }
+
+    #[test]
+    fn a_track_crosses_the_pipe() {
+        let push = super::Msg::SpotifyPush {
+            track: Some(super::WireTrack {
+                links: super::WireLinks {
+                    track: Some("T1".into()),
+                    album: None,
+                    artists: vec![("A".into(), Some("R1".into())), ("B".into(), None)],
+                },
+                title: "Song".into(),
+                artists: "A, B".into(),
+                album: Some("Album".into()),
+                cover: Some("ab67616d".into()),
+                start_ms: 1_000_000,
+                end_ms: 1_200_000,
+                paused_ms: Some(1_050_000),
+            }),
+            shuffle: true,
+            repeat: "track".into(),
+        };
+        let none = super::Msg::SpotifyPush {
+            track: None,
+            shuffle: false,
+            repeat: "off".into(),
+        };
+        for msg in [super::Msg::SpotifySub, push, none] {
+            let wire = super::encode_line(&msg).unwrap();
+            assert_eq!(super::decode_line(&wire).unwrap(), msg);
+        }
+    }
+
+    #[test]
     fn a_message_click_and_its_commands_cross_the_pipe() {
         use lunacord_core::MessageCommand;
         let ask = super::Msg::MessageClick {
@@ -1632,6 +2149,7 @@ mod tests {
             authors: vec![],
             package: false,
             crashed: false,
+            stopped: None,
             rights: vec![],
             settings: vec![SettingInfo {
                 option_labels: Vec::new(),
@@ -1643,7 +2161,58 @@ mod tests {
                 min: None,
                 max: None,
             }],
+            layers: vec![],
+            vencord: None,
         }
+    }
+
+    /// An older proxy sends neither field, and an older loader does not know them.
+    #[test]
+    fn a_plugins_layers_and_vencord_name_are_optional() {
+        let old = serde_json::to_value(info("a", 1)).unwrap();
+        assert!(old.get("layers").is_none() && old.get("vencord").is_none());
+        assert_eq!(
+            serde_json::from_value::<PluginInfo>(old).unwrap(),
+            info("a", 1)
+        );
+        let mut new = info("a", 1);
+        new.layers = vec!["network".into(), "ui".into()];
+        new.vencord = Some("A".into());
+        let sent = serde_json::to_value(&new).unwrap();
+        assert_eq!(serde_json::from_value::<PluginInfo>(sent).unwrap(), new);
+        for (layer, name) in LAYERS {
+            assert_eq!(layer_name(layer), Some(name));
+            assert_eq!(layer_named(name), Some(layer));
+        }
+        assert_eq!(layer_named("sound"), None);
+    }
+
+    #[test]
+    fn names_go_in_order_in_lines_that_fit() {
+        let fact = |i: usize, len: usize| serde_json::json!({ "n": i, "t": "é\n".repeat(len) });
+        let mut facts: Vec<Value> = (0..3_000).map(|i| fact(i, 20)).collect();
+        facts.insert(5, fact(9_999, MAX_LINE));
+        let lines = names_lines(7, facts);
+        assert!(lines.len() > 2);
+        let mut seen = Vec::new();
+        for (i, line) in lines.iter().enumerate() {
+            let wire = encode_line(line).unwrap();
+            let Msg::NamesValue { id, facts, more } = decode_line(&wire).unwrap() else {
+                panic!("not a names.value");
+            };
+            assert_eq!((id, more), (7, i + 1 < lines.len()));
+            seen.extend(facts.iter().filter_map(|f| f["n"].as_u64()));
+        }
+        // All but the one that fits no line.
+        assert_eq!(seen, (0..3_000).collect::<Vec<u64>>());
+        assert_eq!(
+            names_lines(7, Vec::new()),
+            [Msg::NamesValue {
+                id: 7,
+                facts: Vec::new(),
+                more: false
+            }]
+        );
     }
 
     #[test]
@@ -1754,8 +2323,14 @@ mod tests {
                     on: None,
                     icon: Some("Code".into()),
                     when: Some("own_message".into()),
+                    voice: Some(OwnVoice {
+                        user: 1_315_719_335_662_190_733,
+                        mute: false,
+                        deaf: true,
+                    }),
                 }],
             },
+            Msg::ChannelShown { channel: 5 },
             Msg::PicturesSub { banner: true },
             Msg::PicturesPush {
                 reset: true,
@@ -1854,6 +2429,7 @@ mod tests {
             serde_json::from_value(json!({"plugin": "p", "entry": "e", "label": "l"})).unwrap();
         assert_eq!(item.menu, "message");
         assert_eq!(item.when, None, "an older proxy names no condition");
+        assert_eq!(item.voice, None, "an older proxy names no call");
     }
 
     #[test]

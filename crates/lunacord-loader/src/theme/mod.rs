@@ -13,8 +13,7 @@
 //!
 //! A key must be one of the 749 real token names ([`tokens`]); any other key is skipped and
 //! reported, like every bad entry, and the rest of the file still applies. Colours become [`Hsla`]
-//! (hue, saturation, lightness, alpha, each `0.0..=1.0`), the colour type GPUI's palette uses
-//! (`docs/research/gpui.md` §1).
+//! (hue, saturation, lightness, alpha, each `0.0..=1.0`), the colour type GPUI's palette uses.
 //!
 //! [`ThemeWatcher`] polls the file every [`POLL_INTERVAL`] and hands back the new theme when it
 //! changed: "editing `theme.toml` changes the colours within 2 seconds".
@@ -31,17 +30,33 @@
 //! loaded [`Theme`]'s colours into it by token name, from a detour on the accessor.
 
 #[cfg(test)]
+mod bd_ports;
+#[cfg(test)]
+mod builtin_101989;
+#[cfg(test)]
 mod clearvision_elements;
 mod css_color;
 #[cfg(test)]
 mod cyberpunk_elements;
 pub mod elements;
+#[cfg(feature = "links")]
+pub mod fetch;
+#[cfg(feature = "links")]
+pub mod icon_packs;
 pub mod import;
+pub mod link;
+#[cfg(any(feature = "dll", feature = "player"))]
+pub mod looks;
 #[cfg(test)]
 mod midnight_elements;
+#[cfg(test)]
+mod modern_glass_elements;
 mod parse;
+pub mod quick;
 pub mod remap;
 pub mod serve;
+#[cfg(feature = "links")]
+pub mod svg_check;
 #[cfg(test)]
 mod system24_elements;
 pub mod tint;
@@ -126,6 +141,8 @@ impl Hsla {
 pub struct Theme {
     /// `name`, or the file name without `.toml`.
     pub name: String,
+    /// `author`: who made it.
+    pub author: Option<String>,
     /// Phoenix palette token name → colour, sorted by name.
     pub colors: BTreeMap<String, Hsla>,
     /// `[remap]`: colours outside the palette, hex → hex (3.1.4, [`remap`]).
@@ -136,6 +153,9 @@ pub struct Theme {
     /// the plugin's setting. The client's grey shades are recoloured from it, and the file's own
     /// `[colors]` still win over them.
     pub tint: Option<tint::Tint>,
+    /// How opaque the client's opaque panels are drawn, `0..=255`, while an effect moves behind
+    /// them: set by the loader (`crate::backdrop`), never read from the file.
+    pub veil: Option<u8>,
     /// `[elements]`: CSS rules that style the client's elements ([`elements`],
     /// `docs/element-rules.md`); `None` without the table or when it holds no rule and no
     /// `@font-face`.
@@ -143,10 +163,39 @@ pub struct Theme {
     /// The folder `[elements]`' `file` and its `@font-face` `url()`s resolve against: the theme
     /// file's own.
     pub elements_dir: Option<PathBuf>,
+    /// What the rules were read from, for the user's own over them ([`quick`]).
+    pub source: Arc<Source>,
+}
+
+/// What a theme's element rules were read from.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Source {
+    /// `[elements]`' `file`, then its `css`.
+    pub texts: Vec<String>,
+    /// `[colors]` as `var()` reads them: `--token` to the colour's text.
+    pub palette: BTreeMap<String, String>,
 }
 
 /// The most `[elements]` problems a theme reports.
 const MOST_ELEMENT_PROBLEMS: usize = 100;
+
+/// The CSS texts of `[elements]` for the server list in a row.
+const SERVER_ROW: [&str; 3] = ["server_row", "server_row_top", "server_row_bottom"];
+
+/// Whether HorizontalServerList is on at this start, and whether it is at the bottom.
+fn server_row() -> Option<bool> {
+    #[cfg(all(feature = "dll", native_hooks, target_arch = "x86_64", not(test)))]
+    {
+        use lunacord_transport::config::{Config, Paths};
+        static ROW: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+        *ROW.get_or_init(|| {
+            let config = Config::load(&Paths::resolve().config).ok()?;
+            crate::hooks::server_row::configured(&config)
+        })
+    }
+    #[cfg(not(all(feature = "dll", native_hooks, target_arch = "x86_64", not(test))))]
+    None
+}
 
 /// `[elements]` of `theme.toml`:
 ///
@@ -158,14 +207,18 @@ const MOST_ELEMENT_PROBLEMS: usize = 100;
 /// '''
 /// ```
 ///
+/// `server_row`, `server_row_top` and `server_row_bottom` are CSS texts read after `css`, only
+/// while HorizontalServerList is on, the last two for its place.
+///
 /// `var()` reads `palette` (the `[colors]` tokens as `--name`) under the CSS's own variables.
 fn read_elements(
     table: &toml::Table,
     text: &str,
     base: Option<&Path>,
     palette: &BTreeMap<String, String>,
+    row: Option<bool>,
     problems: &mut Vec<Problem>,
-) -> Option<Arc<elements::Elements>> {
+) -> (Option<Arc<elements::Elements>>, Vec<String>) {
     let mut problem = |reason: String| {
         problems.push(Problem {
             key: "elements".into(),
@@ -174,7 +227,7 @@ fn read_elements(
     };
     for key in table
         .keys()
-        .filter(|k| !matches!(k.as_str(), "css" | "file"))
+        .filter(|k| !matches!(k.as_str(), "css" | "file") && !SERVER_ROW.contains(&k.as_str()))
     {
         problem(format!("unknown key `{key}` (only `css` and `file`)"));
     }
@@ -184,6 +237,9 @@ fn read_elements(
     let mut sources: Vec<(Option<String>, usize)> = Vec::new();
     match table.get("file") {
         None => {}
+        Some(toml::Value::String(name)) if is_network_path(name) => {
+            problem(format!("file: {} is on another computer", name.trim()));
+        }
         Some(toml::Value::String(name)) if !name.trim().is_empty() => {
             let path = PathBuf::from(name.trim());
             let path = match base {
@@ -208,8 +264,24 @@ fn read_elements(
         }
         Some(_) => problem("css: CSS text, e.g. css = '''#sidebar-nav { gap: 4px; }'''".into()),
     }
+    for key in SERVER_ROW {
+        let wanted = match key {
+            "server_row_top" => row == Some(false),
+            "server_row_bottom" => row == Some(true),
+            _ => row.is_some(),
+        };
+        match table.get(key) {
+            None => {}
+            Some(toml::Value::String(css)) if wanted => {
+                texts.push(css.clone());
+                sources.push((Some(key.to_owned()), 0));
+            }
+            Some(toml::Value::String(_)) => {}
+            Some(_) => problem(format!("{key}: CSS text, as `css`")),
+        }
+    }
     if texts.is_empty() {
-        return None;
+        return (None, texts);
     }
     let read = elements::Elements::parse(&texts, palette);
     for p in read.problems.iter().take(MOST_ELEMENT_PROBLEMS) {
@@ -219,7 +291,7 @@ fn read_elements(
             None => format!("line {}: {}", p.line + offset, p.why),
         });
     }
-    (!read.is_empty()).then(|| Arc::new(read))
+    ((!read.is_empty()).then(|| Arc::new(read)), texts)
 }
 
 /// The line of `theme.toml` that `[elements]`' `css` text starts on, counted from 1: the line
@@ -253,13 +325,23 @@ fn css_first_line(text: &str) -> usize {
     1
 }
 
+/// Whether `path`, as a theme writes it, names another computer (`\\server\share\x.png`) or a
+/// device. Windows signs the user in to that computer to read it, so whoever made the theme
+/// would be sent the user's sign-in proof; a theme's files are the user's own.
+pub fn is_network_path(path: &str) -> bool {
+    let slash = |b: &u8| matches!(b, b'/' | b'\\');
+    let b = path.trim().as_bytes();
+    b.first().is_some_and(slash) && b.get(1).is_some_and(|c| slash(c) || *c == b'?')
+}
+
 /// `[background]` of `theme.toml`:
 ///
 /// ```toml
 /// [background]
-/// image = "midnight.png"   # next to theme.toml, or an absolute path
+/// image = "midnight.png"   # next to theme.toml or in the themes folder, or an absolute path
 /// image = "https://example.com/picture.jpg"   # or an https link
 /// fit = "cover"   # or "contain": bars where its shape is not the window's
+/// effect = "waves"   # or "gradient", "stars", "aurora": instead of the picture, on Windows
 /// ```
 ///
 /// The picture is drawn as it is: the setup's "Save to Lunacord" bakes the theme's blur and
@@ -268,9 +350,46 @@ fn css_first_line(text: &str) -> usize {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Background {
     /// The picture: a file, or an `https` link.
-    pub image: Picture,
+    pub image: Option<Picture>,
+    /// Drawn instead of the picture where it can be.
+    pub effect: Option<Effect>,
     /// How it fits the window (`fit`, default [`BackgroundFit::Cover`]).
     pub fit: BackgroundFit,
+}
+
+/// A built-in effect that moves behind the client (`crate::backdrop`, Windows).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Effect {
+    Gradient,
+    Waves,
+    Stars,
+    Aurora,
+}
+
+impl Effect {
+    pub const ALL: [Effect; 4] = [
+        Effect::Gradient,
+        Effect::Waves,
+        Effect::Stars,
+        Effect::Aurora,
+    ];
+
+    /// Its name in `config.toml` and in a theme.
+    pub fn name(self) -> &'static str {
+        match self {
+            Effect::Gradient => "gradient",
+            Effect::Waves => "waves",
+            Effect::Stars => "stars",
+            Effect::Aurora => "aurora",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Effect> {
+        let text = text.trim();
+        Effect::ALL
+            .into_iter()
+            .find(|e| e.name().eq_ignore_ascii_case(text))
+    }
 }
 
 /// How a [`Background`] picture fits the window.
@@ -313,7 +432,7 @@ impl std::fmt::Display for Picture {
 }
 
 /// Picture formats the background accepts (what the client's image element decodes).
-pub const BACKGROUND_FORMATS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif"];
+pub const BACKGROUND_FORMATS: &[&str] = &["png", "apng", "jpg", "jpeg", "webp", "gif"];
 
 impl Background {
     fn from_table(
@@ -327,9 +446,26 @@ impl Background {
                 reason: reason.into(),
             })
         };
-        for key in table.keys().filter(|k| *k != "image" && *k != "fit") {
-            problem(key, "unknown key (only `image` and `fit`)");
+        for key in table
+            .keys()
+            .filter(|k| !matches!(k.as_str(), "image" | "fit" | "effect"))
+        {
+            problem(key, "unknown key (only `image`, `fit` and `effect`)");
         }
+        let effect = match table.get("effect") {
+            None => None,
+            Some(toml::Value::String(s)) if s.trim().eq_ignore_ascii_case("none") => None,
+            Some(value) => {
+                let effect = value.as_str().and_then(Effect::parse);
+                if effect.is_none() {
+                    problem(
+                        "effect",
+                        "\"none\", \"gradient\", \"waves\", \"stars\" or \"aurora\"",
+                    );
+                }
+                effect
+            }
+        };
         let fit = match table.get("fit") {
             None => BackgroundFit::Cover,
             Some(toml::Value::String(s)) if s.trim().eq_ignore_ascii_case("cover") => {
@@ -343,7 +479,17 @@ impl Background {
                 BackgroundFit::Cover
             }
         };
-        let image = match table.get("image") {
+        let image = Background::picture(table.get("image"), base, &mut problem);
+        (image.is_some() || effect.is_some()).then_some(Background { image, effect, fit })
+    }
+
+    /// `image` of `[background]`, or `None` with a problem.
+    fn picture(
+        image: Option<&toml::Value>,
+        base: Option<&Path>,
+        problem: &mut impl FnMut(&str, &str),
+    ) -> Option<Picture> {
+        let image = match image {
             None => return None,
             Some(toml::Value::String(s)) if s.trim().starts_with("https://") => {
                 let url = s.trim();
@@ -351,10 +497,14 @@ impl Background {
                     problem("image", "not a link the client loads (https, no spaces)");
                     return None;
                 }
-                return Some(Background {
-                    image: Picture::Url(url.to_string()),
-                    fit,
-                });
+                return Some(Picture::Url(url.to_string()));
+            }
+            Some(toml::Value::String(s)) if is_network_path(s) => {
+                problem(
+                    "image",
+                    "a picture on another computer: copy it next to the theme",
+                );
+                return None;
             }
             Some(toml::Value::String(s)) if !s.trim().is_empty() => PathBuf::from(s.trim()),
             Some(_) => {
@@ -373,14 +523,10 @@ impl Background {
             problem("image", "not a picture (png, jpg, webp or gif)");
             return None;
         }
-        let image = match base {
+        Some(Picture::File(match base {
             Some(dir) if image.is_relative() => dir.join(image),
             _ => image,
-        };
-        Some(Background {
-            image: Picture::File(image),
-            fit,
-        })
+        }))
     }
 }
 
@@ -448,16 +594,21 @@ impl Theme {
             }
             None => fallback_name.to_string(),
         };
+        let author = match table.get("author") {
+            Some(toml::Value::String(s)) if !s.trim().is_empty() => Some(s.trim().to_string()),
+            _ => None,
+        };
         for key in table.keys() {
             if !matches!(
                 key.as_str(),
-                "name" | "colors" | "remap" | "background" | "elements"
+                "name" | "author" | "colors" | "remap" | "background" | "elements"
             ) {
                 problems.push(Problem {
                     key: key.clone(),
-                    reason: "unknown key (only `name`, `[colors]`, `[remap]`, `[background]` \
+                    reason:
+                        "unknown key (only `name`, `author`, `[colors]`, `[remap]`, `[background]` \
                              and `[elements]`)"
-                        .into(),
+                            .into(),
                 });
             }
         }
@@ -509,21 +660,26 @@ impl Theme {
             Some(toml::Value::Table(t)) => Background::from_table(t, base, &mut problems),
             Some(_) => return Err(ThemeError::Format("`background` must be a table".into())),
         };
-        let elements = match table.get("elements") {
-            None => None,
-            Some(toml::Value::Table(t)) => read_elements(t, text, base, &palette, &mut problems),
+        let (elements, texts) = match table.get("elements") {
+            None => (None, Vec::new()),
+            Some(toml::Value::Table(t)) => {
+                read_elements(t, text, base, &palette, server_row(), &mut problems)
+            }
             Some(_) => return Err(ThemeError::Format("`elements` must be a table".into())),
         };
         let elements_dir = elements.as_ref().and(base.map(Path::to_path_buf));
         Ok((
             Theme {
                 name,
+                author,
                 colors,
                 remap,
                 background,
                 tint: None,
+                veil: None,
                 elements,
                 elements_dir,
+                source: Arc::new(Source { texts, palette }),
             },
             problems,
         ))
@@ -531,23 +687,61 @@ impl Theme {
 
     /// Read a theme file.
     pub fn load(path: &Path) -> Result<(Theme, Vec<Problem>), ThemeError> {
+        #[cfg(feature = "dll")]
+        let themes = Some(
+            lunacord_transport::config::Paths::resolve()
+                .data
+                .join("themes"),
+        );
+        // Only the client's loader draws the picture.
+        #[cfg(not(feature = "dll"))]
+        let themes: Option<PathBuf> = None;
+        Theme::load_with(path, themes.as_deref())
+    }
+
+    /// [`Theme::load`], a picture that is not next to the file looked for in `themes`: the picker
+    /// copies only the theme file out of Lunacord Phoenix's themes folder, and what the setup saves
+    /// ("Save to Lunacord Phoenix") keeps its picture there.
+    fn load_with(path: &Path, themes: Option<&Path>) -> Result<(Theme, Vec<Problem>), ThemeError> {
         let text = std::fs::read_to_string(path).map_err(ThemeError::Io)?;
         let fallback = path
             .file_stem()
             .map_or_else(|| "theme".into(), |s| s.to_string_lossy().into_owned());
-        Theme::from_toml_at(&text, &fallback, path.parent())
+        let (mut theme, problems) = Theme::from_toml_at(&text, &fallback, path.parent())?;
+        if let Some(Background {
+            image: Some(Picture::File(file)),
+            ..
+        }) = &mut theme.background
+            && let Some(themes) = themes
+            && !file.is_file()
+            && let Some(name) = path.parent().and_then(|dir| file.strip_prefix(dir).ok())
+        {
+            let there = themes.join(name);
+            if there.is_file() {
+                *file = there;
+            }
+        }
+        Ok((theme, problems))
     }
 
     /// The theme the hook starts with: the file at `path`, or an empty theme (the client's own
     /// colours) when there is no file yet. The hook goes on either way and the watcher picks up
     /// the file when the themes picker writes it, so the first pick applies without a restart
-    /// (2.3.22). A file that is there but cannot be read or parsed is still an error.
-    pub fn at_start(path: &Path) -> Result<(Theme, Vec<Problem>), ThemeError> {
+    /// (2.3.22). A file that is there but cannot be read or parsed is an empty theme too, with the
+    /// reason as its problem: the hook goes on, so mending the file or picking a theme applies.
+    pub fn at_start(path: &Path) -> (Theme, Vec<Problem>) {
         match Theme::load(path) {
+            Ok(read) => read,
             Err(ThemeError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-                Ok((Theme::default(), Vec::new()))
+                (Theme::default(), Vec::new())
             }
-            other => other,
+            Err(e) => {
+                let problem = Problem {
+                    key: "not applied".into(),
+                    reason: e.to_string(),
+                };
+                (Theme::default(), vec![problem])
+            }
         }
     }
 }
@@ -581,6 +775,12 @@ impl ThemeWatcher {
         &self.path
     }
 
+    /// Watches `path` from now on. The next [`ThemeWatcher::poll`] loads it, or says it is gone.
+    pub fn follow(&mut self, path: PathBuf) {
+        self.path = path;
+        self.seen = Some((SystemTime::UNIX_EPOCH, u64::MAX));
+    }
+
     /// Look at the file once (call every [`POLL_INTERVAL`]); `None` when nothing changed.
     pub fn poll(&mut self) -> Option<Change> {
         let stamp = std::fs::metadata(&self.path)
@@ -609,6 +809,33 @@ mod tests {
 
     fn hsla(h: f32, s: f32, l: f32, a: f32) -> Hsla {
         Hsla { h, s, l, a }
+    }
+
+    #[test]
+    fn a_theme_reads_no_file_of_another_computer() {
+        for path in [
+            r"\\server\share\x.png",
+            "//server/share/x.png",
+            r"\/server\share\x.png",
+            r" \\server@80\x.png",
+            r"\\?\UNC\server\share\x.png",
+            r"\??\UNC\server\share\x.png",
+        ] {
+            assert!(is_network_path(path), "{path}");
+            let text = format!("[background]\nimage = '{path}'\n[elements]\nfile = '{path}'\n");
+            let (theme, problems) = Theme::from_toml(&text, "t").unwrap();
+            assert!(theme.background.is_none() && theme.elements.is_none());
+            assert_eq!(problems.len(), 2, "{problems:?}");
+        }
+        for path in [
+            "x.png",
+            r"C:\pictures\x.png",
+            "/home/a/x.png",
+            r"\x.png",
+            "a//b.png",
+        ] {
+            assert!(!is_network_path(path), "{path}");
+        }
     }
 
     #[test]
@@ -721,6 +948,113 @@ mod tests {
         }
     }
 
+    /// WCAG contrast of two opaque tokens of `theme`.
+    fn contrast(theme: &Theme, text: &str, back: &str) -> f64 {
+        let light = |key: &str| {
+            let [r, g, b, _] = parse::hsla_to_rgb8(theme.colors[key]).map(|v| {
+                let v = f64::from(v) / 255.0;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            });
+            0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+        };
+        let (a, b) = (light(text), light(back));
+        a.max(b) / a.min(b)
+    }
+
+    #[test]
+    fn text_on_coloured_backgrounds_and_the_plain_themes_is_readable() {
+        macro_rules! built_in {
+            ($id:literal) => {
+                Theme::from_toml(
+                    include_str!(concat!("../../../../themes/", $id, ".toml")),
+                    $id,
+                )
+                .unwrap()
+                .0
+            };
+        }
+        let check = |theme: &Theme, text: &str, back: &str, least: f64| {
+            let got = contrast(theme, text, back);
+            assert!(got >= least, "{}: {text} on {back}: {got:.2}", theme.name);
+        };
+        for theme in [built_in!("midnight"), built_in!("system24")] {
+            check(
+                &theme,
+                "notice-text-critical",
+                "notice-background-critical",
+                4.5,
+            );
+        }
+        for theme in [
+            built_in!("catppuccin-mocha"),
+            built_in!("catppuccin-macchiato"),
+            built_in!("catppuccin-frappe"),
+        ] {
+            check(
+                &theme,
+                "badge-notification-text",
+                "badge-notification-background",
+                4.5,
+            );
+            for state in ["default", "hover", "active"] {
+                // Frappé's pressed blue is the darkest: 4.05.
+                let least = if state == "active" { 4.0 } else { 4.5 };
+                for control in ["control-primary", "control-connected"] {
+                    for on in ["text", "icon"] {
+                        check(
+                            &theme,
+                            &format!("{control}-{on}-{state}"),
+                            &format!("{control}-background-{state}"),
+                            least,
+                        );
+                    }
+                }
+            }
+        }
+        let contrasty = built_in!("high-contrast");
+        for state in ["default", "hover", "active"] {
+            let back = format!("control-primary-background-{state}");
+            check(
+                &contrasty,
+                &format!("control-primary-text-{state}"),
+                &back,
+                7.0,
+            );
+        }
+        for (theme, least) in [(contrasty, 7.0), (built_in!("light"), 4.5)] {
+            for text in [
+                "text-strong",
+                "text-subtle",
+                "chat-text-muted",
+                "channels-default",
+                "redesign-channel-name-text",
+                "interactive-text-default",
+                "interactive-text-hover",
+                "interactive-text-active",
+                "icon-default",
+                "input-text-default",
+                "input-placeholder-text-default",
+                "channel-text-area-placeholder",
+                "text-code",
+            ] {
+                for back in [
+                    "background-base-lower",
+                    "background-base-lowest",
+                    "background-surface-highest",
+                    "input-background-default",
+                    "interactive-background-selected",
+                    "background-code",
+                ] {
+                    check(&theme, text, back, least);
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_user_theme_sits_next_to_the_config() {
         assert_eq!(
@@ -730,24 +1064,49 @@ mod tests {
     }
 
     #[test]
-    fn at_start_a_missing_file_is_an_empty_theme_and_a_broken_one_an_error() {
+    fn at_start_a_missing_or_broken_file_is_an_empty_theme() {
         let dir = std::env::temp_dir().join(format!("lunacord-theme-start-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("theme.toml");
 
-        let (theme, problems) = Theme::at_start(&path).unwrap();
+        let (theme, problems) = Theme::at_start(&path);
         assert_eq!(theme, Theme::default());
         assert!(problems.is_empty());
 
         std::fs::write(&path, "name = \"Mine\"\n[colors]\nwhite = \"#000\"\n").unwrap();
-        let (theme, _) = Theme::at_start(&path).unwrap();
+        let (theme, _) = Theme::at_start(&path);
         assert_eq!(theme.name, "Mine");
         assert_eq!(theme.colors.len(), 1);
 
         std::fs::write(&path, "not toml [").unwrap();
-        assert!(Theme::at_start(&path).is_err());
+        let (theme, problems) = Theme::at_start(&path);
+        assert_eq!(theme, Theme::default());
+        assert_eq!(problems.len(), 1, "{problems:?}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// "Save to Lunacord Phoenix" puts `<id>.bg.png` beside `<id>.toml` in the themes folder; the picked
+    /// theme is a copy next to `config.toml`, without the picture.
+    #[test]
+    fn a_picked_themes_picture_is_found_in_the_themes_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cfg, themes) = (dir.path().join("cfg"), dir.path().join("themes"));
+        std::fs::create_dir_all(&cfg).unwrap();
+        std::fs::create_dir_all(&themes).unwrap();
+        let path = cfg.join("theme.toml");
+        std::fs::write(&path, "[background]\nimage = \"mine.bg.png\"\n").unwrap();
+        let picture = || {
+            let (theme, _) = Theme::load_with(&path, Some(&themes)).unwrap();
+            theme.background.unwrap().image
+        };
+        // Nowhere: the place the documentation names is the one the log then gives.
+        assert_eq!(picture(), Some(Picture::File(cfg.join("mine.bg.png"))));
+        std::fs::write(themes.join("mine.bg.png"), b"x").unwrap();
+        assert_eq!(picture(), Some(Picture::File(themes.join("mine.bg.png"))));
+        // One next to the theme file wins.
+        std::fs::write(cfg.join("mine.bg.png"), b"x").unwrap();
+        assert_eq!(picture(), Some(Picture::File(cfg.join("mine.bg.png"))));
     }
 
     #[test]
@@ -790,6 +1149,21 @@ mod tests {
         ));
         // ...so the background poll that shares the watcher does not load it again.
         assert!(watcher.poll().is_none());
+    }
+
+    #[test]
+    fn a_watcher_told_to_follow_another_file_loads_it_or_says_it_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let (own, night) = (dir.path().join("theme.toml"), dir.path().join("night.toml"));
+        std::fs::write(&night, "name = \"Night\"\n").unwrap();
+        let mut w = ThemeWatcher::new(&own);
+        assert!(w.poll().is_none());
+        w.follow(night.clone());
+        assert!(matches!(w.poll(), Some(Change::Loaded(Ok((t, _)))) if t.name == "Night"));
+        assert!(w.poll().is_none());
+        w.follow(own);
+        assert!(matches!(w.poll(), Some(Change::Removed)));
+        assert!(w.poll().is_none());
     }
 
     #[test]
@@ -843,7 +1217,8 @@ mod tests {
         assert_eq!(
             theme.background,
             Some(Background {
-                image: Picture::File(base.join("night.webp")),
+                image: Some(Picture::File(base.join("night.webp"))),
+                effect: None,
                 fit: BackgroundFit::Cover,
             })
         );
@@ -860,7 +1235,7 @@ mod tests {
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(
             theme.background.unwrap().image,
-            Picture::Url("https://example.com/a.jpg".into())
+            Some(Picture::Url("https://example.com/a.jpg".into()))
         );
         for bad in ["https://", "https://a b.jpg"] {
             let text = format!("[background]\nimage = \"{bad}\"\n");
@@ -868,6 +1243,24 @@ mod tests {
             assert_eq!(problems[0].key, "background.image", "{bad}");
             assert!(theme.background.is_none(), "{bad}");
         }
+    }
+
+    #[test]
+    fn an_effect_stands_alone_or_over_a_picture_and_a_bad_one_is_reported() {
+        let read = |text: &str| {
+            let (theme, problems) = Theme::from_toml(text, "t").unwrap();
+            (theme.background, problems)
+        };
+        let (b, p) = read("[background]\neffect = \"Stars\"\n");
+        let b = b.unwrap();
+        assert_eq!((b.effect, b.image, p.len()), (Some(Effect::Stars), None, 0));
+        let (b, _) = read("[background]\nimage = \"a.png\"\neffect = \"none\"\n");
+        assert_eq!(b.unwrap().effect, None);
+        let (b, p) = read("[background]\nimage = \"a.png\"\neffect = \"lava\"\n");
+        assert_eq!(p[0].key, "background.effect");
+        let b = b.unwrap();
+        assert!(b.effect.is_none() && b.image.is_some());
+        assert_eq!(read("[background]\nfit = \"cover\"\n").0, None);
     }
 
     #[test]
@@ -1017,5 +1410,44 @@ css = '''
             css_first_line("css = 1\n[elements]\n  css   = '''\n#a {}\n'''"),
             4
         );
+    }
+
+    /// The rules for the server list in a row are read after `css` while it is one, those of the
+    /// other edge not; Midnight's are all understood.
+    #[test]
+    fn a_themes_server_row_rules_are_read_only_with_the_row() {
+        let rules = |text: &str, row| {
+            let table: toml::Table = text.parse().unwrap();
+            let mut problems = Vec::new();
+            let colors = table.get("colors").and_then(toml::Value::as_table);
+            let palette = colors
+                .into_iter()
+                .flatten()
+                .filter_map(|(name, color)| Some((format!("--{name}"), color.as_str()?.to_owned())))
+                .collect();
+            let read = read_elements(
+                table["elements"].as_table().unwrap(),
+                text,
+                None,
+                &palette,
+                row,
+                &mut problems,
+            );
+            let problems: Vec<_> = problems
+                .into_iter()
+                .map(|p| p.reason)
+                .filter(|why| why.contains("server_row"))
+                .collect();
+            assert!(problems.is_empty(), "{problems:?}");
+            read.0.map_or(0, |e| e.dark.rules.len())
+        };
+        let own = "[elements]\ncss = '#a { gap: 1px; }'\nserver_row = '#b { gap: 1px; }'\n\
+                   server_row_top = '#c, #d { gap: 1px; }'\n";
+        assert_eq!(rules(own, None), 1);
+        assert_eq!(rules(own, Some(false)), 4);
+        assert_eq!(rules(own, Some(true)), 2);
+        let midnight = include_str!("../../../../themes/midnight-v2.toml");
+        let [none, top, bottom] = [None, Some(false), Some(true)].map(|row| rules(midnight, row));
+        assert!(none < bottom && bottom < top, "{none} {bottom} {top}");
     }
 }

@@ -217,6 +217,35 @@ fn use_build(client: &mut Client, exe: PathBuf) {
     client.exe = exe;
 }
 
+/// Says that `--release` is not followed: the Phoenix ordinary Discord installed (early access) is
+/// the build Discord chose, and it starts whatever release was asked for.
+pub(crate) fn say_not_followed(l: &Launch, client: &Client, l10n: &Localizer) {
+    let version = client.version.as_deref().unwrap_or_default();
+    let has = rules::release_of(&client.exe, version);
+    if let Some(asked) = not_followed(l.release, has) {
+        eprintln!(
+            "{}",
+            tf(
+                l10n,
+                "cli-phoenix-release-not-followed",
+                &[
+                    ("release", asked.name()),
+                    ("has", has.api_name()),
+                    ("version", version)
+                ]
+            )
+        );
+    }
+}
+
+/// The release asked for when the installed one is another.
+fn not_followed(
+    asked: Option<PhoenixRelease>,
+    has: discord_build::Release,
+) -> Option<PhoenixRelease> {
+    asked.filter(|&asked| rules::channel(asked) != has)
+}
+
 /// The data folder of the build `client` kept beside `installed`; `None`: the installed one's.
 pub(crate) fn data_dir(
     cfg: &Config,
@@ -363,6 +392,11 @@ pub(crate) fn install_command(
                 &[("path", &app.display().to_string())]
             )
         );
+        // One that stopped after its files were in place was never listed: it is finished here.
+        let (chosen, listed) = list_install(&paths.config, &app, None)?;
+        if listed {
+            install_shortcuts(paths, &chosen)?;
+        }
         if machine {
             print_lines(&[done_line()]);
         }
@@ -388,23 +422,8 @@ pub(crate) fn install_command(
     if machine {
         print_lines(&lines.unpacked());
     }
-    // Lunacord Phoenix's install is "installed somewhere else" for discovery: listed in `clients`.
-    let mut chosen = cfg.clone();
-    chosen.phoenix.release = release;
-    let listed = lunacord_installer::early_access::list_lunacord_install(&app, &mut chosen.clients);
-    if listed || release != cfg.phoenix.release {
-        chosen.save(&paths.config)?;
-    }
-    if windows {
-        let env = lunacord_installer::system::Env::system()?;
-        rules::create_shortcuts(
-            &env,
-            &lunacord_installer::system::RealSystem,
-            lunacord_installer::early_access::desktop_dir_if_enabled(&chosen.extra).as_deref(),
-        )?;
-    } else {
-        linux_shortcuts(paths, &chosen);
-    }
+    let (chosen, _) = list_install(&paths.config, &app, Some(release))?;
+    install_shortcuts(paths, &chosen)?;
     println!(
         "{}",
         tf(
@@ -415,6 +434,38 @@ pub(crate) fn install_command(
     );
     if machine {
         print_lines(&[done_line()]);
+    }
+    Ok(())
+}
+
+/// Puts Lunacord Phoenix's own install in `app` among the config's `clients` ("installed somewhere else"
+/// for discovery) and follows `release` when given. The config is read here, not before the
+/// download: what was changed in those minutes stays. Returns it, and whether `app` is new in it.
+fn list_install(
+    config: &Path,
+    app: &Path,
+    release: Option<PhoenixRelease>,
+) -> Result<(Config, bool)> {
+    let mut cfg = Config::load_or_init(config)?;
+    let listed = lunacord_installer::early_access::list_lunacord_install(app, &mut cfg.clients);
+    let release = release.unwrap_or(cfg.phoenix.release);
+    if listed || release != cfg.phoenix.release {
+        cfg.phoenix.release = release;
+        cfg.save(config)?;
+    }
+    Ok((cfg, listed))
+}
+
+fn install_shortcuts(paths: &Paths, cfg: &Config) -> Result<()> {
+    if cfg!(windows) {
+        let env = lunacord_installer::system::Env::system()?;
+        rules::create_shortcuts(
+            &env,
+            &lunacord_installer::system::RealSystem,
+            lunacord_installer::early_access::desktop_dir_if_enabled(&cfg.extra).as_deref(),
+        )?;
+    } else {
+        linux_shortcuts(paths, cfg);
     }
     Ok(())
 }
@@ -561,6 +612,8 @@ pub(crate) fn update_command(
     let result = download(release, &client, paths, l10n);
     report(l10n, release, &result);
     let signatures = signatures();
+    // Nobody waits for this one: the start after it does, or takes what it found.
+    lunacord_loader::search::in_background();
     for build in rules::builds_of(release, installed(&client), &client.root)
         .iter()
         .take(1)
@@ -593,6 +646,26 @@ mod install_tests {
     fn lines(steps: &[Progress]) -> Vec<String> {
         let mut p = ProgressLines::default();
         steps.iter().flat_map(|s| p.feed(*s)).collect()
+    }
+
+    #[test]
+    fn a_finished_install_is_listed_and_keeps_what_changed_during_the_download() {
+        let t = tempfile::tempdir().unwrap();
+        let config = t.path().join("config.toml");
+        let app = t.path().join("app");
+        // Switched on in Discord while Phoenix was downloading.
+        let mut other = Config::default();
+        other.set_enabled("translate", true).unwrap();
+        other.save(&config).unwrap();
+        let (_, listed) = list_install(&config, &app, Some(PhoenixRelease::Canary)).unwrap();
+        assert!(listed);
+        let cfg = Config::load(&config).unwrap();
+        assert_eq!(cfg.clients, std::slice::from_ref(&app));
+        assert_eq!(cfg.phoenix.release, PhoenixRelease::Canary);
+        assert!(cfg.is_enabled("translate"));
+        let (cfg, listed) = list_install(&config, &app, None).unwrap();
+        assert!(!listed);
+        assert_eq!(cfg.phoenix.release, PhoenixRelease::Canary);
     }
 
     #[test]
@@ -652,6 +725,16 @@ mod install_tests {
                 "progress: unpack 100",
             ]
         );
+    }
+
+    #[test]
+    fn only_another_release_than_the_installed_one_is_not_followed() {
+        use PhoenixRelease::{Canary, Stable};
+        use discord_build::Release;
+        assert_eq!(not_followed(Some(Canary), Release::Stable), Some(Canary));
+        assert_eq!(not_followed(Some(Stable), Release::Canary), Some(Stable));
+        assert_eq!(not_followed(Some(Stable), Release::Stable), None);
+        assert_eq!(not_followed(None, Release::Stable), None);
     }
 
     #[test]

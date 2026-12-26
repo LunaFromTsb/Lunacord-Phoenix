@@ -101,6 +101,7 @@ impl App {
         });
         ui.add_space(theme::S5);
 
+        self.safe_mode_cards(ui);
         if status.clients.is_empty() {
             self.no_clients(ui, installed);
             self.testers_logs(ui);
@@ -698,7 +699,7 @@ impl App {
         }
     }
 
-    /// The title and caption of one install step (`skipped`: the shortcut step was skipped).
+    /// The title and caption of one install step (`skipped`: it was skipped).
     pub(crate) fn phase_text(
         &self,
         ph: Phase,
@@ -709,7 +710,11 @@ impl App {
             Phase::Certificate => (self.tr.t("gui-phase-cert"), self.tr.t("gui-phase-cert-sub")),
             Phase::Autostart => (
                 self.tr.t("gui-phase-autostart"),
-                self.tr.t("gui-phase-autostart-sub"),
+                self.tr.t(if skipped {
+                    "gui-phase-autostart-none"
+                } else {
+                    "gui-phase-autostart-sub"
+                }),
             ),
             Phase::DiscordAutostart => (
                 self.tr.t("gui-phase-discord-autostart"),
@@ -1035,8 +1040,9 @@ impl App {
     }
 }
 
-/// Lunacord's FAQ, the "I never had Discord Phoenix" answer (the `using` section).
-const PHOENIX_FAQ: &str = "https://lunafromtsb.github.io/Lunacord-Phoenix/faq/#using";
+/// Lunacord Phoenix's FAQ, the "I never had Discord Phoenix" answer (the `using` section).
+const PHOENIX_FAQ: &str =
+    "https://lunafromtsb.github.io/Lunacord-Phoenix/guides/get-discord-phoenix/";
 
 /// Where discovery looks on this OS, for the "nothing found" screen.
 fn looked_in() -> Vec<String> {
@@ -1134,6 +1140,8 @@ mod tests {
             proxy_exe: PathBuf::new(),
             proxy_exe_found: true,
             discord_autostart: false,
+            safe: Vec::new(),
+            flow_driver: None,
         }
     }
 

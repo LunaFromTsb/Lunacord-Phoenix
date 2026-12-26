@@ -26,6 +26,7 @@ impl NoSystemBadge {
             env!("CARGO_PKG_VERSION"),
             "Disables the taskbar and system tray unread count badge (Windows)",
         );
+        m.layers = vec![lunacord_core::Layer::Ui];
         m.authors = vec!["Cheterin Group".into()];
         m.vencord = Some("NoSystemBadge".into());
         NoSystemBadge { manifest: m }

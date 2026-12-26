@@ -6,6 +6,7 @@
 //! * [`guard`]: the panic guard every hook entry runs under.
 //! * [`view_wrap`]: Lunacord code around a Phoenix view's render, keyed by view (2.3.10).
 //! * [`theme`]: writes a loaded theme into the live `ManaTheme` palette by token name, from a detour on the accessor (2.3.1).
+//! * [`icon_colour`]: the theme's colours for icon buttons, rest and hover, as [`mana_theme`] last read them.
 //! * [`mana_theme`]: the theme from the client's start, a detour on `App::set_global::<ManaTheme>` (2.4.20); [`theme`] is its fallback.
 //! * [`http`], [`gateway`]: client data in, `Engine` call, verdict out.
 //! * [`HookRuntime`]: the three entry points a detour calls ([`HookRuntime::request`],
@@ -16,8 +17,7 @@
 //! * `detour` (Windows x64): the inline detour on `send`, read-only in part 1 of 2.2.2.
 //!
 //! What is not here yet: the `poll` vtable swap (needs the response layout), body replacement
-//! (needs the `Bytes` vtable) and the Gateway detours (need the handler payload type); see
-//! `docs/research/phoenix-recon.md`, "Open questions".
+//! (needs the `Bytes` vtable) and the Gateway detours (need the handler payload type).
 
 pub mod abi;
 
@@ -127,14 +127,20 @@ pub mod context_menu;
 pub mod deleted_messages;
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub mod detour;
+/// The message box's draft for PreviewMessage, read from memory (P.41).
+pub mod draft;
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub mod early;
+/// AddAttachments' button in the box a message is edited in (P.26).
+#[cfg(feature = "dll")]
+pub mod edit_box;
 pub mod element;
 /// Plugins' scripts in the client's embedded web pages, through WebView2.
 #[cfg(feature = "dll")]
 pub mod frame_scripts;
 /// Asking the client for one more frame, for motion (task 2.4.9).
 pub mod frames;
+pub mod friends_page;
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub mod gateway_frame;
 #[cfg(native_hooks)]
@@ -144,9 +150,8 @@ pub mod gateway_send;
 pub mod gateway_send_text;
 /// The author's name in a message's header, to draw after it (P.10).
 pub mod header_name;
-/// Translate's button in the client's native message hover bar (P.96).
-#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
-pub mod hover_bar;
+/// The global hotkeys of InstantScreenshare and VoiceTimeMachine, on one thread.
+pub mod hotkeys;
 /// A card shown while the pointer is over a view's element (task P.25).
 pub mod hover_card;
 /// A picture from an `https` URL, built by the client's own functions (task 2.4.12).
@@ -171,17 +176,35 @@ pub mod node_image;
 pub mod radial_status;
 #[cfg(all(native_hooks, target_os = "linux", target_arch = "x86_64"))]
 pub mod reaction_nodes;
-#[cfg(all(native_hooks, target_os = "linux", target_arch = "x86_64"))]
-mod reactions;
+/// WhoReacted's reactions on the proxy transport, asked of the proxy for the drawn rows.
+#[cfg(native_hooks)]
+pub mod reactions;
+/// The account this client window shows, read off the account panel (ActiveAccountNotifications).
+pub mod shown_account;
 /// SpotifyControls' now-playing card over the account panel (task 2.3.17).
+pub mod spotify_feed;
 pub mod spotify_player;
 pub mod status_bubble_probe;
+/// Translate's button in the client's own message toolbar (P.96).
+#[cfg(all(native_hooks, feature = "dll"))]
+pub mod toolbar;
+/// The bypass's light step for voice: the socket calls of the voice engine (`docs/BYPASS.md`).
+#[cfg(all(windows, target_arch = "x86_64", feature = "dll"))]
+pub mod voice_flow;
 /// VoiceChatDoubleClick (P.74): a voice channel joins on the second click.
 pub mod voice_join;
+/// The same in Discord's new channel list, whose voice names have a render of their own (P.97).
+pub mod voice_name_view;
+/// RoleColorEverywhere's `voiceUsers`: a voice user's row in the channel list takes their role
+/// colour (P.97).
+pub mod voice_user_color;
 pub use crate::found;
 /// MessageLogger's red text where the client takes the body's colour: the body builder.
 #[cfg(feature = "dll")]
 pub mod body_tint;
+/// CollapsibleUI: Discord's lists, panels and buttons hidden by a button or a key.
+#[cfg(feature = "dll")]
+pub mod collapsible_ui;
 /// CtrlEnterSend (P.87): Enter and Ctrl+Enter swap in the message box.
 pub mod ctrl_enter;
 /// Env switches to find which half of the settings section a crash needs (task 2.3.24).
@@ -196,12 +219,24 @@ pub mod dm_name;
 pub mod element_ids;
 #[cfg(native_hooks)]
 pub mod element_rules;
+/// The media engine's library in this process: waiting for it, and its sections.
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub mod engine_module;
+/// FakeNitro's received emoji and stickers pushed by the proxy for message rows.
+#[cfg(feature = "dll")]
+pub mod fake_pictures;
+/// FormattingBar: a code block button in the client's bar over selected text.
+pub mod format_bar;
 pub mod gateway;
 /// GifPaste: the picker's GIF send is taken.
 pub mod gif_paste;
 /// BetterGifPicker: the GIF picker's constructor opens it on favourites.
 pub mod gif_picker_start;
 pub mod gif_provider;
+/// InstantScreenshare: the client's own Go Live, by a hotkey or on a join (P.94).
+pub mod go_live;
+/// InstantScreenshare: the screen, window or camera its settings name (P.94).
+pub mod go_live_source;
 pub mod guard;
 /// The author's name in a message's header on Discord 2.0.x, whose headers are UI nodes:
 /// IrcColors' colour, the pronouns and the header marks (P.35, P.10).
@@ -210,7 +245,11 @@ pub mod header_nodes;
 #[cfg(feature = "dll")]
 pub mod hide_nitro_clutter;
 pub mod http;
-/// The client's text field on Lunacord's pages (task 2.3.24).
+pub mod icon_colour;
+/// The theme from the client's start (task 2.4.20): a detour on `App::set_global::<ManaTheme>`.
+/// The icons of an icon pack in place of the client's (`theme::icon_packs`).
+pub mod icon_pack;
+/// The client's text field on Lunacord Phoenix's pages (task 2.3.24).
 pub mod input;
 pub mod input_handler;
 /// ComposerSelect (P.88): Ctrl+Shift+Up/Down extend the selection in the message box, Ctrl+Up/Down
@@ -219,11 +258,12 @@ pub mod line_select;
 /// The rail's and the DM list's order, and PinDMs' pin on a DM row (task 2.3.19).
 #[cfg(feature = "dll")]
 pub mod lists;
+/// LoadingQuotes (P.78): the user's quotes in place of the connecting screen's tip.
+pub mod loading_tip;
 /// MessageClickActions' click and Backspace on a message row (task 2.4.18).
 /// MessageLogger's marks pushed by the proxy for the message rows.
 #[cfg(feature = "dll")]
 pub mod logger_marks;
-/// The theme from the client's start (task 2.4.20): a detour on `App::set_global::<ManaTheme>`.
 pub mod mana_theme;
 /// VoiceDownload's and PictureInPicture's buttons on the chat's own voice and video players
 /// (P.16, P.83; Discord 2.0.x).
@@ -239,10 +279,19 @@ pub mod member_nodes;
 /// PlatformIndicators on the member list, drawn with the UI kit (task 2.4.9).
 #[cfg(feature = "dll")]
 pub mod member_row;
+/// Message alerts for an account the client holds them back for (#1096).
+#[cfg(all(native_hooks, target_arch = "x86_64"))]
+pub mod message_alerts;
 pub mod message_body;
 pub mod message_click;
 pub mod message_command;
 pub mod message_row;
+/// SoundboardToVoice's detour in the media engine (P.72): the microphone's block.
+#[cfg(all(windows, target_arch = "x86_64", feature = "dll"))]
+pub mod mic_block;
+/// SoundboardToVoice's sounds from the proxy's plugin (P.72).
+#[cfg(all(windows, target_arch = "x86_64", feature = "dll"))]
+pub mod mic_feed;
 /// The modals plugins open, over the layer stack (task 2.3.12).
 pub mod modal;
 /// The marks after a name in the member list: ForceOwnerCrown's crown (task 2.3.13).
@@ -266,39 +315,62 @@ pub mod overlay;
 pub mod owner_crown;
 /// Buttons of the plugins on the account panel, beside mute and deafen (#1159).
 pub mod panel_buttons;
+/// Room under the sidebar's lists for the card at the top of the panel stack.
+pub mod panel_room;
 /// What stands at a function's entry beside a mod that patched it (task 2.3.24).
 pub mod patched_entry;
 /// MessageLogger keeps your own deleted message in place: Phoenix's pending delete.
 #[cfg(feature = "dll")]
 pub mod pending_delete;
+/// One pending redraw per view, for the surfaces that ask to be rendered again later.
+pub mod pending_redraw;
 /// USRBG's banners pushed by the proxy for the picture URL hook (#978).
 #[cfg(feature = "dll")]
 pub mod picture_feed;
 pub mod plain_folder_icon;
 pub mod portable;
+/// Programs of the PC that a portable client starts (the browser) get the PC's own folders.
+#[cfg(windows)]
+pub mod portable_env;
 pub mod profile;
 /// A log-only probe of `ProfileView`'s state where the viewed user's offset is not known.
 pub mod profile_probe;
-/// Phoenix's own restart (Ctrl+R) goes through `lunacord-phoenix launch`, so it keeps Lunacord.
+/// QuickSwitcherFilter (P.108): people who are no friends go last in the quick switcher's list.
+pub mod quick_switcher;
+/// Phoenix's own restart (Ctrl+R) goes through `lunacord launch`, so it keeps Lunacord Phoenix.
 #[cfg(windows)]
 pub mod restart;
 /// PermissionsViewer's button beside the client's own role pills, on the roles section's builder
 /// (P.1).
 pub mod role_button;
 pub mod role_dots;
+/// BetterRoleContext's entries in the client's own role menus.
+pub mod role_menu;
 /// MessageLogger's and Translate's message row, drawn with the UI kit (task 2.4.9).
 #[cfg(feature = "dll")]
 pub mod row_ui;
-/// Lunacord's settings pages as the client's elements (task 2.3.24).
+/// BetterSearch: its filters in the search box's menu (P.75).
+pub mod search_menu;
+/// A right press on a `Div` Lunacord Phoenix built, through GPUI's mouse-down listeners (Translate's
+/// composer button flips auto-translate on a right click).
+pub mod secondary;
+/// Lunacord Phoenix's settings pages as the client's elements (task 2.3.24).
 pub mod section_draw;
+/// SplitLargeMessages: a long text gets through the message box's length check.
+pub mod send_limit;
 /// Plugin buttons under Home in the server list (task 2.4.24).
 #[cfg(feature = "dll")]
 pub mod server_list;
+/// The server list as a row along the window's top or bottom edge (HorizontalServerList).
+#[cfg(all(native_hooks, target_arch = "x86_64"))]
+pub mod server_row;
 /// MemberCount's online and total counts in the server list's tooltip (task P.81).
 #[cfg(feature = "dll")]
 pub mod server_tooltip;
 #[cfg(native_hooks)]
 pub mod settings_host;
+/// BetterSettings' sections as submenus in the settings cog's menu (P.76).
+pub mod settings_menu;
 #[cfg(native_hooks)]
 pub mod settings_page;
 /// Lunacord's section in the settings sidebar (task 2.3.24).
@@ -311,8 +383,13 @@ pub mod settings_title;
 #[cfg(feature = "dll")]
 pub mod shortcut;
 pub mod skip;
+/// NotificationVolume (P.103) and SecretRingToneEnabler (P.71): the volume of the client's own
+/// sounds, by kind, and the ring tone.
+pub mod sounds;
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub mod startup_splash;
+/// StickerServerIcons: the server icons Discord leaves empty in the sticker picker.
+pub mod sticker_server_icons;
 /// StreamerModeOnStream's switch: the client's own streamer mode setter at the next frame (P.73).
 pub mod streamer_mode;
 /// Layout and colours of a `div` of Lunacord's own (task 2.3.24).
@@ -339,18 +416,32 @@ pub mod typing_row;
 pub mod upload_button;
 /// CallTimer's time inside the user area's panel stack, on the stack's own `Div` (the reference mod way).
 pub mod user_stack;
+/// TimezoneDB's "Local time" in the user's context menu.
+#[cfg(native_hooks)]
+pub mod user_time;
+pub mod user_volume;
 pub mod view_layout;
 pub mod view_wrap;
 /// UserVoiceShow's speaker icon on the DM list (task P.82).
 #[cfg(feature = "dll")]
 pub mod voice_dm;
+/// FakeDeafen's marks on your own voice row (P.98).
+pub mod voice_mark;
+/// VoiceTimeMachine's state, hotkey and saving; its red mark is on the account panel.
+pub mod voice_replay;
 /// UserVoiceShow's speaker icon on the member list (task 2.4.27).
 #[cfg(feature = "dll")]
 pub mod voice_row;
+/// Where CallTimer's hover card goes in Discord's new channel list.
+pub mod voice_row_over;
 /// CallTimer's hover card on a voice user's row (task P.25).
 pub mod voice_user_card;
+pub mod voice_user_row;
 #[cfg(windows)]
 pub mod volume;
+pub mod volume_live;
+/// WebScreenShare (P.104): the quality and sound of your stream.
+pub mod web_screen_share;
 
 use found::HookPlan;
 use gateway::{GatewayAction, GatewayOutcome};
@@ -396,12 +487,24 @@ impl HookRuntime {
 
     /// Entry of the `send` hook: a REST request about to leave the client.
     pub fn request(&self, method: &str, url: &str, body: Option<&[u8]>) -> HttpOutcome {
+        self.request_as(None, method, url, body)
+    }
+
+    /// [`HookRuntime::request`] for the request of one account.
+    pub fn request_as(
+        &self,
+        account: Option<u64>,
+        method: &str,
+        url: &str,
+        body: Option<&[u8]>,
+    ) -> HttpOutcome {
         if !self.plan.requests() {
             return pass_http();
         }
         self.http_request.guard_result(&self.log, pass_http, || {
             http::request(
                 &self.engine,
+                account,
                 method,
                 url,
                 body,
@@ -412,6 +515,18 @@ impl HookRuntime {
 
     /// Entry of the `poll` hook: a REST answer about to reach the client.
     pub fn response(&self, method: &str, url: &str, status: u16, body: &[u8]) -> HttpOutcome {
+        self.response_as(None, method, url, status, body)
+    }
+
+    /// [`HookRuntime::response`] for the answer to one account's request.
+    pub fn response_as(
+        &self,
+        account: Option<u64>,
+        method: &str,
+        url: &str,
+        status: u16,
+        body: &[u8],
+    ) -> HttpOutcome {
         if !self.plan.responses() {
             return pass_http();
         }
@@ -424,6 +539,7 @@ impl HookRuntime {
         self.http_response.guard_result(&self.log, pass_http, || {
             http::response(
                 &self.engine,
+                account,
                 method,
                 url,
                 status,

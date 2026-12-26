@@ -25,7 +25,11 @@
 use crate::bounded::Bounded;
 use crate::commands::{Args, FnCmd, Subcommand};
 use crate::header_marks::{HeaderMark, Mark, author_names};
-use crate::state::{Guilds, Quiet, Shared, Users, VoiceStates, dispatch_data, is_one_of};
+use crate::state::{
+    Guilds, Quiet, Shared, Users, VoiceStates, dispatch_data, is_one_of, private_channels,
+    recipient_ids,
+};
+use lunacord_core::route::lists_messages;
 use lunacord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
 use std::collections::{BTreeMap, HashMap};
 
@@ -123,8 +127,8 @@ impl State {
 
     fn observe_dms(&mut self, name: &str, d: &Val) {
         match name {
-            "READY" => {
-                for c in d.get("private_channels").map(Val::as_list).unwrap_or(&[]) {
+            "READY" | "READY_SUPPLEMENTAL" => {
+                for c in private_channels(d) {
                     self.add_dm(c);
                 }
             }
@@ -143,10 +147,7 @@ impl State {
         if c.get("type").and_then(Val::as_i64) != Some(1) {
             return;
         }
-        let other = c
-            .get("recipient_ids")
-            .and_then(|ids| ids.as_list().first().and_then(Val::snowflake))
-            .or_else(|| c.get("recipients")?.as_list().first()?.id_at(&["id"]));
+        let other = recipient_ids(c).first().copied();
         if let (Some(id), Some(other)) = (c.id_at(&["id"]), other) {
             self.dms.insert(id, other);
         }
@@ -330,6 +331,7 @@ impl UserVoiceShow {
                     env!("CARGO_PKG_VERSION"),
                     "Show who is in voice (collects voice states)",
                 );
+                m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
                 m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("UserVoiceShow".into());
                 m
@@ -375,7 +377,7 @@ impl Plugin for UserVoiceShow {
     fn wants(&self, event: &EventKind) -> bool {
         match event {
             EventKind::Dispatch { name } => wanted(name) || is_message(name),
-            EventKind::RestResponse { method, route } => is_history(method, route),
+            EventKind::RestResponse { method, route } => lists_messages(method, route),
             _ => false,
         }
     }
@@ -401,7 +403,7 @@ impl Plugin for UserVoiceShow {
                 route,
                 body,
                 ..
-            } if is_history(method, route) => {
+            } if lists_messages(method, route) => {
                 let mut state = self.state.lock();
                 body.as_list().iter().for_each(|m| state.see_message(m));
             }
@@ -413,15 +415,6 @@ impl Plugin for UserVoiceShow {
 
 fn is_message(name: &str) -> bool {
     matches!(name, "MESSAGE_CREATE" | "MESSAGE_UPDATE")
-}
-
-fn is_history(method: &str, route: &str) -> bool {
-    method == "GET"
-        && route.starts_with("/channels/")
-        && route
-            .split('?')
-            .next()
-            .is_some_and(|p| p.ends_with("/messages"))
 }
 
 #[cfg(test)]
@@ -536,6 +529,24 @@ mod tests {
         assert!(!voice.dm_in_voice(101), "a group DM gets no icon");
         voice.observe("CHANNEL_DELETE", &j(r#"{"id":"102","type":1}"#));
         assert!(!voice.dm_in_voice(102));
+    }
+
+    #[test]
+    fn a_dm_that_comes_after_ready_is_followed() {
+        let voice = Voice::default();
+        voice.observe(
+            "READY",
+            &j(r#"{"private_channels":[{"id":"100","type":1,"recipient_ids":["7"]}]}"#),
+        );
+        voice.observe(
+            "READY_SUPPLEMENTAL",
+            &j(
+                r#"{"guilds":[{"id":"1","voice_states":[{"user_id":"7","channel_id":"12"},{"user_id":"8","channel_id":"12"}]}],
+                   "lazy_private_channels":[{"id":"102","type":1,"recipient_ids":["8"]}]}"#,
+            ),
+        );
+        assert!(voice.dm_in_voice(100));
+        assert!(voice.dm_in_voice(102));
     }
 
     #[test]

@@ -26,6 +26,7 @@ impl DisableCallIdle {
             env!("CARGO_PKG_VERSION"),
             "Stops Discord from leaving a DM call after 3 minutes alone and from moving or disconnecting idle members for server AFK (Phoenix)",
         );
+        m.layers = vec![lunacord_core::Layer::Ui];
         m.authors = vec!["LunaRBX".into()];
         DisableCallIdle { manifest: m }
     }

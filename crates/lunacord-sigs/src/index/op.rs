@@ -411,6 +411,101 @@ pub(crate) fn decode_into(
     steps.truncate(limit);
 }
 
+/// `rsp`, whose moves [`Step::writes`] leaves out.
+#[cfg(desktop_locators)]
+const SP: Reg = 4;
+
+/// The general-purpose register `register` is, or is a part of.
+#[cfg(desktop_locators)]
+#[allow(clippy::cast_possible_truncation, reason = "16 registers")]
+fn gpr(register: iced_x86::Register) -> Option<Reg> {
+    let full = register.full_register();
+    full.is_gpr64().then(|| full.number() as Reg)
+}
+
+/// [`Step::writes`] of `instruction`, from iced's full register usage.
+#[cfg(desktop_locators)]
+fn all_writes(
+    info: &mut iced_x86::InstructionInfoFactory,
+    instruction: &iced_x86::Instruction,
+) -> u32 {
+    use iced_x86::{InstructionInfoOptions, OpAccess};
+    info.info_options(instruction, InstructionInfoOptions::NO_MEMORY_USAGE)
+        .used_registers()
+        .iter()
+        .filter(|used| {
+            matches!(
+                used.access(),
+                OpAccess::Write
+                    | OpAccess::CondWrite
+                    | OpAccess::ReadWrite
+                    | OpAccess::ReadCondWrite
+            )
+        })
+        .filter_map(|used| gpr(used.register()))
+        .filter(|&reg| reg != SP)
+        .fold(0, |writes, reg| writes | 1 << reg)
+}
+
+/// [`all_writes`] for the instructions most code is made of, which write their first operand or
+/// no register: working the full usage out takes several times what decoding does. `None` for
+/// every other instruction.
+#[cfg(desktop_locators)]
+fn plain_writes(instruction: &iced_x86::Instruction) -> Option<u32> {
+    use iced_x86::{FlowControl, Mnemonic, OpKind};
+    match instruction.mnemonic() {
+        Mnemonic::Mov
+        | Mnemonic::Movzx
+        | Mnemonic::Movsx
+        | Mnemonic::Movsxd
+        | Mnemonic::Lea
+        | Mnemonic::Add
+        | Mnemonic::Sub
+        | Mnemonic::And
+        | Mnemonic::Or
+        | Mnemonic::Xor
+        | Mnemonic::Shl
+        | Mnemonic::Shr
+        | Mnemonic::Sar
+        | Mnemonic::Inc
+        | Mnemonic::Dec
+        | Mnemonic::Sete
+        | Mnemonic::Setne
+        | Mnemonic::Cmove
+        | Mnemonic::Cmovne
+        | Mnemonic::Movd
+        | Mnemonic::Movq
+        | Mnemonic::Movss
+        | Mnemonic::Movsd
+        | Mnemonic::Pop => match instruction.op0_kind() {
+            OpKind::Register => Some(
+                gpr(instruction.op0_register())
+                    .filter(|&reg| reg != SP)
+                    .map_or(0, |reg| 1 << reg),
+            ),
+            OpKind::Memory => Some(0),
+            _ => None,
+        },
+        Mnemonic::Cmp
+        | Mnemonic::Test
+        | Mnemonic::Push
+        | Mnemonic::Call
+        | Mnemonic::Jmp
+        | Mnemonic::Ret
+        | Mnemonic::Int3
+        | Mnemonic::Ud2
+        | Mnemonic::Nop
+        | Mnemonic::Movups
+        | Mnemonic::Movaps
+        | Mnemonic::Movdqu
+        | Mnemonic::Movdqa
+        | Mnemonic::Xorps => Some(0),
+        _ => (instruction.flow_control() == FlowControl::ConditionalBranch
+            && instruction.is_jcc_short_or_near())
+        .then_some(0),
+    }
+}
+
 #[cfg(desktop_locators)]
 #[allow(
     clippy::too_many_lines,
@@ -428,21 +523,17 @@ fn x86(
     steps: &mut Vec<Step>,
 ) {
     use iced_x86::{
-        Decoder, DecoderOptions, FlowControl, Instruction, InstructionInfoFactory,
-        InstructionInfoOptions, Mnemonic, OpAccess, OpKind, Register,
+        Decoder, DecoderOptions, FlowControl, Instruction, InstructionInfoFactory, Mnemonic,
+        OpKind, Register,
     };
 
-    const SP: Reg = 4;
     const RBP: Reg = 5;
 
-    let gpr = |register: Register| -> Option<Reg> {
-        let full = register.full_register();
-        (full.is_gpr64()).then(|| full.number() as Reg)
-    };
     let addr = |value: u64| usize::try_from(value).ok();
     let mut decoder = Decoder::with_ip(64, code, ip as u64, DecoderOptions::NONE);
     let mut instruction = Instruction::default();
-    let mut info = InstructionInfoFactory::new();
+    // Made for the first instruction that needs it: most functions' openings have none.
+    let mut info = None;
     // x86 instructions average about four bytes.
     steps.reserve(limit.min(code.len() / 4 + 1));
     // The immediate the previous instruction pushed: `push 1; pop rsi` is how
@@ -663,21 +754,16 @@ fn x86(
             }),
         };
         let writes = if registers {
-            info.info_options(&instruction, InstructionInfoOptions::NO_MEMORY_USAGE)
-                .used_registers()
-                .iter()
-                .filter(|used| {
-                    matches!(
-                        used.access(),
-                        OpAccess::Write
-                            | OpAccess::CondWrite
-                            | OpAccess::ReadWrite
-                            | OpAccess::ReadCondWrite
-                    )
-                })
-                .filter_map(|used| gpr(used.register()))
-                .filter(|&reg| reg != SP)
-                .fold(0, |writes, reg| writes | 1 << reg)
+            let mut all = || {
+                all_writes(
+                    info.get_or_insert_with(InstructionInfoFactory::new),
+                    &instruction,
+                )
+            };
+            let quick = plain_writes(&instruction);
+            // Every debug run holds the short answer against the full one.
+            debug_assert!(quick.is_none_or(|w| w == all()));
+            quick.unwrap_or_else(all)
         } else {
             0
         };

@@ -4,6 +4,11 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+- Sync Windows/shared runtime and plugins through upstream commit `1297538d55af79e99b83e25510495bb9754c1a72`, released here as 1.6.0.
+- Preserve the custom MessageLogger implementation, archive UI/media storage, profile overlays, selection and pagination; preserve the original Midnight byte for byte.
+- Update only Midnight v2 from the upstream Midnight theme. Add the new upstream desktop themes and plugin catalog entries, keeping Lunacord Phoenix branding and StartupSplash enabled by default.
+- Preserve existing update signing trust, data paths, launcher identity and Windows shortcuts while adopting the new installer/runtime integrations.
+
 ## [1.4.20] - 2026-12-22
 
 - Keep author-local send times on dated/localized timestamps such as `Yesterday at 18:20 (15:20)`. Preserve the date prefix and allow the client string converter to own labels longer than the decoration text's inline limit.

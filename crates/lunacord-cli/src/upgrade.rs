@@ -63,26 +63,36 @@ pub fn at_run_start(paths: &Paths, l10n: &Localizer) -> bool {
     let fetch = HttpFetch;
     let u = updater(paths, &fetch);
     say_applied(&u, l10n);
+    // A launch is putting it in. The setup ends this process and starts the new one; if it does
+    // not come to that, this one serves as it is.
+    let waited = u.being_applied();
+    if waited {
+        tracing::info!("another start is installing a Lunacord Phoenix update; waiting for it");
+        u.wait_applied();
+    }
     if !auto_enabled(paths) {
         return false;
     }
-    match u.ready() {
+    let ready = if waited { Ok(None) } else { u.ready() };
+    match ready {
         Ok(Some((p, file))) => {
-            match update::plan(
+            let actions = update::plan(
                 &u.kind,
                 &file,
                 Who::Proxy,
                 &window_exe(),
                 autostart_installed(),
-            ) {
-                Some(actions) => {
+            );
+            match actions.map(|a| (a, u.lock(&p))) {
+                Some((_, None)) => tracing::info!("another start is installing the update"),
+                Some((actions, Some(lock))) => {
                     println!(
                         "{}",
                         tf(l10n, "cli-upgrade-installing", &[("version", &p.version)])
                     );
                     let restart = || stop_all().map(|_| ());
                     let _ = u.begin_apply();
-                    match update::execute(&actions, &restart) {
+                    match update::execute(&actions, lock, &restart) {
                         Ok(_) => return true,
                         Err(e) => {
                             let why = format!("{e:#}");
@@ -119,6 +129,7 @@ fn watch_updates(paths: Paths) {
             Ok(Checked::Ready(p)) => {
                 tracing::info!("Lunacord Phoenix {} is downloaded", p.version);
                 apply_while_idle(&paths, &u);
+                read_ahead(&paths, &u);
             }
             Ok(Checked::Manual { version, page }) => {
                 tracing::info!("Lunacord Phoenix {version} is out: {page}")
@@ -127,6 +138,13 @@ fn watch_updates(paths: Paths) {
             Err(e) => tracing::warn!("update check: {e:#}"),
         }
         std::thread::sleep(std::time::Duration::from_secs(update::RECHECK_EVERY));
+    }
+}
+
+/// Lets a downloaded update read the client before it is put in ([`lunacord_installer::warm`]).
+fn read_ahead(paths: &Paths, u: &Updater<'_>) {
+    if auto_enabled(paths) {
+        lunacord_installer::warm::before_update(u, &crate::warmable(paths));
     }
 }
 
@@ -159,13 +177,16 @@ fn apply_while_idle(paths: &Paths, u: &Updater<'_>) {
     ) else {
         return;
     };
+    let Some(lock) = u.lock(&p) else {
+        return;
+    };
     tracing::info!(
         "installing Lunacord Phoenix {}: no Discord is running",
         p.version
     );
     let restart = || stop_all().map(|_| ());
     let _ = u.begin_apply();
-    match update::execute(&actions, &restart) {
+    match update::execute(&actions, lock, &restart) {
         Ok(_) => std::process::exit(0),
         Err(e) => {
             let why = format!("{e:#}");
@@ -186,6 +207,9 @@ pub fn at_launch_start(paths: &Paths, l10n: &Localizer, env: Vec<(String, String
     say_applied(&u, l10n);
     if std::env::var_os(ENV_RESUMED).is_some() {
         return false;
+    }
+    if u.being_applied() {
+        return leave_to_running_setup(paths, l10n, &u, env);
     }
     let auto = auto_enabled(paths);
     let ready = if auto {
@@ -225,21 +249,11 @@ pub fn at_launch_start(paths: &Paths, l10n: &Localizer, env: Vec<(String, String
     ) else {
         return false;
     };
-    let Some(args) = std::env::args_os()
-        .skip(1)
-        .map(|a| a.into_string().ok())
-        .collect::<Option<Vec<_>>>()
-    else {
-        tracing::warn!("update not applied at launch: an argument is not Unicode");
-        return false;
+    let Some(lock) = u.lock(&p) else {
+        // Another start was faster.
+        return u.being_applied() && leave_to_running_setup(paths, l10n, &u, env);
     };
-    let relaunch = Relaunch {
-        args,
-        env,
-        at: update::now(),
-    };
-    if let Err(e) = update::save_relaunch(&paths.data, &relaunch) {
-        tracing::warn!("update not applied at launch: {e:#}");
+    if !keep_this_launch(paths, env) {
         return false;
     }
     println!(
@@ -265,7 +279,7 @@ pub fn at_launch_start(paths: &Paths, l10n: &Localizer, env: Vec<(String, String
     {
         tracing::warn!("no update splash: {e:#}");
     }
-    match update::execute(&actions, &restart) {
+    match update::execute(&actions, lock, &restart) {
         Ok(_) => true,
         Err(e) => {
             let why = format!("{e:#}");
@@ -282,7 +296,61 @@ pub fn at_launch_start(paths: &Paths, l10n: &Localizer, env: Vec<(String, String
     }
 }
 
-/// The client of `lunacord-phoenix launch` is starting: closes the update splash, if one is up
+/// Keeps this launch for the setup to start again (`/LAUNCHCLIENT`). `false`: it cannot be kept.
+fn keep_this_launch(paths: &Paths, env: Vec<(String, String)>) -> bool {
+    let Some(args) = std::env::args_os()
+        .skip(1)
+        .map(|a| a.into_string().ok())
+        .collect::<Option<Vec<_>>>()
+    else {
+        tracing::warn!("update not applied at launch: an argument is not Unicode");
+        return false;
+    };
+    let relaunch = Relaunch {
+        args,
+        env,
+        at: update::now(),
+    };
+    if let Err(e) = update::save_relaunch(&paths.data, &relaunch) {
+        tracing::warn!("update not applied at launch: {e:#}");
+        return false;
+    }
+    true
+}
+
+/// A launch while the setup of an update runs (a second click, sign-in): a client started now would
+/// lose Lunacord Phoenix when the setup replaces it. The setup starts this launch when it is done, also when
+/// it ends this process on its way. If it does not, this process does, through the build that is
+/// there then. `false`: the setup takes too long, start with this build.
+fn leave_to_running_setup(
+    paths: &Paths,
+    l10n: &Localizer,
+    u: &Updater<'_>,
+    env: Vec<(String, String)>,
+) -> bool {
+    let version = u.state().pending.map(|p| p.version).unwrap_or_default();
+    println!(
+        "{}",
+        tf(
+            l10n,
+            "cli-upgrade-installing-launch",
+            &[("version", &version)]
+        )
+    );
+    if !keep_this_launch(paths, env) {
+        return false;
+    }
+    if u.wait_applied() {
+        // Does nothing when the setup has started it already.
+        return resume_launch(paths, l10n)
+            .inspect_err(|e| tracing::warn!("the launch did not go on after the update: {e:#}"))
+            .is_ok();
+    }
+    tracing::warn!("the Lunacord Phoenix update is still being installed; starting without it");
+    update::take_relaunch(&paths.data, update::now()).is_none()
+}
+
+/// The client of `lunacord launch` is starting: closes the update splash, if one is up
 /// ([`update_splash::finish`] does nothing otherwise).
 pub fn splash_done(paths: &Paths) {
     update_splash::finish(&paths.data, update::now(), &update_splash::Outcome::Started);
@@ -309,7 +377,10 @@ pub fn spawn_launch_check(paths: &Paths) -> std::thread::JoinHandle<()> {
         let quick = update::LaunchFetch::new();
         let q = updater(&paths, &quick);
         match q.check(update::now(), false) {
-            Ok(Checked::Ready(p)) => tracing::info!("Lunacord Phoenix {} is downloaded", p.version),
+            Ok(Checked::Ready(p)) => {
+                tracing::info!("Lunacord Phoenix {} is downloaded", p.version);
+                read_ahead(&paths, &q);
+            }
             Ok(Checked::Manual { version, page }) => {
                 tracing::info!("Lunacord Phoenix {version} is out: {page}")
             }
@@ -341,7 +412,7 @@ pub fn resume_launch(paths: &Paths, l10n: &Localizer) -> Result<()> {
     Ok(())
 }
 
-/// `lunacord-phoenix upgrade`: check now (ignoring the daily limit) and download a newer release.
+/// `lunacord upgrade`: check now (ignoring the hourly limit) and download a newer release.
 pub fn run(paths: &Paths, l10n: &Localizer) -> Result<()> {
     let fetch = HttpFetch;
     let u = updater(paths, &fetch);

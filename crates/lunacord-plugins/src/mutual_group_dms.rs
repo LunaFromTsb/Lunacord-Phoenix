@@ -33,9 +33,9 @@
 //! [`Groups::load_saved`], as PinDMs does with its DMs.
 
 use crate::commands::{FnCmd, Subcommand};
-use crate::state::{Users, is_one_of};
+use crate::state::{Users, is_one_of, private_channels};
 use lunacord_core::{Event, EventKind, Host, Manifest, Plugin, TIMER_EVENT, Val, Verdict};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 pub const PLUGIN_ID: &str = "mutual_group_dms";
@@ -60,6 +60,7 @@ const SHOW: usize = 25;
 
 const OWN_EVENTS: &[&str] = &[
     "READY",
+    "READY_SUPPLEMENTAL",
     "CHANNEL_CREATE",
     "CHANNEL_UPDATE",
     "CHANNEL_DELETE",
@@ -72,6 +73,8 @@ fn interesting(name: &str) -> bool {
 }
 
 struct Group {
+    /// Your accounts that are in it (`None`: the account was not known, or a loaded list).
+    accounts: BTreeSet<Option<u64>>,
     name: Option<String>,
     /// Everyone but the signed-in user.
     recipients: Vec<u64>,
@@ -84,8 +87,8 @@ struct State {
     users: Users,
     groups: BTreeMap<u64, Group>,
     ready: bool,
-    /// Fetches tried since the last `READY`.
-    fetch_tries: u32,
+    /// Fetches tried since the last `READY`, per account.
+    fetch_tries: HashMap<Option<u64>, u32>,
 }
 
 /// Recipient ids of a channel object: `recipient_ids` (list of ids) or `recipients` (user objects).
@@ -130,7 +133,16 @@ impl State {
         }
     }
 
-    fn put(&mut self, ch: &Val) {
+    /// Takes `account` out of every group; one none of your accounts is in goes.
+    fn leave_all(&mut self, account: Option<u64>) {
+        self.groups.retain(|_, g| {
+            g.accounts.remove(&account);
+            g.accounts.remove(&None);
+            !g.accounts.is_empty()
+        });
+    }
+
+    fn put(&mut self, ch: &Val, account: Option<u64>) {
         if ch.get("type").and_then(Val::as_i64) != Some(GROUP_DM) {
             return;
         }
@@ -146,6 +158,7 @@ impl State {
         match self.groups.get_mut(&id) {
             // An update may carry only some fields: keep what it does not mention.
             Some(g) => {
+                g.accounts.insert(account);
                 g.name = name;
                 if let Some(r) = recipients {
                     g.recipients = r;
@@ -158,6 +171,7 @@ impl State {
                 self.groups.insert(
                     id,
                     Group {
+                        accounts: BTreeSet::from([account]),
                         name,
                         recipients: recipients.unwrap_or_default(),
                         icon: icon.flatten(),
@@ -167,20 +181,33 @@ impl State {
         }
     }
 
-    fn observe(&mut self, name: &str, d: &Val) {
+    /// `account` is the one the event came for.
+    fn observe(&mut self, name: &str, d: &Val, account: Option<u64>) {
         self.users.observe(name, d);
         match name {
             "READY" => {
-                self.groups.clear();
-                for ch in d.get("private_channels").map(Val::as_list).unwrap_or(&[]) {
-                    self.put(ch);
+                self.leave_all(account);
+                for ch in private_channels(d) {
+                    self.put(ch, account);
                 }
                 self.ready = true;
             }
-            "CHANNEL_CREATE" | "CHANNEL_UPDATE" => self.put(d),
+            // The rest of the DMs: beside the ones `READY` named.
+            "READY_SUPPLEMENTAL" => {
+                for ch in private_channels(d) {
+                    self.put(ch, account);
+                }
+            }
+            "CHANNEL_CREATE" | "CHANNEL_UPDATE" => self.put(d, account),
             "CHANNEL_DELETE" => {
-                if let Some(id) = d.id_at(&["id"]) {
-                    self.groups.remove(&id);
+                if let Some(id) = d.id_at(&["id"])
+                    && let Some(g) = self.groups.get_mut(&id)
+                {
+                    g.accounts.remove(&account);
+                    g.accounts.remove(&None);
+                    if g.accounts.is_empty() {
+                        self.groups.remove(&id);
+                    }
                 }
             }
             "CHANNEL_RECIPIENT_ADD" | "CHANNEL_RECIPIENT_REMOVE" => {
@@ -202,20 +229,16 @@ impl State {
         }
     }
 
-    /// Whether a `READY`'s `d` names any group DM (Phoenix's names none, see the module notes).
+    /// Whether a login's `d` names any group DM (Phoenix's names none, see the module notes).
     fn names_groups(d: &Val) -> bool {
-        d.get("private_channels")
-            .map(Val::as_list)
-            .unwrap_or(&[])
-            .iter()
-            .any(|ch| ch.get("type").and_then(Val::as_i64) == Some(GROUP_DM))
+        private_channels(d).any(|ch| ch.get("type").and_then(Val::as_i64) == Some(GROUP_DM))
     }
 
-    /// The group DMs of a `GET /users/@me/channels` answer replace the ones known.
-    fn replace(&mut self, channels: &[Val]) {
-        self.groups.clear();
+    /// The group DMs of `account`'s `GET /users/@me/channels` answer replace the ones known of it.
+    fn replace(&mut self, channels: &[Val], account: Option<u64>) {
+        self.leave_all(account);
         for ch in channels {
-            self.put(ch);
+            self.put(ch, account);
         }
         self.ready = true;
     }
@@ -246,6 +269,7 @@ impl State {
             self.groups.insert(
                 id,
                 Group {
+                    accounts: BTreeSet::from([None]),
                     // The title as the proxy made it, member names included.
                     name: group_name_at(g, "title"),
                     recipients: g
@@ -367,6 +391,7 @@ impl MutualGroupDms {
                     env!("CARGO_PKG_VERSION"),
                     "Lists the group DMs you share with a user",
                 );
+                m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
                 m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("MutualGroupDMs".into());
                 m
@@ -451,9 +476,14 @@ impl Plugin for MutualGroupDms {
             return Verdict::Pass;
         };
         let mut st = self.state.lock();
-        st.observe(name, d);
+        let account = host.self_id();
+        // Servers' channels come through the same events and change nothing here.
+        let id = d.id_at(&["channel_id"]).or_else(|| d.id_at(&["id"]));
+        let group = d.get("type").and_then(Val::as_i64) == Some(GROUP_DM)
+            || id.is_some_and(|id| st.groups.contains_key(&id));
+        st.observe(name, d, account);
         if name == "READY" {
-            st.fetch_tries = 0;
+            st.fetch_tries.remove(&account);
             if State::names_groups(d) {
                 let saved = st.saved();
                 drop(st);
@@ -461,9 +491,12 @@ impl Plugin for MutualGroupDms {
             } else {
                 drop(st);
                 // A host without timers (the loader's observer) reads the proxy's list instead.
-                let _ = host.schedule(FETCH_AFTER_MS, FETCH_TAG);
+                let _ = host.schedule_as_event(FETCH_AFTER_MS, FETCH_TAG);
             }
-        } else if name.starts_with("CHANNEL_") && st.ready {
+        } else if st.ready
+            && (name.starts_with("CHANNEL_") && group
+                || name == "READY_SUPPLEMENTAL" && State::names_groups(d))
+        {
             let saved = st.saved();
             drop(st);
             host.kv_set(KV_GROUPS, saved);
@@ -477,17 +510,19 @@ impl MutualGroupDms {
     /// store; a failure is tried again later, up to [`FETCH_TRIES`] times per `READY`. Logs counts
     /// only, never names or ids.
     fn fetch(&self, host: &mut dyn Host) {
+        let account = host.self_id();
         let tries = {
             let mut st = self.state.lock();
-            st.fetch_tries += 1;
-            st.fetch_tries
+            let tries = st.fetch_tries.entry(account).or_default();
+            *tries += 1;
+            *tries
         };
         let why = match host.rest("GET", FETCH_ROUTE, None) {
             Ok(r) if (200..300).contains(&r.status) => match &r.body {
                 Some(Val::List(channels)) => {
                     let (saved, groups) = {
                         let mut st = self.state.lock();
-                        st.replace(channels);
+                        st.replace(channels, account);
                         (st.saved(), st.groups.len())
                     };
                     host.kv_set(KV_GROUPS, saved);
@@ -501,7 +536,7 @@ impl MutualGroupDms {
             Ok(r) => format!("HTTP {}", r.status),
             Err(e) => e,
         };
-        if tries < FETCH_TRIES && host.schedule(RETRY_MS, FETCH_TAG).is_ok() {
+        if tries < FETCH_TRIES && host.schedule_as_event(RETRY_MS, FETCH_TAG).is_ok() {
             host.log(&format!(
                 "mutual_group_dms: {FETCH_ROUTE} failed ({why}), try {tries} of {FETCH_TRIES}"
             ));
@@ -557,6 +592,26 @@ mod tests {
         assert!(!out.contains("channel 102"));
         assert!(ask(&p, "<@!7>").starts_with("1 Mutual Group with Bob"));
         assert!(ask(&p, "999").starts_with("No Mutual Groups"));
+    }
+
+    #[test]
+    fn groups_that_come_after_ready_count_beside_readys() {
+        let p = MutualGroupDms::new();
+        let mut h = Rec::default();
+        feed_on(&mut h, &p, "READY", READY);
+        assert!(p.wants(&EventKind::Dispatch {
+            name: "READY_SUPPLEMENTAL"
+        }));
+        feed_on(
+            &mut h,
+            &p,
+            "READY_SUPPLEMENTAL",
+            r#"{"d":{"lazy_private_channels":[{"id":"103","type":3,"name":"Late","recipient_ids":["5"]}]}}"#,
+        );
+        assert!(ask(&p, "5").starts_with("3 Mutual Groups"));
+        assert_eq!(h.kv_get(KV_GROUPS).unwrap().as_list().len(), 3);
+        feed_on(&mut h, &p, "READY_SUPPLEMENTAL", r#"{"d":{}}"#);
+        assert!(ask(&p, "5").starts_with("3 Mutual Groups"));
     }
 
     #[test]
@@ -748,6 +803,30 @@ mod tests {
         );
     }
 
+    /// The second account signs in: the first one's groups stay, each account's list replaces
+    /// its own ones only.
+    #[test]
+    fn each_account_keeps_its_groups() {
+        let model = Arc::new(Groups::default());
+        let p = MutualGroupDms::with_model(model.clone());
+        let mut h = Rec::default();
+        for (me, group) in [(1, 100), (2, 200)] {
+            h.self_id = Some(me);
+            feed_on(&mut h, &p, "READY", PHOENIX_READY);
+            let list = format!(r#"[{{"id":"{group}","type":3,"recipient_ids":["5"]}}]"#);
+            h.rest_answers.insert(route(), answer(200, &list));
+            timer(&mut h, &p);
+        }
+        let ids = || {
+            let groups = model.mutual(5);
+            groups.iter().map(|g| g.channel_id).collect::<Vec<_>>()
+        };
+        assert_eq!(ids(), [100, 200]);
+        h.rest_answers.insert(route(), answer(200, "[]"));
+        timer(&mut h, &p);
+        assert_eq!(ids(), [100], "the second account left its group");
+    }
+
     #[test]
     fn a_failed_fetch_is_tried_again_a_few_times() {
         let p = MutualGroupDms::new();
@@ -804,6 +883,20 @@ mod tests {
         assert_eq!(into.mutual(8).len(), 1);
     }
 
+    /// A bot that renames server channels all day does not have the store written each time.
+    #[test]
+    fn a_servers_channel_does_not_write_the_store() {
+        let p = MutualGroupDms::new();
+        let mut h = Rec::default();
+        feed_on(&mut h, &p, "READY", READY);
+        assert!(h.kv.remove(KV_GROUPS).is_some());
+        let server = r#"{"d":{"id":"900","type":2,"guild_id":"1","name":"Members: 5"}}"#;
+        feed_on(&mut h, &p, "CHANNEL_UPDATE", server);
+        assert!(!h.kv.contains_key(KV_GROUPS));
+        feed_on(&mut h, &p, "CHANNEL_DELETE", r#"{"d":{"id":"100"}}"#);
+        assert!(h.kv.contains_key(KV_GROUPS));
+    }
+
     #[test]
     fn the_saved_list_loads_into_another_model() {
         let from = Arc::new(Groups::default());
@@ -828,10 +921,8 @@ mod tests {
     fn group_count_is_bounded() {
         let mut st = State::default();
         for i in 0..(MAX_GROUPS as u64 + 50) {
-            st.put(&j(&format!(
-                r#"{{"id":"{}","type":3,"recipient_ids":["1"]}}"#,
-                i + 1
-            )));
+            let group = format!(r#"{{"id":"{}","type":3,"recipient_ids":["1"]}}"#, i + 1);
+            st.put(&j(&group), None);
         }
         assert_eq!(st.groups.len(), MAX_GROUPS);
     }

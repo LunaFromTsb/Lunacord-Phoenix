@@ -26,6 +26,7 @@ impl UnlockedAvatarZoom {
             env!("CARGO_PKG_VERSION"),
             "Zoom further in the avatar crop window (Phoenix, restart needed)",
         );
+        m.layers = vec![lunacord_core::Layer::Ui];
         m.authors = vec!["nakoyasha".into()];
         m.vencord = Some("UnlockedAvatarZoom".into());
         UnlockedAvatarZoom { manifest: m }

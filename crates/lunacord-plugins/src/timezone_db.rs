@@ -30,7 +30,7 @@ use crate::state::Shared;
 use lunacord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
 use std::time::{Duration, Instant};
 
-const PLUGIN_ID: &str = "timezone_db";
+pub const PLUGIN_ID: &str = "timezone_db";
 const API_HOST: &str = "timezonedb.catvibers.me";
 const KV_OVERRIDES: &str = "overrides";
 /// How long a looked-up zone (or "none") is trusted.
@@ -55,7 +55,7 @@ fn message_time(id: u64) -> Option<jiff::Timestamp> {
 /// `None` for a name the zone database does not know.
 fn clock_text(zone: &str, now: jiff::Timestamp, h24: bool) -> Option<String> {
     let tz = jiff::tz::TimeZone::get(zone).ok()?;
-    let t = now.to_zoned(tz);
+    let t = now.to_zoned_datetime(tz);
     let (h, m) = (t.hour(), t.minute());
     Some(if h24 {
         format!("{h:02}:{m:02}")
@@ -205,6 +205,36 @@ pub struct UserZone {
 pub struct Zones(Shared<State>);
 
 impl Zones {
+    /// Current-time compatibility for callers of the newer upstream pipe interface.
+    pub fn clock_of(&self, message: u64) -> Clock {
+        let user = self.0.lock().authors.get(&message).map(|(user, _)| *user);
+        user.map(|user| self.clock_of_user(user))
+            .unwrap_or_default()
+    }
+
+    /// A current-time clock for the upstream user-menu interface. Message headers still use
+    /// the stored IANA zone at the message timestamp through `of_author`.
+    pub fn clock_of_user(&self, user: u64) -> Clock {
+        let st = self.0.lock();
+        let remote = st.remote_users.get(&user);
+        let zone = remote
+            .map(|row| row.zone.clone())
+            .or_else(|| st.zone_of(user));
+        let offset_min = zone.and_then(|zone| {
+            let tz = jiff::tz::TimeZone::get(&zone).ok()?;
+            Some(
+                tz.to_offset(jiff::Timestamp::now())
+                    .seconds()
+                    .div_euclid(60),
+            )
+        });
+        Clock {
+            offset_min,
+            h24: remote.map_or(st.h24, |row| row.h24),
+            pending: st.pending.contains(&user),
+        }
+    }
+
     pub fn users(&self) -> Vec<UserZone> {
         let st = self.0.lock();
         let mut known: std::collections::BTreeMap<_, _> = st
@@ -1227,4 +1257,35 @@ mod tests {
             "(20:20)"
         );
     }
+}
+
+pub const MENU_TIME: &str = "local_time";
+/// What a row needs to draw a clock: numbers only, so it can cross the pipe.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Clock {
+    /// The author's offset from UTC now, in minutes; `None`: no zone known.
+    pub offset_min: Option<i32>,
+    pub h24: bool,
+    /// The author's zone is being looked up: ask again soon.
+    pub pending: bool,
+}
+
+/// `14:05`, or `2:05 PM` when `h24` is off.
+fn time_text(h: i64, m: i64, h24: bool) -> String {
+    if h24 {
+        format!("{h:02}:{m:02}")
+    } else {
+        let (h12, am) = (if h % 12 == 0 { 12 } else { h % 12 }, h < 12);
+        format!("{h12}:{m:02} {}", if am { "AM" } else { "PM" })
+    }
+}
+
+/// The local time of someone `offset_min` minutes from UTC, at `now_ms` (Unix milliseconds).
+/// `None` for an offset no zone has.
+pub fn offset_time(offset_min: i32, h24: bool, now_ms: i64) -> Option<String> {
+    if offset_min.abs() > 26 * 60 {
+        return None;
+    }
+    let minutes = (now_ms.div_euclid(60_000) + i64::from(offset_min)).rem_euclid(24 * 60);
+    Some(time_text(minutes / 60, minutes % 60, h24))
 }

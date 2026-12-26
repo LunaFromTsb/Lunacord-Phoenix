@@ -38,10 +38,36 @@ fn allowed(peer: &SocketAddr) -> bool {
 /// client ever reached the proxy).
 pub static ACCEPTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// Pause after a failed accept, so running out of sockets does not spin.
+const ACCEPT_PAUSE: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// The next connection. A failed accept (no free file descriptor, a client that gave up while it
+/// waited) is that attempt's problem alone: the proxy goes on.
+async fn next_connection<T, F>(mut accept: impl FnMut() -> F) -> T
+where
+    F: Future<Output = std::io::Result<T>>,
+{
+    let mut failed = 0u64;
+    loop {
+        match accept().await {
+            Ok(conn) => return conn,
+            Err(e) => {
+                if failed.is_multiple_of(100) {
+                    tracing::warn!("a connection was not accepted, trying again: {e}");
+                }
+                failed += 1;
+                tokio::time::sleep(ACCEPT_PAUSE).await;
+            }
+        }
+    }
+}
+
 pub async fn serve(app: Arc<Proxy>, listener: TcpListener) -> Result<()> {
     app.spawn_timers();
+    #[cfg(windows)]
+    crate::media::offer(app.shared.timers.clone());
     loop {
-        let (sock, peer) = listener.accept().await?;
+        let (sock, peer) = next_connection(|| listener.accept()).await;
         if ACCEPTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0 {
             tracing::info!("the first connection reached the proxy from {peer}");
         }
@@ -93,7 +119,8 @@ async fn front(
     let host = auth.host().to_string();
     let port = auth.port_u16().unwrap_or(443);
     let intercept = port == 443 && app.cfg().intercepts(&host);
-    tokio::spawn(async move {
+    // The client behind `peer` is who plugins answer on this connection (SoundboardToVoice).
+    tokio::spawn(crate::mic_relay::CLIENT.scope(peer, async move {
         let upgraded = match hyper::upgrade::on(req).await {
             Ok(u) => u,
             Err(e) => return tracing::debug!("CONNECT upgrade failed: {e}"),
@@ -110,7 +137,7 @@ async fn front(
         if let Err(e) = result {
             tracing::debug!("{host}:{port}: {e:#}");
         }
-    });
+    }));
     Ok(Response::new(empty()))
 }
 
@@ -165,6 +192,21 @@ mod tests {
     use lunacord_plugin_runtime::Chain;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_accept_does_not_end_the_proxy() {
+        let mut tries = 0;
+        let got = next_connection(|| {
+            tries += 1;
+            let answer = match tries {
+                1 | 2 => Err(std::io::Error::from(std::io::ErrorKind::ConnectionAborted)),
+                _ => Ok(7),
+            };
+            std::future::ready(answer)
+        })
+        .await;
+        assert_eq!((got, tries), (7, 3));
+    }
 
     #[test]
     fn only_loopback_peers_are_served() {
@@ -292,5 +334,124 @@ mod tests {
         .unwrap();
         assert!(out.starts_with("HTTP/1.1 200"), "{out}");
         assert!(out.ends_with(&identity_body()), "{out}");
+    }
+
+    #[cfg(windows)]
+    mod asking_client {
+        use super::*;
+        use crate::mic_relay::MicRelay;
+        use lunacord_loader::ipc::{self, Msg};
+        use lunacord_plugins::soundboard_to_voice::{Mic, VoiceMixer};
+
+        /// Answers with what the microphone of the asking client does.
+        struct AsksTheMic(lunacord_core::Manifest, Arc<MicRelay>);
+
+        impl lunacord_core::Plugin for AsksTheMic {
+            fn manifest(&self) -> &lunacord_core::Manifest {
+                &self.0
+            }
+            fn wants(&self, event: &lunacord_core::EventKind) -> bool {
+                matches!(event, lunacord_core::EventKind::RestRequest { .. })
+            }
+            fn on_event(
+                &self,
+                _: &mut dyn lunacord_core::Host,
+                _: lunacord_core::Event<'_>,
+            ) -> lunacord_core::Verdict {
+                lunacord_core::Verdict::Reply {
+                    status: if self.1.microphone() == Mic::Muted {
+                        299
+                    } else {
+                        298
+                    },
+                    body: None,
+                }
+            }
+        }
+
+        /// A loader that answers every question with "muted", and says when it is within reach.
+        struct Muted(Arc<MicRelay>, std::sync::mpsc::Sender<()>);
+
+        impl std::io::Write for Muted {
+            fn write(&mut self, line: &[u8]) -> std::io::Result<usize> {
+                let _ = self.1.send(());
+                if let Ok(Msg::MicPush { id, .. }) = ipc::decode_line(line.trim_ascii_end()) {
+                    self.0.done(id, ipc::WireMic::Muted, false);
+                }
+                Ok(line.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        /// Through the whole proxy: the plugin that answers a request reaches the loader of the
+        /// process that sent it, and no other (SoundboardToVoice with several clients).
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_plugin_reaches_the_microphone_of_the_client_that_asked() {
+            let dir =
+                std::env::temp_dir().join(format!("lunacord-test-server4-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let paths = Paths {
+                config: dir.join("config.toml"),
+                data: dir.join("data"),
+            };
+            // Long waits: a loaded PC takes over a second here.
+            let relay = Arc::new(MicRelay::new(std::time::Duration::from_secs(20)));
+            // This process's loader, and another client's.
+            for pid in [std::process::id(), 1] {
+                let relay = relay.clone();
+                let (within_reach, wait) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let tick = std::time::Duration::from_millis(20);
+                    relay.serve(&mut Muted(relay.clone(), within_reach), Some(pid), tick)
+                });
+                wait.recv_timeout(std::time::Duration::from_secs(30))
+                    .unwrap();
+            }
+            let manifest = lunacord_core::Manifest::new("asks", "Asks", "1", "");
+            let config: Config = toml::from_str("[plugins.asks]\nenabled = true").unwrap();
+            let chain = Chain::new(vec![Box::new(AsksTheMic(manifest, relay.clone()))]);
+            let proxy = Proxy::new(paths, config, chain, false).unwrap();
+            let mut roots = rustls::RootCertStore::empty();
+            roots.add(proxy.ca.ca_der.clone()).unwrap();
+            let listener = bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            tokio::spawn(serve(proxy, listener));
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+            let mut c = TcpStream::connect(addr).await.unwrap();
+            c.write_all(b"CONNECT discord.com:443 HTTP/1.1\r\nHost: discord.com:443\r\n\r\n")
+                .await
+                .unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(c.read_u8().await.unwrap());
+            }
+            let tls =
+                rustls::ClientConfig::builder_with_provider(Arc::new(crate::ca::crypto_provider()))
+                    .with_safe_default_protocol_versions()
+                    .unwrap()
+                    .with_root_certificates(roots)
+                    .with_no_client_auth();
+            let mut tls = tokio_rustls::TlsConnector::from(Arc::new(tls))
+                .connect("discord.com".try_into().unwrap(), c)
+                .await
+                .unwrap();
+            tls.write_all(
+            b"POST /api/v9/channels/1/send-soundboard-sound HTTP/1.1\r\nHost: discord.com\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .await
+            .unwrap();
+            let mut status = [0u8; 12];
+            tokio::time::timeout(
+                std::time::Duration::from_secs(30),
+                tls.read_exact(&mut status),
+            )
+            .await
+            .expect("proxy answered")
+            .unwrap();
+            assert_eq!(&status, b"HTTP/1.1 299");
+        }
     }
 }

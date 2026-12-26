@@ -24,14 +24,17 @@
 //! Not ported: `showAllChannels` (the "show all channels" toggle of community servers goes through
 //! the client's onboarding module; there is no stable REST call for it).
 
-use crate::commands::{FnCmd, Subcommand};
+use crate::commands::{Args, Kept, Subcommand, invocation, is_interaction, kept_answer};
 use crate::state::{Shared, dispatch_data, is_one_of};
+use lunacord_core::plugin::TIMER_EVENT;
 use lunacord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
 use std::collections::HashSet;
 
 const PLUGIN_ID: &str = "new_guild_settings";
 const KV_APPLIED: &str = "applied";
 const KV_CAP: usize = 200;
+/// The timer that handles a joined server; its id follows.
+const JOIN_TAG: &str = "join:";
 const EVENTS: &[&str] = &["READY", "GUILD_CREATE", "GUILD_JOIN_REQUEST_UPDATE"];
 
 #[derive(Default)]
@@ -43,12 +46,14 @@ struct State {
 
 pub struct NewGuildSettings {
     manifest: Manifest,
+    kept: Kept,
     state: Shared<State>,
 }
 
 impl NewGuildSettings {
     pub fn new() -> NewGuildSettings {
         NewGuildSettings {
+            kept: Kept::default(),
             manifest: {
                 let mut m = Manifest::new(
                     PLUGIN_ID,
@@ -66,20 +71,11 @@ impl NewGuildSettings {
 
     /// `/lunacord-phoenix newguildsettings <guild_id>`. Register it with `Commands::with`.
     pub fn command(&self) -> Box<dyn Subcommand> {
-        FnCmd::new(
+        kept_answer(
             PLUGIN_ID,
             "newguildsettings",
             "Apply your new-server notification settings to a server now",
-            |host, args| {
-                let Some(id) = args.get("guild").and_then(|g| g.trim().parse::<u64>().ok()) else {
-                    return "Give the server id: `/lunacord-phoenix newguildsettings guild:<id>`."
-                        .into();
-                };
-                match apply(host, id) {
-                    Ok(()) => format!("Applied your new-server settings to {id}."),
-                    Err(e) => format!("Could not apply the settings to {id}: {e}"),
-                }
-            },
+            &self.kept,
         )
         .option("guild", "Server id", true)
         .boxed()
@@ -148,6 +144,13 @@ fn remember(host: &mut dyn Host, mut ids: Vec<u64>, id: u64) {
     host.kv_set(KV_APPLIED, Val::List(list));
 }
 
+/// [`handle_join`] by a timer: the gateway does not wait for Discord's answer.
+fn join_soon(host: &mut dyn Host, guild: u64) {
+    if let Err(e) = host.schedule_as_event(50, &format!("{JOIN_TAG}{guild}")) {
+        host.log(&format!("new-server settings for {guild} failed: {e}"));
+    }
+}
+
 /// Applies the settings once to a joined guild.
 fn handle_join(host: &mut dyn Host, guild: u64) {
     let done = applied(host);
@@ -163,13 +166,28 @@ fn handle_join(host: &mut dyn Host, guild: u64) {
     }
 }
 
+/// `/lunacord-phoenix newguildsettings`.
+fn run_command(host: &mut dyn Host, args: &Args) -> String {
+    let Some(id) = args.get("guild").and_then(|g| g.trim().parse::<u64>().ok()) else {
+        return "Give the server id: `/lunacord-phoenix newguildsettings guild:<id>`.".into();
+    };
+    match apply(host, id) {
+        Ok(()) => format!("Applied your new-server settings to {id}."),
+        Err(e) => format!("Could not apply the settings to {id}: {e}"),
+    }
+}
+
 impl Plugin for NewGuildSettings {
     fn manifest(&self) -> &Manifest {
         &self.manifest
     }
 
     fn wants(&self, event: &EventKind) -> bool {
-        matches!(event, EventKind::Dispatch { name } if is_one_of(name, EVENTS))
+        match event {
+            EventKind::Dispatch { name } => is_one_of(name, EVENTS) || *name == TIMER_EVENT,
+            EventKind::RestRequest { method, route } => is_interaction(method, route),
+            _ => false,
+        }
     }
 
     fn wants_gateway(&self) -> bool {
@@ -177,11 +195,35 @@ impl Plugin for NewGuildSettings {
     }
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
+        if let Event::RestRequest {
+            method,
+            route,
+            body: Some(body),
+        } = &event
+            && is_interaction(method, route)
+        {
+            if let Some(inv) = invocation(body)
+                && inv.sub == "newguildsettings"
+            {
+                let args = Args {
+                    options: inv.options,
+                };
+                let answer = run_command(host, &args);
+                *self.kept.lock() = Some(answer);
+            }
+            return Verdict::Pass;
+        }
         let Event::Dispatch { name, payload, .. } = event else {
             return Verdict::Pass;
         };
         let payload = dispatch_data(payload);
         match name {
+            TIMER_EVENT => {
+                let tag = payload.str_at(&["tag"]).unwrap_or_default();
+                if let Some(id) = tag.strip_prefix(JOIN_TAG).and_then(|id| id.parse().ok()) {
+                    handle_join(host, id);
+                }
+            }
             "READY" => {
                 let mut st = self.state.lock();
                 for g in payload.get("guilds").map(Val::as_list).unwrap_or(&[]) {
@@ -202,11 +244,12 @@ impl Plugin for NewGuildSettings {
                     new && payload.get("unavailable").and_then(Val::as_bool) != Some(true)
                         && payload.get("lurker").and_then(Val::as_bool) != Some(true)
                         && payload
-                            .id_at(&["owner_id"])
+                            .id_at(&["properties", "owner_id"])
+                            .or_else(|| payload.id_at(&["owner_id"]))
                             .is_none_or(|o| Some(o) != host.self_id())
                 };
                 if fresh {
-                    handle_join(host, id);
+                    join_soon(host, id);
                 }
             }
             "GUILD_JOIN_REQUEST_UPDATE" => {
@@ -215,7 +258,7 @@ impl Plugin for NewGuildSettings {
                     .id_at(&["request", "user_id"])
                     .is_some_and(|u| Some(u) == host.self_id());
                 if let (true, true, Some(id)) = (approved, mine, payload.id_at(&["guild_id"])) {
-                    handle_join(host, id);
+                    join_soon(host, id);
                 }
             }
             _ => {}
@@ -228,7 +271,7 @@ impl Plugin for NewGuildSettings {
 mod tests {
     use super::*;
     use crate::commands::Args;
-    use crate::testutil::{Rec, j};
+    use crate::testutil::{Rec, j, slash};
 
     fn dispatch(p: &NewGuildSettings, h: &mut Rec, name: &str, payload: &str) {
         let mut payload = j(payload);
@@ -241,6 +284,18 @@ mod tests {
                 extra: &mut extra,
             },
         );
+        // The timers it set, as they come due.
+        for (_, tag) in std::mem::take(&mut h.scheduled) {
+            let mut tick = j(&format!(r#"{{"d":{{"tag":"{tag}"}}}}"#));
+            p.on_event(
+                h,
+                Event::Dispatch {
+                    name: TIMER_EVENT,
+                    payload: &mut tick,
+                    extra: &mut Vec::new(),
+                },
+            );
+        }
     }
 
     fn rec() -> Rec {
@@ -281,6 +336,8 @@ mod tests {
         send("READY", r#"{"guilds":[{"id":"5"}]}"#);
         send("GUILD_CREATE", r#"{"id":"5","name":"old"}"#);
         send("GUILD_CREATE", r#"{"id":"9","owner_id":"2"}"#);
+        send(TIMER_EVENT, r#"{"tag":"join:9"}"#);
+        assert_eq!(h.scheduled, [(50, "join:9".to_string())]);
         assert_eq!(h.rest_calls.len(), 1);
         assert_eq!(h.rest_calls[0].0, "PATCH /users/@me/guilds/9/settings");
     }
@@ -293,6 +350,13 @@ mod tests {
         assert!(h.rest_calls.is_empty(), "before READY nothing is new");
         dispatch(&p, &mut h, "READY", r#"{"guilds":[]}"#);
         dispatch(&p, &mut h, "GUILD_CREATE", r#"{"id":"20","owner_id":"1"}"#);
+        // The shape a user's gateway sends.
+        dispatch(
+            &p,
+            &mut h,
+            "GUILD_CREATE",
+            r#"{"id":"23","properties":{"owner_id":"1"}}"#,
+        );
         dispatch(&p, &mut h, "GUILD_CREATE", r#"{"id":"21","lurker":true}"#);
         dispatch(
             &p,
@@ -341,10 +405,7 @@ mod tests {
         let a = Args {
             options: vec![("guild".into(), "9".into())],
         };
-        assert!(cmd.run(&mut h, &a).contains("403"));
-        assert!(
-            cmd.run(&mut h, &Args { options: vec![] })
-                .contains("server id")
-        );
+        assert!(slash(&p, &*cmd, &mut h, &a).contains("403"));
+        assert!(slash(&p, &*cmd, &mut h, &Args { options: vec![] }).contains("server id"));
     }
 }

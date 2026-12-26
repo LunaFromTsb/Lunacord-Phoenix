@@ -68,6 +68,30 @@ fn well_behaved_guest_works_in_the_chain_like_a_native_plugin() {
 }
 
 #[test]
+fn a_guest_never_sees_the_session_token_and_does_not_lose_it() {
+    let chain = chain_of(guest());
+    let mut host = NullHost::default();
+    let mut d = Val::map();
+    d.set("token", Val::Str("the-session-token".into()));
+    d.set("properties", Val::Str("os".into()));
+    let mut payload = Val::map();
+    payload.set("op", Val::Int(2));
+    payload.set("d", d);
+    let sent = payload.clone();
+    assert_eq!(chain.send(&mut host, 2, &mut payload), Outcome::Changed);
+    assert!(host.logs.iter().any(|l| l == "properties"));
+    assert!(
+        !host.logs.iter().any(|l| l.contains("the-session-token")),
+        "{:?}",
+        host.logs
+    );
+    assert_eq!(
+        payload, sent,
+        "Discord gets the token as the client sent it"
+    );
+}
+
+#[test]
 fn ui_events_reach_a_guest_as_a_name_and_a_payload() {
     let chain = chain_of(guest());
     let mut host = NullHost::default();
@@ -116,7 +140,7 @@ fn a_guest_can_schedule_and_cancel_timers() {
     let guest_logs: Vec<&String> = host
         .logs
         .iter()
-        .filter(|l| !l.starts_with("slow: "))
+        .filter(|l| !l.starts_with("slow: ") && !l.starts_with(EARLY))
         .collect();
     assert_eq!(guest_logs, vec!["timer fired"]);
 }
@@ -250,9 +274,10 @@ mod limits {
         let (plugin, mut host) = overrunning(Duration::from_secs(60));
         noop(&plugin, &mut host);
         assert!(!plugin.is_disabled());
-        assert_eq!(host.logs.len(), 1, "{:?}", host.logs);
-        assert!(host.logs[0].contains("overrun 1 of 3"), "{:?}", host.logs);
-        assert!(host.logs[0].contains("took"), "{:?}", host.logs);
+        let logs = guest_logs(&host);
+        assert_eq!(logs.len(), 1, "{logs:?}");
+        assert!(logs[0].contains("overrun 1 of 3"), "{logs:?}");
+        assert!(logs[0].contains("took"), "{logs:?}");
         // Healthy again: it still answers.
         let chain = chain_of(plugin);
         let out = chain.dispatch(&mut host, "MESSAGE_CREATE", &mut Val::map(), &mut vec![]);
@@ -340,11 +365,14 @@ fn a_guest_reads_the_query_of_the_request_it_handles() {
     );
 }
 
+/// What the runtime says once, because the test guest calls the host while it starts.
+const EARLY: &str = "the host answers no calls while the plugin starts";
+
 /// The guest's own log lines: a slow CI runner may add the chain's "slow: N ms on …" timing line.
 fn guest_logs(host: &NullHost) -> Vec<&str> {
     host.logs
         .iter()
         .map(String::as_str)
-        .filter(|l| !l.starts_with("slow: "))
+        .filter(|l| !l.starts_with("slow: ") && !l.starts_with(EARLY))
         .collect()
 }

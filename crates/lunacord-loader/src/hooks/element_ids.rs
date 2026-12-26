@@ -150,8 +150,13 @@ static ROOM_SAID: AtomicBool = AtomicBool::new(false);
 /// poll (it runs when this build's container layout was located; otherwise nothing is read and
 /// the buttons keep their fixed place).
 pub fn want_anchors(room: f32) {
-    ROOM.store(room.max(0.0).to_bits(), Ordering::Release);
+    set_room(room);
     ANCHORS_WANT.store(true, Ordering::Release);
+}
+
+/// The room alone: the buttons change it as they are switched off and on.
+pub fn set_room(room: f32) {
+    ROOM.store(room.max(0.0).to_bits(), Ordering::Release);
 }
 
 /// The pinned stack's and the mute button's laid-out bounds, from the same layout (so in the same
@@ -772,6 +777,14 @@ unsafe fn run(call: Call) -> usize {
     // The element rules write the container's style here, before the original reads it.
     // SAFETY: the caller's call.
     let _rules = unsafe { crate::hooks::element_rules::layout::enter_div(&call) };
+    // After them: the server list in a row adds its room to what the rules left.
+    #[cfg(all(native_hooks, target_arch = "x86_64"))]
+    if crate::hooks::server_row::active() {
+        // SAFETY: the caller's call.
+        crate::hooks::server_row::guard("laying a container out", || unsafe {
+            crate::hooks::server_row::lay_out(&call);
+        });
+    }
     // SAFETY: the caller's call, its places passed on unchanged.
     let layout_id = unsafe { call.pass() };
     if let Some(entry) = entered.and_then(|e| e.entry) {
@@ -1085,7 +1098,9 @@ impl<'a> Stack<'a> {
             STATIC => {
                 let (ptr, len) = (word(8), word(16));
                 let end = ptr.checked_add(len)?;
-                if !(self.found.image.contains(&ptr) && end <= self.found.image.end) {
+                if !(self.found.image.contains(&ptr) && end <= self.found.image.end)
+                    && !crate::hooks::element::interned_at(ptr, len)
+                {
                     return None;
                 }
                 (ptr as *const u8, len)
@@ -1101,8 +1116,8 @@ impl<'a> Stack<'a> {
         // SAFETY: the `SharedString`'s own bytes while its entry is on the stack, the window's
         // ID stack holding the ID that owns them: an inline one's in the entry (at most 23
         // bytes after its tag, inside the 24 checked above), a static one's inside Discord's
-        // image, checked above, an `Arc<str>`'s after the two counts its non-null, aligned
-        // pointer leads to.
+        // image or one of Lunacord Phoenix's own interned strings, checked above, an `Arc<str>`'s after
+        // the two counts its non-null, aligned pointer leads to.
         Some(unsafe { std::slice::from_raw_parts(ptr, len) })
     }
 }
@@ -1121,6 +1136,14 @@ pub(crate) mod win64 {
         pub fn enter();
         #[link_name = "lunacord_element_ids_forward"]
         fn lunacord_element_ids_forward(target: PassFn, call: &Call) -> usize;
+        /// Entered by a detour with its `extern "C" fn(places: *mut usize) -> usize` in `rax`,
+        /// which must not unwind. It is given the caller's argument places in order, the four
+        /// of the registers in their home space and the rest where the caller put them, may
+        /// change those the hooked function has, and returns the relocated original, which is
+        /// jumped to on the caller's own frame. So a function of any number of arguments gets
+        /// all of them, and returns or unwinds straight to its caller.
+        #[link_name = "lunacord_element_ids_enter_in_place"]
+        pub fn enter_in_place();
     }
 
     /// Calls `target` with the places of `call`.
@@ -1196,6 +1219,39 @@ pub(crate) mod win64 {
         "call rax",
         "add rsp, 0x48",
         "ret",
+        ".seh_endproc",
+        "",
+        ".globl lunacord_element_ids_enter_in_place",
+        ".def lunacord_element_ids_enter_in_place; .scl 2; .type 32; .endef",
+        ".p2align 4",
+        ".seh_proc lunacord_element_ids_enter_in_place",
+        "lunacord_element_ids_enter_in_place:",
+        // Home space and the float registers whole, aligned for the call.
+        "sub rsp, 0x68",
+        ".seh_stackalloc 0x68",
+        ".seh_endprologue",
+        // The caller's home space, under its stack arguments: places zero to three.
+        "mov [rsp + 0x70], rcx",
+        "mov [rsp + 0x78], rdx",
+        "mov [rsp + 0x80], r8",
+        "mov [rsp + 0x88], r9",
+        "movaps xmmword ptr [rsp + 0x20], xmm0",
+        "movaps xmmword ptr [rsp + 0x30], xmm1",
+        "movaps xmmword ptr [rsp + 0x40], xmm2",
+        "movaps xmmword ptr [rsp + 0x50], xmm3",
+        "lea rcx, [rsp + 0x70]",
+        "call rax",
+        "movaps xmm0, xmmword ptr [rsp + 0x20]",
+        "movaps xmm1, xmmword ptr [rsp + 0x30]",
+        "movaps xmm2, xmmword ptr [rsp + 0x40]",
+        "movaps xmm3, xmmword ptr [rsp + 0x50]",
+        "mov rcx, [rsp + 0x70]",
+        "mov rdx, [rsp + 0x78]",
+        "mov r8, [rsp + 0x80]",
+        "mov r9, [rsp + 0x88]",
+        "add rsp, 0x68",
+        // `rex64 jmp rax`, the form the unwinder knows as an epilogue's tail call.
+        ".byte 0x48, 0xff, 0xe0",
         ".seh_endproc",
     );
 }
@@ -1278,6 +1334,22 @@ mod tests {
         // SAFETY: as above.
         let stack = unsafe { Stack::of(bytes.as_ptr() as usize, &at, &found) }.expect("stack");
         assert_eq!(stack.name(0), None);
+    }
+
+    #[test]
+    fn a_name_of_lunacords_own_is_read() {
+        let id = crate::hooks::element::intern("lunacord-spotify-card").unwrap();
+        // A `'static` name's three words, as `SharedString::of` writes them, not an inline one's.
+        let found = found(0..1);
+        let at = found.ids.layout.id_stack;
+        let mut bytes = window(&at, &[Some(id)]);
+        let entry = &mut bytes[at.data..at.data + at.entry];
+        entry[8] = STATIC;
+        entry[16..24].copy_from_slice(&(id.as_ptr() as usize).to_ne_bytes());
+        entry[24..32].copy_from_slice(&id.len().to_ne_bytes());
+        // SAFETY: as above.
+        let stack = unsafe { Stack::of(bytes.as_ptr() as usize, &at, &found) }.expect("stack");
+        assert_eq!(stack.name(0), Some(id.as_bytes()));
     }
 
     #[test]

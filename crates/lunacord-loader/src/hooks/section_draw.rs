@@ -25,6 +25,7 @@ use crate::ui::section::{
     Button, ButtonTone, CardTone, FieldId, Modal, Node, PluginTile, Press, has_dropdown,
     split_modal,
 };
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 /// The numbers the pages' clicks report: one for each distinct [`Press`], kept for the life of
@@ -160,6 +161,13 @@ const MODAL_LEAST: f32 = 260.0;
 pub fn modal_max_height(viewport: Option<f32>) -> f32 {
     viewport.map_or(MODAL_HEIGHT, |h| (h - MODAL_MARGIN).max(MODAL_LEAST))
 }
+/// `height`, a length made from the window's: pixels as drawn when the window was measured.
+fn of_window(viewport: Option<f32>, height: f32) -> Length {
+    match viewport {
+        Some(_) => Length::Dpx(height),
+        None => Length::Px(height),
+    }
+}
 /// The padding above and below the panel, inside the shade.
 const SHADE_PADDING: f32 = 24.0;
 
@@ -194,6 +202,35 @@ const LABEL_CHAR: f32 = 7.6;
 fn label_width(label: &str) -> f32 {
     label.chars().count() as f32 * LABEL_CHAR
 }
+
+/// Names up to this many characters fit on a card's one line and stay as they are.
+const UNBROKEN_NAME: usize = 12;
+
+/// A long CamelCase `name` with a zero-width space between its words, so the client's text layout
+/// wraps it there and not inside a word. Only for drawing: the result is not the plugin's name.
+fn wrappable(name: &str) -> Cow<'_, str> {
+    if name.chars().count() <= UNBROKEN_NAME {
+        return Cow::Borrowed(name);
+    }
+    let mut out = String::with_capacity(name.len() + 12);
+    let mut previous = ' ';
+    let mut rest = name.chars();
+    while let Some(c) = rest.next() {
+        // `aB` and `1B`; `ABcd` before the B, but not the plural in `URLs`.
+        let starts_word = c.is_uppercase()
+            && (previous.is_lowercase()
+                || previous.is_numeric()
+                || previous.is_uppercase()
+                    && rest.clone().take(2).filter(|n| n.is_lowercase()).count() == 2);
+        if starts_word {
+            out.push('\u{200b}');
+        }
+        out.push(c);
+        previous = c;
+    }
+    Cow::Owned(out)
+}
+
 const MODAL_BODY: &str = "lunacord-page-modal-body";
 /// The scrim's id: the X has the same key, so it needs another id.
 const SCRIM: &str = "lunacord-page-scrim";
@@ -298,6 +335,8 @@ pub struct InputDraw<'a> {
     /// The draw the fields are part of.
     pub at: input::Draw,
     pub fields: &'a mut Fields,
+    /// [`crate::ui::section::State::opening`].
+    pub opening: u64,
     /// What the user typed since the last draw, by field, for the caller to act on.
     pub typed: Vec<(FieldId, String)>,
 }
@@ -477,7 +516,7 @@ impl Draw<'_> {
                     ..Edges::all(0.0)
                 }),
                 min_width: Some(Length::Px(0.0)),
-                max_height: Some(Length::Px(modal_max_height(viewport))),
+                max_height: Some(of_window(viewport, modal_max_height(viewport))),
                 shrink: Some(1.0),
                 padding: Some(Edges::all(20.0)),
                 background: Some(Hsla::rgb(PANEL_BACKGROUND, 0.94)),
@@ -497,7 +536,7 @@ impl Draw<'_> {
             // a dimmed pane and no panel).
             let shade = Style {
                 width: Some(Length::Fraction(1.0)),
-                min_height: Some(Length::Px(shade_min_height(viewport))),
+                min_height: Some(of_window(viewport, shade_min_height(viewport))),
                 padding: Some(Edges::xy(16.0, SHADE_PADDING)),
                 align: Some(Align::Center),
                 justify: Some(Justify::Start),
@@ -596,14 +635,18 @@ impl Draw<'_> {
     unsafe fn plugin(&mut self, tile: &PluginTile) -> Option<Child> {
         // SAFETY (every call below): forwarded from the caller's contract.
         unsafe {
-            let switch = self.switch(&tile.name, tile.on, &tile.enable);
+            let switch = self.switch(&wrappable(&tile.name), tile.on, &tile.enable);
+            // As narrow as the card needs: a flex item is otherwise never narrower than its text on
+            // one line, and a long name pushed the star and the cog out of the card.
             let grow = Style {
                 grow: Some(1.0),
                 shrink: Some(1.0),
+                min_width: Some(Length::Px(0.0)),
                 ..Style::default()
             };
             let switch = switch.and_then(|s| self.block(grow, None, &[s]));
             let icon_style = Style {
+                shrink: Some(0.0),
                 padding: Some(Edges::xy(6.0, 2.0)),
                 radius: Some(PILL),
                 text_size: Some(18.0),
@@ -1047,6 +1090,17 @@ impl Draw<'_> {
         let placeholder = if value.is_empty() { shown } else { "" };
         let key = self.presses.field_key(id);
         let input = self.input.as_mut()?;
+        // A key is drawn with no value (it is hidden): only the opening tells its field to let go
+        // of what was typed before. TextReplace's four shared rule fields also reset on `opening`
+        // whenever the user switches the expanded rule.
+        if (value.is_empty() && matches!(id, FieldId::Setting { .. }))
+            || matches!(
+                id,
+                FieldId::TextReplace(crate::ui::section::TextReplaceField::Rule(_))
+            )
+        {
+            input.fields.opened(key, input.opening);
+        }
         let mut said = None;
         // SAFETY: forwarded from the caller's contract.
         let field = unsafe {
@@ -1057,6 +1111,7 @@ impl Draw<'_> {
                 key,
                 value,
                 placeholder,
+                id.lines(),
                 |text| said = Some(text.to_string()),
             )
         };
@@ -1340,6 +1395,19 @@ mod tests {
     }
 
     #[test]
+    fn a_long_name_may_wrap_between_its_words_only() {
+        for (name, shown) in [
+            ("AccountPanelServerProfile", "Account|Panel|Server|Profile"),
+            ("ClearURLsEverywhere", "Clear|URLs|Everywhere"),
+            ("XSOverlayNotifier", "XS|Overlay|Notifier"),
+            ("WebRichPresence (arRPC)", "Web|Rich|Presence (ar|RPC)"),
+            ("SilentTyping", "SilentTyping"),
+        ] {
+            assert_eq!(wrappable(name).replace('\u{200b}', "|"), shown);
+        }
+    }
+
+    #[test]
     fn a_field_is_a_text_input_with_what_it_holds_and_a_note_only_without_one() {
         use crate::hooks::input::{self, Fields};
         let builders = elements::BUILDERS;
@@ -1372,6 +1440,7 @@ mod tests {
                     window: 0x31,
                 },
                 fields: &mut fields,
+                opening: 0,
                 typed: Vec::new(),
             }),
             motion: Motion::default(),
@@ -1390,6 +1459,49 @@ mod tests {
             Some(vec![(FieldId::Upstream, "http://y".to_string())]),
             "what the user typed is handed back with the field's id"
         );
+    }
+
+    /// An API key stayed readable in its field after the modal was closed and opened again, and
+    /// after its reset.
+    #[test]
+    fn a_hidden_setting_opened_again_does_not_show_what_was_typed() {
+        use crate::hooks::input::{self, Fields};
+        let mem = input::stand_in::All;
+        let mut fields = Fields::default();
+        let mut presses = Presses::default();
+        input::stand_in::STATES_MADE.with(|s| s.borrow_mut().clear());
+        let mut page = |opening: u64| {
+            let mut draw = Draw {
+                builders: &elements::BUILDERS,
+                switches: &switches::SWITCHES,
+                presses: &mut presses,
+                input: Some(InputDraw {
+                    mem: &mem,
+                    at: input::Draw {
+                        app: 0xA99,
+                        window: 0x31,
+                    },
+                    fields: &mut fields,
+                    opening,
+                    typed: Vec::new(),
+                }),
+                motion: Motion::default(),
+            };
+            let id = FieldId::Setting {
+                plugin: "translate".into(),
+                key: "apiKey".into(),
+            };
+            // SAFETY: the stand-ins.
+            unsafe { draw.page(&field(id, "", "hidden")) };
+            draw.input.take().map(|i| i.typed.len())
+        };
+        assert_eq!(page(1), Some(0));
+        input::stand_in::type_into(0, "a-key");
+        assert_eq!(page(1), Some(1), "typed");
+        assert_eq!(page(1), Some(0));
+        assert_eq!(input::stand_in::made(), ["a-key"], "the field stays");
+        assert_eq!(page(2), Some(0));
+        assert_eq!(input::stand_in::made(), ["a-key", ""], "an empty one");
     }
 
     fn texts(calls: &[Call]) -> Vec<String> {
@@ -1476,11 +1588,21 @@ mod tests {
             2,
             "both cells are half the row, whatever their names"
         );
+        // The box around each card's name.
+        let narrow = looks
+            .iter()
+            .filter(|l| l.layout.min_width == (1, 0.0) && l.layout.shrink == (1, 1.0));
+        assert_eq!(narrow.count(), 2, "a long name widens the header row");
+        let rigid = looks
+            .iter()
+            .filter(|l| l.layout.shrink == (1, 0.0) && l.layout.width.0 != 2);
+        assert_eq!(rigid.count(), 4, "each card's star and cog keep their size");
         // No card has a fixed height any more: a long description makes its row higher.
         assert!(
             !looks
                 .iter()
-                .any(|l| l.layout.height.1 == PLUGIN_CARD_HEIGHT && l.layout.height.0 != u32::MAX),
+                .any(|l| l.layout.height.1 == PLUGIN_CARD_HEIGHT / 16.0
+                    && l.layout.height.0 != u32::MAX),
             "a card with a fixed height cuts its text off"
         );
         // SAFETY: as above.
@@ -1607,14 +1729,14 @@ mod tests {
                 .filter(|l| l.layout.position == crate::hooks::element::ABSOLUTE);
             let panel = &panels.next().expect("floating list").layout;
             let inset = if above { panel.bottom } else { panel.top };
-            assert_eq!(inset, (crate::hooks::element::PIXELS, 4.0));
-            assert_eq!(panel.left, (crate::hooks::element::PIXELS, 0.0));
+            assert_eq!(inset, (crate::hooks::element::REMS, 0.25));
+            assert_eq!(panel.left, (crate::hooks::element::REMS, 0.0));
             assert_eq!(panel.right, panel.left);
             assert!(panels.next().is_none());
             assert!(
                 looks
                     .iter()
-                    .any(|l| l.layout.height == (crate::hooks::element::PIXELS, 0.0))
+                    .any(|l| l.layout.height == (crate::hooks::element::REMS, 0.0))
             );
         }
     }

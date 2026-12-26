@@ -94,11 +94,18 @@ pub fn choose(clients: &[Client], want: Option<Channel>) -> Result<Client> {
     }
 }
 
-/// [`choose`], or with `root` the client of `want` in that folder (`lunacord-phoenix launch --client`:
-/// Lunacord's own Phoenix install next to the early-access one). A folder that holds no such
-/// client any more (Discord replaced an early-access build) falls back to [`choose`].
+/// [`choose`], or with `root` the client of `want` in that folder (`lunacord launch --client`:
+/// Lunacord Phoenix's own Phoenix install next to the early-access one). A folder that holds no such
+/// client any more (Discord replaced an early-access build) falls back to [`choose`]. An
+/// early-access build that Discord has since added a newer one beside (the old folder may stay)
+/// gives way to that one, so a restart after Discord's update does not start the old build.
 pub fn choose_in(clients: &[Client], want: Option<Channel>, root: Option<&Path>) -> Result<Client> {
     if let Some(root) = root {
+        if let Some(newer) = updated_beside(clients, root)
+            && want.is_none_or(|w| newer.channel == w)
+        {
+            return Ok(newer.clone());
+        }
         if let Some(c) = clients.iter().find(|c| {
             want.is_none_or(|w| c.channel == w)
                 && (c.root == root
@@ -118,6 +125,20 @@ pub fn choose_in(clients: &[Client], want: Option<Channel>, root: Option<&Path>)
         }
     }
     choose(clients, want)
+}
+
+/// The listed early-access build beside the early-access folder `root` that is newer than it.
+fn updated_beside<'a>(clients: &'a [Client], root: &Path) -> Option<&'a Client> {
+    let version = |p: &Path| {
+        let name = p.file_name()?.to_string_lossy().into_owned();
+        lunacord_loader::version::is_early_access_dir(&name)
+            .then(|| crate::discover::version_key(&name["phoenix-".len()..]))
+    };
+    let (picked, parent) = (version(root)?, root.parent()?);
+    clients.iter().find(|c| {
+        c.root.parent().is_some_and(|p| same_dir(p, parent))
+            && version(&c.root).is_some_and(|v| v > picked)
+    })
 }
 
 /// Why the Phoenix build that `launch --build` or `--client` asked for cannot start. The CLI
@@ -666,6 +687,40 @@ mod tests {
             choose_in(&all, want, Some(Path::new(r"C:\L\Discord\phoenix-2.0.1"))).unwrap(),
             early
         );
+    }
+
+    #[test]
+    fn a_restart_takes_the_build_discord_updated_to() {
+        let t = tempfile::tempdir().unwrap();
+        let build = |channel: &str, name: &str| {
+            let root = t.path().join(channel).join(name);
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::write(root.join("Discord.exe"), b"").unwrap();
+            root
+        };
+        let old = build("DiscordCanary", "phoenix-2.0.9");
+        let new = build("DiscordCanary", "phoenix-2.0.10");
+        let elsewhere = build("Discord", "phoenix-2.0.11");
+        let listed = |root: &Path| {
+            let exe = root.join("Discord.exe");
+            Client {
+                channel: Channel::Phoenix,
+                source: Source::Native,
+                root: root.to_path_buf(),
+                version: None,
+                exe,
+            }
+        };
+        let want = Some(Channel::Phoenix);
+        // Discovery lists the newest build of each channel folder: the old one stays on disk.
+        let all = [listed(&elsewhere), listed(&new)];
+        assert_eq!(choose_in(&all, want, Some(&old)).unwrap().root, new);
+        // A build nobody updates (not listed beside it) stays the picked one.
+        let all = [listed(&elsewhere)];
+        assert_eq!(choose_in(&all, want, Some(&old)).unwrap().root, old);
+        // Nor does a restart go back to an older one.
+        let all = [listed(&old)];
+        assert_eq!(choose_in(&all, want, Some(&new)).unwrap().root, new);
     }
 
     #[test]

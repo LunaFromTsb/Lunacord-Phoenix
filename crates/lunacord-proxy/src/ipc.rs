@@ -14,10 +14,10 @@ use crate::config::Config;
 use lunacord_loader::ipc::{self, Msg, Read1};
 use lunacord_plugins::menu_gate::{self, Kind};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 /// Where loader settings live in `config.toml`: `[loader]`.
@@ -26,9 +26,13 @@ pub const SECTION: &str = "loader";
 /// Longest setting key.
 const MAX_KEY: usize = 64;
 
-/// Most loader connections served at once; one per client process is expected.
+/// Most loader connections served at once. One client holds up to ten for as long as it runs
+/// (the windows' poll and the pushes of the menu gate, MessageLogger, Translate, MentionAvatars,
+/// USRBG, FakeNitro, SoundboardToVoice and SpotifyControls, and the channel on screen) and opens short ones beside them for
+/// what its rows ask;
+/// Stable and Canary may share this proxy.
 #[cfg(any(windows, unix))]
-const MAX_CONNECTIONS: usize = 8;
+const MAX_CONNECTIONS: usize = 64;
 
 /// Where the proxy writes what the loader tells it (production: the `tracing` log).
 pub type Sink = Arc<dyn Fn(String) + Send + Sync>;
@@ -40,6 +44,10 @@ pub trait UiHost: Send + Sync {
     /// The account the gateway's `READY` named.
     fn account_id(&self) -> Option<u64> {
         None
+    }
+    /// [`Account::told_of`](lunacord_transport::account::Account::told_of).
+    fn accounts(&self) -> lunacord_transport::account::Told {
+        Default::default()
     }
     fn menu_action(&self, plugin: &str, entry: &str, click: &ipc::Click) -> Result<(), String>;
     /// Who owns server `guild`, from what the gateway and REST answers told, or by asking Discord.
@@ -66,6 +74,27 @@ pub trait UiHost: Send + Sync {
     ) -> Option<(Vec<lunacord_plugins::who_reacted::Shown>, bool)> {
         None
     }
+    /// What the enabled AntiRickroll found in a message a row draws.
+    fn rickroll(&self, _message: u64) -> Option<lunacord_plugins::anti_rickroll::Rickroll> {
+        None
+    }
+    /// The enabled TimezoneDB's clock for a message a row draws. It can queue a lookup of that
+    /// message's author, only when the client itself loaded the message.
+    fn zone(&self, _message: u64) -> Option<lunacord_plugins::timezone_db::Clock> {
+        None
+    }
+    /// The enabled TimezoneDB's clock of a user, for their context menu. It can queue a lookup.
+    fn user_zone(&self, _user: u64) -> Option<lunacord_plugins::timezone_db::Clock> {
+        None
+    }
+    /// The enabled FakeNitro's settings for received links; `None` while it is off.
+    fn fake_nitro(&self) -> Option<lunacord_plugins::fake_nitro_view::Rules> {
+        None
+    }
+    /// How many seconds VoiceTimeMachine keeps; `None` while it is off.
+    fn voice_replay(&self) -> Option<u32> {
+        None
+    }
     /// Every plugin the settings tab lists (2.3.3), labels in the user's language.
     fn plugins(&self) -> Vec<ipc::PluginInfo> {
         Vec::new()
@@ -74,13 +103,51 @@ pub trait UiHost: Send + Sync {
 
 static UI: std::sync::OnceLock<Arc<dyn UiHost>> = std::sync::OnceLock::new();
 
-/// Loader connections served now, by every pipe server of this process.
-static LOADERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub(crate) fn ui() -> Option<&'static Arc<dyn UiHost>> {
+    UI.get()
+}
+
+/// Loader connections served now, by every pipe server of this process: how many each client's
+/// process holds (`None`: a process the system did not tell).
+static LOADERS: Mutex<BTreeMap<Option<u32>, usize>> = Mutex::new(BTreeMap::new());
+
+fn loaders() -> std::sync::MutexGuard<'static, BTreeMap<Option<u32>, usize>> {
+    LOADERS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// One connection of `client` in [`LOADERS`], until it is dropped.
+struct Connected(Option<u32>);
+
+impl Connected {
+    fn new(client: Option<u32>) -> Connected {
+        *loaders().entry(client).or_default() += 1;
+        Connected(client)
+    }
+}
+
+impl Drop for Connected {
+    fn drop(&mut self) {
+        let mut all = loaders();
+        if let Some(n) = all.get_mut(&self.0) {
+            *n -= 1;
+            if *n == 0 {
+                all.remove(&self.0);
+            }
+        }
+    }
+}
 
 /// How many loaders (one per Discord Phoenix running through this proxy) are connected now. A
 /// running `lunacord-phoenix run` installs a downloaded update only at zero (task 2.4.5, 2026-12-11).
 pub fn loader_connections() -> usize {
-    LOADERS.load(std::sync::atomic::Ordering::SeqCst)
+    loaders().values().sum()
+}
+
+/// [`loader_connections`] of other clients than the process `own`.
+pub fn loader_connections_beside(own: u32) -> usize {
+    let all = loaders();
+    let others = all.iter().filter(|(pid, _)| pid.is_some_and(|p| p != own));
+    others.map(|(_, n)| n).sum()
 }
 
 /// The chain behind `menu.get` and `menu_action` for every loader connection (set once).
@@ -178,6 +245,10 @@ pub fn serve_connection<R: BufRead, W: Write>(
             sink(line);
         }
     };
+    // The account panel this connection tells of, if it does.
+    let mut panel: Option<PanelEntry> = None;
+    // The channel on this client's screen, if this connection tells it.
+    let mut shown: Option<crate::voice_record::Client> = None;
     let end = loop {
         let line = match ipc::read_line(&mut reader) {
             Err(e) => break format!("read failed: {e}"),
@@ -279,7 +350,30 @@ pub fn serve_connection<R: BufRead, W: Write>(
             }
             Msg::AccountGet { id } => {
                 let user_id = UI.get().and_then(|ui| ui.account_id());
-                if let Err(e) = reply_to(&mut writer, &Msg::AccountValue { id, user_id }) {
+                let told = UI.get().map(|ui| ui.accounts()).unwrap_or_default();
+                let reply = Msg::AccountValue {
+                    id,
+                    user_id,
+                    accounts: told.accounts,
+                    shown: told.shown,
+                    first: told.first,
+                };
+                if let Err(e) = reply_to(&mut writer, &reply) {
+                    break format!("write failed: {e}");
+                }
+            }
+            Msg::NamesGet { id } => {
+                let facts = lunacord_plugins::names::shared_names().facts();
+                let facts = facts.iter().filter_map(|f| serde_json::to_value(f).ok());
+                // Your friends' ids (QuickSwitcherFilter) come from the same `READY`s.
+                let friends = lunacord_plugins::quick_switcher_filter::shared_friends().told();
+                let friends = friends.iter().filter_map(|f| serde_json::to_value(f).ok());
+                // Who they are to you and since when (BetterFriendList) too.
+                let people = lunacord_plugins::better_friend_list::shared_people().told();
+                let people = people.iter().filter_map(|f| serde_json::to_value(f).ok());
+                let facts = facts.chain(friends).chain(people);
+                let lines = ipc::names_lines(id, facts.collect());
+                if let Err(e) = lines.iter().try_for_each(|m| reply_to(&mut writer, m)) {
                     break format!("write failed: {e}");
                 }
             }
@@ -344,6 +438,30 @@ pub fn serve_connection<R: BufRead, W: Write>(
                     break format!("write failed: {e}");
                 }
             }
+            Msg::RickrollGet { id, message } => {
+                let hit = UI.get().and_then(|ui| ui.rickroll(message));
+                if let Err(e) = reply_to(&mut writer, &rickroll_reply(id, hit)) {
+                    break format!("write failed: {e}");
+                }
+            }
+            Msg::ZoneGet { id, message } => {
+                let clock = UI.get().and_then(|ui| ui.zone(message));
+                if let Err(e) = reply_to(&mut writer, &zone_reply(id, clock)) {
+                    break format!("write failed: {e}");
+                }
+            }
+            Msg::ZoneUserGet { id, user } => {
+                let clock = UI.get().and_then(|ui| ui.user_zone(user));
+                if let Err(e) = reply_to(&mut writer, &zone_reply(id, clock)) {
+                    break format!("write failed: {e}");
+                }
+            }
+            Msg::VolumeGet { id, user } => {
+                let shown = lunacord_plugins::volume_booster::exact::shared_levels().shown(user);
+                if let Err(e) = reply_to(&mut writer, &volume_reply(id, shown)) {
+                    break format!("write failed: {e}");
+                }
+            }
             Msg::ReactionsGet { message } => {
                 let snapshot = UI.get().and_then(|ui| ui.reactions(message));
                 if let Err(e) = reply_to(&mut writer, &reactions_reply(message, snapshot)) {
@@ -364,8 +482,11 @@ pub fn serve_connection<R: BufRead, W: Write>(
                 }
             }
             Msg::ModalPoll { id } => {
-                let op = crate::modal_relay::shared().next(crate::modal_relay::WAIT);
+                let relay = crate::modal_relay::shared();
+                let client = ipc::served_client();
+                let op = relay.next(client, crate::modal_relay::WAIT);
                 if let Err(e) = reply_to(&mut writer, &Msg::ModalOp { id, op }) {
+                    relay.gone(client);
                     break format!("write failed: {e}");
                 }
             }
@@ -390,6 +511,15 @@ pub fn serve_connection<R: BufRead, W: Write>(
                 if dir.is_absolute() {
                     lunacord_transport::phoenix_store::set_data_dir(dir);
                 }
+            }
+            Msg::AccountShown { user } => {
+                let panel = panel.get_or_insert_with(PanelEntry::new);
+                lunacord_transport::on_screen::put(panel.0, user);
+            }
+            Msg::ChannelShown { channel } => {
+                shown
+                    .get_or_insert_with(|| crate::voice_record::Client::new(ipc::served_client()))
+                    .shows(channel);
             }
             Msg::LoggerKeptOwn { message } => {
                 lunacord_plugins::message_logger::shared_marks().note_client_kept(message);
@@ -444,13 +574,75 @@ pub fn serve_connection<R: BufRead, W: Write>(
                 );
             }
             Msg::TranslateDismiss { message } => {
-                lunacord_plugins::translate::shared_translations().dismiss(message);
+                use lunacord_plugins::translate::{
+                    ID, MENU_DISMISS, MessageTranslation, shared_translations,
+                };
+                let model = shared_translations();
+                if matches!(
+                    model.get(message),
+                    Some(MessageTranslation::Translated { native: true, .. })
+                ) {
+                    let undone =
+                        UI.get()
+                            .zip(model.channel_of(message))
+                            .is_some_and(|(ui, channel_id)| {
+                                ui.menu_action(
+                                    ID,
+                                    MENU_DISMISS,
+                                    &ipc::Click {
+                                        menu: "message".into(),
+                                        channel_id: Some(channel_id),
+                                        message_id: Some(message),
+                                        ..Default::default()
+                                    },
+                                )
+                                .is_ok()
+                            });
+                    // Translate was switched off meanwhile: at least its caption goes away, and
+                    // the original text is back when the channel is opened again.
+                    if !undone {
+                        model.dismiss(message);
+                    }
+                } else {
+                    model.dismiss_card(message);
+                }
             }
             Msg::TranslateSub => {
                 break serve_translate(
                     &mut writer,
                     &lunacord_plugins::translate::shared_translations(),
                     GATE_TICK,
+                );
+            }
+            Msg::MicSub { pid } => {
+                break crate::mic_relay::shared().serve(&mut writer, pid, GATE_TICK);
+            }
+            Msg::MicDone { id, mic, full } => crate::mic_relay::shared().done(id, mic, full),
+            Msg::VoiceOutcome { works } => crate::bypass_voice::report(works),
+            Msg::FakeNitroSub => {
+                break serve_fake_nitro(
+                    &mut writer,
+                    &lunacord_plugins::fake_nitro_view::shared_view(),
+                    || UI.get().and_then(|ui| ui.fake_nitro()),
+                    FAKE_TICK,
+                );
+            }
+            Msg::SpotifySub => {
+                #[cfg(windows)]
+                crate::media::watch();
+                break serve_spotify(
+                    &mut writer,
+                    &lunacord_plugins::spotify_controls::shared_player(),
+                    GATE_TICK,
+                );
+            }
+            Msg::ReplaySub => {
+                break crate::voice_replay::serve(
+                    &mut writer,
+                    ipc::served_client(),
+                    &|| UI.get().and_then(|ui| ui.voice_replay()),
+                    &crate::voice_replay::Windows,
+                    crate::voice_replay::TICK,
                 );
             }
             Msg::ProfileGet { id, user } => {
@@ -462,11 +654,15 @@ pub fn serve_connection<R: BufRead, W: Write>(
             Msg::MenuItems { .. }
             | Msg::PluginsList { .. }
             | Msg::AccountValue { .. }
+            | Msg::NamesValue { .. }
             | Msg::OwnerValue { .. }
             | Msg::MembersValue { .. }
             | Msg::CallValue { .. }
             | Msg::ModalOp { .. }
             | Msg::TimeoutValue { .. }
+            | Msg::RickrollValue { .. }
+            | Msg::ZoneValue { .. }
+            | Msg::VolumeValue { .. }
             | Msg::ReactionsValue { .. }
             | Msg::MenuShowValue { .. }
             | Msg::MenuGatePush { .. }
@@ -475,6 +671,10 @@ pub fn serve_connection<R: BufRead, W: Write>(
             | Msg::AvatarsPush { .. }
             | Msg::PicturesPush { .. }
             | Msg::TranslatePush { .. }
+            | Msg::FakeNitroPush { .. }
+            | Msg::SpotifyPush { .. }
+            | Msg::MicPush { .. }
+            | Msg::ReplayPush { .. }
             | Msg::ProfileData { .. }
             | Msg::MessageCommands { .. } => {
                 break "dropped: a reply sent to the proxy".to_string();
@@ -495,6 +695,22 @@ pub fn serve_connection<R: BufRead, W: Write>(
     };
     announce(&hello, &status, &mut announced);
     end
+}
+
+/// One client's account panel in `lunacord_transport::on_screen`: gone with its connection.
+struct PanelEntry(u64);
+
+impl PanelEntry {
+    fn new() -> PanelEntry {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        PanelEntry(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
+impl Drop for PanelEntry {
+    fn drop(&mut self) {
+        lunacord_transport::on_screen::gone(self.0);
+    }
 }
 
 /// How long the push of the menu gate's sets waits for a change before it sends a keep-alive (a
@@ -917,9 +1133,11 @@ fn wire_translation_state(
     match shown {
         MessageTranslation::Translating => ipc::WireTranslationState::Translating,
         MessageTranslation::Translated {
+            native,
             text,
             source_language,
         } => ipc::WireTranslationState::Translated {
+            native,
             text,
             source_language,
         },
@@ -1036,6 +1254,148 @@ fn serve_translate<W: Write>(
     }
 }
 
+/// How often FakeNitro's push looks whether the plugin or its settings were switched.
+const FAKE_TICK: Duration = Duration::from_secs(2);
+
+/// What this connection's loader holds of FakeNitro's emoji and stickers.
+#[derive(Default)]
+struct FakePusher(Option<HashMap<u64, ipc::WireFake>>);
+
+impl FakePusher {
+    fn next(
+        &mut self,
+        drawn: Vec<(u64, lunacord_plugins::fake_nitro_view::Transformed)>,
+    ) -> Vec<Msg> {
+        let now: HashMap<u64, ipc::WireFake> = drawn
+            .into_iter()
+            .map(|(id, shown)| {
+                let emojis = shown.emojis.iter().take(ipc::FAKE_EMOJIS);
+                let stickers = shown.stickers.iter().take(ipc::FAKE_STICKERS);
+                let wire = ipc::WireFake {
+                    id,
+                    emojis: emojis.map(|e| (e.id, e.animated)).collect(),
+                    stickers: stickers.map(|s| (s.id, s.gif)).collect(),
+                };
+                (id, wire)
+            })
+            .collect();
+        let first = self.0.is_none();
+        let sent = self.0.take().unwrap_or_default();
+        let mut put: Vec<ipc::WireFake> = now
+            .values()
+            .filter(|w| sent.get(&w.id) != Some(*w))
+            .cloned()
+            .collect();
+        put.sort_unstable_by_key(|w| w.id);
+        let mut gone: Vec<u64> = sent
+            .into_keys()
+            .filter(|id| !now.contains_key(id))
+            .collect();
+        gone.sort_unstable();
+        self.0 = Some(now);
+        ipc::fake_lines(first, &put, &gone)
+    }
+}
+
+/// Pushes the emoji and stickers FakeNitro found to the loader on `writer`, and has the plugin hide
+/// the embeds they replace while the loader is there. `rules` is `None` while the plugin is off:
+/// the loader's pictures then go.
+fn serve_fake_nitro<W: Write>(
+    writer: &mut W,
+    view: &lunacord_plugins::fake_nitro_view::View,
+    rules: impl Fn() -> Option<lunacord_plugins::fake_nitro_view::Rules>,
+    tick: Duration,
+) -> String {
+    struct Drawing<'a>(&'a lunacord_plugins::fake_nitro_view::View);
+    impl Drop for Drawing<'_> {
+        fn drop(&mut self) {
+            self.0.images_gone();
+        }
+    }
+    view.show_images();
+    let _drawing = Drawing(view);
+    let mut pusher = FakePusher::default();
+    let mut last = None;
+    loop {
+        // Read the counter first: a change while this round runs makes the wait return at once.
+        let seen = view.generation();
+        let rules = rules();
+        let mut lines = Vec::new();
+        if last != Some((seen, rules)) {
+            lines = pusher.next(rules.map(|r| view.drawn(r)).unwrap_or_default());
+            last = Some((seen, rules));
+        }
+        if lines.is_empty() {
+            lines.push(Msg::FakeNitroPush {
+                reset: false,
+                entries: Vec::new(),
+                remove: Vec::new(),
+            });
+        }
+        if let Err(e) = lines.iter().try_for_each(|m| reply_to(writer, m)) {
+            return format!("fake nitro push: write failed: {e}");
+        }
+        if view.wait_changed(seen, tick) != seen {
+            std::thread::sleep(GATE_DEBOUNCE);
+        }
+    }
+}
+
+/// The longest title, artists or album sent of a track, in characters: the card cuts them far
+/// shorter.
+const TRACK_TEXT: usize = 300;
+
+/// The most artists sent with their links, more than the card has room for.
+const TRACK_ARTISTS: usize = 20;
+
+/// `track` on the wire: of its cover's link only the hash goes.
+fn wire_track(track: &lunacord_plugins::spotify_controls::Track) -> ipc::WireTrack {
+    let short = |s: &str| s.chars().take(TRACK_TEXT).collect::<String>();
+    let links = &track.links;
+    ipc::WireTrack {
+        links: ipc::WireLinks {
+            track: links.track.clone(),
+            album: links.album.clone(),
+            artists: links
+                .artists
+                .iter()
+                .take(TRACK_ARTISTS)
+                .map(|(name, id)| (short(name), id.clone()))
+                .collect(),
+        },
+        title: short(&track.title),
+        artists: short(&track.artists),
+        album: track.album.as_deref().map(short),
+        cover: track.cover_hash().map(str::to_string),
+        start_ms: track.start_ms,
+        end_ms: track.end_ms,
+        paused_ms: track.paused_ms,
+    }
+}
+
+/// Pushes the track SpotifyControls asked Spotify for (you are Invisible) to the loader on
+/// `writer`: whole each time, at once when it changes and every `tick` as a keep-alive.
+fn serve_spotify<W: Write>(
+    writer: &mut W,
+    player: &lunacord_plugins::spotify_controls::Player,
+    tick: Duration,
+) -> String {
+    loop {
+        let (track, seen) = player.asked();
+        // Read after `seen`: a change in between is pushed again at once.
+        let modes = player.asked_modes();
+        let push = Msg::SpotifyPush {
+            track: track.as_ref().map(wire_track),
+            shuffle: modes.shuffle,
+            repeat: modes.repeat.word().into(),
+        };
+        if let Err(e) = reply_to(writer, &push) {
+            return format!("spotify push: write failed: {e}");
+        }
+        player.wait_asked(seen, tick);
+    }
+}
+
 /// The plugin limits one message to ten emoji and five validated hashes each, well under
 /// `MAX_LINE`. Unknown messages and a disabled plugin both clear the loader's previous answer.
 fn reactions_reply(
@@ -1057,6 +1417,38 @@ fn reactions_reply(
         message,
         shown,
         pending,
+    }
+}
+
+fn zone_reply(id: u64, clock: Option<lunacord_plugins::timezone_db::Clock>) -> Msg {
+    let clock = clock.unwrap_or_default();
+    Msg::ZoneValue {
+        id,
+        offset_min: clock.offset_min,
+        h24: clock.h24,
+        pending: clock.pending,
+    }
+}
+
+fn volume_reply(id: u64, shown: Option<lunacord_plugins::volume_booster::exact::Shown>) -> Msg {
+    Msg::VolumeValue {
+        id,
+        on: shown.is_some(),
+        voice: shown.is_some_and(|s| s.in_voice),
+        streaming: shown.is_some_and(|s| s.streaming),
+        user: shown.map_or(0, |s| s.user),
+        stream: shown.map_or(0, |s| s.stream),
+        typed: shown.map_or(0, |s| s.typed),
+    }
+}
+
+/// What the row draws of a rickroll: that it is one and by which list. The link stays here.
+fn rickroll_reply(id: u64, hit: Option<lunacord_plugins::anti_rickroll::Rickroll>) -> Msg {
+    Msg::RickrollValue {
+        id,
+        found: hit.is_some(),
+        custom: hit.as_ref().is_some_and(|h| h.custom),
+        channel: hit.as_ref().map_or(0, |h| h.channel),
     }
 }
 
@@ -1112,16 +1504,21 @@ fn message_click_reply(
     }
 }
 
-fn reply_to<W: Write>(w: &mut W, m: &Msg) -> std::io::Result<()> {
+pub(crate) fn reply_to<W: Write>(w: &mut W, m: &Msg) -> std::io::Result<()> {
     let line = ipc::encode_line(m).map_err(std::io::Error::other)?;
     w.write_all(&line)?;
     w.flush()
 }
 
 /// Starts the pipe (Windows) or socket (Unix) server for the current user on a background thread.
-/// A failure to create it (another `lunacord-phoenix run` owns it) is logged and the proxy goes on without
-/// IPC.
+/// While another lunacord owns it (the one of the client before a restart, on its way out) it is
+/// tried again ([`BIND_AGAIN`]): a proxy without it would leave every later client without plugins.
 pub fn spawn(config: PathBuf) {
+    // SoundboardToVoice's way to the microphone in the client (P.72).
+    lunacord_plugins::soundboard_to_voice::set_mixer(crate::mic_relay::shared());
+    // VoiceTimeMachine's sound is captured here.
+    #[cfg(windows)]
+    lunacord_plugins::voice_time_machine::set_capturing(crate::voice_replay::client);
     #[cfg(any(windows, unix))]
     {
         let sink: Sink = Arc::new(|line| tracing::info!("{line}"));
@@ -1134,25 +1531,41 @@ pub fn spawn(config: PathBuf) {
     let _ = config;
 }
 
+/// How long the proxy waits before it asks again for a pipe another lunacord owns; twice as long
+/// each time, up to 2 s.
+#[cfg(any(windows, unix))]
+const BIND_AGAIN: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// [`spawn`] on a named pipe (Windows) or socket path (Unix) of your choosing, with your own sink
 /// (the tests).
 #[cfg(any(windows, unix))]
 pub fn spawn_on(pipe_name: &str, config: PathBuf, sink: Sink) {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    let mut server = match lunacord_loader::pipe::PipeServer::bind(pipe_name) {
-        Ok(s) => s,
-        Err(e) => {
-            return tracing::warn!(
-                "loader IPC is off: cannot create {pipe_name}: {e} (is another lunacord-phoenix running?)"
+    let first = lunacord_loader::pipe::PipeServer::bind(pipe_name)
+        .inspect_err(|e| {
+            tracing::warn!(
+                "loader IPC waits: cannot create {pipe_name} yet: {e} (is another lunacord running?)"
             );
-        }
-    };
-    tracing::debug!("loader IPC listens on {pipe_name}");
+        })
+        .ok();
+    let name = pipe_name.to_string();
     let settings = Arc::new(ConfigSettings::new(config));
     let live = Arc::new(AtomicUsize::new(0));
     let spawned = std::thread::Builder::new()
         .name("lunacord-ipc".into())
         .spawn(move || {
+            let mut server = first.unwrap_or_else(|| {
+                let mut wait = BIND_AGAIN;
+                loop {
+                    std::thread::sleep(wait);
+                    wait = (wait * 2).min(BIND_AGAIN * 8);
+                    if let Ok(server) = lunacord_loader::pipe::PipeServer::bind(&name) {
+                        tracing::info!("loader IPC is on now: the other lunacord is gone");
+                        break server;
+                    }
+                }
+            });
+            tracing::debug!("loader IPC listens on {name}");
             loop {
                 let conn = match server.accept() {
                     Ok(c) => c,
@@ -1171,11 +1584,13 @@ pub fn spawn_on(pipe_name: &str, config: PathBuf, sink: Sink) {
                 let spawned = std::thread::Builder::new()
                     .name("lunacord-ipc-conn".into())
                     .spawn(move || {
-                        LOADERS.fetch_add(1, Ordering::SeqCst);
+                        let client = lunacord_loader::pipe::peer_pid(&conn);
+                        let _connected = Connected::new(client);
                         let reader = std::io::BufReader::new(&conn);
-                        let end = serve_connection(reader, &conn, &settings, &sink);
+                        let end = ipc::serving(client, || {
+                            serve_connection(reader, &conn, &settings, &sink)
+                        });
                         tracing::debug!("loader connection {end}");
-                        LOADERS.fetch_sub(1, Ordering::SeqCst);
                         mine.fetch_sub(1, Ordering::SeqCst);
                     });
                 if spawned.is_err() {
@@ -1266,6 +1681,17 @@ mod tests {
         (end, logged, replies)
     }
 
+    #[test]
+    fn the_loaders_voice_outcome_reaches_the_ladder() {
+        let settings = ConfigSettings::new(temp("voice-outcome"));
+        for works in [false, true] {
+            let (end, _, replies) = run(script(&[Msg::VoiceOutcome { works }]), &settings);
+            assert_eq!(end, "closed");
+            assert!(replies.is_empty());
+            assert_eq!(crate::bypass_voice::latest().map(|o| o.works), Some(works));
+        }
+    }
+
     fn sets(
         voice: &'static [u64],
         logged: &'static [u64],
@@ -1310,6 +1736,50 @@ mod tests {
                 pending: false
             }]
         );
+    }
+
+    #[test]
+    fn the_row_marks_of_an_unknown_message_are_empty_and_a_rickroll_keeps_its_link_here() {
+        let settings = ConfigSettings::new(temp("row-marks"));
+        let asks = [
+            Msg::RickrollGet { id: 1, message: 9 },
+            Msg::ZoneGet { id: 2, message: 9 },
+        ];
+        let (end, _, replies) = run(script(&asks), &settings);
+        assert_eq!(end, "closed");
+        assert_eq!(
+            replies,
+            [
+                Msg::RickrollValue {
+                    id: 1,
+                    found: false,
+                    custom: false,
+                    channel: 0
+                },
+                Msg::ZoneValue {
+                    id: 2,
+                    offset_min: None,
+                    h24: false,
+                    pending: false
+                }
+            ]
+        );
+        let hit = lunacord_plugins::anti_rickroll::Rickroll {
+            channel: 5,
+            url: "https://youtu.be/dQw4w9WgXcQ".into(),
+            custom: true,
+        };
+        let msg = rickroll_reply(3, Some(hit));
+        assert_eq!(
+            msg,
+            Msg::RickrollValue {
+                id: 3,
+                found: true,
+                custom: true,
+                channel: 5
+            }
+        );
+        assert!(!String::from_utf8_lossy(&ipc::encode_line(&msg).unwrap()).contains("youtu"));
     }
 
     #[test]
@@ -1600,6 +2070,38 @@ mod tests {
         assert!(!w.lines.is_empty());
     }
 
+    /// Reads a script and, at its end, looks at who is on screen.
+    struct AtTheEnd(Cursor<Vec<u8>>, Arc<Mutex<Vec<u64>>>);
+
+    impl std::io::Read for AtTheEnd {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.0.read(buf)?;
+            if n == 0 {
+                *self.1.lock().unwrap() = on_screen();
+            }
+            Ok(n)
+        }
+    }
+
+    const PANEL: [u64; 2] = [9_000_001, 9_000_002];
+
+    fn on_screen() -> Vec<u64> {
+        lunacord_transport::on_screen::shown(&PANEL.into_iter().collect(), None)
+    }
+
+    #[test]
+    fn an_account_is_on_screen_as_long_as_its_clients_connection_is_open() {
+        let input = script(&PANEL.map(|user| Msg::AccountShown { user }));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let reader = std::io::BufReader::new(AtTheEnd(Cursor::new(input), seen.clone()));
+        let settings = ConfigSettings::new(temp("account-shown"));
+        let sink: Sink = Arc::new(|_| {});
+        let end = serve_connection(reader, &mut Vec::new(), &settings, &sink);
+        assert_eq!(end, "closed");
+        assert_eq!(*seen.lock().unwrap(), [PANEL[1]], "the last one said");
+        assert!(on_screen().is_empty());
+    }
+
     fn hello() -> Msg {
         Msg::Hello {
             loader_version: "0.5.0".into(),
@@ -1623,6 +2125,7 @@ mod tests {
                 on: None,
                 icon: None,
                 when: None,
+                voice: None,
             }]
         }
         fn menu_action(&self, plugin: &str, entry: &str, c: &ipc::Click) -> Result<(), String> {
@@ -1642,8 +2145,11 @@ mod tests {
                 authors: vec![],
                 package: false,
                 crashed: false,
+                stopped: None,
                 rights: vec![],
                 settings: vec![],
+                layers: vec![],
+                vencord: None,
             }]
         }
     }
@@ -1827,6 +2333,154 @@ mod tests {
         assert!(end.starts_with("dropped:"));
     }
 
+    /// FakeNitro's pictures: ids only on the pipe, gone when the plugin is switched off, and the
+    /// embeds are hidden only while a loader is there.
+    #[test]
+    fn fake_nitro_pushes_ids_and_takes_them_back_when_it_goes_off() {
+        use lunacord_plugins::fake_nitro_view::{Rules, View};
+        /// Ends the connection after `left` lines, seeing the view at each.
+        struct Loader<'a> {
+            lines: Vec<String>,
+            left: usize,
+            view: &'a View,
+            on: &'a std::cell::Cell<bool>,
+        }
+        impl Write for Loader<'_> {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                if self.left == 0 {
+                    return Err(std::io::ErrorKind::BrokenPipe.into());
+                }
+                assert!(self.view.images_shown());
+                self.lines.push(String::from_utf8_lossy(b).into_owned());
+                self.left -= 1;
+                match self.lines.len() {
+                    1 => {
+                        let link = "https://cdn.discordapp.com/emojis/111.gif?name=secret";
+                        let m = json!({"id": "5", "content": link, "embeds": [{"url": link}]});
+                        let mut m = lunacord_core::Val::from_json(m);
+                        self.view.observe_message(&m, Rules::default());
+                        assert!(self.view.hide_embeds(&mut m));
+                    }
+                    _ => self.on.set(false),
+                }
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let view = View::default();
+        let on = std::cell::Cell::new(true);
+        let mut loader = Loader {
+            lines: Vec::new(),
+            left: 3,
+            view: &view,
+            on: &on,
+        };
+        let end = serve_fake_nitro(
+            &mut loader,
+            &view,
+            || on.get().then(Rules::default),
+            Duration::from_millis(5),
+        );
+        assert!(end.contains("write failed"), "{end}");
+        assert!(!view.images_shown());
+        let got: Vec<Msg> = loader
+            .lines
+            .iter()
+            .map(|l| ipc::decode_line(l.trim_end().as_bytes()).unwrap())
+            .collect();
+        let push = |reset, entries, remove| Msg::FakeNitroPush {
+            reset,
+            entries,
+            remove,
+        };
+        let wave = ipc::WireFake {
+            id: 5,
+            emojis: vec![(111, true)],
+            stickers: Vec::new(),
+        };
+        assert_eq!(
+            got,
+            [
+                push(true, vec![], vec![]),
+                push(false, vec![wave], vec![]),
+                push(false, vec![], vec![5]),
+            ]
+        );
+        assert!(!loader.lines.concat().contains("secret"));
+    }
+
+    #[test]
+    fn a_track_is_sent_with_its_covers_hash_only_and_fits_a_line() {
+        let long = "\u{1F3B5}".repeat(100_000);
+        let track = lunacord_plugins::spotify_controls::Track {
+            links: Default::default(),
+            title: long.clone(),
+            artists: long.clone(),
+            album: Some(long),
+            cover: Some("https://i.scdn.co/image/ab67616d".into()),
+            start_ms: 1_000_000,
+            end_ms: 1_200_000,
+            paused_ms: Some(1_050_000),
+        };
+        let sent = wire_track(&track);
+        assert_eq!(sent.cover.as_deref(), Some("ab67616d"));
+        assert_eq!((sent.start_ms, sent.end_ms), (1_000_000, 1_200_000));
+        assert_eq!(sent.paused_ms, Some(1_050_000));
+        let push = Msg::SpotifyPush {
+            track: Some(sent),
+            shuffle: true,
+            repeat: "track".into(),
+        };
+        assert!(ipc::encode_line(&push).unwrap().len() < ipc::MAX_LINE);
+    }
+
+    #[test]
+    fn spotifys_track_is_pushed_on_a_change_and_kept_alive() {
+        use lunacord_plugins::spotify_controls::{Player, Track};
+        /// Reads three lines, and has a track play after the first.
+        struct Loader<'a>(Vec<Msg>, &'a Player);
+        impl Write for Loader<'_> {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                if self.0.len() == 3 {
+                    return Err(std::io::ErrorKind::BrokenPipe.into());
+                }
+                self.0.push(ipc::decode_line(b.trim_ascii_end()).unwrap());
+                if self.0.len() == 1 {
+                    let track = Track {
+                        links: Default::default(),
+                        title: "Song".into(),
+                        artists: "A".into(),
+                        album: None,
+                        cover: None,
+                        start_ms: 1_000_000,
+                        end_ms: 1_200_000,
+                        paused_ms: None,
+                    };
+                    assert!(self.1.set_asked(Some(7), Some(track)));
+                }
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let player = Player::default();
+        let mut loader = Loader(Vec::new(), &player);
+        let end = serve_spotify(&mut loader, &player, Duration::from_millis(5));
+        assert!(end.contains("write failed"), "{end}");
+        let titles: Vec<Option<&str>> = loader
+            .0
+            .iter()
+            .map(|m| match m {
+                Msg::SpotifyPush { track, .. } => track.as_ref().map(|t| t.title.as_str()),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(titles, [None, Some("Song"), Some("Song")]);
+    }
+
     #[test]
     fn translate_pusher_sends_snapshot_diffs_and_new_channels() {
         use lunacord_plugins::translate::MessageTranslation;
@@ -1835,6 +2489,7 @@ mod tests {
             vec![(
                 10,
                 MessageTranslation::Translated {
+                    native: false,
                     text: "Olá".into(),
                     source_language: "English".into(),
                 },
@@ -1849,6 +2504,7 @@ mod tests {
                     entries: vec![ipc::WireTranslation {
                         id: 10,
                         state: ipc::WireTranslationState::Translated {
+                            native: false,
                             text: "Olá".into(),
                             source_language: "English".into(),
                         },
@@ -1870,6 +2526,7 @@ mod tests {
                 vec![(
                     10,
                     MessageTranslation::Translated {
+                        native: false,
                         text: "Olá".into(),
                         source_language: "English".into(),
                     },

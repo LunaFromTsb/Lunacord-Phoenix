@@ -54,13 +54,15 @@ pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found
         layout
             .as_ref()
             .map_err(Clone::clone)
-            .and_then(|l| click_take(ix, l)),
+            .and_then(|l| click_take(ix, l))
+            .map(|(site, _)| site),
     );
     put(
         "element_id",
         gpui.as_ref()
             .map_err(Clone::clone)
-            .and_then(|g| id_read(ix, g)),
+            .and_then(|g| id_read(ix, g))
+            .map(|(site, _)| site),
     );
 
     let fields = locate::fields::text_fields(ix);
@@ -145,6 +147,8 @@ pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found
         "composer_buttons_render",
         locate::composer::composer_buttons(ix),
     );
+    // The box a message is edited in, which AddAttachments' button goes in (P.26).
+    put("edit_field_render", locate::composer::edit_field(ix));
     // The GIF picker, which GifProviderSwitcher's selector goes on (P.12).
     put(
         "gif_picker_render",
@@ -418,14 +422,26 @@ pub struct ModifierState {
     pub state_arg: usize,
 }
 
+/// Why [`modifier_update`] is never there on Linux: a fact of the platform, not a drifted locator.
+const NO_KEY_STATE: &str = "no such function on Linux: it is the one calling Win32's GetKeyState, \
+     and the Linux client takes its modifiers from X11 and Wayland events (nothing hooks it: \
+     ShowAllMessageButtons's target is message_buttons)";
+
 /// [`ModifierUpdate`]: the function that opens by asking `GetKeyState` for Control (`0x11`), Alt
 /// (`0x12`), Shift (`0x10`) and the left Windows key (`0x5b`), in that order. The client compiles
 /// it twice, byte for byte the same; the first is taken (the AOB table's on 2498), and the
 /// copies must agree. Shift's byte is where the result of the Shift call is first stored
 /// through the argument that points to the state.
 pub fn modifier_update(ix: &Index<'_>) -> Found<ModifierUpdate> {
+    ix.memo("modifier_update", || modifier_update_now(ix))
+}
+
+fn modifier_update_now(ix: &Index<'_>) -> Found<ModifierUpdate> {
     const HEAD: usize = 32;
     const KEYS: [u64; 4] = [0x11, 0x12, 0x10, 0x5b];
+    if matches!(ix.isa, Isa::X86_64 { win64: false }) {
+        return Err(NO_KEY_STATE.to_owned());
+    }
     let key = ix.isa.arg(0).ok_or("no first argument register")?;
     let ret = ix.isa.ret();
     let asks = |steps: &[Step]| {
@@ -653,6 +669,12 @@ fn shape(steps: &[Step]) -> Vec<Op> {
 /// `StyleRefinement::default(out)`: the function whose opening stores auto ([`NO_LENGTH`]) into
 /// each inset and size of the style its first argument points to.
 fn style_default(ix: &Index<'_>, layout: &GpuiLayout) -> Found<usize> {
+    ix.memo(&format!("style_default {layout:?}"), || {
+        style_default_now(ix, layout)
+    })
+}
+
+fn style_default_now(ix: &Index<'_>, layout: &GpuiLayout) -> Found<usize> {
     if ix.isa == crate::index::Isa::Aarch64 {
         return style_default_arm64(ix, layout);
     }
@@ -756,7 +778,7 @@ fn auto_stores(steps: &[Step], out: Reg) -> Vec<isize> {
 /// length, then the stores of an empty `Vec`: 0, its alignment 8, 0) takes three in a row,
 /// `0x18` bytes apart (mouse down, click, mouse up: `0x2d0`, `0x2e8`, `0x300` on 2498 and
 /// 2.0.101321); the click list is the middle one.
-fn click_take(ix: &Index<'_>, layout: &GpuiLayout) -> Found<usize> {
+fn click_take(ix: &Index<'_>, layout: &GpuiLayout) -> Found<Take> {
     if ix.isa == crate::index::Isa::Aarch64 {
         return click_take_arm64(ix, layout);
     }
@@ -813,7 +835,7 @@ fn click_take(ix: &Index<'_>, layout: &GpuiLayout) -> Found<usize> {
         [(first, _), (second, site), (third, _)]
             if second == first + 0x18 && third == second + 0x18 =>
         {
-            Ok(site)
+            take(site, second)
         }
         _ => Err(format!("Interactivity::paint takes {takes:x?}")),
     }
@@ -824,7 +846,7 @@ fn click_take(ix: &Index<'_>, layout: &GpuiLayout) -> Found<usize> {
 /// `[base, o + 0x10]` and its pointer set to the alignment 8 (a register holding 8 stored at
 /// `o + 8`). The click list is the middle of three such lists `0x18` apart (macOS 2.0.101321:
 /// `0x2d0`, `0x2e8`, `0x300`), and the site is its length's load.
-fn click_take_arm64(ix: &Index<'_>, layout: &GpuiLayout) -> Found<usize> {
+fn click_take_arm64(ix: &Index<'_>, layout: &GpuiLayout) -> Found<Take> {
     let max = isize::try_from(layout.div.interactivity_size).map_err(|e| e.to_string())?;
     let sp = ix.isa.sp();
     let frame: Reg = 29;
@@ -888,18 +910,56 @@ fn click_take_arm64(ix: &Index<'_>, layout: &GpuiLayout) -> Found<usize> {
     }
     match &found[..] {
         [takes] => match takes[..] {
-            [(_, site)] => Ok(site),
+            [(list, site)] => take(site, list),
             _ => Err(format!("Interactivity::paint takes {takes:x?}")),
         },
         _ => Err(format!("{} functions take listener lists", found.len())),
     }
 }
 
+/// A read of an `Interactivity` field: the instruction, and the field's offset in the box.
+type Take = (usize, usize);
+
+fn take(site: usize, field: isize) -> Found<Take> {
+    Ok((site, usize::try_from(field).map_err(|e| e.to_string())?))
+}
+
+/// What the loader writes into the `Div`s it builds, as this build lays it out: the style
+/// (`hooks::style`), the `Div` itself (`hooks::element`), and in its interactivity the click
+/// listeners and the element id (`hooks::click`). The addresses beside these
+/// (`element_style_default`, `element_click`, ...) are found wherever the fields sit, so the
+/// loader compares its offsets with these.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ElementWrites {
+    pub style: locate::gpui_layout::StyleOffsets,
+    pub div: locate::gpui_layout::DivLayout,
+    /// The click listeners' `Vec` in the interactivity.
+    pub click_listeners: Found<usize>,
+    /// The `Option<ElementId>` in the interactivity.
+    pub element_id: Found<usize>,
+}
+
+/// Decodes [`ElementWrites`].
+pub fn element_writes(ix: &Index<'_>) -> Found<ElementWrites> {
+    let gpui = locate::gpui::gpui(ix)?;
+    let layout = locate::gpui_layout::gpui_layouts(ix, &gpui)?;
+    Ok(ElementWrites {
+        style: layout.style,
+        div: layout.div,
+        click_listeners: click_take(ix, &layout).map(|(_, list)| list),
+        element_id: id_read(ix, &gpui).map(|(_, id)| id),
+    })
+}
+
 /// Where layout reads a `Div`'s element id (`element_id`): a load of the interactivity box, a
 /// compare of its id's tag with `0xff` (`None`), a branch and the id's address taken for the
 /// clone, in a function that checks the element is not taken as `Div::style_mut` does. Some builds compile the reader twice (one per element type); the copies must agree on
 /// the id's offset, and the first is taken.
-fn id_read(ix: &Index<'_>, gpui: &Gpui) -> Found<usize> {
+fn id_read(ix: &Index<'_>, gpui: &Gpui) -> Found<Take> {
+    ix.memo(&format!("id_read {gpui:?}"), || id_read_now(ix, gpui))
+}
+
+fn id_read_now(ix: &Index<'_>, gpui: &Gpui) -> Found<Take> {
     let sp = ix.isa.sp();
     let frame: Reg = 5;
     let [panic] = ix.func(gpui.div_style_mut)?.calls()[..] else {
@@ -951,7 +1011,7 @@ fn id_read(ix: &Index<'_>, gpui: &Gpui) -> Found<usize> {
     found.dedup();
     let ids = found.iter().map(|&(_, id)| id).collect::<Vec<_>>();
     match found.first() {
-        Some(&(site, _)) if ids.iter().all(|&id| id == ids[0]) => Ok(site),
+        Some(&(site, id)) if ids.iter().all(|&other| other == id) => take(site, id),
         Some(_) => Err(format!("element id readers disagree: {found:x?}")),
         None => Err("element id reader matched 0 times".to_owned()),
     }
@@ -1501,6 +1561,10 @@ pub fn status_dot_metrics(ix: &Index<'_>) -> Found<usize> {
 /// comparing its size byte with 13 (the sides past the table's), which no other component's
 /// does. Exactly one closure (0.1.0.2498, 2.0.101321 and 2.0.101329 have one each).
 pub fn avatar_layout(ix: &Index<'_>) -> Found<AvatarLayout> {
+    ix.memo("avatar_layout", || avatar_layout_now(ix))
+}
+
+fn avatar_layout_now(ix: &Index<'_>) -> Found<AvatarLayout> {
     const HEAD: usize = 24;
     const RENDER_HEAD: usize = 32;
     /// The sides the size byte indexes before the custom ones.

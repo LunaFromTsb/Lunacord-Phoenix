@@ -26,7 +26,12 @@
 //!
 //! The header clock (as the reference mod plugin and Vencord's indicator): a coloured clock with the
 //! delay after the author's name, placed by the loader's row hook
-//! (`lunacord_loader::hooks::row_ui`, from [`shared_clocks`]). No tooltip.
+//! (`lunacord_loader::hooks::row_ui`, from [`shared_clocks`]). No tooltip. On a proxy launch the
+//! loader's own copy ([`MessageLatency::observer`]) notes the clocks; history has none, as its
+//! messages carry no nonce to compare. A wrong clock on the sender's computer (ahead of the
+//! server's, or two minutes and more behind it) says nothing about how long the message took:
+//! those messages get no mark and are only in `/lunacord-phoenix latency`, where there is room to say
+//! what it means (Vencord says it in its icon's tooltip).
 
 use crate::bounded::Bounded;
 use crate::commands::{FnCmd, Subcommand};
@@ -43,22 +48,21 @@ const TROLL_LIMIT_MS: i64 = 2 * 60 * 1000;
 const LOG_CAP: usize = 200;
 /// Messages whose header clock is kept, the oldest dropped first (as the reference mod plugin).
 const MARKED: usize = 4096;
-/// The clock's colours, Vencord's: yellow, red, grey, and green for the old Android client.
+/// The clock's colours, Vencord's: yellow, red, and green for the old Android client.
 const YELLOW: u32 = 0xF0B232;
 const RED: u32 = 0xF23F43;
-const GREY: u32 = 0x949BA4;
 const GREEN: u32 = 0x23A55A;
 /// Entries one command shows.
 const SHOW: usize = 15;
 
-/// How bad one slow message looks, Vencord's three colours plus the grey cases.
+/// How bad one slow message looks, Vencord's three colours plus the cases with no mark.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     /// Old Android client (green in Vencord).
     Kotlin,
-    /// The sender's clock is ahead (grey).
+    /// The sender's clock is ahead.
     ClockAhead,
-    /// Two minutes or more (grey): probably a clock problem, not the network.
+    /// Two minutes or more: probably a clock problem, not the network.
     Implausible,
     /// At least twice the threshold (red).
     Slow,
@@ -221,20 +225,20 @@ fn describe(v: &Latency) -> String {
     }
 }
 
-/// The clock after the author's name: its short text and colour.
-fn clock(v: &Latency) -> Mark {
+/// The clock after the author's name: its short text and colour. `None` where only the sender's
+/// own clock is off: the time would say nothing about the message.
+fn clock(v: &Latency) -> Option<Mark> {
     let color = match v.kind {
         Kind::Kotlin => GREEN,
-        Kind::ClockAhead | Kind::Implausible => GREY,
+        Kind::ClockAhead | Kind::Implausible => return None,
         Kind::Slow => RED,
         Kind::Mild => YELLOW,
     };
     let text = match v.kind {
-        Kind::Kotlin if v.text.is_none() => "\u{25F7} Android".to_string(),
-        Kind::ClockAhead => "\u{25F7} clock".to_string(),
+        Kind::Kotlin if v.text.is_none() => "\u{25F7} old Android app".to_string(),
         _ => format!("\u{25F7} {:.1}s", v.delay_ms.max(0) as f64 / 1000.0),
     };
-    Mark { text, color }
+    Some(Mark { text, color })
 }
 
 /// The header clocks of the built-in plugin, which the loader's row hook reads.
@@ -256,6 +260,9 @@ pub fn shared_clocks() -> Clocks {
 pub struct MessageLatency {
     manifest: Manifest,
     state: Shared<State>,
+    /// The loader's copy on a proxy launch: it only notes clocks, and never adds `markSlow`'s
+    /// line, which the proxy's copy already put into what the client sees.
+    observer: bool,
 }
 
 impl MessageLatency {
@@ -268,8 +275,18 @@ impl MessageLatency {
         MessageLatency::with_state(shared_clocks().0)
     }
 
+    /// The copy the loader runs as an observer on a proxy launch: [`MessageLatency::builtin`]
+    /// that rewrites nothing.
+    pub fn observer() -> MessageLatency {
+        MessageLatency {
+            observer: true,
+            ..MessageLatency::builtin()
+        }
+    }
+
     fn with_state(state: Shared<State>) -> MessageLatency {
         MessageLatency {
+            observer: false,
             manifest: {
                 let mut m = Manifest::new(
                     PLUGIN_ID,
@@ -277,6 +294,7 @@ impl MessageLatency {
                     env!("CARGO_PKG_VERSION"),
                     "Logs messages that took a while to send",
                 );
+                m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
                 m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("MessageLatency".into());
                 m
@@ -368,7 +386,7 @@ impl Plugin for MessageLatency {
             return Verdict::Pass;
         }
         let opts = Opts::read(host);
-        if opts.ignore_self && host.self_id() == Some(author) {
+        if opts.ignore_self && host.self_ids().contains(&author) {
             return Verdict::Pass;
         }
         let Some(v) = assess(id, nonce, opts) else {
@@ -377,13 +395,10 @@ impl Plugin for MessageLatency {
         {
             let mut st = self.state.lock();
             st.users.observe("MESSAGE_CREATE", d);
-            st.marks.put(
-                id,
-                HeaderMark {
-                    names: author_names(d),
-                    mark: clock(&v),
-                },
-            );
+            if let Some(mark) = clock(&v) {
+                let names = author_names(d);
+                st.marks.put(id, HeaderMark { names, mark });
+            }
             st.log.push(Entry {
                 channel: d.id_at(&["channel_id"]).unwrap_or(0),
                 message: id,
@@ -392,7 +407,11 @@ impl Plugin for MessageLatency {
             });
         }
         // The marker only for a real delay: not a clock problem, not an old Android client.
-        if !opts.mark_slow || !matches!(v.kind, Kind::Mild | Kind::Slow) || v.delay_ms > DAY_MS {
+        if self.observer
+            || !opts.mark_slow
+            || !matches!(v.kind, Kind::Mild | Kind::Slow)
+            || v.delay_ms > DAY_MS
+        {
             return Verdict::Pass;
         }
         let Some(content) = payload.get_mut("d").and_then(|d| d.get_mut("content")) else {
@@ -511,6 +530,21 @@ mod tests {
     }
 
     #[test]
+    fn the_observers_copy_notes_the_clock_and_writes_no_line() {
+        let p = MessageLatency::observer();
+        let mut h = Rec::default().with("markSlow", Val::Bool(true));
+        let id = flake(T + 3000) + 7;
+        assert_eq!(
+            content_of(&p, &mut h, id, flake(T)),
+            (Verdict::Pass, "hi".to_string())
+        );
+        assert_eq!(
+            shared_clocks().of_message(id).unwrap().mark.text,
+            "\u{25F7} 3.0s"
+        );
+    }
+
+    #[test]
     fn fast_ahead_and_implausible_messages_are_left_alone() {
         let p = MessageLatency::new();
         let mut h = Rec::default();
@@ -520,6 +554,11 @@ mod tests {
         assert_eq!(v, Verdict::Pass, "the sender's clock is ahead");
         let (v, _) = content_of(&p, &mut h, flake(T + 3 * 60_000), flake(T));
         assert_eq!(v, Verdict::Pass, "two minutes or more is a clock problem");
+        let clocks = Clocks(p.state.clone());
+        for id in [flake(T), flake(T + 3 * 60_000)] {
+            assert_eq!(clocks.of_message(id), None, "no mark for a wrong clock");
+        }
+        assert_eq!(p.state.lock().log.len(), 2, "the command still lists both");
     }
 
     #[test]
@@ -615,6 +654,20 @@ mod tests {
                 .run(&mut Rec::default(), &Args { options: vec![] })
                 .starts_with("No slow")
         );
+    }
+
+    /// The other of your two accounts gets the message (author 5) too.
+    #[test]
+    fn ignore_self_covers_your_other_account() {
+        let p = MessageLatency::new();
+        let mut h = Rec::default().with("ignoreSelf", Val::Bool(true));
+        h.self_id = Some(6);
+        h.other_accounts = vec![5];
+        create(&p, &mut h, flake(T + 9000), flake(T), "");
+        assert!(p.state.lock().log.is_empty());
+        h.other_accounts.clear();
+        create(&p, &mut h, flake(T + 9000), flake(T), "");
+        assert_eq!(p.state.lock().log.len(), 1, "someone else's");
     }
 
     #[test]

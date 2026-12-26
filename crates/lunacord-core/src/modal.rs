@@ -56,8 +56,9 @@ pub enum ModalItem {
         tag: String,
     },
     /// A dropdown: a bar with `label` that, `open`, lists `options` under it, `picked` marked. A
-    /// click on the bar comes back as `action`, one on option `i` as `action:i`. Drawn by a
-    /// settings page; a modal shows its label as text.
+    /// click on the bar comes back as `action`, one on option `i` as `action:i`. Drawn as a
+    /// scrollable list when open; the plugin updates `open` and `picked` by opening the modal
+    /// again (`Host::open_modal` replaces one of the same id).
     Choice {
         action: String,
         label: String,
@@ -173,6 +174,12 @@ pub struct Modal {
     /// Usually [`ModalItem::Entry`] lines. A host that cannot draw two panes puts it above the
     /// body.
     pub side: Vec<ModalItem>,
+    /// Shown as a card in the window's corner instead of over the window: the window under it
+    /// stays usable, and only a button (or the plugin) closes it, not Escape or a click elsewhere.
+    pub card: bool,
+    /// A card that calls the user: with a sound, and with a system notification while Discord is
+    /// not the window in front.
+    pub calls: bool,
 }
 
 /// Why [`Modal::check`] refused a modal.
@@ -216,7 +223,16 @@ impl Modal {
             body: Vec::new(),
             buttons: Vec::new(),
             side: Vec::new(),
+            card: false,
+            calls: false,
         }
+    }
+
+    /// As a card in the window's corner ([`Modal::card`]); `calls` as [`Modal::calls`].
+    pub fn as_card(mut self, calls: bool) -> Modal {
+        self.card = true;
+        self.calls = calls;
+        self
     }
 
     /// An item of the left pane ([`Modal::side`]).
@@ -225,14 +241,32 @@ impl Modal {
         self
     }
 
-    /// The actions of the items that take clicks ([`ModalItem::click_action`]): the side pane's
-    /// first, then the body's, in order. A host numbers its clicks by this list.
-    pub fn item_actions(&self) -> Vec<&str> {
-        self.side
-            .iter()
-            .chain(&self.body)
-            .filter_map(ModalItem::click_action)
-            .collect()
+    /// The actions of the items that take clicks: the side pane's first, then the body's, in
+    /// order. A host numbers its clicks by this list. An entry reports its action, a flag its ⓘ,
+    /// a choice its bar's (`action`) and, while open, each option's (`action:i`).
+    pub fn item_actions(&self) -> Vec<String> {
+        let mut actions = Vec::new();
+        for item in self.side.iter().chain(&self.body) {
+            match item {
+                ModalItem::Entry { action, .. } => actions.push(action.clone()),
+                ModalItem::Flag {
+                    info: Some(action), ..
+                } => actions.push(action.clone()),
+                ModalItem::Choice {
+                    action,
+                    open,
+                    options,
+                    ..
+                } => {
+                    actions.push(action.clone());
+                    if *open {
+                        actions.extend((0..options.len()).map(|i| format!("{action}:{i}")));
+                    }
+                }
+                _ => {}
+            }
+        }
+        actions
     }
 
     pub fn with(mut self, item: ModalItem) -> Modal {
@@ -290,7 +324,7 @@ impl Modal {
                     title, detail, tag, ..
                 } => long(title) || long(detail) || long(tag),
                 ModalItem::Choice { label, options, .. } => {
-                    long(label) || options.len() > MAX_PARTS || options.iter().any(|o| long(o))
+                    long(label) || options.len() > MAX_ROWS || options.iter().any(|o| long(o))
                 }
                 ModalItem::Entry {
                     action,
@@ -501,7 +535,10 @@ mod tests {
         // Clicks are numbered side first, then body, only for what takes them.
         let actions = modal.item_actions();
         assert_eq!(actions.len(), 2 * MAX_ROWS);
-        assert_eq!((actions[0], actions[MAX_ROWS]), ("pick:0", "info:0"));
+        assert_eq!(
+            (actions[0].as_str(), actions[MAX_ROWS].as_str()),
+            ("pick:0", "info:0")
+        );
         let quiet = ModalItem::Flag {
             label: "x".into(),
             state: None,

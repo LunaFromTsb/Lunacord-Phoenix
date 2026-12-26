@@ -7,11 +7,11 @@
 //! member row's fields belong to `MemberRowView`, which the render copies whole; Discord 2.0.x has
 //! no `MemberRowView` at all.
 
-use iced_x86::{Decoder, DecoderOptions, Mnemonic, Register};
+use iced_x86::{Decoder, DecoderOptions, Mnemonic, OpKind, Register};
 
 use crate::{
     Found,
-    index::{Func, Index, Native, Op},
+    index::{Func, Index, Isa, Native, Op, Step, flow},
     locate, one,
 };
 
@@ -39,6 +39,9 @@ pub struct ViewLayoutFound {
     pub member_user: Found<usize>,
     pub member_element: Found<usize>,
     pub typing_shift: Found<usize>,
+    /// The member the profile's roles section draws, in `ProfileView`
+    /// ([`locate::profile_roles::roles_member`]).
+    pub roles_member: Found<locate::profile_roles::RolesMember>,
 }
 
 /// What `hooks::image_zoom::ViewerLayout` holds that code tells (whether a written zoom is taken
@@ -80,6 +83,7 @@ pub fn view_layout(ix: &Index<'_>) -> Found<ViewLayoutFound> {
         member_user: Err(member.to_owned()),
         member_element: Err(member.to_owned()),
         typing_shift: typing_shift(ix),
+        roles_member: locate::profile_roles::roles_member(ix),
     })
 }
 
@@ -199,10 +203,19 @@ fn loaders(ix: &Index<'_>, id: &[u8]) -> Vec<usize> {
 /// `fn(out, state, zoom, x, y, ..)`, with the zoom in the third argument's float register and the
 /// pan's `x` in the fourth's, which hands each on to its own animation. The viewer's render calls it
 /// with the zoom read from the viewer and the pan from its entity, as [`pan_entity`] describes.
+///
+/// System V counts the floats apart, so on Linux they are the first two float registers, and the
+/// function keeps them in its frame, no xmm register living through a call there (read on 2.0.101989
+/// to 2.0.102198).
 fn stage(ix: &Index<'_>) -> Found<(usize, Pan)> {
-    if !matches!(ix.isa, crate::index::Isa::X86_64 { win64: true }) {
-        return Err("the function animating zoom and pan is read on Windows only".to_owned());
-    }
+    let Isa::X86_64 { win64 } = ix.isa else {
+        return Err("the function animating zoom and pan is read on x86-64 only".to_owned());
+    };
+    let (zoom_arg, pan_arg) = if win64 {
+        (Register::XMM2, Register::XMM3)
+    } else {
+        (Register::XMM0, Register::XMM1)
+    };
     let zooms = animators(ix, ZOOM_ID, 2);
     let pans = animators(ix, PAN_ID, 2);
     let both = zooms
@@ -211,9 +224,9 @@ fn stage(ix: &Index<'_>) -> Found<(usize, Pan)> {
         .filter(|start| pans.contains(start))
         .collect::<Vec<_>>();
     let stage = ix.func(one("the function animating zoom and pan", &both)?)?;
-    let taken = |animators: &[usize]| float_handed(ix, &stage, animators);
+    let taken = |animators: &[usize]| float_handed(ix, &stage, animators, [zoom_arg, pan_arg]);
     let floats = (taken(&zooms), taken(&pans));
-    if floats != (Some(Register::XMM2), Some(Register::XMM3)) {
+    if floats != (Some(zoom_arg), Some(pan_arg)) {
         return Err(format!("the zoom and pan are animated from {floats:?}"));
     }
     // Another view animates its picture with the same function, so the render is told by its type.
@@ -221,9 +234,8 @@ fn stage(ix: &Index<'_>) -> Found<(usize, Pan)> {
     let render = ix.func(locate::views::view_render(ix, VIEWER, gpui.div_into_any)?)?;
     let window = before_call(&render, &[stage.start])?;
     let (viewer, zoom) =
-        float_read(ix, &window, Register::XMM2).ok_or("no zoom read into the animation")?;
-    let (state, x) =
-        float_read(ix, &window, Register::XMM3).ok_or("no pan read into the animation")?;
+        float_read(ix, &window, zoom_arg).ok_or("no zoom read into the animation")?;
+    let (state, x) = float_read(ix, &window, pan_arg).ok_or("no pan read into the animation")?;
     let reads_y = window.iter().any(|step| {
         x86(ix, step).is_some_and(|insn| {
             matches!(insn.mnemonic(), Mnemonic::Movss | Mnemonic::Movd)
@@ -244,35 +256,74 @@ fn stage(ix: &Index<'_>) -> Found<(usize, Pan)> {
     Ok((usize::try_from(zoom).map_err(|_| "the zoom's offset")?, pan))
 }
 
-/// Which of `func`'s own float arguments it hands to the first of `callees` it calls as that one's
-/// third argument, followed through register moves.
-fn float_handed(ix: &Index<'_>, func: &Func<'_>, callees: &[usize]) -> Option<Register> {
-    let mut holds = std::collections::HashMap::from([
-        (Register::XMM2, Register::XMM2),
-        (Register::XMM3, Register::XMM3),
-    ]);
+/// Which of `func`'s own float arguments `args`, the first of them being where a callee takes its
+/// own, it hands to the first of `callees` it calls. Followed through register moves and through the
+/// stack slots a System V function spills them to.
+fn float_handed(
+    ix: &Index<'_>,
+    func: &Func<'_>,
+    callees: &[usize],
+    args: [Register; 2],
+) -> Option<Register> {
+    let win64 = matches!(ix.isa, Isa::X86_64 { win64: true });
+    let mut holds = std::collections::HashMap::from(args.map(|arg| (arg, arg)));
+    // The slots holding an argument, by their distance from the stack pointer at entry.
+    let mut slots = std::collections::HashMap::<i64, Register>::new();
+    let mut depth = 0i64;
     for step in func.steps() {
-        if let Op::Call(callee) = step.op {
-            if callees.contains(&callee) {
-                return holds.get(&Register::XMM2).copied();
+        if flow::calls(&step) {
+            if matches!(step.op, Op::Call(callee) if callees.contains(&callee)) {
+                return holds.get(&args[0]).copied();
             }
-            // Only `xmm6` and up live through a call.
-            holds.retain(|&reg, _| reg as u32 >= Register::XMM6 as u32);
+            // Only Win64's `xmm6` and up live through a call.
+            holds.retain(|&reg, _| win64 && reg as u32 >= Register::XMM6 as u32);
             continue;
         }
         let Some(insn) = x86(ix, &step) else {
             continue;
         };
-        if !insn.op0_register().is_xmm() {
-            continue;
-        }
-        let source = (insn.mnemonic() == Mnemonic::Movaps && insn.op1_register().is_xmm())
-            .then(|| holds.get(&insn.op1_register()).copied())
-            .flatten();
-        match source {
-            Some(arg) => holds.insert(insn.op0_register(), arg),
-            None => holds.remove(&insn.op0_register()),
+        let slot = |insn: &iced_x86::Instruction| {
+            (insn.memory_base() == Register::RSP && insn.memory_index() == Register::None)
+                .then(|| insn.memory_displacement64().cast_signed() - depth)
         };
+        if insn.op0_register().is_xmm() {
+            let moves = matches!(insn.mnemonic(), Mnemonic::Movaps | Mnemonic::Movss);
+            let source = if !moves || insn.op_count() != 2 {
+                None
+            } else if insn.op1_register().is_xmm() {
+                holds.get(&insn.op1_register()).copied()
+            } else {
+                slot(&insn).and_then(|at| slots.get(&at).copied())
+            };
+            match source {
+                Some(arg) => holds.insert(insn.op0_register(), arg),
+                None => holds.remove(&insn.op0_register()),
+            };
+        } else if insn.op0_kind() == OpKind::Memory
+            && let Some(at) = slot(&insn)
+        {
+            let end = at + i64::try_from(insn.memory_size().size()).unwrap_or(i64::MAX / 2);
+            slots.retain(|&held, _| held + 4 <= at || end <= held);
+            if insn.mnemonic() == Mnemonic::Movss
+                && let Some(&arg) = holds.get(&insn.op1_register())
+            {
+                slots.insert(at, arg);
+            }
+        }
+        depth -= i64::from(insn.stack_pointer_increment());
+        if insn.op0_register() == Register::RSP
+            && matches!(
+                insn.op1_kind(),
+                OpKind::Immediate8to64 | OpKind::Immediate32to64
+            )
+        {
+            let by = insn.immediate(1).cast_signed();
+            match insn.mnemonic() {
+                Mnemonic::Sub => depth += by,
+                Mnemonic::Add => depth -= by,
+                _ => {}
+            }
+        }
     }
     None
 }
@@ -288,7 +339,7 @@ fn before_call(render: &Func<'_>, callees: &[usize]) -> Found<Vec<crate::index::
     Ok(steps[call.saturating_sub(BACK)..call].to_vec())
 }
 
-/// The base and displacement of the last `movss` from memory into `xmm` in `window`.
+/// The base and displacement of the last `movss` or `movd` from memory into `xmm` in `window`.
 fn float_read(
     ix: &Index<'_>,
     window: &[crate::index::Step],
@@ -296,7 +347,9 @@ fn float_read(
 ) -> Option<(Register, u64)> {
     window.iter().rev().find_map(|step| {
         let insn = x86(ix, step)?;
-        (insn.mnemonic() == Mnemonic::Movss && insn.op0_register() == xmm)
+        (matches!(insn.mnemonic(), Mnemonic::Movss | Mnemonic::Movd)
+            && insn.op0_register() == xmm
+            && insn.op1_kind() == OpKind::Memory)
             .then(|| (insn.memory_base(), insn.memory_displacement64()))
     })
 }
@@ -573,46 +626,55 @@ pub fn voice_user_row(ix: &Index<'_>) -> Found<usize> {
 /// argument first, leaving the fifth's load and its first read some 50 instructions in.
 fn fifth_arg_read(ix: &Index<'_>, func: usize) -> Found<usize> {
     const HEAD: usize = 96;
-    const ARG5: i64 = 0x28;
+    // System V passes the fifth argument in a register (`r8`; Linux 2.0.101989 copies it to `r12`).
+    if let Some(arg) = ix.isa.arg(4) {
+        return register_arg_read(ix.isa, &ix.func(func)?.head(HEAD), arg).ok_or_else(|| {
+            "no read through the fifth argument's register in the voice user row's head".to_owned()
+        });
+    }
     let code = ix
         .image
         .read(func, 0x400)
         .ok_or("the voice user row is not readable")?;
-    let mut decoder = Decoder::with_ip(64, code, func as u64, DecoderOptions::NONE);
-    let (mut pushed, mut sub, mut rbp_from_rsp) = (0_i64, 0_i64, None);
+    let head = Decoder::with_ip(64, code, func as u64, DecoderOptions::NONE)
+        .into_iter()
+        .take(HEAD)
+        .collect::<Vec<_>>();
+    let slot = super::voice::stack_slot(&head, super::voice::ARG5);
     let mut arg = None;
-    for _ in 0..HEAD {
-        let insn = decoder.decode();
-        match insn.mnemonic() {
-            Mnemonic::Push => pushed += 8,
-            Mnemonic::Sub if insn.op0_register() == Register::RSP => {
-                sub = insn.immediate(1) as i64;
-            }
-            Mnemonic::Lea
-                if insn.op0_register() == Register::RBP && insn.memory_base() == Register::RSP =>
-            {
-                rbp_from_rsp = Some(insn.memory_displacement64() as i64);
-            }
-            Mnemonic::Mov
-                if insn.memory_base() == Register::RBP
-                    && insn.op0_register().is_gpr64()
-                    && rbp_from_rsp.is_some_and(|m| {
-                        insn.memory_displacement64() as i64 + m - sub - pushed == ARG5
-                    }) =>
-            {
-                arg = Some(insn.op0_register());
-            }
-            Mnemonic::Mov
-                if arg.is_some_and(|reg| insn.memory_base() == reg)
-                    && insn.op0_register().is_gpr64() =>
-            {
-                return usize::try_from(insn.memory_displacement64())
-                    .map_err(|_| "a negative offset".to_owned());
-            }
-            _ => {}
+    for insn in head.iter().filter(|insn| insn.mnemonic() == Mnemonic::Mov) {
+        if insn.memory_base() == Register::RBP
+            && insn.op0_register().is_gpr64()
+            && Some(insn.memory_displacement64() as i64) == slot
+        {
+            arg = Some(insn.op0_register());
+        } else if arg.is_some_and(|reg| insn.memory_base() == reg) && insn.op0_register().is_gpr64()
+        {
+            return usize::try_from(insn.memory_displacement64())
+                .map_err(|_| "a negative offset".to_owned());
         }
     }
     Err("no read through the fifth argument in the voice user row's head".to_owned())
+}
+
+/// The offset of the first 8-byte read in `steps` (a function's head) through a register holding
+/// what `arg` held on entry, copies and spills followed.
+fn register_arg_read(isa: Isa, steps: &[Step], arg: u8) -> Option<usize> {
+    let mut read = None;
+    flow::follow(isa, steps, arg, |step, holds| {
+        if let Op::Load {
+            base,
+            offset,
+            size: 8,
+            ..
+        } = step.op
+            && read.is_none()
+            && holds(base)
+        {
+            read = Some(offset);
+        }
+    });
+    usize::try_from(read?).ok()
 }
 
 /// What Lunacord Phoenix's message header decorations need on a build whose headers are UI nodes
@@ -667,9 +729,13 @@ pub fn header_nodes(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<Heade
             "neither the header's text functions nor its name colour were found".to_owned(),
         );
     }
+    // Where the pieces go: on the name's own line where that call is found, else after the call
+    // the header's own locator names.
+    let sites = locate::header::name_line(ix, &header)
+        .unwrap_or_else(|_| header.sites.iter().map(|site| site.site).collect());
     Ok(HeaderNodes {
         timestamp_text: locate::header::timestamp_text(ix, &header).ok().map(rva),
-        sites: header.sites.iter().map(|site| rva(site.site)).collect(),
+        sites: sites.into_iter().map(rva).collect(),
         child_node: rva(header.child_node),
         text,
         name_color,
@@ -697,6 +763,10 @@ pub struct MemberNodes {
     pub text_color: usize,
     /// `push_text(node, &SmolStr) -> node`.
     pub push_text: usize,
+    /// `style_mut(&mut node)`, the node's `StyleRefinement`: what lets a staff tag give way
+    /// before the name. `None` leaves the tag as wide as its text.
+    #[serde(default)]
+    pub style: Option<usize>,
     /// The message header's node SVG leaf (`new` and `push` as RVAs): the client's bundled
     /// icons as nodes. `None` leaves the platform marks as text glyphs.
     pub svg: Option<locate::header::NodeSvg>,
@@ -725,6 +795,7 @@ pub fn member_nodes(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<Membe
         node_new: rva(text.new),
         text_color: rva(text.color),
         push_text: rva(text.push),
+        style: locate::header::node_style(ix, &text).ok().map(rva),
         svg: header.svg.ok().map(|svg| locate::header::NodeSvg {
             new: rva(svg.new),
             push: rva(svg.push),
@@ -754,22 +825,176 @@ pub struct DmName {
 /// [`DmName`] where the DM row hands its frame to an island (Win64): the row's `Div::child` call
 /// takes three arguments, so the fourth register is free for the frame. Other builds miss.
 pub fn dm_name(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<DmName> {
-    if ix.isa != (crate::index::Isa::X86_64 { win64: true }) {
-        return Err("the DM name hook is Windows x86-64 only".to_owned());
-    }
+    // The detour gets the caller's frame behind the call's own three arguments: the fourth register
+    // of the build's convention.
+    let handed = match ix.isa {
+        Isa::X86_64 { win64: true } => Register::R9,
+        Isa::X86_64 { win64: false } => Register::RCX,
+        _ => return Err("the DM name hook is x86-64 only".to_owned()),
+    };
     let row = locate::rows::dm_row(ix)?;
     let locate::rows::Recipient::Frame(frame) = row.recipient else {
         return Err("the DM row's recipient is not in its frame".to_owned());
     };
+    if frame == locate::Frame::Stack && !same_stack(ix, row.func, row.site, row.user)? {
+        return Err(
+            "the DM row's stack pointer moved between the recipient and the call".to_owned(),
+        );
+    }
     let children = locate::gpui::gpui(ix)
         .and_then(|gpui| locate::gpui_layout::gpui_layouts(ix, &gpui))?
         .div
         .children;
     Ok(DmName {
         site: rva(row.site),
-        island: frame.island(Register::R9),
+        island: frame.island(handed),
         some: row.some,
         user: row.user,
         children,
     })
+}
+
+/// Whether the stack pointer at the call at `site` is where it was when the row wrote its
+/// recipient to `[rsp + user]`: the slots are read from the call's stack pointer.
+fn same_stack(ix: &Index<'_>, func: usize, site: usize, user: usize) -> Found<bool> {
+    let steps = ix.func(func)?.flat_steps();
+    let regs = locate::regs_of(ix, &steps);
+    let sp = ix.isa.sp();
+    let level = |at: usize| match regs[at][usize::from(sp)] {
+        flow::Val::Stack(level) => Some(level),
+        _ => None,
+    };
+    let call = steps
+        .iter()
+        .position(|step| step.at == site)
+        .and_then(level)
+        .ok_or("the DM row's stack pointer at the call is not known")?;
+    let mut stores = steps.iter().enumerate().filter(|(_, step)| {
+        matches!(step.op, Op::Store { base, offset, size: 8, .. }
+            if base == sp && usize::try_from(offset) == Ok(user))
+    });
+    Ok(stores.any(|(at, _)| level(at) == Some(call)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        image::Format,
+        index::{
+            op,
+            test_image::{BASE, image},
+        },
+    };
+
+    /// The fifth argument's first read in the System V function `code`.
+    fn sysv_read(code: &[u8]) -> Option<usize> {
+        let isa = Isa::X86_64 { win64: false };
+        let img = image(Format::Elf, code.to_vec());
+        let steps = op::decode(&img, isa, BASE, BASE + code.len());
+        register_arg_read(isa, &steps, isa.arg(4)?)
+    }
+
+    #[test]
+    fn a_system_v_voice_row_reads_its_user_through_a_copy_of_r8() {
+        // mov r12, r8; call +0; mov r8, [rax + 0x30]; mov rcx, [r8 + 0x10]; mov rax, [r12 + 0x48]
+        let row = [
+            0x4d, 0x89, 0xc4, 0xe8, 0, 0, 0, 0, 0x4c, 0x8b, 0x40, 0x30, 0x49, 0x8b, 0x48, 0x10,
+            0x49, 0x8b, 0x44, 0x24, 0x48,
+        ];
+        assert_eq!(sysv_read(&row), Some(0x48));
+        // Without the copy the call loses the argument, and `r8` is another value by its read.
+        assert_eq!(sysv_read(&row[3..16]), None);
+    }
+
+    /// `read` over the function `code` at [`BASE`], in an image where [`CALLEE`] is the next one.
+    fn function<T>(win64: bool, code: &[u8], read: impl Fn(&Index<'_>, &Func<'_>) -> T) -> T {
+        let mut bytes = code.to_vec();
+        bytes.resize(CALLEE - BASE, 0xCC);
+        bytes.extend([0xC3; 16]);
+        // The list of function starts: `BASE`, then the callee.
+        let list = BASE + bytes.len();
+        bytes.extend([1, 0x80, 0x01]);
+        let mut img = image(Format::MachO, bytes);
+        img.function_starts = Some(crate::image::FunctionStarts::new(list, 3, BASE - 1));
+        let ix = Index::new(&img, Isa::X86_64 { win64 });
+        let func = ix.func(BASE).unwrap();
+        read(&ix, &func)
+    }
+
+    const CALLEE: usize = BASE + 0x80;
+
+    /// `call CALLEE` as the `at`th byte of the function.
+    fn call(at: usize) -> [u8; 5] {
+        let rel = i32::try_from(CALLEE - (BASE + at + 5))
+            .unwrap()
+            .to_le_bytes();
+        [0xE8, rel[0], rel[1], rel[2], rel[3]]
+    }
+
+    const SYSV: [Register; 2] = [Register::XMM0, Register::XMM1];
+    const WIN64: [Register; 2] = [Register::XMM2, Register::XMM3];
+
+    #[test]
+    fn a_system_v_float_is_followed_through_its_spill() {
+        // sub rsp, 18h; movss [rsp+10h], xmm1; movss [rsp+0Ch], xmm0; push rax;
+        // movss xmm0, [rsp+18h]; call CALLEE: the slot of `xmm1`, one push further off.
+        let mut code = vec![0x48, 0x83, 0xEC, 0x18];
+        code.extend([0xF3, 0x0F, 0x11, 0x4C, 0x24, 0x10]);
+        code.extend([0xF3, 0x0F, 0x11, 0x44, 0x24, 0x0C, 0x50]);
+        code.extend([0xF3, 0x0F, 0x10, 0x44, 0x24, 0x18]);
+        code.extend(call(code.len()));
+        code.push(0xC3);
+        let handed = |code: &[u8]| {
+            function(false, code, |ix, func| {
+                float_handed(ix, func, &[CALLEE], SYSV)
+            })
+        };
+        assert_eq!(handed(&code), Some(Register::XMM1));
+        // mov [rsp+10h], eax; movss xmm0, [rsp+10h]: the slot holds something else.
+        let mut lost = code[..16].to_vec();
+        lost.extend([0x89, 0x44, 0x24, 0x10]);
+        lost.extend([0xF3, 0x0F, 0x10, 0x44, 0x24, 0x10]);
+        lost.extend(call(lost.len()));
+        lost.push(0xC3);
+        assert_eq!(handed(&lost), None);
+    }
+
+    #[test]
+    fn a_win64_float_is_followed_through_a_register_a_call_keeps() {
+        let through = |save: [u8; 4], back: [u8; 4], win64: bool, args| {
+            let mut code = save.to_vec();
+            // `call rax`: another call than the one looked for.
+            code.extend([0xFF, 0xD0]);
+            code.extend(back);
+            code.extend(call(code.len()));
+            code.push(0xC3);
+            function(win64, &code, |ix, func| {
+                float_handed(ix, func, &[CALLEE], args)
+            })
+        };
+        // movaps xmm6, xmm3 / movaps xmm2, xmm6.
+        let (save, back) = ([0x0F, 0x28, 0xF3, 0x90], [0x0F, 0x28, 0xD6, 0x90]);
+        assert_eq!(through(save, back, true, WIN64), Some(Register::XMM3));
+        // movaps xmm6, xmm1 / movaps xmm0, xmm6: System V keeps no xmm register.
+        let (save, back) = ([0x0F, 0x28, 0xF1, 0x90], [0x0F, 0x28, 0xC6, 0x90]);
+        assert_eq!(through(save, back, false, SYSV), None);
+    }
+
+    #[test]
+    fn a_system_v_frame_is_read_where_the_stack_pointer_has_not_moved() {
+        // sub rsp, 20h; mov [rsp+8], rcx; call CALLEE, with or without a push before the call.
+        let build = |push: bool| {
+            let mut code = vec![0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0x4C, 0x24, 0x08];
+            if push {
+                code.push(0x50);
+            }
+            let site = BASE + code.len();
+            code.extend(call(code.len()));
+            code.push(0xC3);
+            function(false, &code, |ix, _| same_stack(ix, BASE, site, 8))
+        };
+        assert_eq!(build(false), Ok(true));
+        assert_eq!(build(true), Ok(false));
+    }
 }

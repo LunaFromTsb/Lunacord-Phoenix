@@ -85,6 +85,8 @@ pub fn localize(mut cmd: Command, l: &Localizer) -> Command {
                         a.help(l.t("cli-arg-transport"))
                     } else if id == "gate_only" {
                         a.help(l.t("cli-arg-gate-only"))
+                    } else if id == "safe" {
+                        a.help(l.t("cli-arg-safe"))
                     } else if id == "full" {
                         a.help(l.t("cli-arg-full"))
                     } else if id == "release" {
@@ -141,7 +143,14 @@ fn nested(
                     }
                 });
             }
-            c
+            nested(
+                c,
+                &format!("{parent}-{child}"),
+                l,
+                template,
+                opts,
+                args_heading,
+            )
         });
     }
     cmd

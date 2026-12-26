@@ -26,6 +26,7 @@ impl Oneko {
             env!("CARGO_PKG_VERSION"),
             "cat follow mouse (real)",
         );
+        m.layers = vec![lunacord_core::Layer::Ui];
         m.authors = vec!["LunaRBX".into()];
         m.vencord = Some("oneko".into());
         Oneko { manifest: m }

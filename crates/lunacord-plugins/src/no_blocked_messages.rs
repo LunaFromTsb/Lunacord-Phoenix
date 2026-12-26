@@ -26,19 +26,26 @@
 //!
 //! Vencord's `ignoreMessages` has no separate switch here: dropping the live message is always on.
 
+use lunacord_core::route::{is_history, lists_messages};
 use lunacord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 /// Relationship type of a blocked user.
-const BLOCKED: i64 = 2;
+pub(crate) const BLOCKED: i64 = 2;
 
-/// `blocked`/`ignored` plus the two settings this plugin's own history filter needs, cached here
+/// Whom one account blocks and ignores.
+#[derive(Default)]
+struct Lists {
+    blocked: HashSet<u64>,
+    ignored: HashSet<u64>,
+}
+
+/// Each account's `blocked`/`ignored` plus the two settings this plugin's own history filter needs, cached here
 /// (updated from `Host::setting` only while this plugin's own events run) so `block_keywords`'s
 /// combined filter can read them too without a `Host` of its own ([`State::hides_in_history`]).
 pub(crate) struct State {
-    blocked: HashSet<u64>,
-    ignored: HashSet<u64>,
+    lists: HashMap<Option<u64>, Lists>,
     filter_history: bool,
     with_ignored: bool,
 }
@@ -46,8 +53,7 @@ pub(crate) struct State {
 impl Default for State {
     fn default() -> State {
         State {
-            blocked: HashSet::new(),
-            ignored: HashSet::new(),
+            lists: HashMap::new(),
             filter_history: false,
             with_ignored: true,
         }
@@ -95,16 +101,29 @@ impl NoBlockedMessages {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Reads the settings the history filter uses; what [`NoBlockedMessages::combined_hide`]
+    /// needs: the signed-in user, and whether `block_keywords` runs.
+    fn look(&self, host: &dyn Host) -> (Option<u64>, bool) {
+        let mut st = self.lock();
+        st.filter_history = filter_history(host);
+        st.with_ignored = with_ignored(host);
+        drop(st);
+        let other = crate::history::runs(host, crate::block_keywords::PLUGIN_ID);
+        (host.self_id(), other)
+    }
+
     /// Whether `message` is hidden from history by this plugin or by `block_keywords` (the other
     /// history-filtering plugin): both run on the same event, in some order, and only cover each
     /// other's criteria when combined like this — otherwise a short page from one stops the
     /// other's `history::refill` too early, and a user or keyword match the other plugin hides
     /// reappears in the extra pages it fetches (follow-up of PR #295, ruling 2026-12-05).
-    fn combined_hide(&self, message: &Val, me: Option<u64>) -> bool {
+    /// `other` is whether that plugin runs ([`crate::history::runs`]): its keywords stay in memory
+    /// after it is switched off.
+    fn combined_hide(&self, message: &Val, me: Option<u64>, other: bool) -> bool {
         let own = self
             .lock()
-            .hides_in_history(message.id_at(&["author", "id"]));
-        own || {
+            .hides_in_history(me, message.id_at(&["author", "id"]));
+        own || other && {
             let mut bk = self
                 .block_keywords
                 .lock()
@@ -132,20 +151,14 @@ fn dispatch_matches(name: &str) -> bool {
     )
 }
 
-/// `GET /channels/{id}/messages`: message history.
-fn is_history(method: &str, route: &str) -> bool {
-    let seg: Vec<&str> = route.trim_matches('/').split('/').collect();
-    method == "GET" && matches!(seg.as_slice(), ["channels", _, "messages"])
-}
-
 /// The user a relationship entry is about: `id`, else `user_id`, else `user.id`.
-fn relationship_user(r: &Val) -> Option<u64> {
+pub(crate) fn relationship_user(r: &Val) -> Option<u64> {
     r.id_at(&["id"])
         .or_else(|| r.id_at(&["user_id"]))
         .or_else(|| r.id_at(&["user", "id"]))
 }
 
-impl State {
+impl Lists {
     fn set(&mut self, r: &Val) {
         let Some(id) = relationship_user(r) else {
             return;
@@ -168,33 +181,41 @@ impl State {
             self.ignored.remove(&id);
         }
     }
+}
 
-    fn track(&mut self, name: &str, d: &Val) {
+impl State {
+    /// `account` is the one the event came for.
+    fn track(&mut self, name: &str, d: &Val, account: Option<u64>) {
         match name {
             "READY" => {
-                self.blocked.clear();
-                self.ignored.clear();
+                let account = d.id_at(&["user", "id"]).or(account);
+                let lists = self.lists.entry(account).or_default();
+                *lists = Lists::default();
                 for r in d.get("relationships").map(Val::as_list).unwrap_or_default() {
-                    self.set(r);
+                    lists.set(r);
                 }
             }
-            "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => self.set(d),
-            "RELATIONSHIP_REMOVE" => self.remove(d),
+            "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => {
+                self.lists.entry(account).or_default().set(d)
+            }
+            "RELATIONSHIP_REMOVE" => self.lists.entry(account).or_default().remove(d),
             _ => {}
         }
     }
 
-    fn hides(&self, author: Option<u64>, with_ignored: bool) -> bool {
-        author.is_some_and(|a| {
-            self.blocked.contains(&a) || (with_ignored && self.ignored.contains(&a))
-        })
+    /// Whether `account` does not want to see `author`.
+    fn hides(&self, account: Option<u64>, author: Option<u64>, with_ignored: bool) -> bool {
+        let (Some(author), Some(lists)) = (author, self.lists.get(&account)) else {
+            return false;
+        };
+        lists.blocked.contains(&author) || (with_ignored && lists.ignored.contains(&author))
     }
 
     /// [`State::hides`] with this plugin's own cached settings; `false` for everyone while
     /// `filter_history` is off, so `block_keywords`'s combined filter sees nothing from a
     /// disabled or history-untouched NoBlockedMessages.
-    pub(crate) fn hides_in_history(&self, author: Option<u64>) -> bool {
-        self.filter_history && self.hides(author, self.with_ignored)
+    pub(crate) fn hides_in_history(&self, account: Option<u64>, author: Option<u64>) -> bool {
+        self.filter_history && self.hides(account, author, self.with_ignored)
     }
 }
 
@@ -218,13 +239,32 @@ impl Plugin for NoBlockedMessages {
     fn wants(&self, event: &EventKind) -> bool {
         match event {
             EventKind::Dispatch { name } => dispatch_matches(name),
-            EventKind::RestResponse { method, route } => is_history(method, route),
+            EventKind::RestResponse { method, route } => lists_messages(method, route),
             _ => false,
         }
     }
 
     fn wants_gateway(&self) -> bool {
         true
+    }
+
+    fn waits(&self, host: &mut dyn Host, event: &Event<'_>) -> bool {
+        let Event::RestResponse {
+            method,
+            route,
+            body,
+            ..
+        } = event
+        else {
+            return false;
+        };
+        if !is_history(method, route) {
+            return false;
+        }
+        let (me, other) = self.look(host);
+        let page = body.as_list();
+        let kept = page.iter().filter(|m| !self.combined_hide(m, me, other));
+        crate::history::is_short(host.request_query().as_deref(), page.len(), kept.count())
     }
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
@@ -236,14 +276,18 @@ impl Plugin for NoBlockedMessages {
                 let mut st = self.lock();
                 match name {
                     "MESSAGE_CREATE" | "MESSAGE_UPDATE" => {
-                        if st.hides(d.id_at(&["author", "id"]), with_ignored(host)) {
+                        if st.hides(
+                            host.self_id(),
+                            d.id_at(&["author", "id"]),
+                            with_ignored(host),
+                        ) {
                             Verdict::Drop
                         } else {
                             Verdict::Pass
                         }
                     }
                     _ => {
-                        st.track(name, d);
+                        st.track(name, d, host.self_id());
                         Verdict::Pass
                     }
                 }
@@ -253,26 +297,21 @@ impl Plugin for NoBlockedMessages {
                 route,
                 body,
                 ..
-            } if is_history(method, route) => {
-                {
-                    let mut st = self.lock();
-                    st.filter_history = filter_history(host);
-                    st.with_ignored = with_ignored(host);
-                }
-                let me = host.self_id();
+            } if lists_messages(method, route) => {
+                let (me, other) = self.look(host);
                 let Some(list) = body.as_list_mut() else {
                     return Verdict::Pass;
                 };
                 let kept: Vec<Val> = list
                     .iter()
-                    .filter(|m| !self.combined_hide(m, me))
+                    .filter(|m| !self.combined_hide(m, me, other))
                     .cloned()
                     .collect();
                 if kept.len() == list.len() {
                     return Verdict::Pass;
                 }
                 let query = host.request_query();
-                let mut hide = |m: &Val| self.combined_hide(m, me);
+                let mut hide = |m: &Val| self.combined_hide(m, me, other);
                 *list =
                     crate::history::refill(host, route, query.as_deref(), list, kept, &mut hide);
                 Verdict::Changed
@@ -371,8 +410,8 @@ mod tests {
         );
         {
             let st = p.state.lock().unwrap();
-            assert!(st.blocked.contains(&10) && !st.blocked.contains(&11));
-            assert!(st.ignored.contains(&12));
+            assert!(st.hides(None, Some(10), false) && !st.hides(None, Some(11), true));
+            assert!(st.hides(None, Some(12), true) && !st.hides(None, Some(12), false));
         }
         let mut add = j(r#"{"d":{"id":"11","type":2}}"#);
         p.on_event(
@@ -383,7 +422,7 @@ mod tests {
                 extra: &mut Vec::new(),
             },
         );
-        assert!(p.state.lock().unwrap().blocked.contains(&11));
+        assert!(p.state.lock().unwrap().hides(None, Some(11), false));
         let mut rm = j(r#"{"d":{"id":"10","type":2}}"#);
         p.on_event(
             &mut h,
@@ -393,7 +432,40 @@ mod tests {
                 extra: &mut Vec::new(),
             },
         );
-        assert!(!p.state.lock().unwrap().blocked.contains(&10));
+        assert!(!p.state.lock().unwrap().hides(None, Some(10), false));
+    }
+
+    /// Two accounts are signed in: each hides whom it blocked itself, also after the other one
+    /// signed in.
+    #[test]
+    fn each_account_has_its_own_blocked_people() {
+        let p = NoBlockedMessages::new();
+        let mut h = crate::testutil::Rec::default();
+        let mut send = |me: u64, frame: &str| {
+            h.self_id = Some(me);
+            let mut payload = j(frame);
+            let name = payload.str_at(&["t"]).unwrap().to_string();
+            p.on_event(
+                &mut h,
+                Event::Dispatch {
+                    name: &name,
+                    payload: &mut payload,
+                    extra: &mut Vec::new(),
+                },
+            )
+        };
+        for (me, blocked) in [(1, 10), (2, 20)] {
+            send(
+                me,
+                &format!(
+                    r#"{{"t":"READY","d":{{"user":{{"id":"{me}"}},"relationships":[{{"id":"{blocked}","type":2}}]}}}}"#
+                ),
+            );
+        }
+        assert_eq!(send(1, &msg("MESSAGE_CREATE", "10")), Verdict::Drop);
+        assert_eq!(send(1, &msg("MESSAGE_CREATE", "20")), Verdict::Pass);
+        assert_eq!(send(2, &msg("MESSAGE_CREATE", "20")), Verdict::Drop);
+        assert_eq!(send(2, &msg("MESSAGE_CREATE", "10")), Verdict::Pass);
     }
 
     #[test]
@@ -539,6 +611,42 @@ mod tests {
             "fetched the extra page twice: {:?}",
             h.rest_calls
         );
+    }
+
+    #[test]
+    fn one_switched_off_no_longer_filters_through_the_other() {
+        use crate::block_keywords::{BlockKeywords, PLUGIN_ID as KEYWORDS};
+        use crate::testutil::Rec;
+        const BLOCKED: &str = "no_blocked_messages";
+        let nb_state = Arc::<Mutex<State>>::default();
+        let bk_state = Arc::<Mutex<crate::block_keywords::State>>::default();
+        let chain = Chain::new(vec![
+            Box::new(NoBlockedMessages::with_store(
+                nb_state.clone(),
+                bk_state.clone(),
+            )),
+            Box::new(BlockKeywords::with_store(bk_state, nb_state)),
+        ]);
+        let mut h = Rec::default()
+            .with("filter_history", Val::Bool(true))
+            .with("blockedWords", Val::Str("spam".into()));
+        h.self_id = Some(999);
+        let shown = |h: &mut Rec| {
+            let mut page = j(r#"[{"id":"3","author":{"id":"10"},"content":"a"},
+                {"id":"2","author":{"id":"11"},"content":"spam"},
+                {"id":"1","author":{"id":"11"},"content":"b"}]"#);
+            chain.rest_response(h, "GET", "/channels/9/messages", 200, &mut page);
+            let ids = page.as_list().iter().filter_map(|m| m.id_at(&["id"]));
+            ids.collect::<Vec<_>>()
+        };
+        // Both on: both filters are in memory.
+        dispatch(&chain, &mut h, READY);
+        assert_eq!(shown(&mut h), [1]);
+        for (off, on, left) in [(KEYWORDS, BLOCKED, [2, 1]), (BLOCKED, KEYWORDS, [3, 1])] {
+            chain.set_enabled([on.to_string()]);
+            h.plugins = HashMap::from([(off.to_string(), false), (on.to_string(), true)]);
+            assert_eq!(shown(&mut h), left, "{off} is off");
+        }
     }
 
     #[test]

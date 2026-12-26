@@ -24,6 +24,8 @@ pub const MAX_PENDING: usize = 64;
 struct Timer {
     plugin: String,
     tag: String,
+    /// The account whose click or request set it.
+    account: Option<u64>,
     due: Instant,
     /// Order of scheduling, so timers due at the same instant fire in the order they were set.
     seq: u64,
@@ -54,6 +56,18 @@ impl Timers {
         tag: &str,
         now: Instant,
     ) -> Result<(), String> {
+        self.schedule_as(None, plugin, after_ms, tag, now)
+    }
+
+    /// [`Timers::schedule`] for something the user did as `account`: the timer fires as it.
+    pub fn schedule_as(
+        &self,
+        account: Option<u64>,
+        plugin: &str,
+        after_ms: u64,
+        tag: &str,
+        now: Instant,
+    ) -> Result<(), String> {
         if plugin.is_empty() {
             return Err("no plugin is running".into());
         }
@@ -75,6 +89,7 @@ impl Timers {
         p.timers.push(Timer {
             plugin: plugin.to_string(),
             tag: tag.to_string(),
+            account,
             due: now + delay,
             seq,
         });
@@ -95,6 +110,32 @@ impl Timers {
         }
     }
 
+    /// What the pending timers of `plugin` whose tag begins with `tag` wait for has happened: those
+    /// due later than `by` are due then.
+    pub fn hasten(&self, plugin: &str, tag: &str, by: Instant) {
+        let mut p = self.pending.lock().unwrap();
+        let mine = |t: &&mut Timer| t.plugin == plugin && t.tag.starts_with(tag) && t.due > by;
+        let mut changed = false;
+        for timer in p.timers.iter_mut().filter(mine) {
+            timer.due = by;
+            changed = true;
+        }
+        drop(p);
+        if changed {
+            self.wake.notify_one();
+        }
+    }
+
+    /// Drop every pending timer of `plugin` (its package was removed).
+    pub fn forget(&self, plugin: &str) {
+        self.pending
+            .lock()
+            .unwrap()
+            .timers
+            .retain(|t| t.plugin != plugin);
+        self.wake.notify_one();
+    }
+
     /// How many timers `plugin` has pending.
     pub fn pending(&self, plugin: &str) -> usize {
         let p = self.pending.lock().unwrap();
@@ -107,21 +148,44 @@ impl Timers {
         self.wake.notified()
     }
 
-    /// When the earliest timer is due.
-    pub fn next_due(&self) -> Option<Instant> {
-        let p = self.pending.lock().unwrap();
-        p.timers.iter().map(|t| t.due).min()
+    /// Has the driver look again, as a change of the timers does.
+    pub fn wake(&self) {
+        self.wake.notify_one();
     }
 
-    /// Remove and return the timers due at `now` as `(plugin, tag)`, earliest first.
-    pub fn take_due(&self, now: Instant) -> Vec<(String, String)> {
+    /// When the earliest timer is due.
+    pub fn next_due(&self) -> Option<Instant> {
+        self.next_due_of(|_, _| true)
+    }
+
+    /// [`Timers::next_due`] among the timers (plugin, tag) `of` says yes to.
+    pub fn next_due_of(&self, of: impl Fn(&str, &str) -> bool) -> Option<Instant> {
+        let p = self.pending.lock().unwrap();
+        let timers = p.timers.iter().filter(|t| of(&t.plugin, &t.tag));
+        timers.map(|t| t.due).min()
+    }
+
+    /// Remove and return the timers due at `now`, earliest first: the account it was set as, the
+    /// plugin and the tag, what [`Engine::fire_timer_as`](crate::Engine::fire_timer_as) takes.
+    pub fn take_due(&self, now: Instant) -> Vec<(Option<u64>, String, String)> {
+        self.take_due_of(now, |_, _| true)
+    }
+
+    /// [`Timers::take_due`] for the timers (plugin, tag) `of` says yes to; the others stay pending.
+    pub fn take_due_of(
+        &self,
+        now: Instant,
+        of: impl Fn(&str, &str) -> bool,
+    ) -> Vec<(Option<u64>, String, String)> {
         let mut p = self.pending.lock().unwrap();
         let (mut due, rest): (Vec<Timer>, Vec<Timer>) = std::mem::take(&mut p.timers)
             .into_iter()
-            .partition(|t| t.due <= now);
+            .partition(|t| t.due <= now && of(&t.plugin, &t.tag));
         p.timers = rest;
         due.sort_by_key(|t| (t.due, t.seq));
-        due.into_iter().map(|t| (t.plugin, t.tag)).collect()
+        due.into_iter()
+            .map(|t| (t.account, t.plugin, t.tag))
+            .collect()
     }
 }
 
@@ -165,13 +229,30 @@ mod tests {
         assert!(t.take_due(now + Duration::from_millis(49)).is_empty());
         assert_eq!(
             t.take_due(now + MIN_DELAY),
-            vec![("p".to_string(), "now".to_string())]
+            vec![(None, "p".to_string(), "now".to_string())]
         );
         let day = 24 * 60 * 60 * 1000;
         t.schedule("p", day, "a day", now).unwrap();
         let err = t.schedule("p", day + 1, "too far", now).unwrap_err();
         assert!(err.contains("24 h"), "{err}");
         t.schedule("p", u64::MAX, "x", now).unwrap_err();
+    }
+
+    #[test]
+    fn hastened_timers_come_sooner_never_later_and_as_their_account() {
+        let t = Timers::default();
+        let now = Instant::now();
+        t.schedule_as(Some(7), "p", 3000, "ask:7", now).unwrap();
+        t.schedule("p", 3000, "other", now).unwrap();
+        t.schedule("q", 3000, "ask:7", now).unwrap();
+        let soon = now + Duration::from_millis(300);
+        t.hasten("p", "ask:", soon);
+        t.hasten("p", "ask:", soon + Duration::from_secs(1));
+        assert_eq!(
+            t.take_due(soon),
+            vec![(Some(7), "p".to_string(), "ask:7".to_string())]
+        );
+        assert_eq!((t.pending("p"), t.pending("q")), (1, 1));
     }
 
     #[test]
@@ -190,9 +271,9 @@ mod tests {
         assert_eq!(
             fired,
             vec![
-                ("q".to_string(), "tick".to_string()),
-                ("p".to_string(), "mid".to_string()),
-                ("p".to_string(), "late".to_string()),
+                (None, "q".to_string(), "tick".to_string()),
+                (None, "p".to_string(), "mid".to_string()),
+                (None, "p".to_string(), "late".to_string()),
             ]
         );
         assert_eq!(t.next_due(), None);

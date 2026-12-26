@@ -46,6 +46,9 @@ pub struct Env {
     /// shortcuts, Discord's own settings, the system updater). Set by [`Env::system`] from the
     /// running executable; a field so tests inject it.
     pub portable: bool,
+    /// Where the loader inside Discord keeps its log and caches: `%LOCALAPPDATA%\Lunacord Phoenix` on
+    /// Windows (also the default folder of the program itself), else the data folder.
+    pub loader_dir: PathBuf,
 }
 
 impl Env {
@@ -63,9 +66,15 @@ impl Env {
 
     pub fn system() -> Result<Env> {
         let home = dirs::home_dir().context("cannot find the home folder")?;
+        let data_dir = lunacord_proxy::config::Paths::resolve().data;
+        let local = lunacord_core::portable::local_app_data().filter(|_| cfg!(windows));
         Ok(Env {
             os: Os::current(),
-            data_dir: lunacord_proxy::config::Paths::resolve().data,
+            loader_dir: local.map_or_else(
+                || data_dir.clone(),
+                |l| Path::new(&l).join("Lunacord Phoenix"),
+            ),
+            data_dir,
             config_home: dirs::config_dir().unwrap_or_else(|| home.join(".config")),
             proxy_exe: std::env::current_exe()
                 .context("cannot find the lunacord-phoenix binary")?,
@@ -90,6 +99,7 @@ pub trait System {
     fn is_trusted(&self, ca_pem: &Path) -> Result<bool>;
     /// Windows: set `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\<name>`.
     fn run_key_set(&self, name: &str, value: &str) -> Result<()>;
+    /// Windows: delete that value; one that is not there is `Ok`.
     fn run_key_delete(&self, name: &str) -> Result<()>;
     /// Windows: every string (`REG_SZ`) value of that Run key as (name, value). Values of other
     /// kinds are left out: they cannot be put back exactly the way a string can.
@@ -106,9 +116,21 @@ pub trait System {
     /// Linux: `systemctl --user enable --now <unit>`.
     fn systemd_enable(&self, unit: &str) -> Result<()>;
     fn systemd_disable(&self, unit: &str) -> Result<()>;
-    /// Stop the Lunacord proxy processes (`<exe> run` or `<exe> launch ...`) of the binaries in
+    /// Linux: `systemctl --user restart <unit>` (starts it when it does not run).
+    fn systemd_restart(&self, unit: &str) -> Result<()>;
+    /// Stop the Lunacord Phoenix proxy processes (`<exe> run` or `<exe> launch ...`) of the binaries in
     /// `exes`, except the calling process. Returns the process ids stopped; none running is `Ok([])`.
     fn stop_proxies(&self, exes: &[PathBuf]) -> Result<Vec<u32>>;
+    /// Windows: stop what reads Discord ahead of its next start ([`crate::warm`]): `warm-client` of
+    /// the binaries in `exes`, and of an update's copy in a setup's temporary folder.
+    fn stop_warming(&self, _exes: &[PathBuf]) -> Result<Vec<u32>> {
+        Ok(Vec::new())
+    }
+    /// Windows: take the flow service with its driver off ([`crate::flow`]; asks for administrator
+    /// rights when it is there). The folder that was removed.
+    fn remove_flow(&self) -> Result<Option<PathBuf>> {
+        Ok(None)
+    }
     /// Windows: create (or overwrite) the shortcut `lnk` that runs `target` with `args`.
     fn shortcut_create(
         &self,
@@ -125,18 +147,52 @@ pub trait System {
 /// The process ids in `listing` (lines of pid, a tab or space, command line) that run one of `exes` as a proxy:
 /// the command is `<exe> run` or `<exe> launch ...`, possibly after global options. `own` is skipped.
 pub fn select_proxy_pids(listing: &str, exes: &[PathBuf], os: Os, own: u32) -> Vec<u32> {
-    let norm = |s: &str| {
-        let s = s.trim().trim_matches('"').to_string();
-        if os == Os::Windows {
-            s.to_lowercase().replace('/', "\\")
-        } else {
-            s
-        }
+    let exes = normal_paths(exes, os);
+    let ours = |prog: &str| exes.iter().any(|e| e == prog);
+    select_pids(listing, &exes, ours, &["run", "launch"], os, own)
+}
+
+/// The process ids in `listing` that run `warm-client`: of one of `exes`, or of the copy of an
+/// update that a setup unpacked (`<temp>\ns….tmp\warm-lunacord-phoenix.exe`, `installer.nsi`).
+pub fn select_warming_pids(listing: &str, exes: &[PathBuf], temp: &Path, own: u32) -> Vec<u32> {
+    let os = Os::Windows;
+    let exes = normal_paths(exes, os);
+    let temp = normal_path(&temp.display().to_string(), os);
+    let unpacked = |prog: &str| {
+        prog.strip_prefix(temp.trim_end_matches('\\'))
+            .and_then(|p| p.strip_prefix("\\ns"))
+            .and_then(|p| p.strip_suffix(".tmp\\warm-lunacord-phoenix.exe"))
+            .is_some_and(|p| !p.contains('\\'))
     };
-    let exes: Vec<String> = exes
-        .iter()
-        .map(|e| norm(&e.display().to_string()))
-        .collect();
+    let ours = |prog: &str| exes.iter().any(|e| e == prog) || unpacked(prog);
+    select_pids(listing, &exes, ours, &["warm-client"], os, own)
+}
+
+fn normal_path(path: &str, os: Os) -> String {
+    let path = path.trim().trim_matches('"');
+    if os == Os::Windows {
+        path.to_lowercase().replace('/', "\\")
+    } else {
+        path.to_string()
+    }
+}
+
+fn normal_paths(paths: &[PathBuf], os: Os) -> Vec<String> {
+    let text = |p: &PathBuf| normal_path(&p.display().to_string(), os);
+    paths.iter().map(text).collect()
+}
+
+/// The process ids in `listing` whose program is `ours` (a quoted one, or one of `exes`) and whose
+/// first word after the global options is one of `commands`.
+fn select_pids(
+    listing: &str,
+    exes: &[String],
+    ours: impl Fn(&str) -> bool,
+    commands: &[&str],
+    os: Os,
+    own: u32,
+) -> Vec<u32> {
+    let norm = |s: &str| normal_path(s, os);
     let mut pids = Vec::new();
     for line in listing.lines() {
         let Some((pid, cmd)) = line.trim().split_once(|c: char| c.is_whitespace()) else {
@@ -159,7 +215,7 @@ pub fn select_proxy_pids(listing: &str, exes: &[PathBuf], os: Os, own: u32) -> V
                 None => continue,
             }
         };
-        if pid == own || !exes.contains(&prog) {
+        if pid == own || !ours(&prog) {
             continue;
         }
         let mut words = rest.split_whitespace();
@@ -168,7 +224,7 @@ pub fn select_proxy_pids(listing: &str, exes: &[PathBuf], os: Os, own: u32) -> V
             words.next();
             first = words.next();
         }
-        if matches!(first, Some("run" | "launch")) {
+        if first.is_some_and(|w| commands.contains(&w)) {
             pids.push(pid);
         }
     }
@@ -216,6 +272,17 @@ const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const APPROVED_KEY: &str =
     r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 
+/// Lists the `lunacord-phoenix.exe` processes (pid, tab, command line). In UTF-8: PowerShell prints in the
+/// console code page otherwise, and a user name with non-Latin letters in the path never matches.
+const LIST_PROXIES: &str = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; \
+    Get-CimInstance Win32_Process -Filter \"Name='lunacord-phoenix.exe'\" | \
+    ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }";
+
+/// [`LIST_PROXIES`] for what reads Discord ahead of its next start.
+const LIST_WARMING: &str = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; \
+    Get-CimInstance Win32_Process -Filter \"Name='lunacord-phoenix.exe' OR Name='warm-lunacord-phoenix.exe'\" | \
+    ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }";
+
 fn run(cmd: &mut Command) -> Result<()> {
     let what = format!("{cmd:?}");
     let out = cmd.output().with_context(|| format!("running {what}"))?;
@@ -226,6 +293,20 @@ fn run(cmd: &mut Command) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// `reg delete` fails for a value that is not there (the user or a cleaner took it out), which is
+/// what the caller wants. `deleted` stays an error while the value is there, and when the key
+/// cannot be read at all: then nobody knows.
+fn gone_is_deleted(
+    deleted: Result<()>,
+    value_there: impl Fn() -> bool,
+    key_readable: impl Fn() -> bool,
+) -> Result<()> {
+    match deleted {
+        Err(_) if !value_there() && key_readable() => Ok(()),
+        other => other,
+    }
 }
 
 /// Last line of defence of portable mode: [`RealSystem`] refuses to write the registry, a
@@ -267,7 +348,12 @@ impl System for RealSystem {
 
     fn run_key_delete(&self, name: &str) -> Result<()> {
         host_write_now("the Run key")?;
-        run(lunacord_proxy::process::command("reg").args(["delete", RUN_KEY, "/v", name, "/f"]))
+        let reg = |args: &[&str]| run(lunacord_proxy::process::command("reg").args(args));
+        gone_is_deleted(
+            reg(&["delete", RUN_KEY, "/v", name, "/f"]),
+            || reg(&["query", RUN_KEY, "/v", name]).is_ok(),
+            || reg(&["query", RUN_KEY]).is_ok(),
+        )
     }
 
     fn run_key_list(&self) -> Result<Vec<(String, String)>> {
@@ -364,6 +450,15 @@ impl System for RealSystem {
             .args(["--user", "disable", "--now", unit]))
     }
 
+    fn systemd_restart(&self, unit: &str) -> Result<()> {
+        host_write_now("systemd")?;
+        run(lunacord_proxy::process::command("systemctl").args(["--user", "restart", unit]))
+    }
+
+    fn remove_flow(&self) -> Result<Option<PathBuf>> {
+        crate::flow::remove()
+    }
+
     fn shortcut_create(
         &self,
         lnk: &Path,
@@ -392,14 +487,12 @@ impl System for RealSystem {
         let os = Os::current();
         let out = if os == Os::Windows {
             lunacord_proxy::process::command("powershell")
-                .args([
-                    "-NoProfile",
-                    "-Command",
-                    "Get-CimInstance Win32_Process -Filter \"Name='lunacord-phoenix.exe'\" |                      ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }",
-                ])
+                .args(["-NoProfile", "-Command", LIST_PROXIES])
                 .output()
         } else {
-            lunacord_proxy::process::command("ps").args(["-eo", "pid=,args="]).output()
+            lunacord_proxy::process::command("ps")
+                .args(["-eo", "pid=,args="])
+                .output()
         }
         .context("listing processes")?;
         let listing = String::from_utf8_lossy(&out.stdout);
@@ -417,6 +510,25 @@ impl System for RealSystem {
         }
         Ok(pids)
     }
+
+    fn stop_warming(&self, exes: &[PathBuf]) -> Result<Vec<u32>> {
+        if Os::current() != Os::Windows {
+            return Ok(Vec::new());
+        }
+        let out = lunacord_proxy::process::command("powershell")
+            .args(["-NoProfile", "-Command", LIST_WARMING])
+            .output()
+            .context("listing processes")?;
+        let listing = String::from_utf8_lossy(&out.stdout);
+        let mut pids =
+            select_warming_pids(&listing, exes, &std::env::temp_dir(), std::process::id());
+        // One that is through meanwhile cannot be ended, and need not be.
+        pids.retain(|pid| {
+            let mut end = lunacord_proxy::process::command("taskkill");
+            run(end.args(["/PID", &pid.to_string(), "/F"])).is_ok()
+        });
+        Ok(pids)
+    }
 }
 
 #[cfg(test)]
@@ -431,6 +543,8 @@ pub mod fake {
         pub fail_on: RefCell<Option<String>>,
         /// Process ids `stop_proxies` finds running (and stops).
         pub running: RefCell<Vec<u32>>,
+        /// Process ids `stop_warming` finds running (and stops).
+        pub warming: RefCell<Vec<u32>>,
         /// SHA-256 fingerprints of the certificates "in the store": `trust_ca` adds the one of the
         /// file it is given, `untrust_ca` empties the store, `is_trusted` looks one up.
         pub store: RefCell<Vec<String>>,
@@ -438,8 +552,12 @@ pub mod fake {
         pub check_fails: RefCell<bool>,
         /// The Run key "in the registry": `run_key_set` and `run_key_delete` change it.
         pub run_values: RefCell<Vec<(String, String)>>,
+        /// `systemctl` is not there.
+        pub no_systemd: RefCell<bool>,
         /// `StartupApproved\Run` "in the registry".
         pub approved: RefCell<Vec<(String, Vec<u8>)>>,
+        /// The flow service's folder, when it is "installed".
+        pub flow: RefCell<Option<PathBuf>>,
     }
 
     impl FakeSystem {
@@ -457,6 +575,12 @@ pub mod fake {
     }
 
     impl System for FakeSystem {
+        fn remove_flow(&self) -> Result<Option<PathBuf>> {
+            if self.flow.borrow().is_some() {
+                self.hit("remove_flow".into())?;
+            }
+            Ok(self.flow.borrow_mut().take())
+        }
         fn trust_ca(&self, ca_pem: &Path) -> Result<()> {
             self.hit(format!("trust_ca {}", ca_pem.display()))?;
             let fp = lunacord_proxy::trust::fingerprint(ca_pem)?;
@@ -517,10 +641,17 @@ pub mod fake {
             self.hit(format!("launchctl_unload {}", plist.display()))
         }
         fn systemd_enable(&self, unit: &str) -> Result<()> {
+            if *self.no_systemd.borrow() {
+                return Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+                    .context("running systemctl");
+            }
             self.hit(format!("systemd_enable {unit}"))
         }
         fn systemd_disable(&self, unit: &str) -> Result<()> {
             self.hit(format!("systemd_disable {unit}"))
+        }
+        fn systemd_restart(&self, unit: &str) -> Result<()> {
+            self.hit(format!("systemd_restart {unit}"))
         }
         fn shortcut_create(
             &self,
@@ -554,6 +685,12 @@ pub mod fake {
             self.hit(format!("stop_proxies {}", list.join(",")))?;
             Ok(std::mem::take(&mut *self.running.borrow_mut()))
         }
+        fn stop_warming(&self, _exes: &[PathBuf]) -> Result<Vec<u32>> {
+            if !self.warming.borrow().is_empty() {
+                self.hit("stop_warming".into())?;
+            }
+            Ok(std::mem::take(&mut *self.warming.borrow_mut()))
+        }
     }
 
     /// An `Env` rooted in a temporary folder.
@@ -567,6 +704,56 @@ pub mod fake {
             start_menu: root.join("appdata/Start Menu/Programs"),
             applications_dir: root.join("home/.local/share/applications"),
             portable: false,
+            loader_dir: match os {
+                Os::Windows => root.join("local/Lunacord Phoenix"),
+                _ => root.join("data/lunacord"),
+            },
+        }
+    }
+
+    #[test]
+    fn finds_the_proxy_under_a_cyrillic_user_name() {
+        assert!(LIST_PROXIES.starts_with("[Console]::OutputEncoding = [Text.Encoding]::UTF8;"));
+        let exe = "C:\\Users\\Имя\\AppData\\Local\\Lunacord Phoenix\\lunacord-phoenix.exe";
+        let listing = format!("10\t\"{exe}\" run\r\n");
+        assert_eq!(
+            select_proxy_pids(&listing, &[PathBuf::from(exe)], Os::Windows, 1),
+            vec![10]
+        );
+    }
+
+    #[test]
+    fn a_run_value_that_is_gone_counts_as_deleted() {
+        let failed = || Err(anyhow::anyhow!("reg failed"));
+        assert!(gone_is_deleted(Ok(()), || true, || true).is_ok());
+        assert!(gone_is_deleted(failed(), || false, || true).is_ok());
+        assert!(gone_is_deleted(failed(), || true, || true).is_err());
+        assert!(gone_is_deleted(failed(), || false, || false).is_err());
+    }
+
+    #[test]
+    fn selects_only_our_own_searches_ahead_of_a_start() {
+        let exes = [PathBuf::from(
+            "C:/Users/a b/Lunacord Phoenix/lunacord-phoenix.exe",
+        )];
+        let listing = [
+            r#"10	"C:\Users\a b\Lunacord Phoenix\lunacord-phoenix.exe" warm-client"#,
+            r#"11	"C:\Users\a b\Lunacord Phoenix\lunacord-phoenix.exe" run"#,
+            r#"12	"C:\Users\a b\Temp\nsh1A2.tmp\warm-lunacord-phoenix.exe" warm-client"#,
+            r#"13	"D:\portable\lunacord-phoenix.exe" warm-client"#,
+            r#"14	"C:\Users\a b\Temp\warm-lunacord-phoenix.exe" warm-client"#,
+            r#"15	"C:\Users\a b\Temp\nsx.tmp\more.tmp\warm-lunacord-phoenix.exe" warm-client"#,
+            r#"16	"D:\Temp\nsh1A2.tmp\warm-lunacord-phoenix.exe" warm-client"#,
+            r#"17	C:\Users\a b\Lunacord Phoenix\lunacord-phoenix.exe warm-client "C:\x\Discord.exe""#,
+            r#"18	"C:\Users\a b\Temp\nsh1A2.tmp\warm-lunacord-phoenix.exe" run"#,
+            r#"99	"C:\Users\a b\Lunacord Phoenix\lunacord-phoenix.exe" warm-client"#,
+        ]
+        .join("\n");
+        for temp in ["C:\\Users\\a b\\Temp", "c:/users/a b/temp/"] {
+            assert_eq!(
+                select_warming_pids(&listing, &exes, Path::new(temp), 99),
+                vec![10, 12, 17]
+            );
         }
     }
 

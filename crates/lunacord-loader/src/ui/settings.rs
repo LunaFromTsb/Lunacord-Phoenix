@@ -18,6 +18,7 @@
 use crate::ipc::{option_key, option_text};
 use lunacord_core::{Manifest, SettingKind, SettingSpec, Val};
 use lunacord_transport::config::Config;
+use std::collections::HashMap;
 
 /// Everything the tab shows, in order.
 #[derive(Clone, Debug, PartialEq)]
@@ -45,7 +46,7 @@ pub struct Row {
     /// "1.2.0 · by Alice, Bob", or the version alone.
     pub byline: String,
     pub enabled: bool,
-    /// The plugin panicked and the chain turned it off for this run.
+    /// The plugin failed and was turned off for this run: the line that says why.
     pub crashed: Option<String>,
     /// What an installed package may do, in words (empty for built-in plugins, which run with
     /// the host's full trust).
@@ -95,7 +96,8 @@ pub struct Source<'a> {
     pub manifests: &'a [Manifest],
     /// Ids of the manifests that are WASM packages.
     pub packages: &'a [String],
-    pub crashed: &'a [String],
+    /// Why each plugin that was turned off for this run was, by id ([`stopped_key`]).
+    pub crashed: &'a HashMap<String, &'static str>,
     pub config: &'a Config,
     /// The rights `plugin.toml` of package `id` asks for (names as written there).
     pub rights: &'a dyn Fn(&str) -> Vec<String>,
@@ -132,6 +134,19 @@ fn parts_text(ui: &dyn Fn(&str) -> String, state: &lunacord_transport::parts::St
     }
 }
 
+/// The key of the line about a plugin that was turned off for this run: `kind` is a
+/// `lunacord_plugin_runtime::StopKind` by name, `None` or unknown from another version's proxy.
+fn stopped_key(kind: Option<&str>) -> &'static str {
+    match kind {
+        Some("trap") => "phoenix-settings-stopped-trap",
+        Some("endless") => "phoenix-settings-stopped-endless",
+        Some("slow") => "phoenix-settings-stopped-slow",
+        Some("memory") => "phoenix-settings-stopped-memory",
+        Some("bad-answer") => "phoenix-settings-stopped-bad-answer",
+        _ => "phoenix-settings-crashed",
+    }
+}
+
 /// The keys of the tab's own strings, so a test can check both languages have them.
 pub const KEYS: &[&str] = &[
     "phoenix-settings-title",
@@ -141,6 +156,11 @@ pub const KEYS: &[&str] = &[
     "phoenix-settings-no-match",
     "phoenix-settings-by",
     "phoenix-settings-crashed",
+    "phoenix-settings-stopped-trap",
+    "phoenix-settings-stopped-endless",
+    "phoenix-settings-stopped-slow",
+    "phoenix-settings-stopped-memory",
+    "phoenix-settings-stopped-bad-answer",
     "phoenix-parts-inactive",
     "phoenix-parts-partly",
     "phoenix-parts-member-list",
@@ -166,12 +186,12 @@ pub const KEYS: &[&str] = &[
 /// The page for `src`, keeping the plugins whose name, id or description contains `query`
 /// (case-insensitive; an empty query keeps all).
 pub fn page(src: &Source<'_>, query: &str) -> Page {
-    let q = query.trim().to_lowercase();
+    let q = lunacord_i18n::fold(query.trim());
     let matches = |m: &Manifest| {
         q.is_empty()
             || [&m.name, &m.id, &m.description]
                 .iter()
-                .any(|s| s.to_lowercase().contains(&q))
+                .any(|s| lunacord_i18n::fold(s).contains(&q))
     };
     let mut packages = Vec::new();
     let mut builtin = Vec::new();
@@ -244,11 +264,11 @@ fn row(src: &Source<'_>, m: &Manifest, is_package: bool) -> Row {
         name: m.name.clone(),
         description: m.description.clone(),
         byline,
-        enabled: src.config.is_enabled(&m.id),
+        enabled: src.config.switched_on(&m.id),
         crashed: src
             .crashed
-            .contains(&m.id)
-            .then(|| (src.ui)("phoenix-settings-crashed"))
+            .get(&m.id)
+            .map(|key| (src.ui)(key))
             .or_else(|| inactive_parts(src.ui, &m.id)),
         rights,
         controls: m
@@ -401,6 +421,10 @@ pub fn parse_input(kind: SettingKind, text: &str) -> Result<Val, EditError> {
 pub enum Edit {
     /// The plugin's switch.
     Enable { plugin: String, on: bool },
+    /// Every plugin off at once; the config remembers which were on.
+    AllOff,
+    /// The plugins [`Edit::AllOff`] turned off on again, but for those switched by hand since.
+    BackOn,
     /// A new value for a setting (a switch, a picked option, a parsed field).
     Set {
         plugin: String,
@@ -421,6 +445,12 @@ pub fn apply(cfg: &mut Config, manifests: &[Manifest], edit: &Edit) -> Result<()
             cfg.set_enabled(plugin, *on)
                 .map_err(|e| EditError::Config(format!("{e:#}")))
         }
+        Edit::AllOff => cfg
+            .turn_all_off(manifests.iter().map(|m| m.id.as_str()))
+            .map_err(|e| EditError::Config(format!("{e:#}"))),
+        Edit::BackOn => cfg
+            .turn_back_on()
+            .map_err(|e| EditError::Config(format!("{e:#}"))),
         Edit::Set { plugin, key, value } => {
             let spec = spec_of(find(plugin), key)?;
             if !spec.kind.accepts(value, &spec.options) {
@@ -515,13 +545,20 @@ pub fn with_engine_source<R>(
         .map(|m| m.id.clone())
         .filter(|id| engine.chain.is_dynamic(id))
         .collect();
+    let crashed = manifests
+        .iter()
+        .filter_map(|m| {
+            let stopped = engine.chain.stopped(&m.id)?;
+            Some((m.id.clone(), stopped_key(Some(stopped.kind.name()))))
+        })
+        .collect();
     let rights = |id: &str| package_rights(plugins, id);
     let ui = |key: &str| tr.t(key);
     let plugin_t = |plugin: &str, key: &str| engine.shared.strings.t(plugin, &lang, key, &[]);
     f(&Source {
         manifests: &manifests,
         packages: &packages,
-        crashed: &engine.chain.crashed_ids(),
+        crashed: &crashed,
         config: &cfg,
         rights: &rights,
         ui: &ui,
@@ -556,9 +593,9 @@ pub struct FromIpc {
     pub manifests: Vec<Manifest>,
     /// Ids of the WASM packages.
     pub packages: Vec<String>,
-    pub crashed: Vec<String>,
+    pub crashed: HashMap<String, &'static str>,
     /// Each package's rights.
-    pub rights: std::collections::HashMap<String, Vec<String>>,
+    pub rights: HashMap<String, Vec<String>>,
 }
 
 /// The plugins of a `plugins.list` answer as manifests, plus which are packages, which crashed
@@ -568,6 +605,15 @@ pub fn from_ipc(infos: &[crate::ipc::PluginInfo]) -> FromIpc {
     for i in infos {
         let mut m = Manifest::new(&i.id, &i.name, &i.version, &i.description);
         m.authors = i.authors.clone();
+        m.vencord = i.vencord.clone();
+        // An older proxy names no layer: the manifest's default then.
+        if !i.layers.is_empty() {
+            m.layers = i
+                .layers
+                .iter()
+                .filter_map(|l| crate::ipc::layer_named(l))
+                .collect();
+        }
         m.settings = i
             .settings
             .iter()
@@ -587,7 +633,8 @@ pub fn from_ipc(infos: &[crate::ipc::PluginInfo]) -> FromIpc {
             out.rights.insert(i.id.clone(), i.rights.clone());
         }
         if i.crashed {
-            out.crashed.push(i.id.clone());
+            out.crashed
+                .insert(i.id.clone(), stopped_key(i.stopped.as_deref()));
         }
         out.manifests.push(m);
     }
@@ -622,7 +669,7 @@ pub fn with_ipc_source<R>(
     let ui = |key: &str| tr.t(key);
     let rights = |id: &str| rights.get(id).cloned().unwrap_or_default();
     // The labels came translated; the options' ones are looked up by the key the page asks.
-    let mut options = std::collections::HashMap::new();
+    let mut options = HashMap::new();
     for i in infos {
         for setting in &i.settings {
             for (value, text) in setting.options.iter().zip(&setting.option_labels) {
@@ -758,7 +805,7 @@ mod tests {
     fn build(cfg: &Config, query: &str) -> Page {
         let ms = manifests();
         let packages = vec!["hello_wasm".to_string()];
-        let crashed = vec!["translate".to_string()];
+        let crashed = HashMap::from([("translate".to_string(), stopped_key(None))]);
         page(
             &Source {
                 manifests: &ms,
@@ -834,7 +881,7 @@ mod tests {
             &Source {
                 manifests: &ms,
                 packages: &["translate".to_string()],
-                crashed: &[],
+                crashed: &HashMap::new(),
                 config: &Config::default(),
                 rights: &|_| vec![],
                 ui: &ui,
@@ -859,7 +906,7 @@ mod tests {
             .insert("games".into(), toml::Value::Integer(6));
         let ms = manifests();
         let packages = Vec::new();
-        let crashed: Vec<String> = Vec::new();
+        let crashed = HashMap::new();
         let src = Source {
             manifests: &ms,
             packages: &packages,
@@ -1247,6 +1294,51 @@ mod tests {
     }
 
     #[test]
+    fn all_off_and_back_on_go_through_the_running_engine_in_one_write_each() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut shared = lunacord_transport::host::Shared::new(dir.path().join("plugins"));
+        shared.config_path = path.clone();
+        let mut start = Config::default();
+        start.set_enabled("message_logger", true).unwrap();
+        start.save(&path).unwrap();
+        let engine = lunacord_transport::Engine::new(
+            lunacord_plugin_runtime::Chain::new(lunacord_plugins::builtin()),
+            shared,
+            start,
+        );
+        let running = || {
+            let mut ids = engine.chain.enabled_ids();
+            ids.sort();
+            ids
+        };
+        let were = running();
+        assert_eq!(were, ["global_badges", "message_logger", "no_track"]);
+        engine_commit(&engine, &Edit::AllOff).unwrap();
+        assert!(running().is_empty(), "stopped live");
+        assert_eq!(Config::load(&path).unwrap().turned_off().count(), 3);
+        engine_commit(&engine, &Edit::BackOn).unwrap();
+        assert_eq!(running(), were);
+        assert_eq!(Config::load(&path).unwrap().turned_off().count(), 0);
+    }
+
+    #[test]
+    fn all_off_on_the_proxy_transport_takes_the_plugins_it_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "[plugins.translate]\nenabled = true\ntarget = \"ru\"\n[plugins.toolbox]\nenabled = true\n",
+        )
+        .unwrap();
+        let cfg = file_commit(&path, &infos(), &Edit::AllOff).unwrap();
+        assert!(!cfg.is_enabled("translate") && cfg.is_enabled("toolbox"));
+        let cfg = file_commit(&path, &infos(), &Edit::BackOn).unwrap();
+        assert!(cfg.is_enabled("translate"));
+        assert_eq!(cfg.plugins["translate"]["target"].as_str(), Some("ru"));
+    }
+
+    #[test]
     fn every_choice_of_a_built_in_reads_as_words_in_both_languages() {
         // A bare number or an upper-case constant as a pill's text says nothing to the user.
         let strings = lunacord_i18n::PluginStrings::new();
@@ -1286,6 +1378,7 @@ mod tests {
                 authors: vec!["Alice".into()],
                 package: false,
                 crashed: true,
+                stopped: Some("memory".into()),
                 rights: vec![],
                 settings: vec![
                     SettingInfo {
@@ -1309,6 +1402,8 @@ mod tests {
                         max: None,
                     },
                 ],
+                layers: vec!["network".into(), "ui".into(), "from_a_newer_proxy".into()],
+                vencord: Some("Translate+".into()),
             },
             PluginInfo {
                 id: "hello_wasm".into(),
@@ -1318,10 +1413,24 @@ mod tests {
                 authors: vec![],
                 package: true,
                 crashed: false,
+                stopped: None,
                 rights: vec!["notify".into()],
                 settings: vec![],
+                layers: vec![],
+                vencord: None,
             },
         ]
+    }
+
+    #[test]
+    fn the_proxy_list_keeps_layers_and_vencords_name() {
+        use lunacord_core::Layer;
+        let list = from_ipc(&infos()).manifests;
+        assert_eq!(list[0].layers, [Layer::Network, Layer::Ui]);
+        assert_eq!(list[0].vencord.as_deref(), Some("Translate+"));
+        // As from an older proxy.
+        assert_eq!(list[1].layers, [Layer::Network]);
+        assert_eq!(list[1].vencord, None);
     }
 
     #[test]
@@ -1332,7 +1441,11 @@ mod tests {
         let hello = row(&p, "hello_wasm");
         assert_eq!(hello.rights, ["Show notifications"]);
         let t = row(&p, "translate");
-        assert!(t.crashed.is_some());
+        assert!(
+            t.crashed.as_ref().unwrap().contains("32 MB"),
+            "{:?}",
+            t.crashed
+        );
         assert_eq!(t.byline, "1.0.0 · by Alice");
         assert_eq!(t.controls.len(), 1, "an unknown kind is left out");
         assert_eq!(t.controls[0].label, "Target language");

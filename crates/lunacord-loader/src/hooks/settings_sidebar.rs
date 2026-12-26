@@ -45,7 +45,7 @@ const CARRIER_MAX: u8 = 30;
 
 /// The client page Lunacord Phoenix's rows navigate to: [`CARRIER`] on the builds whose section render
 /// draws it, the page the locator picks from the render's page table elsewhere (Stable
-/// 2.0.101989: 28, System, checked live), unless [`CARRIER_VAR`] or `settings_carrier` under
+/// 2.0.101989: 28, checked live; Canary since 2.0.102020: 25, "Phoenix Dev"), unless [`CARRIER_VAR`] or `settings_carrier` under
 /// `[phoenix]` in `config.toml` names another one (a live test). Read once.
 pub fn carrier() -> u8 {
     // The tests never depend on the machine's variable, config or build.
@@ -62,18 +62,47 @@ pub fn carrier() -> u8 {
     })
 }
 
-/// [`carrier`] from the variable's value, else `configured`, else `located`, else [`CARRIER`].
+/// Whether [`carrier`] is a page somebody chose, the user or the locator, and not [`CARRIER`] for
+/// want of a better one; the locator's reason where it is not.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn carrier_known() -> Result<(), String> {
+    let chosen = chosen_carrier(
+        std::env::var(CARRIER_VAR).ok().as_deref(),
+        configured_carrier,
+        located_carrier,
+    );
+    if chosen.is_some() {
+        return Ok(());
+    }
+    Err(match crate::structural::layouts() {
+        Some(layouts) => match &layouts.settings_carrier {
+            Ok(page) => format!("page {page} is out of range"),
+            Err(why) => why.clone(),
+        },
+        None => "the build's layouts were not located".to_owned(),
+    })
+}
+
+/// [`chosen_carrier`], else [`CARRIER`].
 fn carrier_from(
     var: Option<&str>,
     configured: impl FnOnce() -> Option<i64>,
     located: impl FnOnce() -> Option<u8>,
 ) -> u8 {
+    chosen_carrier(var, configured, located).unwrap_or(CARRIER)
+}
+
+/// The carrier from the variable's value, else `configured`, else `located`.
+fn chosen_carrier(
+    var: Option<&str>,
+    configured: impl FnOnce() -> Option<i64>,
+    located: impl FnOnce() -> Option<u8>,
+) -> Option<u8> {
     let valid = |page: i64| u8::try_from(page).ok().filter(|&page| page <= CARRIER_MAX);
     var.and_then(|var| var.trim().parse::<i64>().ok())
         .and_then(valid)
         .or_else(|| configured().and_then(valid))
         .or_else(|| located().filter(|&page| page <= CARRIER_MAX))
-        .unwrap_or(CARRIER)
 }
 
 /// The carrier the structural locator read from the section render's page table.
@@ -1172,7 +1201,7 @@ extern "C" fn list_observed(_ctx: usize, regs: &lunacord_sigs::arm64::Regs) {
 /// (`crate::found::SidebarList::Register`), and [`prepare_list_call`] done.
 #[cfg(target_os = "macos")]
 pub unsafe fn redirect_blr(site: usize, image_end: usize) -> Result<(), HookError> {
-    use crate::macos::{detour, suspend::Suspended};
+    use crate::macos::detour;
     use lunacord_sigs::arm64::{Insn, call_site_patch, call_site_stub, decode};
     let fail = |why: &str| Err(HookError::Detour(why.to_owned()));
     if STATE.get().is_none() {
@@ -1210,16 +1239,9 @@ pub unsafe fn redirect_blr(site: usize, image_end: usize) -> Result<(), HookErro
     let Some(patch) = call_site_patch(displaced_at, stub) else {
         return fail("the stub is out of adrp's reach");
     };
-    let Some(held) = Suspended::all_other_threads() else {
-        return fail("cannot hold the other threads");
-    };
-    if held.any_inside(&[displaced_at], 8) {
-        return fail("a thread is at the list call; try again");
-    }
-    // SAFETY: the two words are this client's own code, every other thread is held and none is
-    // between them, and no branch lands on the second (`lands_on`).
-    unsafe { detour::write_code(displaced_at, &patch) }
-        .map_err(|e| HookError::Detour(format!("{e:?}")))
+    // SAFETY: the two words are this client's own code, `patch_code` writes them with every other
+    // thread held and none between them, and no branch lands on the second (`lands_on`).
+    unsafe { detour::patch_code(displaced_at, &patch) }
 }
 
 /// The 64-bit register number (0 = `rax` .. 15 = `r15`) of `reg`, or `None`.

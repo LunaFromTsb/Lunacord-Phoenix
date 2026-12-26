@@ -276,10 +276,24 @@ pub fn install_target_shortcut(
     Ok(Outcome::Created { name, path: file })
 }
 
+/// `s` as a single-quoted PowerShell string. PowerShell takes the typographic quotes for `'` too,
+/// so one in a path (`C:\Users\O’Brien`) ended the string there: each is doubled.
+fn powershell_quoted(s: &str) -> String {
+    let mut out = String::from("'");
+    for c in s.chars() {
+        if matches!(c, '\'' | '\u{2018}'..='\u{201b}') {
+            out.push(c);
+        }
+        out.push(c);
+    }
+    out.push('\'');
+    out
+}
+
 /// The PowerShell that creates a `.lnk` through the WScript.Shell COM object. Every value is a
 /// single-quoted PowerShell string, so nothing in a path or argument is interpreted.
 pub fn lnk_script(lnk: &Path, target: &Path, args: &str, description: &str) -> String {
-    let q = |s: &str| format!("'{}'", s.replace('\'', "''"));
+    let q = powershell_quoted;
     format!(
         "$s = (New-Object -ComObject WScript.Shell).CreateShortcut({}); \
          $s.TargetPath = {}; $s.Arguments = {}; $s.Description = {}; \
@@ -299,7 +313,10 @@ pub const PHOENIX_APP_ID: &str = lunacord_loader::taskbar::APP_ID;
 
 /// C# that gives an existing `.lnk` an icon and an AppUserModel ID: `IShellLinkW` for the icon,
 /// the same object's `IPropertyStore` for `System.AppUserModel.ID`, saved in place. (WScript's
-/// shortcut object has no property store, and `unsafe` stays in the loader crate.)
+/// shortcut object has no property store, and `unsafe` stays in the loader crate.) Explorer is told
+/// at the end that the shortcut changed, to read its icons again (`SHCNE_ASSOCCHANGED`), and that
+/// the old icon is out of date (`SHUpdateImageW`). Without the last two, in this order, the taskbar
+/// keeps drawing a pin's old icon until Explorer starts again (seen on Windows 11, 2026-12-23).
 const BRAND_CSHARP: &str = r#"
 using System;
 using System.Runtime.InteropServices;
@@ -346,9 +363,18 @@ public static class PcLnk {
     void SetValue(ref PropKey k, ref PropVar v);
     void Commit();
   }
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+  static extern void SHChangeNotify(int e, uint f, string p, IntPtr q);
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+  static extern int Shell_GetCachedImageIndexW(string f, int i, uint u);
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+  static extern void SHUpdateImageW(string f, int i, uint u, int n);
   public static void Brand(string lnk, string icon, string id) {
     object o = new ShellLink();
     ((IPersistFile)o).Load(lnk, 2);
+    StringBuilder old = new StringBuilder(1024);
+    int at = 0;
+    ((IShellLinkW)o).GetIconLocation(old, old.Capacity, out at);
     if (!string.IsNullOrEmpty(icon)) ((IShellLinkW)o).SetIconLocation(icon, 0);
     PropKey k = new PropKey();
     k.fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
@@ -362,6 +388,13 @@ public static class PcLnk {
       s.Commit();
     } finally { Marshal.FreeCoTaskMem(v.p); }
     ((IPersistFile)o).Save(lnk, true);
+    SHChangeNotify(0x2000, 5, lnk, IntPtr.Zero);
+    string was = Environment.ExpandEnvironmentVariables(old.ToString());
+    if (was.Length > 0) {
+      SHChangeNotify(0x08000000, 0x1000, null, IntPtr.Zero);
+      int n = Shell_GetCachedImageIndexW(was, at, 0);
+      if (n >= 0) SHUpdateImageW(was, at, 0, n);
+    }
   }
 }
 "#;
@@ -369,7 +402,7 @@ public static class PcLnk {
 /// The PowerShell that gives `lnk` the icon (index 0 of `icon`, when there is one) and the
 /// AppUserModel ID `app_id`. Every value is a single-quoted PowerShell string.
 pub fn brand_script(lnk: &Path, icon: Option<&Path>, app_id: &str) -> String {
-    let q = |s: &str| format!("'{}'", s.replace('\'', "''"));
+    let q = powershell_quoted;
     let icon = icon
         .map(|i| q(&i.display().to_string()))
         .unwrap_or_else(|| "''".into());
@@ -713,6 +746,23 @@ mod tests {
         assert_eq!(encoded_command("a"), "YQA=");
         assert_eq!(encoded_command(""), "");
         assert_eq!(encoded_command("ab"), "YQBiAA==");
+    }
+
+    #[test]
+    fn typographic_quotes_in_a_path_do_not_end_the_powershell_string() {
+        let exe = Path::new(r"C:\Users\O’Brien\lunacord-phoenix.exe");
+        let s = lnk_script(Path::new(r"C:\Users\O’Brien\a.lnk"), exe, "launch", "it's");
+        assert!(
+            s.contains(r"CreateShortcut('C:\Users\O’’Brien\a.lnk')"),
+            "{s}"
+        );
+        assert!(
+            s.contains(r"TargetPath = 'C:\Users\O’’Brien\lunacord-phoenix.exe'"),
+            "{s}"
+        );
+        assert!(s.contains("Description = 'it''s'"), "{s}");
+        let b = brand_script(Path::new("‘a‚b‛"), Some(exe), "id");
+        assert!(b.contains("Brand('‘‘a‚‚b‛‛', 'C:"), "{b}");
     }
 
     #[test]

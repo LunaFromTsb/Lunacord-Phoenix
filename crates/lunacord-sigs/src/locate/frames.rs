@@ -428,12 +428,10 @@ fn window_present(ix: &Index<'_>, draw: &Func<'_>, conv: CallConv) -> Found<(usi
     if slots.is_empty() {
         return Err("no vtable holds a method that reaches the renderer draw".to_owned());
     }
-    let found = presents(ix, &slots, conv, Cleared::False);
-    if !found.is_empty() {
-        return one("Window::present", &found);
-    }
     // Canary 2.0.102037 sets the cell to a flag of the window instead of clearing it.
-    one("Window::present", &presents(ix, &slots, conv, Cleared::Set))
+    let [cleared, set] = presents(ix, &slots, conv, [Cleared::False, Cleared::Set]);
+    let found = if cleared.is_empty() { set } else { cleared };
+    one("Window::present", &found)
 }
 
 /// What `Window::present` writes into its `Rc<Cell<bool>>` after drawing.
@@ -501,44 +499,51 @@ const fn loaded_slot(step: &Step) -> Option<isize> {
     }
 }
 
-/// Functions that call a `slots` method with a field of `self` and then
-/// clear (or, with [`Cleared::Set`], set) an `Rc<Cell<bool>>` field, with that field's offset.
+/// Functions that call a `slots` (sorted) method with a field of `self` and then
+/// clear (or, with [`Cleared::Set`], set) an `Rc<Cell<bool>>` field, with that field's offset, for
+/// each way of `each` in one pass over the functions.
 fn presents(
     ix: &Index<'_>,
     slots: &[isize],
     conv: CallConv,
-    cleared: Cleared,
-) -> Vec<(usize, usize)> {
+    each: [Cleared; 2],
+) -> [Vec<(usize, usize)>; 2] {
     // Build 2498 clears `needs_present` about 80 steps in.
     const HEAD: usize = 128;
-    let shaped = |head: &[Step]| {
-        head.iter()
-            .any(|step| slot_call(ix, step).is_some_and(|slot| slots.contains(&slot)))
-            && head.iter().any(|step| {
-                matches!(
-                    step.op,
-                    Op::Store {
-                        value,
-                        offset: RC_VALUE,
-                        size: 1,
-                        ..
-                    } if cleared.takes(value)
-                )
-            })
+    // The store first: few functions have one, and the slots are thousands.
+    let shaped = |head: &[Step], cleared: Cleared| {
+        head.iter().any(|step| {
+            matches!(
+                step.op,
+                Op::Store {
+                    value,
+                    offset: RC_VALUE,
+                    size: 1,
+                    ..
+                } if cleared.takes(value)
+            )
+        }) && head
+            .iter()
+            .any(|step| slot_call(ix, step).is_some_and(|slot| slots.binary_search(&slot).is_ok()))
     };
-    let mut found = ix
-        .heads(HEAD, shaped)
-        .iter()
-        .filter_map(|func| {
-            let needs_present = cleared_cell(&func.steps(), slots, conv, cleared, |step| {
-                slot_call(ix, step)
-            })?;
-            Some((func.start, needs_present))
-        })
-        .collect::<Vec<_>>();
-    found.sort_unstable();
-    found.dedup();
-    found
+    let heads = ix.heads(HEAD, |head| {
+        each.iter().any(|&cleared| shaped(head, cleared))
+    });
+    each.map(|cleared| {
+        let mut found = heads
+            .iter()
+            .filter(|func| shaped(&func.head(HEAD), cleared))
+            .filter_map(|func| {
+                let needs_present = cleared_cell(&func.steps(), slots, conv, cleared, |step| {
+                    slot_call(ix, step)
+                })?;
+                Some((func.start, needs_present))
+            })
+            .collect::<Vec<_>>();
+        found.sort_unstable();
+        found.dedup();
+        found
+    })
 }
 
 /// The field of `self` holding the `Rc<Cell<bool>>` that `steps` set to

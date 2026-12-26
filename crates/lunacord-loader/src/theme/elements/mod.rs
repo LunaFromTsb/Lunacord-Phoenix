@@ -9,8 +9,8 @@
 //!
 //! Third-party code (EUPL-1.2): see LICENSES/.
 //!
-//! Lunacord Phoenix has no Quick CSS and no `@param`; the variables `var()` reads
-//! are the theme's `[colors]` tokens under the CSS's own `:root` / `.theme-dark` /
+//! The user's own CSS over a theme ([`super::quick`]) is one more text of its sheet. There is no
+//! `@param`; the variables `var()` reads are the theme's `[colors]` tokens under the CSS's own `:root` / `.theme-dark` /
 //! `.theme-light` ones.
 
 pub mod props;
@@ -142,11 +142,42 @@ impl Elements {
         }
     }
 
+    /// These rules over those of `under`, as if both were one sheet with `under` first.
+    #[must_use]
+    pub fn over(mut self, under: Self) -> Self {
+        let join = |over: &mut Sheet, mut under: Sheet| {
+            under.rules.append(&mut over.rules);
+            under.index = Index::new(&under.rules);
+            *over = under;
+        };
+        join(&mut self.dark, under.dark);
+        join(&mut self.light, under.light);
+        self
+    }
+
     #[must_use]
     pub const fn get(&self, mode: ThemeMode) -> &Sheet {
         match mode {
             ThemeMode::Dark => &self.dark,
             ThemeMode::Light => &self.light,
+        }
+    }
+
+    /// These rules with `top`'s after them, which win; the fonts and problems stay these ones'.
+    #[must_use]
+    pub fn under(&self, top: &Self) -> Self {
+        let join = |under: &Sheet, top: &Sheet| {
+            let rules: Vec<Rule> = under.rules.iter().chain(&top.rules).cloned().collect();
+            Sheet {
+                index: Index::new(&rules),
+                rules,
+            }
+        };
+        Self {
+            dark: join(&self.dark, &top.dark),
+            light: join(&self.light, &top.light),
+            faces: self.faces.clone(),
+            problems: self.problems.clone(),
         }
     }
 

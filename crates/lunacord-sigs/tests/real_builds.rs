@@ -76,6 +76,36 @@ fn the_core_targets_are_found_on_the_given_linux_builds() {
         let ix = Index::new(image, Isa::X86_64 { win64: false });
         let targets = lunacord_sigs::targets::Targets::locate(&ix);
         assert!(targets.core_found(), "{name}: {:#?}", targets.report());
+        // Translate's toolbar button (P.96) is optional: only say whether this build has it.
+        let toolbar = targets
+            .hover_bar
+            .as_ref()
+            .map(|h| h.mount.is_some() && h.node_component.is_some());
+        eprintln!("{name}: message toolbar node ABI {toolbar:?}");
+    }
+}
+
+/// MessageClickActions (#1183): where the `App` keeps its reference counts is found on each given
+/// build that has the reply and edit commands (`+0x68` on every one read, Windows and Linux).
+#[test]
+fn the_apps_reference_counts_are_found_on_the_given_builds() {
+    let builds = ["LUNACORD_PHOENIX_EXE", "LUNACORD_PHOENIX_ELF"].map(std::env::var_os);
+    for path in builds.iter().flatten().flat_map(std::env::split_paths) {
+        let name = path.display().to_string();
+        let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let parsed = BinaryFile::parse(&name, &data).unwrap_or_else(|e| panic!("{e}"));
+        let isa = parsed.desktop_isa().expect("desktop Phoenix build");
+        let ix = Index::new(parsed.image(), isa);
+        let found = match lunacord_sigs::locate::chat::pane_commands(&ix) {
+            Ok(found) => found,
+            Err(e) => {
+                eprintln!("{name}: no commands ({e})");
+                continue;
+            }
+        };
+        eprintln!("{name}: reference counts at {:x?}", found.ref_counts);
+        // Any other value is another map of the `App`: the focus handles were taken once.
+        assert_eq!(found.ref_counts, Some(0x68), "{name}");
     }
 }
 
@@ -224,6 +254,25 @@ fn the_system_badge_hooks_are_found_on_the_given_builds() {
     }
 }
 
+/// The animated background: the drawing of a frame, whose background argument the loader changes, is
+/// found on Discord 2.0.102170 and later for Windows.
+#[test]
+fn the_frame_drawing_is_found_on_the_given_builds() {
+    let Some(paths) = std::env::var_os("LUNACORD_PHOENIX_EXE") else {
+        eprintln!("LUNACORD_PHOENIX_EXE is not set: nothing to check");
+        return;
+    };
+    for path in std::env::split_paths(&paths) {
+        let name = path.display().to_string();
+        let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let parsed = BinaryFile::parse(&name, &data).unwrap_or_else(|e| panic!("{e}"));
+        let ix = Index::new(parsed.image(), Isa::X86_64 { win64: true });
+        let draw = lunacord_sigs::locate::frame_draw::frame_draw(&ix);
+        eprintln!("{name}: frame drawing {draw:x?}");
+        assert!(draw.is_ok(), "{name}: {draw:?}");
+    }
+}
+
 /// NoMosaic (2.4.15): the mosaic's item stride covers every field it reads of an item. On Stable
 /// 2.0.101652 the stride of another list (0x238) was taken for the items' (0x2d8), and Discord
 /// aborted when a message with several pictures was drawn. The values are printed
@@ -270,8 +319,9 @@ fn the_voice_join_is_found_on_the_given_builds() {
     }
 }
 
-/// ColorSighted (P.59): the status mark's geometry function is found exactly once on each given
-/// build, and its two patches rewrite `mov ebx, r8d` and `test r8b, r8b`.
+/// ColorSighted (P.59): the function that cuts a status mark at rest and the geometry function of
+/// its animation are found exactly once on each given build; the patches rewrite the first one's
+/// `movzx eax, dl` and the second one's `mov ebx, r8d` and `test r8b, r8b`.
 #[test]
 fn the_status_shape_patches_are_found_on_the_given_builds() {
     let Some(paths) = std::env::var_os("LUNACORD_PHOENIX_EXE") else {
@@ -285,19 +335,59 @@ fn the_status_shape_patches_are_found_on_the_given_builds() {
         let image = parsed.image();
         let ix = Index::new(image, Isa::X86_64 { win64: true });
         let (_, targets) = check::desktop(image, &ix);
-        let [kept, tested] = targets
+        let found = targets
             .tweaks
             .status_shape
             .unwrap_or_else(|e| panic!("{name}: status_shape: {e}"));
+        let [hole, kept, tested] = found[..] else {
+            panic!("{name}: {} patches, not 3", found.len());
+        };
         eprintln!(
-            "{name}: status_shape at {:#x} and {:#x}",
-            kept.site, tested.site
+            "{name}: status_shape at {:#x}, {:#x} and {:#x}",
+            hole.site, kept.site, tested.site
         );
-        assert_eq!(kept.shipped(), [0x44, 0x89, 0xC3], "{name}");
-        assert_eq!(kept.patched(), [0x31, 0xDB, 0x90], "{name}");
-        assert_eq!(tested.shipped(), [0x45, 0x84, 0xC0], "{name}");
-        assert_eq!(tested.patched(), [0x45, 0x31, 0xC0], "{name}");
+        assert_eq!(hole.shipped(), [0x0F, 0xB6, 0xC2, 0x48], "{name}");
+        assert_eq!(hole.patched(), [0x31, 0xC0, 0x90, 0x48], "{name}");
+        assert_eq!(kept.shipped(), [0x44, 0x89, 0xC3, 0x48], "{name}");
+        assert_eq!(kept.patched(), [0x31, 0xDB, 0x90, 0x48], "{name}");
+        assert_eq!(tested.shipped(), [0x45, 0x84, 0xC0, 0x40], "{name}");
+        assert_eq!(tested.patched(), [0x45, 0x31, 0xC0, 0x40], "{name}");
         assert_eq!(tested.site, kept.site + 6, "{name}");
+        // One store has to write each of them (the loader's `one_line`).
+        for patch in [hole, kept, tested] {
+            assert!(
+                patch.site % 64 + patch.len <= 64,
+                "{name}: {:#x}",
+                patch.site
+            );
+        }
+    }
+}
+
+/// ShowAllMessageButtons: the `and` with the row's Shift mark is found exactly once on each given
+/// build, with the register and offsets of 2.0.101989 or others, and one store can write its patch.
+#[test]
+fn the_message_buttons_patch_is_found_on_the_given_builds() {
+    let Some(paths) = std::env::var_os("LUNACORD_PHOENIX_EXE") else {
+        eprintln!("LUNACORD_PHOENIX_EXE is not set: nothing to check");
+        return;
+    };
+    for path in std::env::split_paths(&paths) {
+        let name = path.display().to_string();
+        let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let parsed = BinaryFile::parse(&name, &data).unwrap_or_else(|e| panic!("{e}"));
+        let ix = Index::new(parsed.image(), Isa::X86_64 { win64: true });
+        let patch = lunacord_sigs::locate::message_buttons::expanded_patch(&ix)
+            .unwrap_or_else(|e| panic!("{name}: message_buttons: {e}"));
+        eprintln!(
+            "{name}: message_buttons at {:#x}: {:02x?} -> {:02x?}",
+            patch.site,
+            &patch.shipped[..patch.len],
+            &patch.patched[..patch.len]
+        );
+        assert_eq!(patch.len, 4, "{name}");
+        assert_eq!(patch.patched[..2], [0x0F, 0x1F], "{name}");
+        assert!(patch.site % 64 + patch.len <= 64, "{name}");
     }
 }
 
@@ -331,6 +421,34 @@ fn the_profile_roles_builder_is_found_on_the_given_builds() {
             ix.func(found).is_ok_and(|f| f.size() >= 0x400),
             "{name}: {found:#x} is too small to be the builder"
         );
+    }
+}
+
+/// The profile's roles section names its member (P.1, P.58): the server at the view's start and the
+/// viewed user's id, which the builder of every 2.0.x build reads from the view (`+0x22e0` on
+/// Stable 2.0.101321, `+0x2660` on 2.0.101989 for Windows, `+0x2630` for Linux).
+#[test]
+fn the_profile_roles_member_is_found_on_the_given_builds() {
+    let builds = ["LUNACORD_PHOENIX_EXE", "LUNACORD_PHOENIX_ELF"].map(std::env::var_os);
+    for path in builds.iter().flatten().flat_map(std::env::split_paths) {
+        let name = path.display().to_string();
+        let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let parsed = BinaryFile::parse(&name, &data).unwrap_or_else(|e| panic!("{e}"));
+        let isa = parsed.desktop_isa().expect("desktop Phoenix build");
+        let ix = Index::new(parsed.image(), isa);
+        let found = lunacord_sigs::locate::profile_roles::roles_member(&ix)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        eprintln!("{name}: {found:x?}");
+        assert_eq!(found.guild, 0, "{name}");
+        let win64 = isa == Isa::X86_64 { win64: true };
+        for (build, on, user) in [
+            ("2.0.101321", true, 0x22e0),
+            ("2.0.101989", true, 0x2660),
+            ("2.0.101989", false, 0x2630),
+        ] {
+            let same = on == win64 && name.contains(build);
+            assert!(!same || found.user == user, "{name}");
+        }
     }
 }
 
@@ -573,7 +691,7 @@ fn element_ids_on(name: &str, ix: &Index<'_>, must: bool) {
 }
 
 /// Element rules (from the reference mod's): everything they hook and write is found on each given Windows
-/// build, the optional parts too, and `add_fonts`. Read on Stable 2.0.101321; on another build a
+/// build, the optional parts too, `add_fonts` and `name_font`. Read on Stable 2.0.101321; on another build a
 /// miss is printed and skipped unless it is a 2.0.x one.
 #[test]
 fn the_element_rules_targets_are_found_on_the_given_builds() {
@@ -642,8 +760,44 @@ fn the_window_refresh_is_found_on_the_given_builds() {
     }
 }
 
+/// The panel's height the sidebar's lists leave room for (`locate::panel_height`) is found on each
+/// given Windows build. Read on Stable 2.0.101989: the fourth argument after the return slot, the
+/// extra at `+0x68`, the shared height at `+0x60` and `+0x78` of the first argument's struct. On
+/// another build a miss is printed and skipped: only the lists' room for the card goes with it.
+#[test]
+fn the_panel_height_is_found_on_the_given_builds() {
+    use lunacord_sigs::locate::{panel_height::panel_height, user_panel::user_panels};
+    let Some(paths) = std::env::var_os("LUNACORD_PHOENIX_EXE") else {
+        eprintln!("LUNACORD_PHOENIX_EXE is not set: nothing to check");
+        return;
+    };
+    for path in std::env::split_paths(&paths) {
+        let name = path.display().to_string();
+        let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let parsed = BinaryFile::parse(&name, &data).unwrap_or_else(|e| panic!("{e}"));
+        let ix = Index::new(parsed.image(), Isa::X86_64 { win64: true });
+        let found = match user_panels(&ix).and_then(|p| panel_height(&ix, p.render)) {
+            Ok(found) => found,
+            Err(why) if !name.contains("phoenix-2.0.101989") => {
+                eprintln!("{name}: no panel height ({why})");
+                continue;
+            }
+            Err(why) => panic!("{name}: {why}"),
+        };
+        eprintln!("{name}: panel height {found:x?}");
+        assert!(ix.image.is_code(found.scale), "{name}");
+        if name.contains("phoenix-2.0.101989") {
+            assert_eq!(
+                (found.state_arg, found.extra, found.height, found.shared),
+                (4, 0x68, 0x60, 0x78),
+                "{name}"
+            );
+        }
+    }
+}
+
 fn element_rules_on(name: &str, ix: &Index<'_>, must: bool) {
-    use lunacord_sigs::locate::{add_fonts, elements::element_rules};
+    use lunacord_sigs::locate::{add_fonts, elements::element_rules, name_font};
     let found = match element_rules(ix) {
         Ok(found) => found,
         Err(why) if !must => {
@@ -655,10 +809,13 @@ fn element_rules_on(name: &str, ix: &Index<'_>, must: bool) {
     eprintln!("{name}: element rules {found:#x?}");
     let fonts = add_fonts(ix);
     eprintln!("{name}: add_fonts {fonts:x?}");
+    let named = name_font(ix);
+    eprintln!("{name}: name_font {named:x?}");
     if !must {
         return;
     }
     assert!(fonts.is_ok(), "{name}: {fonts:?}");
+    assert!(named.is_ok(), "{name}: {named:?}");
     let styles = found.styles;
     assert_ne!(styles.style, styles.hover, "{name}");
     assert!(
@@ -732,14 +889,21 @@ fn the_context_menus_hook_sites_are_found_on_the_given_builds() {
             assert!(found.is_ok(), "{name}: {wanted}: {found:?}");
         }
         // A DM row's own menu builder (2.0.101989, #1136): found once the records are 0x220
-        // bytes (older builds build DM rows' menus with the user builder).
-        let (_, dm) = names
-            .iter()
-            .find(|(n, _)| n == "dm_menu_builder")
-            .unwrap_or_else(|| panic!("{name}: dm_menu_builder not reported"));
-        eprintln!("{name}: dm_menu_builder {dm:x?}");
+        // bytes (older builds build DM rows' menus with the user builder), or, since Canary
+        // 2.0.102037, the row's own function that builds it in place.
+        let [dm, inline] = ["dm_menu_builder", "dm_menu_inline"].map(|wanted| {
+            let (_, found) = names
+                .iter()
+                .find(|(n, _)| n == wanted)
+                .unwrap_or_else(|| panic!("{name}: {wanted} not reported"));
+            eprintln!("{name}: {wanted} {found:x?}");
+            found
+        });
         if menu.layout.size >= 0x220 {
-            assert!(dm.is_ok(), "{name}: dm_menu_builder: {dm:?}");
+            assert!(
+                dm.is_ok() != inline.is_ok(),
+                "{name}: not one DM menu: {dm:?}, {inline:?}"
+            );
         }
     }
 }
@@ -758,7 +922,10 @@ fn the_member_list_header_builder_is_found_on_the_given_builds() {
         let name = path.display().to_string();
         let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
         let parsed = BinaryFile::parse(&name, &data).unwrap_or_else(|e| panic!("{e}"));
-        let ix = Index::new(parsed.image(), Isa::X86_64 { win64: true });
+        let isa = parsed
+            .desktop_isa()
+            .unwrap_or_else(|| panic!("{name}: not a desktop client"));
+        let ix = Index::new(parsed.image(), isa);
         let stable = name.contains("phoenix-2.0.") || name.contains("2.0.");
         let found = match lunacord_sigs::locate::member_header::member_header(&ix) {
             Ok(found) => found,
@@ -772,5 +939,269 @@ fn the_member_list_header_builder_is_found_on_the_given_builds() {
         assert_ne!(found.items, found.builder, "{name}");
         assert_eq!(found.args, 12, "{name}: {found:x?}");
         assert_ne!(found.theme, found.builder, "{name}");
+    }
+}
+
+/// Element rules' `::icon`: `paint_svg` is found and its color told on each given build, by the
+/// eighth argument on Stable 2.0.101989, which has nine, and the seventh on the builds of
+/// eight. The paints are printed (`--nocapture`).
+#[test]
+fn the_icon_paint_and_its_color_are_found_on_the_given_builds() {
+    let Some(paths) = std::env::var_os("LUNACORD_PHOENIX_EXE") else {
+        eprintln!("LUNACORD_PHOENIX_EXE is not set: nothing to check");
+        return;
+    };
+    for path in std::env::split_paths(&paths) {
+        let name = path.display().to_string();
+        let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let parsed = BinaryFile::parse(&name, &data).unwrap_or_else(|e| panic!("{e}"));
+        let ix = Index::new(parsed.image(), Isa::X86_64 { win64: true });
+        let paints =
+            lunacord_sigs::locate::paint::paints(&ix).unwrap_or_else(|why| panic!("{name}: {why}"));
+        eprintln!("{name}: {paints:x?}");
+        assert!(paints.svg.is_some(), "{name}: {paints:x?}");
+        assert!(matches!(paints.subject[2], 6 | 7), "{name}: {paints:x?}");
+    }
+}
+
+/// NotificationVolume (P.103): the sound commands' sender and layout are found on each given
+/// build, Windows or Linux, and every field lies inside a command.
+#[test]
+fn the_sound_commands_are_found_on_the_given_builds() {
+    let Some(paths) = std::env::var_os("LUNACORD_PHOENIX_EXE") else {
+        eprintln!("LUNACORD_PHOENIX_EXE is not set: nothing to check");
+        return;
+    };
+    for path in std::env::split_paths(&paths) {
+        let name = path.display().to_string();
+        let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let parsed = BinaryFile::parse(&name, &data).unwrap_or_else(|e| panic!("{e}"));
+        let isa = parsed.desktop_isa().unwrap_or_else(|| panic!("{name}"));
+        let ix = Index::new(parsed.image(), isa);
+        let found = lunacord_sigs::locate::sounds::sound_commands(&ix)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        eprintln!("{name}: {found:x?}");
+        assert!(found.play.name + 24 <= 0x80 && found.play.volume + 4 <= 0x80);
+        assert!(found.ring.name + 16 <= 0x80 && found.ring.volume + 4 <= 0x80);
+        assert_ne!(found.play.tag, found.ring.tag);
+        assert!(found.secret_tones, "{name}");
+    }
+}
+
+/// InstantScreenshare (P.94): the client's Go Live start and stop, and its mute and deafen. Prints what each given build
+/// has; a build without it keeps the feature off, so a miss is no failure.
+#[test]
+fn go_live_on_the_given_builds() {
+    let Some(paths) = std::env::var_os("LUNACORD_PHOENIX_EXE") else {
+        eprintln!("LUNACORD_PHOENIX_EXE is not set: nothing to check");
+        return;
+    };
+    for path in std::env::split_paths(&paths) {
+        let name = path.display().to_string();
+        let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let parsed = BinaryFile::parse(&name, &data).unwrap_or_else(|e| panic!("{e}"));
+        let ix = Index::new(parsed.image(), Isa::X86_64 { win64: true });
+        let go = lunacord_sigs::locate::go_live::go_live(&ix);
+        eprintln!("{name}: {go:x?}");
+        if let Ok(go) = &go {
+            let cameras = lunacord_sigs::locate::go_live::cameras(&ix, go);
+            eprintln!("{name}: {cameras:x?}");
+        }
+        let mute = lunacord_sigs::locate::self_mute::self_mute(&ix);
+        eprintln!("{name}: {mute:x?}");
+        if let (Ok(go), Ok(mute)) = (&go, &mute) {
+            assert_eq!(go.connection, mute.connection, "{name}");
+        }
+    }
+}
+
+/// WebScreenShare (P.104): what a stream's quality and sound go through is found on each given build.
+#[test]
+fn the_stream_policy_on_the_given_builds() {
+    let Some(paths) = std::env::var_os("LUNACORD_PHOENIX_EXE") else {
+        eprintln!("LUNACORD_PHOENIX_EXE is not set: nothing to check");
+        return;
+    };
+    for path in std::env::split_paths(&paths) {
+        let name = path.display().to_string();
+        let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let parsed = BinaryFile::parse(&name, &data).unwrap_or_else(|e| panic!("{e}"));
+        let isa = parsed.desktop_isa().unwrap_or_else(|| panic!("{name}"));
+        if isa != (Isa::X86_64 { win64: true }) {
+            continue;
+        }
+        let ix = Index::new(parsed.image(), isa);
+        let found = lunacord_sigs::locate::stream_policy::stream_policy(&ix);
+        eprintln!("{name}: {found:x?}");
+        assert!(
+            found.as_ref().is_ok_and(|found| found.sound.is_ok()),
+            "{name}: {found:?}"
+        );
+    }
+}
+
+/// Message alerts (#1096): the access module's hold is found on each given build. Prints it; a
+/// build without it keeps the client's own answer.
+#[test]
+fn the_alert_hold_on_the_given_builds() {
+    let Some(paths) = std::env::var_os("LUNACORD_PHOENIX_EXE") else {
+        eprintln!("LUNACORD_PHOENIX_EXE is not set: nothing to check");
+        return;
+    };
+    for path in std::env::split_paths(&paths) {
+        let name = path.display().to_string();
+        let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let parsed = BinaryFile::parse(&name, &data).unwrap_or_else(|e| panic!("{e}"));
+        let ix = Index::new(parsed.image(), Isa::X86_64 { win64: true });
+        let hold = lunacord_sigs::locate::alert_hold::alert_hold(&ix);
+        eprintln!("{name}: {hold:x?}");
+        assert!(hold.is_ok(), "{name}: {hold:?}");
+    }
+}
+
+/// The client page Lunacord Phoenix's settings pages are shown on is found on each given build (28 on
+/// Stable 2.0.101989 and 2.0.102170, 25 on Canary 2.0.102020 to 2.0.102196).
+#[test]
+fn the_settings_carrier_on_the_given_builds() {
+    let Some(paths) = std::env::var_os("LUNACORD_PHOENIX_EXE") else {
+        eprintln!("LUNACORD_PHOENIX_EXE is not set: nothing to check");
+        return;
+    };
+    for path in std::env::split_paths(&paths) {
+        let name = path.display().to_string();
+        let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let parsed = BinaryFile::parse(&name, &data).unwrap_or_else(|e| panic!("{e}"));
+        let ix = Index::new(parsed.image(), Isa::X86_64 { win64: true });
+        let section = lunacord_sigs::locate::settings::settings_section(&ix)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let carrier = lunacord_sigs::locate::settings::settings_carrier(&ix, &section);
+        eprintln!("{name}: {carrier:?}");
+        assert!(carrier.is_ok(), "{name}: {carrier:?}");
+    }
+}
+
+/// The message box (CtrlEnterSend, P.87) read from the field's render alone, as on Canary
+/// 2.0.102201, which has no mention action any more: on every build that still has the action,
+/// both ways name the same render and editor.
+#[test]
+fn the_message_box_is_read_from_its_render_on_the_given_builds() {
+    use lunacord_sigs::locate::gpui::composer_input::{message_box, message_box_drawn};
+    let builds = ["LUNACORD_PHOENIX_EXE", "LUNACORD_PHOENIX_ELF"].map(std::env::var_os);
+    for path in builds.iter().flatten().flat_map(std::env::split_paths) {
+        let name = path.display().to_string();
+        let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let parsed = BinaryFile::parse(&name, &data).unwrap_or_else(|e| panic!("{e}"));
+        let isa = parsed.desktop_isa().expect("desktop Phoenix build");
+        let ix = Index::new(parsed.image(), isa);
+        let found = message_box(&ix).unwrap_or_else(|e| panic!("{name}: {e}"));
+        eprintln!("{name}: {found:x?}");
+        if !found.bar {
+            assert_eq!(message_box_drawn(&ix), Ok(found), "{name}");
+        }
+    }
+}
+
+/// A server folder's drawing function read from its menu's id, as on Canary 2.0.102209, where no
+/// code loads `rail-folder` any more: on every build that still loads it, both ids name the same
+/// one function.
+#[test]
+fn the_folder_menu_id_names_the_folder_renderer_on_the_given_builds() {
+    let builds = ["LUNACORD_PHOENIX_EXE", "LUNACORD_PHOENIX_ELF"].map(std::env::var_os);
+    for path in builds.iter().flatten().flat_map(std::env::split_paths) {
+        let name = path.display().to_string();
+        let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let parsed = BinaryFile::parse(&name, &data).unwrap_or_else(|e| panic!("{e}"));
+        let isa = parsed.desktop_isa().expect("desktop Phoenix build");
+        let ix = Index::new(parsed.image(), isa);
+        let loaders = |id: &[u8]| {
+            let sites = ix
+                .text(id)
+                .into_iter()
+                .flat_map(|at| ix.loads_of(at..at + 1))
+                .map(|(site, _)| site)
+                .collect::<Vec<_>>();
+            ix.funcs(sites)
+                .iter()
+                .map(|func| func.start)
+                .collect::<Vec<_>>()
+        };
+        let (folder, menu) = (loaders(b"rail-folder"), loaders(b"folder-menu"));
+        eprintln!("{name}: rail-folder {folder:x?}, folder-menu {menu:x?}");
+        assert_eq!(menu.len(), 1, "{name}");
+        if !folder.is_empty() {
+            assert_eq!(folder, menu, "{name}");
+        }
+        let item = lunacord_sigs::locate::rail::item(&ix).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(
+            ix.func(menu[0]).is_ok_and(|func| func.start == item
+                || func.callers().iter().all(|caller| caller.start == item)),
+            "{name}"
+        );
+    }
+}
+
+/// The open server's word pair and the VA scaler lookup's skip, as on Linux Canary 2.0.102216,
+/// where the rail is loaded again before a call and a failed lookup goes on through its own copy
+/// of the skip's way: one of each on every build given, the skip a `jne` made a jump.
+#[test]
+fn the_open_server_and_the_va_scaler_skip_are_one_place_on_the_given_builds() {
+    let Some(builds) = std::env::var_os("LUNACORD_PHOENIX_ELF") else {
+        return;
+    };
+    for path in std::env::split_paths(&builds) {
+        let name = path.display().to_string();
+        let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let parsed = BinaryFile::parse(&name, &data).unwrap_or_else(|e| panic!("{e}"));
+        let isa = parsed.desktop_isa().expect("desktop Phoenix build");
+        let ix = Index::new(parsed.image(), isa);
+        let open =
+            lunacord_sigs::locate::rail::open_server(&ix).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let skip =
+            lunacord_sigs::locate::video::va_scaler(&ix).unwrap_or_else(|e| panic!("{name}: {e}"));
+        eprintln!(
+            "{name}: open server {:#x} +{:#x}, VA scaler skip {:#x}",
+            open.item, open.field, skip.site
+        );
+        assert_eq!(open.field % 8, 0, "{name}");
+        assert!(
+            matches!(skip.shipped[..skip.len], [0x75] | [0x0F, 0x85]),
+            "{name}: {:x?}",
+            skip.shipped
+        );
+    }
+}
+
+/// MediaPlaybackSpeed: the video slider's and the voice message button's patches are found, none
+/// overlaps another, and each is a store the loader can write whole.
+#[test]
+fn the_playback_speed_controls_are_found_on_the_given_builds() {
+    use lunacord_sigs::locate::playback_speed::{ALLOWED_LEN, video, voice};
+    let builds = ["LUNACORD_PHOENIX_EXE", "LUNACORD_PHOENIX_ELF"].map(std::env::var_os);
+    for path in builds.iter().flatten().flat_map(std::env::split_paths) {
+        let name = path.display().to_string();
+        let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let parsed = BinaryFile::parse(&name, &data).unwrap_or_else(|e| panic!("{e}"));
+        let isa = parsed.desktop_isa().expect("desktop Phoenix build");
+        let ix = Index::new(parsed.image(), isa);
+        for (what, found) in [("video", video(&ix)), ("voice", voice(&ix))] {
+            let mut patches = found.unwrap_or_else(|why| panic!("{name}: {what}: {why}"));
+            patches.sort_by_key(|p| p.site);
+            for p in &patches {
+                eprintln!(
+                    "{name}: {what} {:#x} {:02x?} -> {:02x?}",
+                    p.site,
+                    &p.shipped[..p.len],
+                    &p.patched[..p.len]
+                );
+                assert!(matches!(p.len, 1 | 2 | 4) && p.site % p.len == 0, "{name}");
+            }
+            for pair in patches.windows(2) {
+                assert!(pair[0].site + pair[0].len <= pair[1].site, "{name}");
+            }
+            if what == "voice" {
+                let (first, last) = (patches[0].site, patches[patches.len() - 1].site);
+                assert!(last - first < 2 * ALLOWED_LEN + 0x18, "{name}");
+            }
+        }
     }
 }

@@ -8,10 +8,14 @@
 //! Settings (`[plugins.relationship_notifier]`, all default `true`): `friends`, `friend_requests`,
 //! `servers`, `groups`.
 
+use crate::state::{Bounded, private_channels, recipient_ids};
 use lunacord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+/// How long the same news does not come again: an account open in two clients hears it on both.
+const TOLD_TTL: Duration = Duration::from_secs(10);
 
 /// How long an action of your own suppresses the matching notification.
 const OWN_ACTION_TTL: Duration = Duration::from_secs(60);
@@ -19,11 +23,25 @@ const OWN_ACTION_TTL: Duration = Duration::from_secs(60);
 #[derive(Default)]
 struct State {
     user_id: Option<u64>,
-    user_names: HashMap<u64, String>,
+    user_names: Names,
     guild_names: HashMap<u64, String>,
-    group_names: HashMap<u64, String>,
+    group_names: Names,
     /// `friend:ID`, `guild:ID`, `group:ID` -> when you did it.
     own_actions: HashMap<String, Instant>,
+    /// What was told lately: the account, the event, and whom or what it is about.
+    told: HashMap<(Option<u64>, String, u64), Instant>,
+}
+
+/// The most users, and the most groups, whose names are kept: friend requests and group invites
+/// come from strangers without end.
+const NAMES: usize = 20_000;
+
+struct Names(Bounded<u64, String>);
+
+impl Default for Names {
+    fn default() -> Names {
+        Names(Bounded::new(NAMES))
+    }
 }
 
 pub struct RelationshipNotifier {
@@ -61,6 +79,7 @@ fn dispatch_matches(name: &str) -> bool {
     matches!(
         name,
         "READY"
+            | "READY_SUPPLEMENTAL"
             | "GUILD_CREATE"
             | "GUILD_UPDATE"
             | "CHANNEL_CREATE"
@@ -122,8 +141,14 @@ impl State {
             .is_some_and(|t| t.elapsed() < OWN_ACTION_TTL)
     }
 
+    fn first_time(&mut self, news: (Option<u64>, String, u64)) -> bool {
+        self.told.retain(|_, at| at.elapsed() < TOLD_TTL);
+        self.told.insert(news, Instant::now()).is_none()
+    }
+
     fn name_of(&self, host: &dyn Host, user: u64) -> String {
         self.user_names
+            .0
             .get(&user)
             .cloned()
             .unwrap_or_else(|| host.t("unknown-user", &[("id", &user.to_string())]))
@@ -131,7 +156,7 @@ impl State {
 
     fn remember_user(&mut self, u: &Val) {
         if let (Some(id), Some(name)) = (u.id_at(&["id"]), display_name(u)) {
-            self.user_names.insert(id, name);
+            self.user_names.0.insert(id, name);
         }
     }
 
@@ -150,23 +175,22 @@ impl State {
         if c.at(&["type"]).and_then(Val::as_i64) != Some(3) {
             return;
         }
-        let recipients = c.get("recipients").map(Val::as_list).unwrap_or_default();
-        for r in recipients {
+        for r in c.get("recipients").map(Val::as_list).unwrap_or_default() {
             self.remember_user(r);
         }
         let name = match c.str_at(&["name"]).filter(|n| !n.is_empty()) {
             Some(n) => n.to_string(),
-            None => recipients
+            None => recipient_ids(c)
                 .iter()
-                .filter_map(display_name)
+                .filter_map(|id| self.user_names.0.get(id).cloned())
                 .collect::<Vec<_>>()
                 .join(", "),
         };
         // A group with no name and no known members has no name here; the notice says "a group DM".
         if name.is_empty() {
-            self.group_names.remove(&id);
+            self.group_names.0.remove(&id);
         } else {
-            self.group_names.insert(id, name);
+            self.group_names.0.insert(id, name);
         }
     }
 
@@ -184,17 +208,18 @@ impl State {
                 for g in d.get("guilds").map(Val::as_list).unwrap_or_default() {
                     self.remember_guild(g);
                 }
-                for c in d
-                    .get("private_channels")
-                    .map(Val::as_list)
-                    .unwrap_or_default()
-                {
-                    self.remember_group(c);
-                }
                 for r in d.get("relationships").map(Val::as_list).unwrap_or_default() {
                     if let Some(u) = r.get("user") {
                         self.remember_user(u);
                     }
+                }
+                for c in private_channels(d) {
+                    self.remember_group(c);
+                }
+            }
+            "READY_SUPPLEMENTAL" => {
+                for c in private_channels(d) {
+                    self.remember_group(c);
                 }
             }
             "GUILD_CREATE" | "GUILD_UPDATE" => self.remember_guild(d),
@@ -260,12 +285,14 @@ impl State {
             "CHANNEL_RECIPIENT_REMOVE" if opts.groups => {
                 let ch = d.id_at(&["channel_id"])?;
                 let removed = d.id_at(&["user", "id"]);
-                let me = self.user_id.or(self_id);
+                // The event's own account: `user_id` is the one whose READY came last.
+                let me = self_id.or(self.user_id);
                 if removed.is_none() || removed != me || self.did_myself(&format!("group:{ch}")) {
                     return None;
                 }
                 let name = self
                     .group_names
+                    .0
                     .get(&ch)
                     .cloned()
                     .unwrap_or_else(|| host.t("unknown-group", &[]));
@@ -315,7 +342,9 @@ impl Plugin for RelationshipNotifier {
                     let mut st = self.state.lock().unwrap();
                     let notice = st.notice(&*host, name, d, host.self_id(), opts);
                     st.track(name, d);
-                    notice
+                    let about = d.id_at(&["id"]).or_else(|| d.id_at(&["channel_id"]));
+                    let news = (host.self_id(), name.to_string(), about.unwrap_or(0));
+                    notice.filter(|_| st.first_time(news))
                 };
                 if let Some((title, body)) = notice {
                     host.notify(&title, &body);
@@ -342,6 +371,7 @@ mod tests {
         settings: Vec<(&'static str, bool)>,
         notices: Vec<(String, String)>,
         lang: &'static str,
+        me: Option<u64>,
     }
 
     impl Host for TestHost {
@@ -356,7 +386,7 @@ mod tests {
         }
         fn kv_set(&mut self, _: &str, _: Val) {}
         fn self_id(&self) -> Option<u64> {
-            None
+            self.me
         }
         fn notify(&mut self, title: &str, body: &str) {
             self.notices.push((title.into(), body.into()));
@@ -431,6 +461,21 @@ mod tests {
     }
 
     #[test]
+    fn strangers_requests_do_not_add_up() {
+        let mut st = State::default();
+        for id in 0..NAMES as u64 + 500 {
+            let who = format!(r#"{{"user":{{"id":"{id}","username":"u"}}}}"#);
+            st.track("RELATIONSHIP_ADD", &json(&who));
+            let group = format!(r#"{{"id":"{id}","type":3,"name":"g"}}"#);
+            st.track("CHANNEL_CREATE", &json(&group));
+        }
+        assert_eq!(
+            (st.user_names.0.len(), st.group_names.0.len()),
+            (NAMES, NAMES)
+        );
+    }
+
+    #[test]
     fn reports_removals() {
         let (chain, mut host) = ready_chain();
         dispatch(&chain, &mut host, "RELATIONSHIP_REMOVE", FRIEND_GONE);
@@ -441,6 +486,48 @@ mod tests {
         assert_eq!(bodies[0], "bo is no longer your friend.");
         assert!(bodies[1].contains("Ember"));
         assert_eq!(bodies[2], "You were removed from cy, di.");
+    }
+
+    /// Two accounts are signed in and the other one's READY came last.
+    #[test]
+    fn a_group_that_comes_after_ready_has_its_name() {
+        let (chain, mut host) = ready_chain();
+        // Its people as ids: their names are `READY`'s.
+        dispatch(
+            &chain,
+            &mut host,
+            "READY_SUPPLEMENTAL",
+            r#"{"op":0,"t":"READY_SUPPLEMENTAL","d":{"lazy_private_channels":[
+                {"id":"21","type":3,"name":"Late","recipient_ids":["3"]},
+                {"id":"22","type":3,"name":null,"recipient_ids":["3","4"]}]}}"#,
+        );
+        for id in [20, 21, 22] {
+            let kick = GROUP_KICK.replace("20", &id.to_string());
+            dispatch(&chain, &mut host, "CHANNEL_RECIPIENT_REMOVE", &kick);
+        }
+        let bodies: Vec<&str> = host.notices.iter().map(|n| n.1.as_str()).collect();
+        assert_eq!(
+            bodies,
+            [
+                "You were removed from cy, di.",
+                "You were removed from Late.",
+                "You were removed from bo, cy."
+            ]
+        );
+    }
+
+    #[test]
+    fn a_group_removal_is_told_on_either_account() {
+        let (chain, mut host) = ready_chain();
+        dispatch(
+            &chain,
+            &mut host,
+            "READY",
+            r#"{"op":0,"t":"READY","d":{"user":{"id":"2"}}}"#,
+        );
+        host.me = Some(1);
+        dispatch(&chain, &mut host, "CHANNEL_RECIPIENT_REMOVE", GROUP_KICK);
+        assert_eq!(host.notices.len(), 1);
     }
 
     #[test]
@@ -541,5 +628,29 @@ mod tests {
         );
         assert!(host.notices[1].1.contains("Ember"), "{:?}", host.notices);
         assert!(host.notices[1].0.starts_with("Вас удалили"));
+    }
+    #[test]
+    fn one_removal_is_told_once_and_to_the_right_account() {
+        use crate::testutil::as_account;
+        let p = RelationshipNotifier::new();
+        for me in [1, 2] {
+            as_account(&p, me, "READY", &format!(r#"{{"user":{{"id":"{me}"}}}}"#));
+        }
+        let removed = r#"{"channel_id":"9","user":{"id":"1"}}"#;
+        let told = |me: u64, name: &str, d: &str| as_account(&p, me, name, d).notes.len();
+        let gone = "CHANNEL_RECIPIENT_REMOVE";
+        assert_eq!(told(1, gone, removed), 1, "the first of two accounts");
+        assert_eq!(
+            told(1, gone, removed),
+            0,
+            "the same account in another client"
+        );
+        let unfriended = r#"{"id":"5","type":1}"#;
+        assert_eq!(told(1, "RELATIONSHIP_REMOVE", unfriended), 1);
+        assert_eq!(
+            told(2, "RELATIONSHIP_REMOVE", unfriended),
+            1,
+            "another account"
+        );
     }
 }

@@ -28,7 +28,9 @@ fn clearvision_reads_with_no_problem() {
     assert_eq!(theme.name, "ClearVision");
     assert_eq!(
         theme.background.expect("a [background]").image,
-        Picture::Url("https://clearvision.github.io/images/sapphire.jpg".into())
+        Some(Picture::Url(
+            "https://clearvision.github.io/images/sapphire.jpg".into()
+        ))
     );
     // The window's own surfaces are see-through, so the picture shows.
     for token in [
@@ -51,8 +53,9 @@ fn clearvision_reads_with_no_problem() {
 fn every_clearvision_selector_matches_a_recorded_path() {
     let theme = theme();
     let elements = theme.elements.expect("an [elements] table");
-    let recorded = paths(PATHS);
+    let mut recorded = paths(PATHS);
     assert!(!recorded.is_empty());
+    recorded.extend(paths(super::builtin_101989::PATHS));
     let unmatched: Vec<String> = elements
         .dark
         .rules

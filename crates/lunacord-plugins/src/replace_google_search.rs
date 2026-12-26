@@ -17,7 +17,8 @@
 use crate::outside::{self, encode_uri_component};
 use lunacord_core::plugin::HostResponse;
 use lunacord_core::{
-    Event, EventKind, Host, Manifest, MenuEntry, Modal, ModalButton, Plugin, UiEvent, Val, Verdict,
+    CloseReason, Event, EventKind, Host, Manifest, MenuEntry, Modal, ModalButton, Plugin, UiEvent,
+    Val, Verdict,
 };
 use std::sync::Mutex;
 
@@ -144,6 +145,7 @@ impl ReplaceGoogleSearch {
             env!("CARGO_PKG_VERSION"),
             "Replaces the Google search with different Engine(s)",
         );
+        m.layers = vec![lunacord_core::Layer::Ui];
         m.authors = vec!["Moxxie".into(), "Ethan".into()];
         m.vencord = Some("ReplaceGoogleSearch".into());
         m.menu = vec![MenuEntry::new(MENU_SEARCH, "menu-search-text").with_icon("MagnifyingGlass")];
@@ -251,7 +253,12 @@ impl Plugin for ReplaceGoogleSearch {
                 modal: WINDOW,
                 action,
             }) => self.press(host, action),
-            Event::Ui(UiEvent::ModalClosed { modal: WINDOW, .. }) => *self.kept() = None,
+            // Two clicks on the entry while Discord answers open it twice: the second replaces the
+            // first, and stays open.
+            Event::Ui(UiEvent::ModalClosed {
+                modal: WINDOW,
+                reason,
+            }) if reason != CloseReason::Replaced => *self.kept() = None,
             _ => {}
         }
         Verdict::Pass
@@ -391,6 +398,23 @@ mod tests {
         );
         press(&p, &mut host, "search-content-Google");
         assert_eq!(host.notes.len(), 3);
+    }
+
+    #[test]
+    fn a_window_opened_twice_still_answers() {
+        let p = ReplaceGoogleSearch::new();
+        let mut host = host_with("rust", true);
+        click(&p, &mut host);
+        click(&p, &mut host);
+        p.on_event(
+            &mut host,
+            Event::Ui(UiEvent::ModalClosed {
+                modal: WINDOW,
+                reason: CloseReason::Replaced,
+            }),
+        );
+        press(&p, &mut host, "search-content-Bing");
+        assert_eq!(host.notes.len(), 1);
     }
 
     #[test]

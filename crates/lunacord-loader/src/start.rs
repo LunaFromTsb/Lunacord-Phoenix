@@ -71,22 +71,46 @@ pub fn engine_from(
     let notify = crate::hooks::overlay::notifier(crate::hooks::overlay::shared(), desktop_notify);
     let mut shared =
         Shared::with_network_and_notifier(paths.data.join("plugins"), net, Box::new(notify));
+    lunacord_plugins::outside::set_toaster(crate::hooks::overlay::toaster);
+    shared.messages = lunacord_plugins::late::saw_frame;
     shared.config_path = paths.config.clone();
     // A plugin's modal is shown by the layer host's hook, once that is installed (2.3.12).
     shared.modals = Arc::new(crate::ui::modal::SharedSink);
     // The client's own reply and edit commands, for MessageClickActions (2.4.18).
     shared.message_commands = Arc::new(crate::hooks::message_command::SharedSink);
+    // A plugin's channel or message link goes to the client this runs in.
+    shared.client_links = Arc::new(crate::client_link::Here);
     // The client's own streamer mode switch, for StreamerModeOnStream (P.73).
     shared.streamer_mode = Arc::new(crate::hooks::streamer_mode::SharedSink);
+    let soundboard = cfg.is_enabled(lunacord_plugins::soundboard_to_voice::PLUGIN_ID);
     let engine = Arc::new(Engine::new(
         Chain::new(lunacord_plugins::builtin()),
         shared,
         cfg,
     ));
     lunacord_plugins::register_strings(&engine.shared.strings);
-    // VoiceMessages records from the default input device (P.14).
+    // VoiceMessages records from an input device (P.14), only while it runs; its chat bar button
+    // is for the channel on screen. (On a proxy launch `lunacord-phoenix.exe` lends its own.)
     #[cfg(windows)]
-    lunacord_plugins::voice_messages::set_microphone(Arc::new(crate::microphone::WaveIn::new()));
+    {
+        let running = Arc::downgrade(&engine);
+        let wanted = move || {
+            let id = lunacord_plugins::voice_messages::PLUGIN_ID;
+            running
+                .upgrade()
+                .is_some_and(|e| e.chain.enabled_ids().iter().any(|on| on == id))
+        };
+        let microphone = crate::microphone::WaveIn::new(wanted);
+        lunacord_plugins::voice_messages::set_microphone(Arc::new(microphone));
+        lunacord_plugins::voice_messages::set_shown_channel(crate::hooks::typing::shown_channel);
+    }
+    // SoundboardToVoice adds sounds to the microphone inside the voice engine (P.72).
+    if soundboard {
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        crate::hooks::mic_block::watch(log, crate::hooks::mic_block::Plugins::Here);
+        #[cfg(not(all(windows, target_arch = "x86_64")))]
+        log("soundboard_to_voice: off (Windows x64 only)");
+    }
     match WasmRuntime::new() {
         Ok(rt) => {
             engine.watch_packages(
@@ -282,8 +306,9 @@ mod windows {
                 allocator,
                 layout,
             };
+            let before = set.len();
             // SAFETY: every address is the unique match of its locator inside this image.
-            unsafe {
+            let placed = unsafe {
                 crate::hooks::detour::prepare(
                     &mut set,
                     targets,
@@ -346,8 +371,14 @@ mod windows {
                 },
                 _ => Ok(()),
             })
-            .and_then(|()| set.install_all())
-            .and_then(|()| crate::hooks::detour::install_poll())
+            .and_then(|()| set.install_since(before))
+            .and_then(|()| crate::hooks::detour::install_poll());
+            if placed.is_err() {
+                // Half of the hooks is worse than none: also what was added before the failure,
+                // and all of them when the poll slot could not be written.
+                let _ = set.roll_back(before);
+            }
+            placed
         };
         match installed {
             Ok(()) => log(if crate::hooks::gateway_send_text::installed() {
@@ -497,6 +528,68 @@ mod tests {
         std::fs::write(&p.config, "[plugins.call_timer\nenabled = ").unwrap();
         sink.refresh(t0 + 4 * crate::observer::CONFIG_CHECK_EVERY);
         assert_eq!(engine.chain.enabled_ids(), on);
+    }
+
+    /// On a proxy launch the loader's copy of these plugins is all the message row can read: the
+    /// clock and the rickroll line of a live message come from it, and the answer stays "pass".
+    #[test]
+    fn the_observer_gives_the_rows_a_slow_messages_clock_and_a_rickroll() {
+        use crate::observer::ObserverSink;
+        let p = paths("observer-marks");
+        std::fs::write(
+            &p.config,
+            "[plugins.message_latency]\nenabled = true\nmarkSlow = true\n[plugins.anti_rickroll]\nenabled = true\n",
+        )
+        .unwrap();
+        let (_, log) = lines();
+        let sink = ObserverSink::new(observer_engine_from(&p, &log));
+        let id: u64 = 400_000_003_000 << 22;
+        let d = format!(
+            r#"{{"id":"{id}","nonce":"{}","channel_id":"77","content":"https://youtu.be/dQw4w9WgXcQ","author":{{"id":"5","username":"ann"}}}}"#,
+            400_000_000_000u64 << 22
+        );
+        let (action, before, after) = sink.dispatch("MESSAGE_CREATE", d.as_bytes());
+        assert_eq!(action, crate::hooks::gateway::GatewayAction::Pass);
+        assert!(before.is_empty() && after.is_empty());
+        let clock = lunacord_plugins::message_latency::shared_clocks()
+            .of_message(id)
+            .expect("the clock");
+        assert_eq!(clock.mark.text, "\u{25F7} 3.0s");
+        let hit = lunacord_plugins::anti_rickroll::rickroll_of(id).expect("the line");
+        assert_eq!((hit.channel, hit.custom), (77, false));
+
+        // The proxy answers for the live message too, and alone for one from the history: each
+        // mark is drawn once.
+        #[cfg(feature = "dll")]
+        {
+            use crate::hooks::row_ui::{Plugins, RemoteMarks, RowSource, set_remote_marks};
+            let old = id + 1;
+            set_remote_marks(RemoteMarks {
+                rickroll: Box::new(move |m| (m == id || m == old).then_some((5, true))),
+                zone: Box::new(move |m| {
+                    (m == id || m == old).then_some(lunacord_plugins::timezone_db::Clock {
+                        offset_min: Some(0),
+                        h24: true,
+                        pending: false,
+                    })
+                }),
+                reactions: Box::new(|_| None),
+            });
+            let rows = Plugins {
+                voice: false,
+                latency: true,
+                role_colors: false,
+                irc_colors: false,
+                edit_users: false,
+                staff_tags: false,
+            };
+            assert_eq!(rows.rickroll(id), Some(hit), "this process's own");
+            let far = rows.rickroll(old).expect("the proxy's");
+            assert_eq!((far.channel, far.custom), (5, true));
+            assert_eq!(rows.marks(id).len(), 2, "the delay and the local time");
+            assert_eq!(rows.marks(old).len(), 1, "the local time");
+            assert!(rows.marks(old + 1).is_empty() && rows.rickroll(old + 1).is_none());
+        }
     }
 
     #[test]

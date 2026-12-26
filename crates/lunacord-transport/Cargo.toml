@@ -11,6 +11,7 @@ publish = false
 
 [dependencies]
 base64.workspace = true
+lunacord-bypass = { workspace = true }
 lunacord-core.workspace = true
 lunacord-i18n = { path = "../lunacord-i18n" }
 lunacord-plugin-runtime.workspace = true

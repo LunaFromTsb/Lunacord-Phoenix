@@ -27,6 +27,8 @@ use crate::hooks::guard::LogFn;
 use crate::hooks::section_draw::{Presses, SWITCH_KEYS};
 use crate::hooks::settings_sidebar::Labels;
 use crate::ipc::{Msg, PluginInfo};
+use crate::log::Logger;
+use crate::theme::{fetch, icon_packs, link, looks};
 use crate::ui::chat_buttons;
 use crate::ui::plugin_marks::{self, Marks};
 use crate::ui::plugin_pages;
@@ -57,10 +59,22 @@ pub enum Plugins {
     Proxy(String),
 }
 
+/// The switches as last built.
+struct Items {
+    at: Instant,
+    /// The [`Cache::items_version`] they were built for.
+    version: u64,
+    items: Arc<Vec<Item>>,
+}
+
 #[derive(Default)]
 struct Cache {
-    items: Option<(Instant, Arc<Vec<Item>>)>,
+    items: Option<Items>,
+    /// Counts what makes [`Cache::items`] out of date before its time.
+    items_version: u64,
     labels: Option<(Instant, Labels)>,
+    /// The config as the draws last read it ([`Host::drawn_config`]).
+    config: Option<(Instant, Arc<Config>)>,
     /// The page of Lunacord Phoenix's section last laid out.
     section: Option<(Instant, SectionPage, Arc<Vec<Node>>)>,
     /// The proxy's last answer.
@@ -83,6 +97,8 @@ pub struct Host {
     presses: Mutex<Presses>,
     /// A thread with a dialog or slow work is running.
     busy: AtomicBool,
+    /// A thread is building [`Cache::items`].
+    building: AtomicBool,
     /// Threads whose answer the page waits for: the proxy's plugin list and background work.
     working: AtomicUsize,
     /// Whether the title bar's toolbox is open (2.3.23).
@@ -105,6 +121,7 @@ impl Host {
             state: Mutex::default(),
             presses: Mutex::default(),
             busy: AtomicBool::new(false),
+            building: AtomicBool::new(false),
             working: AtomicUsize::new(0),
             toolbox: AtomicBool::new(false),
         })
@@ -134,6 +151,30 @@ impl Host {
         }
     }
 
+    /// [`Host::config`] for what the client asks at every frame: read again after [`FRESH`] or
+    /// an edit, since on the proxy transport each read parses the file.
+    fn drawn_config(&self) -> Arc<Config> {
+        if let Some((at, config)) = &lock(&self.cache).config
+            && at.elapsed() < FRESH
+        {
+            return config.clone();
+        }
+        let config = Arc::new(self.config());
+        lock(&self.cache).config = Some((Instant::now(), config.clone()));
+        config
+    }
+
+    /// [`Host::config`] for a backup: a file that does not read is an error, not the defaults.
+    fn config_as_saved(&self) -> Result<Config, backup::BackupError> {
+        match &self.plugins {
+            Plugins::Engine(_) => Ok(self.config()),
+            // Nothing was ever saved: the defaults are what the user has.
+            Plugins::Proxy(_) if !self.paths.config.exists() => Ok(Config::default()),
+            Plugins::Proxy(_) => Config::load(&self.paths.config)
+                .map_err(|e| backup::BackupError::Config(format!("{e:#}"))),
+        }
+    }
+
     fn strings(&self) -> Localizer {
         Localizer::new(&settings::language(&self.config()))
     }
@@ -153,15 +194,88 @@ impl Host {
         Some(labels)
     }
 
-    /// What the account panel's and the toolbox's switches are taken from.
+    /// What the account panel's and the toolbox's switches are taken from, as last built; empty
+    /// before the first time. Asked for in the client's draws, and building them reads the config
+    /// and every theme from disk: that is done on a thread, and the next draw has the result.
     pub fn items(self: &Arc<Host>) -> Arc<Vec<Item>> {
         self.ask_the_proxy();
-        let mut cache = lock(&self.cache);
-        if let Some((at, items)) = &cache.items
-            && at.elapsed() < FRESH
-        {
-            return items.clone();
+        let (items, due) = {
+            let cache = lock(&self.cache);
+            match &cache.items {
+                Some(built) => (
+                    built.items.clone(),
+                    built.version != cache.items_version || built.at.elapsed() >= FRESH,
+                ),
+                None => (Arc::default(), true),
+            }
+        };
+        if due && !self.building.swap(true, Ordering::AcqRel) {
+            /// Also when the build panics.
+            struct Done(Arc<Host>);
+            impl Drop for Done {
+                fn drop(&mut self) {
+                    self.0.building.store(false, Ordering::Release);
+                }
+            }
+            let done = Done(self.clone());
+            // Without a thread the closure, and `done` in it, is dropped: tried at the next draw.
+            let _ = std::thread::Builder::new()
+                .name("lunacord-switches".into())
+                .spawn(move || done.0.build_items());
         }
+        items
+    }
+
+    /// Builds [`Cache::items`], again when something changed meanwhile. Reads files.
+    fn build_items(&self) {
+        loop {
+            let (version, infos) = {
+                let cache = lock(&self.cache);
+                (cache.items_version, cache.infos.clone())
+            };
+            let items = Arc::new(self.read_items(infos));
+            let mut cache = lock(&self.cache);
+            if cache.items_version == version {
+                // The draw that asked has gone by with the old list (none, the first time).
+                if cache
+                    .items
+                    .as_ref()
+                    .is_none_or(|built| built.items != items)
+                {
+                    crate::hooks::element_rules::refresh::want_frame();
+                }
+                cache.items = Some(Items {
+                    at: Instant::now(),
+                    version,
+                    items,
+                });
+                return;
+            }
+        }
+    }
+
+    /// `plugin`'s switch among the built items shows `on` from the next draw, before they are
+    /// built again.
+    fn show_enabled(&self, plugin: &str, on: bool) {
+        let mut cache = lock(&self.cache);
+        cache.items_version += 1;
+        let Some(built) = &mut cache.items else {
+            return;
+        };
+        for item in Arc::make_mut(&mut built.items) {
+            if let Item::Switch {
+                on: shown,
+                action: Action::Enable { plugin: p },
+                ..
+            } = item
+                && p == plugin
+            {
+                *shown = on;
+            }
+        }
+    }
+
+    fn read_items(&self, infos: Option<Arc<Vec<PluginInfo>>>) -> Vec<Item> {
         let config = self.config();
         let lang = settings::language(&config);
         let page = match &self.plugins {
@@ -169,7 +283,6 @@ impl Host {
                 settings::engine_page(engine, &self.paths.data.join("plugins"), "")
             }
             Plugins::Proxy(_) => {
-                let infos = cache.infos.clone();
                 let answered = infos.is_some();
                 let mut page: Page =
                     settings::ipc_page(infos.as_deref().map_or(&[], |i| i), &config, &lang, "");
@@ -181,10 +294,10 @@ impl Host {
             }
         };
         let tr = Localizer::new(&lang);
-        let themes = themes::page(&self.themes_dir(), &self.theme_file());
-        let items = Arc::new(settings_view::items(&page, &themes, &|key| tr.t(key)));
-        cache.items = Some((Instant::now(), items.clone()));
-        items
+        let mut themes = themes::page(&self.themes_dir(), &self.theme_file());
+        crate::ui::theme_schedule::View::read(&self.paths.config, &self.themes_dir())
+            .mark(&mut themes.entries);
+        settings_view::items(&page, &themes, &|key| tr.t(key))
     }
 
     /// On the proxy transport, asks for the plugins on a thread of its own when due.
@@ -215,7 +328,7 @@ impl Host {
                         .collect();
                     let mut cache = lock(&host.cache);
                     cache.infos = Some(Arc::new(infos));
-                    cache.items = None;
+                    cache.items_version += 1;
                     cache.section = None;
                 }
                 Err(e) => (host.log)(&format!(
@@ -240,7 +353,7 @@ impl Host {
     /// asked again.
     fn forget(&self) {
         let mut cache = lock(&self.cache);
-        cache.items = None;
+        cache.items_version += 1;
         cache.section = None;
         cache.asked = None;
     }
@@ -288,7 +401,10 @@ impl Host {
         let ids: Vec<String> =
             self.with_source(|src| src.manifests.iter().map(|m| m.id.clone()).collect());
         let path = plugin_marks::path(&self.paths.data);
-        let mut read = Marks::load(&path);
+        let (mut read, unread) = match Marks::load(&path) {
+            Ok(marks) => (marks, None),
+            Err(e) => (Marks::default(), Some(e)),
+        };
         if ids.is_empty() {
             // The proxy has not answered: counted when it has.
             return (read, BTreeSet::new());
@@ -299,7 +415,8 @@ impl Host {
             ids.iter().map(String::as_str),
             env!("CARGO_PKG_VERSION"),
         ));
-        if let Err(e) = read.save(&path) {
+        // Over a file that could not be read nothing is written: it has the favourites.
+        if let Err(e) = unread.map_or_else(|| read.save(&path), Err) {
             (self.log)(&format!(
                 "settings page: {} not written ({e})",
                 path.display()
@@ -317,6 +434,7 @@ impl Host {
         let infos = lock(&self.cache).infos.clone();
         let mut state = lock(&self.state);
         state.enter(which);
+        state.safe = crate::ui::safe_mode::notice(&tr);
         if let Some((marks, new)) = marks {
             state.view.favorites = marks.favorites;
             state.view.new = new;
@@ -361,7 +479,7 @@ impl Host {
 
     /// The pages the sidebar lists: Lunacord Phoenix's own, and a plugin's while it is on.
     pub fn sidebar_pages(&self) -> Vec<LunacordPage> {
-        let config = self.config();
+        let config = self.drawn_config();
         LunacordPage::ALL
             .into_iter()
             .filter(|page| page.plugin().is_none_or(|id| config.is_enabled(id)))
@@ -379,7 +497,12 @@ impl Host {
             self.run(effect);
         }
         lock(&self.cache).section = None;
-        lock(&self.cache).items = None;
+        lock(&self.cache).items_version += 1;
+    }
+
+    /// [`State::opening`], for the page's fields.
+    pub fn opening(&self) -> u64 {
+        lock(&self.state).opening()
     }
 
     /// Whether a modal is open on the page: a plugin's or a confirm step.
@@ -405,7 +528,7 @@ impl Host {
             self.run(effect);
         }
         lock(&self.cache).section = None;
-        lock(&self.cache).items = None;
+        lock(&self.cache).items_version += 1;
     }
 
     fn run(self: &Arc<Host>, effect: Effect) {
@@ -434,17 +557,11 @@ impl Host {
                 }
             }
             Effect::Own(edit) => {
-                let saved = match &self.plugins {
-                    Plugins::Engine(engine) => lunacord_page::engine_commit(engine, &edit),
-                    Plugins::Proxy(_) => {
-                        lunacord_page::file_commit(&self.paths.config, &edit).map(drop)
-                    }
-                };
-                if let Err(e) = saved {
-                    let tr = self.strings();
-                    self.tell(true, vec![e.text(&|key| tr.t(key))]);
+                if let Err(why) = self.commit_own(&edit) {
+                    self.tell(true, vec![why]);
                 }
             }
+            Effect::Safe(choice) => crate::ui::safe_mode::pick(choice),
             Effect::Plugin(edit) => self.save(Ok(Some(edit))),
             Effect::Choose { plugin, key, index } => {
                 let edit = self.with_source(|src| section::choose(src, &plugin, &key, index));
@@ -455,6 +572,11 @@ impl Host {
                     self.with_source(|src| section::typed_setting(src, &plugin, &key, &text));
                 self.save(edit);
             }
+            Effect::TextReplace(edit) => self.commit_text_replace(&edit),
+            Effect::SoundPick(key) => self.background(move |host| host.pick_sound(&key)),
+            Effect::SoundPlay { key, path } => {
+                self.background(move |host| host.play_sound(&key, &path));
+            }
             Effect::Install => self.background(|host| host.install()),
             Effect::Favorite(id) => {
                 self.marks();
@@ -463,8 +585,14 @@ impl Host {
                 let Some((marks, _)) = marks.as_mut() else {
                     return;
                 };
-                marks.toggle(&id);
-                if let Err(e) = marks.save(&path) {
+                // What the click meant on this page, whatever another Discord saved meanwhile.
+                let on = !marks.favorites.contains(&id);
+                let saved = marks.change(&path, |m| {
+                    if m.favorites.contains(&id) != on {
+                        m.toggle(&id);
+                    }
+                });
+                if let Err(e) = saved {
                     (self.log)(&format!("settings page: favourite not kept ({e})"));
                 }
             }
@@ -475,25 +603,55 @@ impl Host {
                 let Some((marks, _)) = marks.as_mut() else {
                     return;
                 };
-                if shown {
-                    marks.hidden_buttons.remove(&id);
-                } else {
-                    marks.hidden_buttons.insert(id);
-                }
+                let saved = marks.change(&path, |m| {
+                    if shown {
+                        m.hidden_buttons.remove(&id);
+                    } else {
+                        m.hidden_buttons.insert(id);
+                    }
+                });
                 chat_buttons::hide(marks.hidden_buttons.clone());
-                if let Err(e) = marks.save(&path) {
+                if let Err(e) = saved {
                     (self.log)(&format!("settings page: hidden button not kept ({e})"));
                 }
             }
             Effect::Remove { id, name } => self.background(move |host| host.remove(&id, &name)),
             Effect::SelectTheme(id) => {
-                match themes::select(&self.themes_dir(), &id, &self.theme_file()) {
-                    // Before the frame this click draws, not at the watcher's next poll.
-                    Ok(()) => crate::theme::RELOAD.now(),
-                    Err(e) => self.tell(true, vec![e.to_string()]),
+                if let Err(why) = self.pick_theme(&id) {
+                    self.tell(true, vec![why]);
                 }
             }
             Effect::ThemeAction(action) => self.theme_action(action),
+            Effect::ThemeLook(link) => self.background(move |host| host.look_at_theme(&link)),
+            Effect::ThemeInstall(found) => {
+                self.background(move |host| host.install_theme(&found));
+            }
+            Effect::ThemeUpdate(id) => self.background(move |host| host.update_theme(&id)),
+            Effect::ThemeAuto { id, on } => {
+                if let Err(e) = link::set_auto(&self.themes_dir(), &id, on) {
+                    let tr = self.strings();
+                    self.tell(true, vec![e.text(&packages::localized(&tr))]);
+                }
+            }
+            Effect::IconPackInstall(link) => {
+                self.background(move |host| host.install_icons(Some(&link)));
+            }
+            Effect::IconPackFile => self.background(|host| host.install_icons(None)),
+            Effect::IconPackRemove(id) => self.background(move |host| host.remove_icons(&id)),
+            Effect::QuickCss(css) => {
+                // The live reload applies it within two seconds: not at every key.
+                if let Err(e) = themes_page::save_quick(&self.paths, &css) {
+                    let tr = self.strings();
+                    let title = tr.t("phoenix-settings-save-failed");
+                    self.tell(true, vec![title, e.to_string()]);
+                }
+            }
+            Effect::QuickCssOpen => {
+                if let Err(why) = themes_page::open_quick(&self.paths, &Desktop) {
+                    let tr = self.strings();
+                    self.tell(true, vec![tr.t("phoenix-pc-err-open"), why]);
+                }
+            }
             Effect::Export => self.background(|host| host.export()),
             Effect::PickBackup => self.background(|host| host.pick_backup()),
             Effect::Restore(plan) => self.restore(&plan),
@@ -540,12 +698,130 @@ impl Host {
     }
 
     fn commit(&self, edit: &settings::Edit) -> Result<(), EditError> {
-        match &self.plugins {
+        // Switching all at once: which plugins it changed is known only afterwards.
+        let all = matches!(edit, settings::Edit::AllOff | settings::Edit::BackOn);
+        let before = all.then(|| self.enabled_ids());
+        let saved = match &self.plugins {
             Plugins::Engine(engine) => settings::engine_commit(engine, edit),
             Plugins::Proxy(_) => {
                 let infos = lock(&self.cache).infos.clone().unwrap_or_default();
                 settings::file_commit(&self.paths.config, &infos, edit).map(drop)
             }
+        };
+        if saved.is_ok() {
+            if let settings::Edit::Enable { plugin, on } = edit {
+                self.show_enabled(plugin, *on);
+            }
+            self.apply_now();
+            if let settings::Edit::Set { plugin, .. } | settings::Edit::Reset { plugin, .. } = edit
+                && self.config().is_enabled(plugin)
+            {
+                lock(&self.state).set(plugin);
+            }
+            if let Some(before) = before {
+                let after = self.enabled_ids();
+                let changed: Vec<&String> = before.symmetric_difference(&after).collect();
+                (self.log)(&format!(
+                    "settings page: {} plugins turned {} at once",
+                    changed.len(),
+                    if *edit == settings::Edit::AllOff {
+                        "off"
+                    } else {
+                        "on"
+                    }
+                ));
+                for id in changed {
+                    self.show_enabled(id, after.contains(id));
+                    lock(&self.state).switched(id);
+                }
+            }
+        }
+        saved
+    }
+
+    fn commit_text_replace(&self, edit: &section::TextReplaceEdit) {
+        let saved = match &self.plugins {
+            Plugins::Engine(engine) => engine
+                .shared
+                .persist(|cfg| section::apply_text_replace(cfg, edit))
+                .map(|cfg| engine.apply(cfg)),
+            Plugins::Proxy(_) => settings::persist_file(&self.paths.config, |cfg| {
+                section::apply_text_replace(cfg, edit)
+            })
+            .map(drop),
+        };
+        match saved {
+            Ok(()) => self.apply_now(),
+            Err(why) => {
+                let tr = self.strings();
+                self.tell(true, vec![tr.t("phoenix-settings-save-failed"), why]);
+            }
+        }
+    }
+
+    /// The plugins that are on.
+    fn enabled_ids(&self) -> BTreeSet<String> {
+        self.with_source(|src| {
+            let ids = src.manifests.iter().map(|m| &m.id);
+            ids.filter(|id| src.config.switched_on(id))
+                .cloned()
+                .collect()
+        })
+    }
+
+    /// What of the config the loader itself holds follows it at once: the plugins' own buttons
+    /// (`showButton`), NotificationVolume's volumes, SecretRingToneEnabler's tone, LoadingQuotes'
+    /// quotes, what QuickSwitcherFilter does with other people, BetterFriendList's order
+    /// and counts, WebScreenShare's choices, how many
+    /// messages SplitLargeMessages makes and FormattingBar's buttons.
+    fn apply_now(&self) {
+        lock(&self.cache).config = None;
+        let config = self.config();
+        crate::ui::show_button::apply(&config);
+        crate::hooks::sounds::apply(&config);
+        crate::hooks::loading_tip::apply(&config);
+        crate::hooks::quick_switcher::apply(&config);
+        crate::hooks::send_limit::apply(&config);
+        crate::hooks::format_bar::apply(&config);
+        crate::hooks::friends_page::apply(&config);
+        crate::hooks::web_screen_share::apply(&config);
+    }
+
+    /// Writes a setting of Lunacord Phoenix's own to `config.toml`; why it did not, for the user.
+    fn commit_own(&self, edit: &lunacord_page::Edit) -> Result<(), String> {
+        let saved = match &self.plugins {
+            Plugins::Engine(engine) => lunacord_page::engine_commit(engine, edit),
+            Plugins::Proxy(_) => lunacord_page::file_commit(&self.paths.config, edit).map(drop),
+        };
+        saved.map_err(|e| {
+            let tr = self.strings();
+            e.text(&|key| tr.t(key))
+        })?;
+        if matches!(
+            edit,
+            lunacord_page::Edit::ThemeSchedule(_)
+                | lunacord_page::Edit::Backdrop(_)
+                | lunacord_page::Edit::Looks(_)
+        ) {
+            // Before the frame this click draws, not at the watcher's next poll.
+            crate::theme::RELOAD.now();
+        }
+        Ok(())
+    }
+
+    /// Theme `id` was picked: `theme.toml` gets it, or the half of the schedule that holds now.
+    fn pick_theme(&self, id: &str) -> Result<(), String> {
+        use crate::ui::theme_schedule::{Now, pick};
+        let config = self.config();
+        let dir = self.themes_dir();
+        match pick(&config, &self.paths.config, &dir, id, Now::read()) {
+            // Before the frame this click draws, not at the watcher's next poll.
+            Ok(None) => {
+                crate::theme::RELOAD.now();
+                Ok(())
+            }
+            Ok(Some(edit)) => self.commit_own(&lunacord_page::Edit::ThemeSchedule(edit)),
+            Err(e) => Err(e.to_string()),
         }
     }
 
@@ -610,6 +886,45 @@ impl Host {
         }
     }
 
+    /// CustomSounds: the file for the sound `key`. One that cannot be used is kept too, and its
+    /// row says why Discord's own sound plays.
+    fn pick_sound(&self, key: &str) {
+        use lunacord_plugins::custom_sounds::PLUGIN_ID;
+        let title = self.strings().t("phoenix-sound-pick");
+        let kind = ("MP3, WAV, Ogg", "*.mp3;*.wav;*.ogg;*.oga;*.opus");
+        let Some(path) = file_dialog::open(&title, kind) else {
+            return;
+        };
+        let path = path.display().to_string();
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        if let Some(index) = lunacord_plugins::custom_sounds::index_of(key) {
+            crate::custom_sounds::picked(index, &path);
+        }
+        let edit = self.with_source(|src| section::typed_setting(src, PLUGIN_ID, key, &path));
+        self.save(edit);
+    }
+
+    /// CustomSounds: plays the file at `path` once, as loud as NotificationVolume leaves the
+    /// sound `key`.
+    fn play_sound(&self, key: &str, path: &str) {
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        {
+            use crate::hooks::sounds::{Kind, share};
+            let sounds = lunacord_plugins::custom_sounds::SOUNDS.iter();
+            let name = sounds
+                .filter(|(k, _)| *k == key)
+                .find_map(|(_, n)| n.first());
+            let percent = name.map_or(100, |name| share(Kind::of(name)));
+            if let Err(why) = crate::custom_sounds::preview(path, f32::from(percent) / 100.0) {
+                let tr = self.strings();
+                let ui = packages::localized(&tr);
+                self.tell(true, vec![ui("phoenix-sound-bad", &[("why", &why)])]);
+            }
+        }
+        #[cfg(not(all(windows, target_arch = "x86_64")))]
+        let _ = (key, path);
+    }
+
     fn import_theme(&self) {
         let tr = self.strings();
         let ui = packages::localized(&tr);
@@ -628,6 +943,123 @@ impl Host {
                 self.tell(false, lines);
             }
             Err(e) => self.tell(true, vec![e.text(&|key| tr.t(key))]),
+        }
+    }
+
+    /// Fetches what a link holds; the page then shows it and asks.
+    fn look_at_theme(&self, link: &str) {
+        let get = fetch::via(self.config().upstream.as_deref());
+        match link::look(link, &get) {
+            Ok(found) => {
+                let mut state = lock(&self.state);
+                // Only while the user still looks at the page that asked.
+                if state.page() == Some(SectionPage::Themes) {
+                    state.pending = Some(Pending::ThemeInstall(Box::new(found)));
+                }
+            }
+            Err(e) => {
+                let tr = self.strings();
+                self.tell(true, vec![e.text(&packages::localized(&tr))]);
+            }
+        }
+    }
+
+    fn install_theme(&self, found: &link::Preview) {
+        let tr = self.strings();
+        let ui = packages::localized(&tr);
+        match link::install(&self.themes_dir(), found) {
+            Ok(id) => {
+                (self.log)(&format!("settings page: theme {id} installed from a link"));
+                lock(&self.state).theme_installed();
+                let line = ui("phoenix-themes-link-installed", &[("name", &found.name)]);
+                self.tell(false, vec![line]);
+            }
+            Err(e) => self.tell(true, vec![e.text(&ui)]),
+        }
+    }
+
+    /// Installs an icon pack from `link`, or from a file the user picks. The one in use shows its
+    /// new icons at once; another waits for its switch.
+    fn install_icons(&self, link: Option<&str>) {
+        let tr = self.strings();
+        let ui = packages::localized(&tr);
+        let read = match link {
+            Some(link) => {
+                let get = fetch::via(self.config().upstream.as_deref());
+                icon_packs::from_link(link, &get)
+            }
+            None => {
+                let title = tr.t("phoenix-icon-packs-pick");
+                let kind = ("Zip, manifest.json", "*.zip;*.json");
+                let Some(path) = file_dialog::open(&title, kind) else {
+                    return;
+                };
+                icon_packs::from_path(&path)
+            }
+        };
+        let dir = icon_packs::folder(&self.paths.data);
+        match read.and_then(|pack| Ok((icon_packs::install(&dir, &pack)?, pack))) {
+            Ok((id, pack)) => {
+                let (icons, refused) = (pack.icons.len(), pack.refused.len());
+                (self.log)(&format!(
+                    "settings page: icon pack {id}: {icons} icons, {refused} refused"
+                ));
+                if let Some(link) = link {
+                    lock(&self.state).icons_installed(link);
+                }
+                let count = icons.to_string();
+                let args = [("name", pack.name.as_str()), ("count", count.as_str())];
+                let mut lines = vec![ui("phoenix-icon-packs-installed", &args)];
+                if refused > 0 {
+                    let count = refused.to_string();
+                    lines.push(ui("phoenix-icon-packs-refused", &[("count", &count)]));
+                }
+                if self.icon_pack().as_deref() == Some(id.as_str()) {
+                    crate::worker::show_icons(Some(&id), &Logger::from_env());
+                }
+                self.tell(false, lines);
+            }
+            Err(e) => self.tell(true, vec![e.text(&ui)]),
+        }
+    }
+
+    /// The icon pack in use.
+    fn icon_pack(&self) -> Option<String> {
+        let config = Config::load(&self.paths.config).ok()?;
+        looks::Looks::read(&config).icon_pack
+    }
+
+    fn remove_icons(&self, id: &str) {
+        let tr = self.strings();
+        let ui = packages::localized(&tr);
+        if self.icon_pack().as_deref() == Some(id) {
+            let none = lunacord_page::Edit::Looks(looks::Edit::IconPack(None));
+            if let Err(why) = self.commit_own(&none) {
+                self.tell(true, vec![why]);
+                return;
+            }
+        }
+        match icon_packs::remove(&icon_packs::folder(&self.paths.data), id) {
+            Ok(()) => self.tell(false, vec![ui("phoenix-icon-packs-removed", &[])]),
+            Err(e) => self.tell(true, vec![e.text(&ui)]),
+        }
+    }
+
+    fn update_theme(&self, id: &str) {
+        let tr = self.strings();
+        let ui = packages::localized(&tr);
+        let get = fetch::via(self.config().upstream.as_deref());
+        let (dir, active) = (self.themes_dir(), self.theme_file());
+        match link::update(&dir, id, &active, false, &get) {
+            Ok(done) => {
+                (self.log)(&format!("settings page: theme {id}: {done:?}"));
+                crate::theme::RELOAD.now();
+                let page = themes::page(&dir, &active);
+                let entry = page.entries.iter().find(|e| e.id == id);
+                let name = entry.map_or(id, |e| e.name.as_str());
+                self.tell(false, vec![done.text(name, &ui)]);
+            }
+            Err(e) => self.tell(true, vec![e.text(&ui)]),
         }
     }
 
@@ -650,8 +1082,9 @@ impl Host {
         let Some(path) = file_dialog::save(&title, kind, backup::FILE_NAME, "toml") else {
             return;
         };
-        let written =
-            backup::export_file(&path, &self.config(), &self.manifests(), &self.theme_file());
+        let written = self.config_as_saved().and_then(|config| {
+            backup::export_file(&path, &config, &self.manifests(), &self.theme_file())
+        });
         match written {
             Ok(done) => {
                 let mut lines = vec![tr.t("phoenix-backup-exported")];
@@ -671,7 +1104,9 @@ impl Host {
         let Some(path) = file_dialog::open(&title, ("Lunacord Phoenix backup", "*.toml")) else {
             return;
         };
-        let plan = backup::plan_file(&path, &self.config(), &self.manifests(), &self.theme_file());
+        let plan = self.config_as_saved().and_then(|config| {
+            backup::plan_file(&path, &config, &self.manifests(), &self.theme_file())
+        });
         match plan {
             Ok(plan) => {
                 let mut state = lock(&self.state);
@@ -689,6 +1124,8 @@ impl Host {
             Plugins::Engine(engine) => backup::engine_restore(engine, &self.paths, plan),
             Plugins::Proxy(_) => backup::file_restore(&self.paths, plan),
         };
+        // Also when only the theme failed: the settings are restored then.
+        self.apply_now();
         // In the language the restore may just have set.
         let tr = self.strings();
         match restored {
@@ -727,14 +1164,10 @@ impl Host {
         }
         if let Action::Theme { id } = &action {
             // Turning the active theme off leaves it active: the page is drawn again as it is.
-            if on {
-                match themes::select(&self.themes_dir(), id, &self.theme_file()) {
-                    // Before the frame this click draws, not at the watcher's next poll.
-                    Ok(()) => crate::theme::RELOAD.now(),
-                    Err(e) => self.report_theme_failure(&e),
-                }
+            if on && let Err(why) = self.pick_theme(id) {
+                self.report_theme_failure(&why);
             }
-            lock(&self.cache).items = None;
+            lock(&self.cache).items_version += 1;
             return;
         }
         let Some(edit) = settings_view::edit(&action, on) else {
@@ -743,7 +1176,7 @@ impl Host {
         if let Err(e) = self.commit(&edit) {
             self.report_refusal(&e);
         }
-        lock(&self.cache).items = None;
+        lock(&self.cache).items_version += 1;
     }
 
     fn report_refusal(&self, e: &EditError) {
@@ -754,10 +1187,10 @@ impl Host {
         std::thread::spawn(move || dialogs::tell(&title, &body));
     }
 
-    fn report_theme_failure(&self, e: &themes::ThemeError) {
+    fn report_theme_failure(&self, why: &str) {
         let tr = self.strings();
         let title = tr.t("phoenix-settings-theme-failed");
-        let body = e.to_string();
+        let body = why.to_string();
         (self.log)(&format!("settings page: {title} ({body})"));
         std::thread::spawn(move || dialogs::tell(&title, &body));
     }
@@ -812,6 +1245,29 @@ impl crate::hooks::account::Source for Arc<Host> {
 }
 
 impl crate::hooks::panel_buttons::Toggles for Arc<Host> {
+    fn shown(&self, plugin: &str) -> bool {
+        !crate::ui::show_button::off(plugin)
+    }
+
+    fn text(&self, key: &str, seconds: u32) -> String {
+        /// Drawn every frame: made again only for another text, or after a while, as the
+        /// language may have changed.
+        static LAST: Mutex<Option<(String, u32, Instant, String)>> = Mutex::new(None);
+        const FRESH: std::time::Duration = std::time::Duration::from_secs(5);
+        let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((k, s, at, text)) = &*last
+            && (k.as_str(), *s) == (key, seconds)
+            && at.elapsed() < FRESH
+        {
+            return text.clone();
+        }
+        let mut args = lunacord_i18n::Args::new();
+        args.set("seconds", seconds.to_string());
+        let text = self.strings().t_args(key, &args);
+        *last = Some((key.into(), seconds, Instant::now(), text.clone()));
+        text
+    }
+
     fn enabled(&self, plugin: &str) -> Option<bool> {
         Host::items(self).iter().find_map(|item| match item {
             Item::Switch {
@@ -830,7 +1286,7 @@ impl crate::hooks::panel_buttons::Toggles for Arc<Host> {
             plugin: plugin.to_owned(),
             on,
         })));
-        lock(&self.cache).items = None;
+        lock(&self.cache).items_version += 1;
     }
 }
 
@@ -847,7 +1303,7 @@ impl crate::hooks::toolbox::ToolboxSource for Arc<Host> {
 impl crate::hooks::gif_provider::ProviderSource for Arc<Host> {
     fn provider(&self) -> Option<&'static str> {
         self.ask_the_proxy();
-        let config = self.config();
+        let config = self.drawn_config();
         if !config.is_enabled(GIF_PROVIDER) {
             return None;
         }
@@ -866,7 +1322,7 @@ impl crate::hooks::gif_provider::ProviderSource for Arc<Host> {
             value: lunacord_core::Val::Str(value.to_owned()),
         })));
         lock(&self.cache).section = None;
-        lock(&self.cache).items = None;
+        lock(&self.cache).items_version += 1;
     }
 }
 
@@ -955,4 +1411,191 @@ fn window_page(state: &State, page: LunacordPage, ui: crate::ui::packages::Ui<'_
         plugin_pages::gave_up(plugin),
         ui,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hooks::panel_buttons::Toggles as _;
+
+    fn proxy_host(dir: &std::path::Path) -> Arc<Host> {
+        let paths = Paths {
+            config: dir.join("config.toml"),
+            data: dir.join("data"),
+        };
+        Host::new(
+            Plugins::Proxy("no-such-pipe".into()),
+            paths,
+            Arc::new(|_| {}),
+        )
+    }
+
+    #[test]
+    fn the_draws_do_not_read_the_config_each_time_but_see_an_edit_at_once() {
+        let _alone = lock(&crate::ui::show_button::TEST);
+        let dir = tempfile::tempdir().unwrap();
+        let host = proxy_host(dir.path());
+        Config::default().save(&host.paths.config).unwrap();
+        let shown = |host: &Arc<Host>| host.sidebar_pages().contains(&LunacordPage::Quests);
+        assert!(!shown(&host));
+        // As if it had been read this moment, however slow this test runs.
+        let read = lock(&host.cache).config.take().unwrap().1;
+        lock(&host.cache).config = Some((Instant::now() + Duration::from_secs(600), read));
+        std::fs::write(
+            &host.paths.config,
+            "[plugins.quest_master]\nenabled = true\n",
+        )
+        .unwrap();
+        assert!(!shown(&host), "not read again for this frame");
+        host.apply_now();
+        assert!(shown(&host), "an edit is seen at once");
+    }
+
+    #[test]
+    fn a_config_that_does_not_read_is_no_backup_of_the_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = proxy_host(dir.path());
+        assert!(host.config_as_saved().is_ok(), "nothing saved yet");
+        std::fs::write(&host.paths.config, "language = \"ru\"\n[plugins").unwrap();
+        assert!(matches!(
+            host.config_as_saved(),
+            Err(backup::BackupError::Config(_))
+        ));
+    }
+
+    #[test]
+    fn a_restored_backup_applies_to_the_buttons_at_once() {
+        use crate::ui::show_button;
+        let _alone = lock(&show_button::TEST);
+        let manifests: Vec<Manifest> = lunacord_plugins::builtin()
+            .iter()
+            .map(|p| p.manifest().clone())
+            .collect();
+        let dir = tempfile::tempdir().unwrap();
+        let hidden: Config = toml::from_str("[plugins.fake_deafen]\nshowButton = false").unwrap();
+        let none = dir.path().join("no-theme.toml");
+        let text = backup::export(&hidden, &manifests, &none).unwrap().text;
+        let host = proxy_host(dir.path());
+        Config::default().save(&host.paths.config).unwrap();
+        show_button::apply(&Config::default());
+        let plan = backup::plan(&text, &host.config(), &manifests, &none).unwrap();
+        host.restore(&plan);
+        assert!(show_button::off("fake_deafen"));
+        show_button::apply(&Config::default());
+    }
+
+    #[test]
+    fn the_switches_are_built_off_the_draw_and_an_edit_shows_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            config: dir.path().join("config.toml"),
+            data: dir.path().join("data"),
+        };
+        let host = Host::new(
+            Plugins::Proxy("no-such-pipe".into()),
+            paths,
+            Arc::new(|_| {}),
+        );
+        assert!(host.items().is_empty(), "the first draw does not wait");
+        let until = Instant::now() + Duration::from_secs(20);
+        while host.items().is_empty() || host.building.load(Ordering::Acquire) {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // As if the proxy had listed the plugin; a build must not take it away meanwhile.
+        host.building.store(true, Ordering::Release);
+        let version = lock(&host.cache).items_version;
+        lock(&host.cache).items = Some(Items {
+            at: Instant::now(),
+            version,
+            items: Arc::new(vec![Item::Switch {
+                label: "GameActivityToggle".into(),
+                on: false,
+                action: Action::Enable {
+                    plugin: "game_activity_toggle".into(),
+                },
+            }]),
+        });
+        assert_eq!(host.enabled("game_activity_toggle"), Some(false));
+        host.show_enabled("game_activity_toggle", true);
+        assert_eq!(host.enabled("game_activity_toggle"), Some(true));
+        assert_eq!(host.enabled("clear_urls"), None);
+        assert!(lock(&host.cache).items_version > version, "built again");
+    }
+
+    #[test]
+    fn a_changed_setting_read_at_start_asks_for_a_restart_while_the_plugin_is_on() {
+        let _alone = lock(&crate::ui::show_button::TEST);
+        let id = lunacord_plugins::app_icon::PLUGIN_ID;
+        let info: PluginInfo = serde_json::from_value(serde_json::json!({
+            "id": id, "name": id, "version": "1", "description": "",
+            "settings": [{"key": "color", "kind": "text", "default": "red", "label": "color"}]
+        }))
+        .unwrap();
+        for on in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let paths = Paths {
+                config: dir.path().join("config.toml"),
+                data: dir.path().join("data"),
+            };
+            let mut config = Config::default();
+            config.set_enabled(id, on).unwrap();
+            config.save(&paths.config).unwrap();
+            let host = Host::new(
+                Plugins::Proxy("no-such-pipe".into()),
+                paths,
+                Arc::new(|_| {}),
+            );
+            lock(&host.cache).infos = Some(Arc::new(vec![info.clone()]));
+            host.commit(&settings::Edit::Set {
+                plugin: id.into(),
+                key: "color".into(),
+                value: lunacord_core::Val::Str("pink".into()),
+            })
+            .unwrap();
+            assert_eq!(!lock(&host.state).restart.is_empty(), on);
+        }
+    }
+
+    #[test]
+    fn all_plugins_go_off_and_back_on_with_the_restart_card_following() {
+        let _alone = lock(&crate::ui::show_button::TEST);
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            config: dir.path().join("config.toml"),
+            data: dir.path().join("data"),
+        };
+        let at_start = crate::ui::restart::AT_START[0];
+        let mut config = Config::default();
+        config.set_enabled(at_start, true).unwrap();
+        config.save(&paths.config).unwrap();
+        let host = Host::new(
+            Plugins::Proxy("no-such-pipe".into()),
+            paths,
+            Arc::new(|_| {}),
+        );
+        let info = |id: &str| -> PluginInfo {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "name": id, "version": "1", "description": ""
+            }))
+            .unwrap()
+        };
+        lock(&host.cache).infos = Some(Arc::new(vec![info("no_track"), info(at_start)]));
+        let click = |press: section::Press| {
+            let key = host.presses().key(&press);
+            host.section_press(key, true);
+        };
+        click(section::Press::AskAllOff);
+        assert_eq!(host.enabled_ids().len(), 2, "nothing before the confirm");
+        click(section::Press::Yes);
+        assert!(host.enabled_ids().is_empty());
+        assert!(lock(&host.state).restart.contains(at_start));
+        click(section::Press::BackOn);
+        assert_eq!(host.enabled_ids().len(), 2);
+        assert!(
+            lock(&host.state).restart.is_empty(),
+            "as Discord started with it"
+        );
+        assert!(lock(&host.state).notice.is_none());
+    }
 }

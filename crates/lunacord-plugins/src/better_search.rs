@@ -11,12 +11,21 @@
 //! a filter typed in the search box reaches the search call as text (`content=`); the plugin takes
 //! the filters it knows out of that text (the key in any case, its value right after the colon or
 //! after a space, checked as Vencord checks it), asks Discord with them as query parameters
-//! instead, and gives the client Discord's answer. A value Vencord would not take stays text. Not
-//! ported: the filters in the search box's autocomplete.
+//! instead, and gives the client Discord's answer. A value Vencord would not take stays text.
+//!
+//! Phoenix also searches by tabs, on Android it seems only so: `POST …/messages/search/tabs` with
+//! `{"tabs": {"messages": {"content": …}, …}}`. There the filters become fields of the tab, right
+//! in the client's own request ([`rewrite_tabs`]). The fields are those of the community's API
+//! documentation (docs.discord.food, "Search Guild Messages by Tab"), and the names Phoenix writes
+//! agree (2.0.102223, read, not run); unverified against a live client.
+//!
+//! The search box's menu lists the filters as Vencord's autocomplete does ([`keys`], and the
+//! [`answers`] of those with known ones): `lunacord_loader::hooks::search_menu`, on Windows with
+//! Discord 2.0.x. Elsewhere they can be typed.
 
 use lunacord_core::plugin::HostResponse;
 use lunacord_core::route::{query_pairs, split_query};
-use lunacord_core::{Event, EventKind, Host, Manifest, Plugin, Verdict};
+use lunacord_core::{Event, EventKind, Host, Manifest, Plugin, Val, Verdict};
 
 use crate::outside::encode_uri_component;
 
@@ -48,6 +57,24 @@ const FILTERS: [(&str, Answer); 10] = [
     ("commandName", Answer::Word),
     ("slop", Answer::Slop),
 ];
+
+/// The filters as they are typed, `includeNsfw:` and so on, in Vencord's order.
+pub fn keys() -> impl Iterator<Item = String> {
+    FILTERS.iter().map(|(key, _)| format!("{key}:"))
+}
+
+/// The answers Vencord's autocomplete offers, each with its filter as typed.
+pub fn answers() -> impl Iterator<Item = (String, &'static str)> {
+    const EMBEDS: &[&str] = &["image", "video", "gif", "sound", "article"];
+    FILTERS.iter().flat_map(|&(key, answer)| {
+        let known = match answer {
+            Answer::Bool => &["true", "false"],
+            Answer::Word if key == "embedType" => EMBEDS,
+            _ => &[][..],
+        };
+        known.iter().map(move |known| (format!("{key}:"), *known))
+    })
+}
 
 /// Vencord's `queryKey`: `repliedToUserId` → `replied_to_user_id`.
 pub fn query_key(key: &str) -> String {
@@ -139,10 +166,16 @@ pub fn rewrite(route: &str) -> Option<String> {
     if params.is_empty() {
         return None;
     }
-    // The other parameters stay as the client wrote them (some repeat, e.g. `author_id`).
+    // The other parameters stay as the client wrote them (some repeat, e.g. `author_id`). A typed
+    // filter replaces the client's own: Phoenix can send an `include_nsfw` itself, and Discord
+    // would get two that disagree.
+    let typed = |pair: &str| {
+        let key = pair.split('=').next().unwrap_or(pair);
+        params.iter().any(|(k, _)| k == key)
+    };
     let mut pairs: Vec<String> = query
         .split('&')
-        .filter(|p| !p.is_empty() && !p.starts_with("content="))
+        .filter(|p| !p.is_empty() && !p.starts_with("content=") && !typed(p))
         .map(str::to_string)
         .collect();
     if !text.is_empty() {
@@ -152,6 +185,63 @@ pub fn rewrite(route: &str) -> Option<String> {
         pairs.push(format!("{k}={}", encode_uri_component(&v)));
     }
     Some(format!("{path}?{}", pairs.join("&")))
+}
+
+/// Whether `path` is a message search by tabs: `/guilds/{id}/messages/search/tabs`,
+/// `/channels/{id}/messages/search/tabs` or `/users/@me/messages/search/tabs`.
+fn is_tabs_search(path: &str) -> bool {
+    path.trim_end_matches('/')
+        .strip_suffix("/tabs")
+        .is_some_and(|search| is_search(search) || search == "/users/@me/messages/search")
+}
+
+/// Puts the typed filters into the fields of each tab of a search by tabs; whether there were any.
+/// As in [`rewrite`], a typed filter replaces the client's own.
+fn rewrite_tabs(body: &mut Val) -> bool {
+    let Some(Val::Map(tabs)) = body.get_mut("tabs") else {
+        return false;
+    };
+    let mut changed = false;
+    let mut nsfw = None;
+    for (_, tab) in tabs {
+        let Some(content) = tab.get("content").and_then(Val::as_str) else {
+            continue;
+        };
+        let (text, params) = extract(content);
+        if params.is_empty() {
+            continue;
+        }
+        changed = true;
+        if text.is_empty() {
+            tab.remove("content");
+        } else {
+            tab.set("content", Val::Str(text));
+        }
+        let mut lists: Vec<(&str, Vec<Val>)> = Vec::new();
+        for (key, value) in &params {
+            match key.as_str() {
+                // For all tabs at once.
+                "include_nsfw" => nsfw = Some(value == "true"),
+                "mention_everyone" => tab.set(key, Val::Bool(value == "true")),
+                "slop" => tab.set(key, Val::Int(value.parse().unwrap_or(0))),
+                "command_id" | "command_name" => tab.set(key, Val::Str(value.clone())),
+                key => {
+                    let value = Val::Str(value.clone());
+                    match lists.iter_mut().find(|(k, _)| *k == key) {
+                        Some((_, list)) => list.push(value),
+                        None => lists.push((key, vec![value])),
+                    }
+                }
+            }
+        }
+        for (key, list) in lists {
+            tab.set(key, Val::List(list));
+        }
+    }
+    if let Some(nsfw) = nsfw {
+        body.set("include_nsfw", Val::Bool(nsfw));
+    }
+    changed
 }
 
 pub struct BetterSearch {
@@ -178,6 +268,23 @@ impl Default for BetterSearch {
     }
 }
 
+/// The search to ask Discord for in the place of this one, if it has filters.
+fn better(host: &dyn Host, event: &Event<'_>) -> Option<String> {
+    let Event::RestRequest {
+        method: "GET",
+        route,
+        ..
+    } = event
+    else {
+        return None;
+    };
+    // The route of an event comes without its query.
+    match host.request_query() {
+        Some(query) if !route.contains('?') => rewrite(&format!("{route}?{query}")),
+        _ => rewrite(route),
+    }
+}
+
 impl Plugin for BetterSearch {
     fn manifest(&self) -> &Manifest {
         &self.manifest
@@ -185,19 +292,29 @@ impl Plugin for BetterSearch {
 
     fn wants(&self, event: &EventKind) -> bool {
         matches!(event, EventKind::RestRequest { method, route }
-            if *method == "GET" && is_search(split_query(route).0))
+            if (*method == "GET" && is_search(split_query(route).0))
+                || (*method == "POST" && is_tabs_search(split_query(route).0)))
     }
 
-    fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
-        let Event::RestRequest {
-            method: "GET",
+    fn waits(&self, host: &mut dyn Host, event: &Event<'_>) -> bool {
+        better(host, event).is_some()
+    }
+
+    fn on_event(&self, host: &mut dyn Host, mut event: Event<'_>) -> Verdict {
+        if let Event::RestRequest {
+            method: "POST",
             route,
-            ..
-        } = event
-        else {
-            return Verdict::Pass;
-        };
-        let Some(better) = rewrite(route) else {
+            body: Some(body),
+        } = &mut event
+            && is_tabs_search(split_query(route).0)
+        {
+            return if rewrite_tabs(body) {
+                Verdict::Changed
+            } else {
+                Verdict::Pass
+            };
+        }
+        let Some(better) = better(host, &event) else {
             return Verdict::Pass;
         };
         match host.rest("GET", &better, None) {
@@ -269,11 +386,38 @@ mod tests {
     }
 
     #[test]
+    fn a_typed_filter_replaces_the_clients_own_parameter() {
+        for (own, typed) in [("true", "false"), ("false", "true"), ("true", "true")] {
+            assert_eq!(
+                rewrite(&format!(
+                    "/guilds/1/messages/search?include_nsfw={own}&offset=25&content=includeNsfw%3A%20{typed}"
+                )),
+                Some(format!(
+                    "/guilds/1/messages/search?offset=25&include_nsfw={typed}"
+                ))
+            );
+        }
+        // Without the filter typed, the client's own stays.
+        assert_eq!(
+            rewrite("/guilds/1/messages/search?include_nsfw=true&content=slop%3A3").as_deref(),
+            Some("/guilds/1/messages/search?include_nsfw=true&slop=3")
+        );
+    }
+
+    #[test]
     fn the_client_gets_discords_answer_to_the_better_search() {
         let better = "/channels/5/messages/search?slop=3";
         let mut host = Rec::default().answer("GET", better, 200, r#"{"total_results":1}"#);
         let p = BetterSearch::new();
-        let route = "/channels/5/messages/search?content=slop%3A3";
+        // As the engine hands a request over: the query apart from the route.
+        let route = "/channels/5/messages/search";
+        host.query = Some("content=slop%3A3".into());
+        let event = Event::RestRequest {
+            method: "GET",
+            route,
+            body: None,
+        };
+        assert!(p.waits(&mut host, &event) && host.rest_calls.is_empty());
         assert!(p.wants(&EventKind::RestRequest {
             method: "GET",
             route
@@ -299,14 +443,98 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(host.rest_calls[0].0, format!("GET {better}"));
+        host.query = Some("content=cats".into());
+        assert!(!p.waits(&mut host, &event));
         let plain = p.on_event(
             &mut host,
             Event::RestRequest {
                 method: "GET",
-                route: "/channels/5/messages/search?content=cats",
+                route,
                 body: None,
             },
         );
         assert_eq!(plain, Verdict::Pass);
+    }
+
+    fn tabs(body: serde_json::Value) -> (Verdict, serde_json::Value) {
+        let mut host = Rec::default();
+        let mut body = Val::from_json(body);
+        let p = BetterSearch::new();
+        let (method, route) = ("POST", "/guilds/1/messages/search/tabs");
+        assert!(p.wants(&EventKind::RestRequest { method, route }));
+        let mut event = |event: Event<'_>| {
+            assert!(!p.waits(&mut host, &event), "it asks nobody");
+            p.on_event(&mut host, event)
+        };
+        let verdict = event(Event::RestRequest {
+            method,
+            route,
+            body: Some(&mut body),
+        });
+        assert!(host.rest_calls.is_empty());
+        (verdict, body.to_json())
+    }
+
+    #[test]
+    fn a_search_by_tabs_gets_the_filters_as_fields_of_each_tab() {
+        use serde_json::json;
+        let typed = format!(
+            "slop:3 cats embedType:gif mentionEveryone:true embedType:video \
+             repliedToUserId:{USER} includeNsfw:true"
+        );
+        let (verdict, body) = tabs(json!({
+            "tabs": {
+                "messages": {"content": typed, "author_id": ["2"], "slop": 9, "limit": 25},
+                "media": {"content": "slop:0", "has": ["image"], "embed_type": ["image"]},
+                "pins": {"pinned": true},
+            },
+            "include_nsfw": false,
+            "track_exact_total_hits": true,
+        }));
+        assert_eq!(verdict, Verdict::Changed);
+        assert_eq!(
+            body,
+            json!({
+                "tabs": {
+                    "messages": {
+                        "content": "cats", "author_id": ["2"], "slop": 3, "limit": 25,
+                        "embed_type": ["gif", "video"], "mention_everyone": true,
+                        "replied_to_user_id": [USER.to_string()],
+                    },
+                    "media": {"has": ["image"], "embed_type": ["image"], "slop": 0},
+                    "pins": {"pinned": true},
+                },
+                "include_nsfw": true,
+                "track_exact_total_hits": true,
+            })
+        );
+    }
+
+    #[test]
+    fn a_search_by_tabs_without_filters_or_in_another_form_stays() {
+        use serde_json::json;
+        for body in [
+            json!({"tabs": {"messages": {"content": "cats", "slop": 2}}}),
+            json!({"tabs": {"messages": {"contents": ["2|slop:3"]}}}),
+            json!({"tabs": {"messages": {"content": 5}, "media": null}}),
+            json!({"tabs": ["slop:3"]}),
+            json!({"content": "slop:3"}),
+            json!([]),
+        ] {
+            assert_eq!(tabs(body.clone()), (Verdict::Pass, body));
+        }
+        for path in [
+            "/channels/1/messages/search/tabs",
+            "/users/@me/messages/search/tabs",
+        ] {
+            assert!(is_tabs_search(path), "{path}");
+        }
+        for path in [
+            "/guilds/1/messages/search",
+            "/users/2/messages/search/tabs",
+            "/tabs",
+        ] {
+            assert!(!is_tabs_search(path), "{path}");
+        }
     }
 }

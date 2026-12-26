@@ -13,7 +13,7 @@
 //!   measure its entries anew when the buttons came or went (the list keeps the height it
 //!   measured for each entry, and Home is taller now). The measuring is skipped, to the next
 //!   render, while the list's state is borrowed (the client would panic). The render also asks for
-//!   itself to be drawn again every few seconds, so a button that appears later is drawn.
+//!   itself to be drawn again every few seconds (one request at a time), so a button that appears later is drawn.
 //!
 //! Checked on Linux x86-64 Stable 2.0.101652: both buttons fit under Home, with the other
 //! entries moved down. The Read All action itself was not invoked.
@@ -22,11 +22,12 @@
 #![cfg_attr(not(all(native_hooks, target_arch = "x86_64")), allow(dead_code))]
 
 use crate::hooks::abi::Memory;
-use crate::hooks::element::{Block, Builders, Child, Composed};
+use crate::hooks::element::{Block, Builders, Child, Composed, intern};
 use crate::hooks::frames::Frames;
 use crate::hooks::hover_card::{self, Tip};
 use crate::hooks::kit_draw::{KitDraw, surface_style};
 use crate::hooks::menu_sink::{Item, MenuSink};
+use crate::hooks::pending_redraw::PendingRedraws;
 use crate::hooks::style::{Length, Style};
 use crate::ui::kit::{Axis, Node, Press, Size, Surface, Tone};
 use lunacord_core::MenuKind;
@@ -84,7 +85,7 @@ pub type Texts = Box<dyn Fn(&str, &str) -> Option<String> + Send + Sync>;
 /// ReadAllNotificationsButton: a round icon button, as Vencord's sits among the servers.
 const READ_ALL: &str = "read_all_notifications_button";
 
-/// The hover group of Read All's tooltip.
+/// The prefix of a button's tooltip hover group (the button's place follows).
 const TIP_GROUP: &str = "lunacord-rail-tip";
 /// The tooltip's width: within the server list's.
 const TIP_WIDTH: f32 = 72.0;
@@ -120,6 +121,20 @@ fn tip_top(text: &str) -> f32 {
     -(10.0 + 19.0 * text.lines().count().max(1) as f32)
 }
 
+/// Where the tooltip sits in a server row, whose edges cut off what reaches past them: over its
+/// button.
+fn row_tip_top(text: &str) -> f32 {
+    (crate::ui::kit::ICON_BUTTON + tip_top(text)) / 2.0
+}
+
+/// Whether an entry is being drawn for the server list in a row ([`crate::hooks::server_row`]).
+fn in_row() -> bool {
+    #[cfg(all(native_hooks, target_arch = "x86_64"))]
+    return crate::hooks::server_row::drawing();
+    #[cfg(not(all(native_hooks, target_arch = "x86_64")))]
+    false
+}
+
 /// The `index`th button as a kit node, and the name its tooltip shows. Every button is a round
 /// [`Surface::RailIcon`], as wide as the list's own icons, so none is wider than the list:
 /// the plugin's icon when it names one (Read All has its own), else the first words of its text
@@ -135,7 +150,7 @@ pub fn node(index: usize, b: &Button) -> (Node, Option<String>) {
         Some(path) => Node::Icon {
             path,
             size: 18.0,
-            color: 0x00b5_bac1,
+            color: crate::hooks::icon_colour::rest(),
             text: if b.plugin == READ_ALL {
                 "\u{2713}\u{2713}".into()
             } else {
@@ -322,12 +337,19 @@ pub unsafe fn decorate(
     if nodes.is_empty() {
         return false;
     }
+    let row = in_row();
     let kit = KitDraw {
         builders,
         key_base: RAIL_KEYS,
+        secondary: None,
     };
     let mut drawn = Vec::with_capacity(nodes.len());
-    for (node, name) in &nodes {
+    for (index, (node, name)) in nodes.iter().enumerate() {
+        // A group of its own: buttons sharing one name share the client's hover state, and one
+        // button's tooltip answered for its neighbour's (as on the chat bar).
+        let Some(group) = intern(&format!("{TIP_GROUP}-{index}")) else {
+            continue;
+        };
         // SAFETY: forwarded from the caller's contract.
         let Some(element) = (unsafe { kit.draw(node) }) else {
             continue;
@@ -342,20 +364,25 @@ pub unsafe fn decorate(
                     memory,
                     element,
                     &Tip {
-                        group: TIP_GROUP,
+                        group,
                         text,
                         width: TIP_WIDTH,
-                        top: tip_top(text),
+                        top: if row {
+                            row_tip_top(text)
+                        } else {
+                            tip_top(text)
+                        },
                     },
                 )
             },
             None => element,
         });
     }
+    let axis = if row { Axis::Row } else { Axis::Column };
     let column = Block {
         style: Style {
-            width: Some(Length::Fraction(1.0)),
-            ..surface_style(Surface::Centered, Axis::Column, 4.0)
+            width: (!row).then_some(Length::Fraction(1.0)),
+            ..surface_style(Surface::Centered, axis, if row { 8.0 } else { 4.0 })
         },
         children: &drawn,
         ..Block::default()
@@ -365,6 +392,14 @@ pub unsafe fn decorate(
         .map(|built| built.element)
         .into_iter()
         .collect();
+    #[cfg(all(native_hooks, target_arch = "x86_64"))]
+    if row {
+        let Some(Child::Ready(buttons)) = children.first() else {
+            return false;
+        };
+        // SAFETY: the caller's element, and the buttons built just now.
+        return unsafe { crate::hooks::server_row::beside_home(out, *buttons) };
+    }
     let composed = Composed {
         below: &children,
         ..Composed::default()
@@ -383,7 +418,49 @@ struct Live {
     buttons: Arc<RailButtons>,
     state: ListState,
     frames: Option<Frames>,
+    /// The redraw already asked for: other renders must not start chains of their own.
+    asked: PendingRedraws,
 }
+
+impl Live {
+    /// Asks for the list to be rendered again [`REFRESH`] from now, unless it is to be already.
+    ///
+    /// # Safety
+    /// `window` and `cx` are the ones of the render that is running now, on the UI thread.
+    unsafe fn ask_again(&self, window: usize, cx: usize) {
+        if let Some(frames) = &self.frames {
+            // SAFETY: forwarded from the caller's contract.
+            let _ = unsafe {
+                self.asked
+                    .request_in(frames, self.memory.as_ref(), window, cx, REFRESH)
+            };
+        }
+    }
+
+    /// Asks for the list to be rendered again at the next frame: what its row shows changed.
+    ///
+    /// # Safety
+    /// `window` is the live window being drawn, on the UI thread.
+    #[cfg(all(native_hooks, target_arch = "x86_64"))]
+    unsafe fn draw_again(&self, window: usize) {
+        let entity = ENTITY.load(Ordering::Relaxed);
+        if ROW_ASKED.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let asked = self.frames.as_ref().is_some_and(|frames| {
+            // SAFETY: forwarded from the caller's contract.
+            unsafe { frames.request_entity(self.memory.as_ref(), window, entity) }.is_ok()
+        });
+        if !asked {
+            // The next entry seen to change tries again; the list renders every few seconds too.
+            ROW_ASKED.store(false, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Whether the row already asked to be drawn again since its last render.
+#[cfg(all(native_hooks, target_arch = "x86_64"))]
+static ROW_ASKED: AtomicBool = AtomicBool::new(false);
 
 static LIVE: OnceLock<Live> = OnceLock::new();
 static ENTRY: AtomicUsize = AtomicUsize::new(0);
@@ -417,6 +494,13 @@ unsafe extern "C-unwind" fn entry_detour(
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             crate::hooks::open_server::note(live.memory.as_ref(), rail);
         }));
+        #[cfg(all(native_hooks, target_arch = "x86_64"))]
+        crate::hooks::server_row::guard("reading an entry's badges", || {
+            if crate::hooks::server_row::saw(index, a3, a4, a5, a6) {
+                // SAFETY: the window the list is being drawn in, on the UI thread.
+                unsafe { live.draw_again(a6) };
+            }
+        });
     }
     // SAFETY: the client's own call, with the arguments it made it with.
     let returned = unsafe { original(out, rail, index, a3, a4, a5, a6, a7) };
@@ -465,16 +549,34 @@ unsafe extern "C-unwind" fn render_detour(
                     None => live.buttons.remeasure_again(),
                 }
             }
-            if let Some(frames) = &live.frames {
-                // SAFETY: a render's own window and context, on the UI thread.
-                let _ = unsafe { frames.request_in(live.memory.as_ref(), window, cx, REFRESH) };
-            }
+            // SAFETY: a render's own window and context, on the UI thread.
+            unsafe { live.ask_again(window, cx) };
         }));
     }
     // SAFETY: `prepare` stored the trampoline before the detour could be installed.
     let original: RenderFn = unsafe { std::mem::transmute(RENDER.load(Ordering::Acquire)) };
     // SAFETY: the client's own call, with the arguments it made it with.
-    unsafe { original(out, rail, window, cx) }
+    let returned = unsafe { original(out, rail, window, cx) };
+    #[cfg(all(native_hooks, target_arch = "x86_64"))]
+    if returned != 0 && crate::hooks::server_row::active() {
+        ROW_ASKED.store(false, Ordering::Relaxed);
+        crate::hooks::server_row::guard("building the row", || {
+            // The row stands in for the list, so its entries get the buttons too.
+            let draw = |index: usize, state: crate::hooks::server_row::State| {
+                let [count, marked, media] = state.arguments();
+                let mut slot = [0usize; 4];
+                let at = slot.as_mut_ptr() as usize;
+                // SAFETY: the drawer with the arguments the list hands it, the list's own render
+                // running; it writes the whole element.
+                let drawn =
+                    unsafe { entry_detour(at, rail, index, count, marked, media, window, cx) };
+                (drawn != 0).then_some(slot)
+            };
+            // SAFETY: the render's finished `Div`, on the drawing thread.
+            unsafe { crate::hooks::server_row::wrap(returned, rail, window, draw) };
+        });
+    }
+    returned
 }
 
 /// Prepares both detours (not active until the set is installed). One rail per process.
@@ -502,6 +604,7 @@ pub unsafe fn prepare(
             buttons,
             state,
             frames,
+            asked: PendingRedraws::new(),
         })
         .is_err()
     {
@@ -606,6 +709,27 @@ mod tests {
     };
 
     #[test]
+    fn many_renders_within_the_refresh_leave_one_pending_request() {
+        use crate::hooks::element::stand_in;
+        use crate::hooks::frames::tests::{Direct, frames, setup};
+        let (window, list, _items) = setup();
+        let live = Live {
+            memory: Box::new(Direct),
+            builders: stand_in::BUILDERS,
+            buttons: RailButtons::new(None),
+            state: STATE,
+            frames: Some(frames()),
+            asked: PendingRedraws::new(),
+        };
+        let cx: [u32; 4] = [0, 0, 21, 1];
+        for _ in 0..50 {
+            // SAFETY: stand-ins and buffers of this test.
+            unsafe { live.ask_again(window.0.as_ptr() as usize, cx.as_ptr() as usize) };
+        }
+        assert_eq!(list.len, 1);
+    }
+
+    #[test]
     fn only_the_server_list_entries_are_buttons_and_at_most_four() {
         let mut items = vec![item("a", "x", "chat_bar"), item("b", "y", "message")];
         items.extend((0..6).map(|i| item("c", &format!("e{i}"), "server_list")));
@@ -613,6 +737,39 @@ mod tests {
         assert_eq!(buttons.len(), MAX_BUTTONS);
         assert!(buttons.iter().all(|b| b.plugin == "c"));
         assert_eq!(buttons[0].entry, "e0");
+    }
+
+    #[test]
+    fn each_button_has_a_tooltip_group_of_its_own() {
+        use crate::hooks::element::stand_in;
+        use crate::hooks::frames::tests::Direct;
+        struct Two;
+        impl MenuSink for Two {
+            fn items(&self) -> Vec<Item> {
+                vec![item("a", "x", "server_list"), item("b", "y", "server_list")]
+            }
+            fn click(&self, _: &str, _: &str, _: MenuClick) {}
+        }
+        let bar = RailButtons::new(Some(Arc::new(Two)));
+        bar.refresh();
+        stand_in::take_looks();
+        let mut out = [0x11usize, 0x22, 0x33, 0];
+        // SAFETY: the stand-ins, and an element of this test.
+        assert!(unsafe {
+            decorate(
+                &stand_in::BUILDERS,
+                &Direct,
+                &bar,
+                out.as_mut_ptr() as usize,
+            )
+        });
+        let mut groups: Vec<String> = stand_in::take_looks()
+            .into_iter()
+            .filter_map(|l| l.group)
+            .filter(|g| g.starts_with(TIP_GROUP))
+            .collect();
+        groups.sort();
+        assert_eq!(groups, [format!("{TIP_GROUP}-0"), format!("{TIP_GROUP}-1")]);
     }
 
     #[test]

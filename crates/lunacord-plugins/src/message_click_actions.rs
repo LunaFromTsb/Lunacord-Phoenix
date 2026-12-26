@@ -38,6 +38,7 @@
 
 use crate::bounded::Bounded;
 use crate::permissions_viewer::{MANAGE_MESSAGES, Permissions, SEND_MESSAGES, shared_permissions};
+use lunacord_core::route::lists_messages;
 use lunacord_core::{
     Event, EventKind, Host, Manifest, MessageCommand, Plugin, UiEvent, Val, Verdict,
 };
@@ -220,9 +221,9 @@ pub struct Note {
     pub author: u64,
     pub kind: i64,
     pub flags: i64,
-    /// An interaction's `interaction_metadata.authorizing_integration_owners` names the user
-    /// (an app the user installed for themself).
-    pub own_user_app: bool,
+    /// The user an interaction's `interaction_metadata.authorizing_integration_owners` names, who
+    /// installed the app for themself.
+    pub app_owner: Option<u64>,
 }
 
 /// Notes of the messages seen, by message id.
@@ -248,7 +249,7 @@ impl MessageNotes {
     }
 
     /// Notes what `message` says; an edit carries only some fields, which then update the note.
-    fn see(&self, message: &Val, me: Option<u64>) {
+    fn see(&self, message: &Val) {
         let Some(id) = message.id_at(&["id"]) else {
             return;
         };
@@ -266,12 +267,13 @@ impl MessageNotes {
         if let Some(f) = message.at(&["flags"]).and_then(Val::as_i64) {
             note.flags = f;
         }
-        if let (Some(me), Some(owners)) = (
-            me,
-            message.at(&["interaction_metadata", "authorizing_integration_owners"]),
-        ) {
-            note.own_user_app = matches!(owners, Val::Map(m)
-                if m.iter().any(|(k, v)| k.as_str() == Some("1") && v.snowflake() == Some(me)));
+        if let Some(Val::Map(owners)) =
+            message.at(&["interaction_metadata", "authorizing_integration_owners"])
+        {
+            note.app_owner = owners
+                .iter()
+                .find(|(k, _)| k.as_str() == Some("1"))
+                .and_then(|(_, v)| v.snowflake());
         }
         if note.channel != 0 {
             map.insert(id, note);
@@ -306,15 +308,16 @@ pub fn shared_notes() -> Arc<MessageNotes> {
     SHARED.get_or_init(Arc::default).clone()
 }
 
-/// `GET /channels/{id}/messages`: the history the client loads.
-fn is_history(method: &str, route: &str) -> bool {
-    let path = route.split('?').next().unwrap_or_default();
-    let mut parts = path.trim_matches('/').split('/');
-    method == "GET"
-        && parts.next() == Some("channels")
-        && parts.next().is_some()
-        && parts.next() == Some("messages")
-        && parts.next().is_none()
+/// The channel of a message the built-in plugin (or MessageLogger) saw: a click names only the
+/// message, and the transport tells by the channel which account clicked.
+pub fn channel_of(message: u64) -> Option<u64> {
+    let noted = shared_notes().get(message).map(|n| n.channel);
+    noted
+        .or_else(|| {
+            let marks = crate::message_logger::shared_marks();
+            marks.get(message).map(|m| m.channel_id)
+        })
+        .filter(|c| *c != 0)
 }
 
 pub struct MessageClickActions {
@@ -346,6 +349,7 @@ impl MessageClickActions {
             env!("CARGO_PKG_VERSION"),
             "Hold Backspace and click to delete, double click to edit/reply",
         );
+        manifest.layers = vec![lunacord_core::Layer::Ui];
         manifest.authors = vec!["Ven".into()];
         manifest.vencord = Some("MessageClickActions".into());
         MessageClickActions {
@@ -400,7 +404,7 @@ impl MessageClickActions {
             editing: false,
             kind: note.kind,
             flags: note.flags,
-            own_user_app: note.own_user_app,
+            own_user_app: note.app_owner == Some(me),
         };
         let rights = rights_in(&self.permissions, host, channel, me);
         let action = decide(&Settings::read(host), click, target, rights);
@@ -410,7 +414,10 @@ impl MessageClickActions {
                     host.log(&format!("message {message}: delete refused ({e})"));
                 }
             }
-            Action::RemoveLogged => host.emit_dispatch(delete_logged(channel, message)),
+            Action::RemoveLogged => {
+                marks.forget(message);
+                host.emit_dispatch(delete_logged(channel, message));
+            }
             // The client's own commands, as its message menu runs them. Whether the reply pings
             // is the client's own default: its pending reply has no setting to hand over.
             Action::Edit => self.command(host, MessageCommand::Edit, message),
@@ -437,7 +444,7 @@ impl Plugin for MessageClickActions {
                 matches!(*name, "MESSAGE_CREATE" | "MESSAGE_UPDATE")
                     || crate::permissions_viewer::Permissions::learns_from(name)
             }
-            EventKind::RestResponse { method, route } => is_history(method, route),
+            EventKind::RestResponse { method, route } => lists_messages(method, route),
             EventKind::Ui { name } => *name == "message_click",
             _ => false,
         }
@@ -470,9 +477,8 @@ impl Plugin for MessageClickActions {
                 route,
                 body,
                 ..
-            } if is_history(method, route) => {
-                let me = host.self_id();
-                body.as_list().iter().for_each(|m| self.notes.see(m, me));
+            } if lists_messages(method, route) => {
+                body.as_list().iter().for_each(|m| self.notes.see(m));
             }
             Event::Dispatch { name, payload, .. } => {
                 // The permission model is PermissionsViewer's while it is on, and this plugin's
@@ -484,7 +490,7 @@ impl Plugin for MessageClickActions {
                 if matches!(name, "MESSAGE_CREATE" | "MESSAGE_UPDATE")
                     && let Some(d) = payload.get("d")
                 {
-                    self.notes.see(d, host.self_id());
+                    self.notes.see(d);
                 }
             }
             _ => {}
@@ -790,6 +796,36 @@ mod tests {
     }
 
     #[test]
+    fn backspace_and_a_click_takes_a_logged_message_out_of_the_log_too() {
+        // An id of its own: the marks are the process's.
+        const GONE: u64 = 990_017;
+        let (p, _) = plugin();
+        let marks = crate::message_logger::shared_marks();
+        let mut mark = crate::message_logger::Mark::default();
+        (mark.channel_id, mark.deleted) = (20, true);
+        marks.put(GONE, mark);
+        let mut h = host();
+        see(
+            &p,
+            "MESSAGE_CREATE",
+            &format!(r#"{{"id":"{GONE}","channel_id":"20","author":{{"id":"1"}}}}"#),
+        );
+        p.on_event(
+            &mut h,
+            Event::Ui(UiEvent::MessageClick {
+                message_id: GONE,
+                count: 1,
+                ctrl: false,
+                shift: false,
+                backspace: true,
+            }),
+        );
+        assert!(h.rest_calls.is_empty(), "Discord deleted it already");
+        assert_eq!(h.dispatched, [delete_logged(20, GONE)]);
+        assert!(!marks.is_deleted(GONE));
+    }
+
+    #[test]
     fn another_users_message_is_not_deleted_and_an_unknown_one_is_left_alone() {
         let (p, _) = plugin();
         see(
@@ -998,7 +1034,7 @@ mod tests {
             "MESSAGE_CREATE",
             r#"{"id":"900","channel_id":"20","author":{"id":"5"},"type":20,"interaction_metadata":{"authorizing_integration_owners":{"1":"1"}}}"#,
         );
-        assert!(notes.get(MSG).unwrap().own_user_app);
+        assert_eq!(notes.get(MSG).unwrap().app_owner, Some(1));
         let mut h = host();
         click(&p, &mut h, 1, true);
         assert_eq!(h.rest_calls.len(), 1);

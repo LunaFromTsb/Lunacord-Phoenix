@@ -2,15 +2,17 @@
 //! store, rate limits). The only network-shaped part is the [`Network`] a transport supplies.
 
 use crate::account::Account;
+use crate::client_link::{Asked, ClientLinkSink, NoClientLinks};
 use crate::config::Config;
 use crate::message_command::{MessageCommandSink, NoMessageCommands};
 use crate::modal::{ModalSink, NoModals};
 use crate::streamer_mode::{NoStreamerMode, StreamerModeSink};
 use crate::timers::Timers;
+use lunacord_core::client_link::ClientLink;
 use lunacord_core::{ChainHost, FilePart, Host, HostResponse, MessageCommand, Modal, Val};
 use lunacord_i18n::PluginStrings;
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
@@ -22,21 +24,34 @@ pub const GLOBAL_PER_SECOND: usize = 5;
 /// proxy stays behind it. `upstream` is the raw `upstream` setting of the config (`None` or empty
 /// means connect directly); the implementation parses it and reports a bad value as an `Err`.
 pub trait Network: Send + Sync {
+    /// The UI locale already supplied on an authenticated Discord API request.
+    fn discord_locale(&self, _user: Option<u64>) -> Option<String> {
+        None
+    }
     /// Whether the client's session is known, so `rest` can be made as the client.
     fn signed_in(&self) -> bool;
 
-    /// A Discord API call as the client's own session.
+    /// Why `rest` and `rest_files` cannot be called from this event at all, where a transport has
+    /// such events. Asked first, so that a call refused for it is not counted by the limits.
+    fn refusal(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// A Discord API call as the client's own session of `account`, never another account's;
+    /// `None`: the account is unknown, the session seen last.
     fn rest(
         &self,
+        account: Option<u64>,
         method: &str,
         route: &str,
         body: Option<&Val>,
         upstream: Option<&str>,
     ) -> Result<HostResponse, String>;
 
-    /// A Discord API call with files (`multipart/form-data`).
+    /// A Discord API call with files (`multipart/form-data`), as [`Network::rest`].
     fn rest_files(
         &self,
+        account: Option<u64>,
         method: &str,
         route: &str,
         payload: Option<&Val>,
@@ -98,6 +113,7 @@ impl Network for NoNetwork {
     }
     fn rest(
         &self,
+        _: Option<u64>,
         _: &str,
         _: &str,
         _: Option<&Val>,
@@ -107,6 +123,7 @@ impl Network for NoNetwork {
     }
     fn rest_files(
         &self,
+        _: Option<u64>,
         _: &str,
         _: &str,
         _: Option<&Val>,
@@ -208,43 +225,58 @@ impl KvStore {
         self.dir.join(id).join("kv.json")
     }
 
-    fn map(&mut self, id: &str) -> &mut serde_json::Map<String, serde_json::Value> {
+    /// The keys of `id`. An error when its file is there but cannot be read now (a backup or a
+    /// virus scanner holds it): it is not taken for an empty one, which the next save would make
+    /// it.
+    fn map(
+        &mut self,
+        id: &str,
+    ) -> std::io::Result<&mut serde_json::Map<String, serde_json::Value>> {
         if !self.cache.contains_key(id) {
-            let loaded = std::fs::read(self.file(id))
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
-                .unwrap_or_default();
+            let loaded = match std::fs::read(self.file(id)) {
+                Ok(b) => serde_json::from_slice(&b).unwrap_or_else(|e| {
+                    tracing::warn!("{id}: its stored values are damaged ({e}); it starts anew");
+                    if self.persist {
+                        // The next save would write over what may still be told from it.
+                        let file = self.file(id);
+                        let _ = std::fs::rename(&file, file.with_extension("json.damaged"));
+                    }
+                    Default::default()
+                }),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
+                Err(e) => return Err(e),
+            };
             self.cache.insert(id.to_string(), loaded);
         }
-        self.cache.get_mut(id).unwrap()
+        Ok(self.cache.get_mut(id).unwrap())
     }
 
     /// A copy of every key of `id`.
     pub fn dump(&mut self, id: &str) -> serde_json::Map<String, serde_json::Value> {
-        self.map(id).clone()
+        self.map(id).map(|m| m.clone()).unwrap_or_default()
     }
 
     pub fn get(&mut self, id: &str, key: &str) -> Option<Val> {
-        self.map(id).get(key).cloned().map(Val::from_json)
+        let map = self.map(id).ok()?;
+        map.get(key).cloned().map(Val::from_json)
     }
 
     pub fn set(&mut self, id: &str, key: &str, value: &Val) -> std::io::Result<()> {
-        self.map(id).insert(key.to_string(), value.to_json());
+        self.map(id)?.insert(key.to_string(), value.to_json());
         if !self.persist {
             return Ok(());
         }
-        let bytes = serde_json::to_vec_pretty(self.map(id))?;
+        let bytes = serde_json::to_vec_pretty(self.map(id)?)?;
         let path = self.file(id);
         std::fs::create_dir_all(path.parent().unwrap())?;
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, bytes)?;
-        std::fs::rename(&tmp, &path)
+        lunacord_core::atomic::write(&path, &bytes)
     }
 }
 
 /// Desktop notifications (D-Bus on Linux, toasts on Windows, Notification Center on macOS).
 pub fn desktop_notify(title: &str, body: &str) {
-    tracing::info!("notify: {title}: {body}");
+    // Only that there was one: it may quote a message (KeywordNotify), and users post this log.
+    tracing::info!("notify: a notification of {} bytes", body.len());
     if std::env::var_os("LUNACORD_NO_NOTIFY").is_some() {
         return;
     }
@@ -268,6 +300,42 @@ type Notifier = Box<dyn Fn(&str, &str) + Send + Sync>;
 pub const PLUGIN_REST_BURST: usize = 5;
 pub const PLUGIN_REST_WINDOW: Duration = Duration::from_secs(5);
 
+/// WhoReacted reads the reactors of each reaction on screen, one call each, as Vencord's does with
+/// a pause of 250 ms between them. These reads have a budget of their own, for that plugin and
+/// that route only; [`GLOBAL_PER_SECOND`] still covers them.
+const REACTORS_PLUGIN: &str = "who_reacted";
+pub const REACTORS_BURST: usize = 3;
+pub const REACTORS_WINDOW: Duration = Duration::from_secs(1);
+
+/// `GET /channels/{id}/messages/{id}/reactions/{emoji}`.
+fn reads_reactors(method: &str, route: &str) -> bool {
+    let path = route.split('?').next().unwrap_or_default();
+    method == "GET"
+        && matches!(
+            path.trim_matches('/').split('/').collect::<Vec<_>>()[..],
+            ["channels", _, "messages", _, "reactions", _]
+        )
+}
+
+/// SuperReactionTweaks' `alwaysSuper` sends the user's reactions itself, one call for each the
+/// user adds: `PUT .../reactions/{emoji}/@me`. They have the reactors' pace, counted apart from
+/// them as each plugin's calls are.
+const SUPER_REACTIONS_PLUGIN: &str = "super_reaction_tweaks";
+
+fn adds_reaction(method: &str, route: &str) -> bool {
+    let path = route.split('?').next().unwrap_or_default();
+    method == "PUT"
+        && matches!(
+            path.trim_matches('/').split('/').collect::<Vec<_>>()[..],
+            ["channels", _, "messages", _, "reactions", _, "@me"]
+        )
+}
+
+/// Links one plugin may open in the client (`Host::open_link_in_client`) per
+/// [`CLIENT_LINK_WINDOW`]: a person clicking about, not a loop.
+pub const CLIENT_LINK_BURST: usize = 5;
+pub const CLIENT_LINK_WINDOW: Duration = Duration::from_secs(10);
+
 /// State shared by every [`ProxyHost`]. Each lock is taken per call, never held across the chain.
 pub struct Shared {
     pub account: Mutex<Account>,
@@ -275,6 +343,7 @@ pub struct Shared {
     /// supplied by the transport.
     pub net: Arc<dyn Network>,
     rest_global: Mutex<RateLimiter>,
+    reactors_limit: Mutex<RateLimiter>,
     kv: Mutex<KvStore>,
     plugins_dir: PathBuf,
     /// `config.toml`, for `Host::set_plugin_enabled` (empty in tests that never toggle).
@@ -282,6 +351,7 @@ pub struct Shared {
     config_lock: Mutex<()>,
     notify_limit: Mutex<RateLimiter>,
     rest_limit: Mutex<RateLimiter>,
+    client_link_limit: Mutex<RateLimiter>,
     notifier: Notifier,
     /// Pending plugin timers (`Host::schedule`), fired by the proxy's timer driver.
     pub timers: Arc<Timers>,
@@ -296,9 +366,21 @@ pub struct Shared {
     /// Where `Host::open_modal` shows a modal (task 2.3.12): [`NoModals`] until a host that
     /// draws the client's UI puts its own here.
     pub modals: Arc<dyn ModalSink>,
+    /// Told of each `MESSAGE_CREATE` / `MESSAGE_UPDATE` as the plugins left it for the client, of
+    /// each deletion as it came, and whether the frame was dropped. A host that runs the built-in
+    /// plugins puts `lunacord_plugins::late::saw_frame` here.
+    pub messages: fn(&str, &Val, bool),
+    /// The menu of a message does not say its channel here (Android), so the engine remembers the
+    /// channels while a plugin has entries in that menu (`message_facts::MessageFacts::place`).
+    pub menu_needs_places: bool,
+    /// The account whose event opened each window, by plugin and window id.
+    modal_accounts: Mutex<HashMap<(String, String), u64>>,
     /// Where `Host::message_command` sends the client's own reply and edit commands (task
     /// 2.4.18): [`NoMessageCommands`] until a host that drives the client's UI puts its own here.
     pub message_commands: Arc<dyn MessageCommandSink>,
+    /// Where `Host::open_link_in_client` sends a channel or message link: [`NoClientLinks`] until
+    /// a host that reaches the client's loader puts its own here.
+    pub client_links: Arc<dyn ClientLinkSink>,
     /// Where `Host::set_streamer_mode` switches the client's streamer mode (P.73):
     /// [`NoStreamerMode`] until a host inside the client puts its own here. The observer behind
     /// the proxy may have one too: the switch is the client's own state, not the wire's.
@@ -377,6 +459,26 @@ impl Shared {
         f()
     }
 
+    /// The account whose event opened `plugin`'s window `modal`.
+    pub(crate) fn modal_account(&self, plugin: &str, modal: &str) -> Option<u64> {
+        let accounts = self.modal_accounts.lock().unwrap();
+        accounts
+            .get(&(plugin.to_string(), modal.to_string()))
+            .copied()
+    }
+
+    pub(crate) fn forget_modal(&self, plugin: &str, modal: &str) {
+        let key = (plugin.to_string(), modal.to_string());
+        self.modal_accounts.lock().unwrap().remove(&key);
+    }
+
+    /// A package was removed: what is kept in memory of its data goes with its folder, so the same
+    /// plugin installed again does not find (and write back) what the user deleted.
+    pub fn forget_plugin(&self, id: &str) {
+        self.kv.lock().unwrap().cache.remove(id);
+        self.timers.forget(id);
+    }
+
     /// Everything in `id`'s `kv.json`.
     pub fn kv_dump(&self, id: &str) -> serde_json::Value {
         serde_json::Value::Object(self.kv.lock().unwrap().dump(id))
@@ -436,6 +538,8 @@ impl Shared {
             notify_limit: Mutex::new(RateLimiter::new(5, Duration::from_secs(60))),
             // Discord API calls per plugin: 1 a second on average, in bursts of up to 5.
             rest_limit: Mutex::new(RateLimiter::new(PLUGIN_REST_BURST, PLUGIN_REST_WINDOW)),
+            reactors_limit: Mutex::new(RateLimiter::new(REACTORS_BURST, REACTORS_WINDOW)),
+            client_link_limit: Mutex::new(RateLimiter::new(CLIENT_LINK_BURST, CLIENT_LINK_WINDOW)),
             notifier,
             timers: Arc::new(Timers::default()),
             dev: Arc::new(crate::dev::DevBus::default()),
@@ -443,7 +547,11 @@ impl Shared {
             lang_flag: RwLock::new(None),
             os_lang: OnceLock::new(),
             modals: Arc::new(NoModals),
+            messages: |_, _, _| {},
+            menu_needs_places: false,
+            modal_accounts: Mutex::default(),
             message_commands: Arc::new(NoMessageCommands),
+            client_links: Arc::new(NoClientLinks),
             streamer_mode: Arc::new(NoStreamerMode),
             read_only: false,
         }
@@ -466,6 +574,9 @@ pub struct ProxyHost<'a> {
     /// The account of the connection the event arrived on (a gateway session, a REST token),
     /// when the transport knows it; `Host::self_id` answers it before the newest READY's account.
     session: Option<u64>,
+    /// The event is something the user did as `session` (a click, a request), so what it starts
+    /// (a window, a timer) stays that account's.
+    acting: bool,
 }
 
 impl<'a> ProxyHost<'a> {
@@ -479,6 +590,7 @@ impl<'a> ProxyHost<'a> {
             locals: Vec::new(),
             query: None,
             session: None,
+            acting: false,
         }
     }
 
@@ -486,6 +598,24 @@ impl<'a> ProxyHost<'a> {
     pub fn with_session(mut self, account: Option<u64>) -> ProxyHost<'a> {
         self.session = account;
         self
+    }
+
+    /// The same host for something the user did as this account: the windows it opens and the
+    /// timers it sets are the account's too.
+    pub fn acting_as(mut self, account: Option<u64>) -> ProxyHost<'a> {
+        self.session = account;
+        self.acting = account.is_some();
+        self
+    }
+
+    /// The account the event belongs to, when it is known.
+    pub(crate) fn account(&self) -> Option<u64> {
+        self.session
+    }
+
+    /// The account what this event starts belongs to.
+    fn actor(&self) -> Option<u64> {
+        self.session.filter(|_| self.acting)
     }
 
     /// The same host for one REST call with this query string (no leading `?`).
@@ -544,8 +674,94 @@ fn is_plain_host(h: &str) -> bool {
         })
 }
 
+impl ProxyHost<'_> {
+    fn interface_locale(&self) -> String {
+        let user = self.self_id();
+        self.shared
+            .net
+            .discord_locale(user)
+            .or_else(|| {
+                self.shared
+                    .account
+                    .lock()
+                    .unwrap()
+                    .locales
+                    .get(&user?)
+                    .cloned()
+            })
+            .unwrap_or_else(|| self.shared.language(self.config))
+    }
+}
+/// [`Host::trim_data`] on the file at `path`.
+fn trim_file(path: &Path, max_bytes: u64) -> std::io::Result<()> {
+    if max_bytes == 0 {
+        return std::fs::remove_file(path);
+    }
+    if std::fs::metadata(path)?.len() <= max_bytes {
+        return Ok(());
+    }
+    let all = std::fs::read(path)?;
+    let keep = usize::try_from(max_bytes - max_bytes / 4).unwrap_or(usize::MAX);
+    // From the first line that starts inside what is kept: no line is cut in two.
+    let from = all.len().saturating_sub(keep);
+    let start = match from.checked_sub(1) {
+        Some(before) => all[before..]
+            .iter()
+            .position(|b| *b == b'\n')
+            .map_or(all.len(), |i| before + i + 1),
+        None => 0,
+    };
+    lunacord_core::atomic::write(path, &all[start..])
+}
+
+/// Whether Windows reads `file` as a device (`NUL`, `com1.txt`), whatever its extension.
+fn is_device_name(file: &str) -> bool {
+    let lower = file.to_lowercase();
+    let stem = lower.split('.').next().unwrap_or("").trim_end();
+    matches!(stem, "con" | "prn" | "aux" | "nul")
+        || ["com", "lpt"].iter().any(|d| {
+            stem.strip_prefix(d)
+                .is_some_and(|n| n.chars().count() == 1 && !n.starts_with(char::is_alphabetic))
+        })
+}
+
+/// Whether a plugin may write a file of this name in its folder: a bare name that means the same
+/// file on every system (Windows reads `C:x` as a path on another drive, `x:y` as a stream of `x`
+/// and drops trailing dots and spaces, and `PLUGIN~1.TOM` is a short name of another file), and none of the package's own files. A plugin that
+/// appends to its `plugin.toml` would grant itself events and `fetch` hosts nobody agreed to.
+fn is_data_name(file: &str) -> bool {
+    const OWN: &[&str] = &[
+        "plugin.toml",
+        "plugin.wasm",
+        "kv.json",
+        "kv.json.tmp",
+        ".catalog.json",
+        "i18n",
+    ];
+    !file.is_empty()
+        && !file.contains(['/', '\\', ':', '~'])
+        && !is_device_name(file)
+        && !file.chars().any(char::is_control)
+        && !file.ends_with(['.', ' '])
+        && !OWN.iter().any(|own| file.eq_ignore_ascii_case(own))
+}
+
+impl ProxyHost<'_> {
+    /// Where the running plugin's data file `file` (a bare name) is.
+    fn data_file(&self, file: &str) -> Result<PathBuf, String> {
+        if self.plugin.is_empty() || !is_data_name(file) {
+            return Err(format!("invalid data file name {file:?}"));
+        }
+        Ok(self.shared.plugins_dir.join(&self.plugin).join(file))
+    }
+}
+
 impl Host for ProxyHost<'_> {
     fn setting(&self, key: &str) -> Option<Val> {
+        // Built-in, read-only runtime value. No new public Host or WASM ABI.
+        if self.plugin == "translate" && key == "_discord_interface_locale" {
+            return Some(Val::Str(self.interface_locale()));
+        }
         let v = self.config.plugins.get(&self.plugin)?.get(key)?;
         Some(Val::from_json(serde_json::to_value(v).ok()?))
     }
@@ -580,6 +796,14 @@ impl Host for ProxyHost<'_> {
         ids
     }
 
+    fn shown_accounts(&self) -> Vec<u64> {
+        let (known, asked) = {
+            let account = self.shared.account.lock().unwrap();
+            (account.known_ids.clone(), account.account_at(None, None))
+        };
+        crate::on_screen::shown(&known, asked)
+    }
+
     fn request_query(&self) -> Option<String> {
         self.query.clone()
     }
@@ -590,10 +814,19 @@ impl Host for ProxyHost<'_> {
 
     fn open_modal(&mut self, modal: Modal) -> Result<(), String> {
         modal.check().map_err(|e| e.to_string())?;
-        self.shared.modals.open(&self.plugin, modal)
+        // Before the window shows: its first answer may come at once.
+        if let Some(account) = self.actor() {
+            let key = (self.plugin.clone(), modal.id.clone());
+            let mut accounts = self.shared.modal_accounts.lock().unwrap();
+            accounts.insert(key, account);
+        }
+        self.shared
+            .modals
+            .open_as(self.session, &self.plugin, modal)
     }
 
     fn close_modal(&mut self, id: &str) {
+        self.shared.forget_modal(&self.plugin, id);
         self.shared.modals.close(&self.plugin, id);
     }
 
@@ -601,6 +834,24 @@ impl Host for ProxyHost<'_> {
         self.shared
             .message_commands
             .run(&self.plugin, command, message_id)
+    }
+
+    fn open_link_in_client(&mut self, url: &str) -> Result<(), String> {
+        let link = ClientLink::parse(url).ok_or("not a link to a Discord channel or message")?;
+        let account = self.self_id().ok_or("no account is signed in yet")?;
+        let several = self.self_ids().iter().any(|id| *id != account);
+        self.shared
+            .client_link_limit
+            .lock()
+            .unwrap()
+            .check(&self.plugin, Instant::now())
+            .map_err(|wait| format!("too many links; again in {} ms", wait.as_millis()))?;
+        let asked = Asked {
+            link,
+            account,
+            several,
+        };
+        self.shared.client_links.go(&self.plugin, asked)
     }
 
     fn set_streamer_mode(&mut self, on: bool) -> Result<(), String> {
@@ -645,7 +896,16 @@ impl Host for ProxyHost<'_> {
         }
         self.shared
             .timers
-            .schedule(&self.plugin, after_ms, tag, Instant::now())
+            .schedule_as(self.actor(), &self.plugin, after_ms, tag, Instant::now())
+    }
+
+    fn schedule_as_event(&mut self, after_ms: u64, tag: &str) -> Result<(), String> {
+        if self.shared.read_only {
+            return Err("this host is read-only: nothing can be scheduled".into());
+        }
+        self.shared
+            .timers
+            .schedule_as(self.session, &self.plugin, after_ms, tag, Instant::now())
     }
 
     fn cancel_schedule(&mut self, tag: &str) {
@@ -701,13 +961,10 @@ impl Host for ProxyHost<'_> {
 
     fn append_data(&mut self, file: &str, line: &str) -> Result<(), String> {
         use std::io::Write;
-        if self.plugin.is_empty() || file.is_empty() || file.contains(['/', '\\']) || file == ".." {
-            return Err(format!("invalid data file name {file:?}"));
-        }
+        let path = self.data_file(file)?;
         if self.shared.read_only {
             return Ok(());
         }
-        let path = self.shared.plugins_dir.join(&self.plugin).join(file);
         if self.plugin == "message_logger" && file == "messages.jsonl" {
             return crate::archive_writer::enqueue(
                 path,
@@ -729,14 +986,33 @@ impl Host for ProxyHost<'_> {
         write().map_err(|e| e.to_string())
     }
 
+    fn trim_data(&mut self, file: &str, max_bytes: u64) -> Result<(), String> {
+        let path = self.data_file(file)?;
+        if self.shared.read_only {
+            return Ok(());
+        }
+        match trim_file(&path, max_bytes) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        }
+    }
+
     fn rest(
         &mut self,
         method: &str,
         route: &str,
         body: Option<&Val>,
     ) -> Result<HostResponse, String> {
-        self.rest_gate()?;
-        self.shared.net.rest(method, route, body, self.upstream())
+        let reactions = match self.plugin.as_str() {
+            REACTORS_PLUGIN => reads_reactors(method, route),
+            SUPER_REACTIONS_PLUGIN => adds_reaction(method, route),
+            _ => false,
+        };
+        self.rest_gate(reactions)?;
+        let account = self.self_id();
+        self.shared
+            .net
+            .rest(account, method, route, body, self.upstream())
     }
 
     fn rest_files(
@@ -746,10 +1022,11 @@ impl Host for ProxyHost<'_> {
         payload: Option<&Val>,
         files: &[FilePart],
     ) -> Result<HostResponse, String> {
-        self.rest_gate()?;
+        self.rest_gate(false)?;
+        let account = self.self_id();
         self.shared
             .net
-            .rest_files(method, route, payload, files, self.upstream())
+            .rest_files(account, method, route, payload, files, self.upstream())
     }
 
     fn fetch(
@@ -814,25 +1091,33 @@ impl Host for ProxyHost<'_> {
 
 impl ProxyHost<'_> {
     /// Sign-in and the per-plugin and global caps shared by `rest` and `rest_files`.
-    fn rest_gate(&mut self) -> Result<(), String> {
+    fn rest_gate(&mut self, reactors: bool) -> Result<(), String> {
+        if let Some(why) = self.shared.net.refusal() {
+            return Err(why.into());
+        }
         if !self.shared.net.signed_in() {
             return Err("client not signed in yet".into());
         }
-        self.rest_limits(Instant::now())
+        self.limits(reactors, Instant::now())
     }
 
     /// The per-plugin and global caps at `now`. A refusal says how long to wait, like a 429.
-    fn rest_limits(&mut self, now: Instant) -> Result<(), String> {
-        let per_plugin = self
-            .shared
-            .rest_limit
-            .lock()
-            .unwrap()
-            .check(&self.plugin, now);
+    /// `reactors`: one of WhoReacted's lookups, on its own budget.
+    fn limits(&mut self, reactors: bool, now: Instant) -> Result<(), String> {
+        let (limiter, burst, window) = if reactors {
+            (&self.shared.reactors_limit, REACTORS_BURST, REACTORS_WINDOW)
+        } else {
+            (
+                &self.shared.rest_limit,
+                PLUGIN_REST_BURST,
+                PLUGIN_REST_WINDOW,
+            )
+        };
+        let per_plugin = limiter.lock().unwrap().check(&self.plugin, now);
         if let Err(wait) = per_plugin {
             return Err(format!(
-                "rate limited: at most {PLUGIN_REST_BURST} Discord API calls per {} s per plugin, retry in {:.1}s",
-                PLUGIN_REST_WINDOW.as_secs(),
+                "rate limited: at most {burst} Discord API calls per {} s per plugin, retry in {:.1}s",
+                window.as_secs(),
                 wait.as_secs_f32()
             ));
         }
@@ -858,6 +1143,12 @@ impl ProxyHost<'_> {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    impl ProxyHost<'_> {
+        fn rest_limits(&mut self, now: Instant) -> Result<(), String> {
+            self.limits(false, now)
+        }
+    }
 
     fn temp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("lunacord-test-{name}-{}", std::process::id()));
@@ -971,6 +1262,65 @@ fetch_hosts = [\"LB.example.org \", \"*.evil.com\",              \"https://x.org
     }
 
     #[test]
+    fn a_damaged_store_is_put_aside() {
+        let dir = temp("kv-damaged");
+        let file = dir.join("a/kv.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, r#"{"pins":[1,2"#).unwrap();
+        let mut seen = KvStore::memory_only(dir.clone());
+        assert_eq!(seen.get("a", "pins"), None);
+        assert!(file.exists(), "a read-only host moves nothing");
+        let mut kv = KvStore::new(dir.clone());
+        kv.set("a", "n", &Val::Int(1)).unwrap();
+        let aside = std::fs::read_to_string(dir.join("a/kv.json.damaged")).unwrap();
+        assert_eq!(aside, r#"{"pins":[1,2"#);
+        assert_eq!(KvStore::new(dir).get("a", "n"), Some(Val::Int(1)));
+    }
+
+    /// A `kv.json` another program holds at the first read keeps what is in it.
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_store_is_not_taken_for_an_empty_one() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = temp("kv-locked");
+        KvStore::new(dir.clone())
+            .set("a", "pins", &Val::Int(7))
+            .unwrap();
+        let mut kv = KvStore::new(dir.clone());
+        let mut exclusive = std::fs::OpenOptions::new();
+        let held = exclusive
+            .read(true)
+            .share_mode(0)
+            .open(kv.file("a"))
+            .unwrap();
+        assert_eq!(kv.get("a", "pins"), None);
+        assert!(kv.set("a", "other", &Val::Int(1)).is_err());
+        drop(held);
+        kv.set("a", "other", &Val::Int(1)).unwrap();
+        assert_eq!(kv.get("a", "pins"), Some(Val::Int(7)));
+        assert_eq!(KvStore::new(dir.clone()).dump("a").len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Another process may be at its own write of the same file: neither uses a temporary file the
+    /// other one knows (here that name cannot be written at all).
+    #[test]
+    fn saving_does_not_share_a_temporary_file() {
+        let dir = temp("own-tmp");
+        for taken in ["config.toml.tmp", "a/kv.json.tmp", "a/log.jsonl.tmp"] {
+            std::fs::create_dir_all(dir.join(taken)).unwrap();
+        }
+        Config::default().save(&dir.join("config.toml")).unwrap();
+        let mut kv = KvStore::new(dir.clone());
+        kv.set("a", "n", &Val::Int(7)).unwrap();
+        let log = dir.join("a").join("log.jsonl");
+        std::fs::write(&log, "old line\nnew\n").unwrap();
+        trim_file(&log, 8).unwrap();
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "new\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_read_only_host_writes_nothing_and_schedules_nothing() {
         let dir = temp("read-only");
         let cfg_path = dir.join("config.toml");
@@ -1020,6 +1370,84 @@ fetch_hosts = [\"LB.example.org \", \"*.evil.com\",              \"https://x.org
     }
 
     #[test]
+    fn a_plugin_cannot_write_its_own_package_or_leave_its_folder() {
+        let dir = temp("append-own");
+        let shared = Shared::new(dir.clone());
+        let cfg = Config::default();
+        let mut h = ProxyHost::new(&shared, &cfg);
+        h.begin_plugin("p");
+        for bad in [
+            "plugin.toml",
+            "PLUGIN.TOML",
+            "plugin.toml.",
+            "plugin.toml ",
+            "plugin.toml::$DATA",
+            "PLUGIN~1.TOM",
+            "NUL",
+            "com1.txt",
+            "plugin.wasm",
+            "kv.json",
+            ".catalog.json",
+            "i18n",
+            "C:lunacord-escaped.txt",
+            "a:b",
+            "a\0",
+            "..",
+            ".",
+            "",
+        ] {
+            assert!(h.append_data(bad, "x").is_err(), "{bad:?}");
+            assert!(h.trim_data(bad, 0).is_err(), "{bad:?}");
+        }
+        assert!(!dir.join("p").exists());
+        h.append_data("quests.v2.jsonl", "x").unwrap();
+    }
+
+    #[test]
+    fn a_removed_packages_values_are_not_kept_in_memory() {
+        let dir = temp("kv-forget");
+        let shared = Shared::new(dir.clone());
+        let cfg = Config::default();
+        let mut h = ProxyHost::new(&shared, &cfg);
+        h.begin_plugin("p");
+        h.kv_set("token", Val::Int(7));
+        h.schedule(1000, "tick").unwrap();
+        std::fs::remove_dir_all(dir.join("p")).unwrap();
+        shared.forget_plugin("p");
+        // Installed again: it starts empty, and no timer of the old one is left.
+        assert_eq!(h.kv_get("token"), None);
+        assert_eq!(shared.timers.pending("p"), 0);
+    }
+
+    #[test]
+    fn trim_data_drops_the_oldest_lines_and_zero_deletes_the_file() {
+        let dir = temp("trim");
+        let shared = Shared::new(dir.clone());
+        let cfg = Config::default();
+        let mut h = ProxyHost::new(&shared, &cfg);
+        h.begin_plugin("p");
+        let file = dir.join("p").join("log.jsonl");
+        assert_eq!(h.trim_data("log.jsonl", 100), Ok(()), "no file yet");
+        for i in 10..30 {
+            h.append_data("log.jsonl", &format!("line {i}")).unwrap();
+        }
+        let read = || std::fs::read_to_string(&file).unwrap();
+        // 20 lines of 8 bytes: at the limit nothing goes.
+        h.trim_data("log.jsonl", 160).unwrap();
+        assert_eq!(read().len(), 160);
+        // 75 of 100 bytes hold nine whole lines, the newest.
+        h.trim_data("log.jsonl", 100).unwrap();
+        assert_eq!(read().lines().count(), 9);
+        assert!(read().starts_with("line 21\n") && read().ends_with("line 29\n"));
+        h.append_data("log.jsonl", "line 30").unwrap();
+        assert_eq!(read().lines().count(), 10);
+        assert_eq!(std::fs::read_dir(dir.join("p")).unwrap().count(), 1);
+        h.trim_data("log.jsonl", 0).unwrap();
+        assert!(!file.exists());
+        assert!(h.trim_data("../x", 0).is_err());
+    }
+
+    #[test]
     fn plugins_can_be_switched_through_the_host() {
         let dir = temp("toggle");
         let cfg_path = dir.join("config.toml");
@@ -1039,6 +1467,28 @@ fetch_hosts = [\"LB.example.org \", \"*.evil.com\",              \"https://x.org
         assert!(h.set_plugin_enabled("../x", true).is_err());
         h.emit_dispatch(Val::map());
         assert_eq!(h.locals.len(), 1);
+    }
+
+    #[test]
+    fn discord_locale_is_account_specific_and_falls_back_to_host() {
+        let shared = Shared::new(temp("locale"));
+        shared.set_os_language(Some("en".into()));
+        let config = Config::default();
+        let host = ProxyHost::new(&shared, &config).with_session(Some(9));
+        assert_eq!(host.interface_locale(), "en");
+        shared.account.lock().unwrap().track("READY",&Val::from_json(serde_json::json!({"user":{"id":"9","locale":"de"},"user_settings":{"locale":"ru"}})));
+        assert_eq!(host.interface_locale(), "ru");
+        shared.account.lock().unwrap().track(
+            "USER_UPDATE",
+            &Val::from_json(serde_json::json!({"id":"9","locale":"fr"})),
+        );
+        assert_eq!(host.interface_locale(), "fr");
+        assert_eq!(
+            ProxyHost::new(&shared, &config)
+                .with_session(Some(3))
+                .interface_locale(),
+            "en"
+        );
     }
 
     #[test]
@@ -1093,6 +1543,7 @@ fetch_hosts = [\"LB.example.org \", \"*.evil.com\",              \"https://x.org
         }
         fn rest(
             &self,
+            _: Option<u64>,
             _: &str,
             _: &str,
             _: Option<&Val>,
@@ -1102,6 +1553,7 @@ fetch_hosts = [\"LB.example.org \", \"*.evil.com\",              \"https://x.org
         }
         fn rest_files(
             &self,
+            _: Option<u64>,
             _: &str,
             _: &str,
             _: Option<&Val>,
@@ -1238,6 +1690,37 @@ fetch_hosts = [\"LB.example.org \", \"*.evil.com\",              \"https://x.org
             ),
             "{err}"
         );
+    }
+
+    #[test]
+    fn only_a_reactors_lookup_has_the_reactors_budget() {
+        let route = "/channels/1/messages/2/reactions/party:5?limit=100&type=0";
+        assert!(reads_reactors("GET", route));
+        for (method, route) in [
+            ("PUT", route),
+            ("GET", "/channels/1/messages/2"),
+            ("GET", "/channels/1/messages?limit=50"),
+            ("GET", "/channels/1/messages/2/reactions/party:5/@me"),
+        ] {
+            assert!(!reads_reactors(method, route), "{method} {route}");
+        }
+        let mine = "/channels/1/messages/2/reactions/party:5/@me?type=1";
+        assert!(adds_reaction("PUT", mine) && !adds_reaction("DELETE", mine));
+        assert!(!adds_reaction("PUT", route), "somebody else's");
+        let shared = Shared::new(temp("reactors-limit"));
+        let cfg = Config::default();
+        let mut h = ProxyHost::new(&shared, &cfg);
+        h.begin_plugin(REACTORS_PLUGIN);
+        let t = Instant::now();
+        for _ in 0..REACTORS_BURST {
+            h.limits(true, t).unwrap();
+        }
+        assert!(h.limits(true, t).is_err());
+        h.limits(true, t + REACTORS_WINDOW).unwrap();
+        // Its other calls keep the budget every plugin has.
+        for _ in 0..PLUGIN_REST_BURST - 1 {
+            h.rest_limits(t + Duration::from_secs(2)).unwrap();
+        }
     }
 
     #[test]

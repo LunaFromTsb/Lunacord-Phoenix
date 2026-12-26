@@ -33,7 +33,7 @@ const SPOILER_PREFIX: &str = "SPOILER_";
 
 /// The byte ranges of `text` that are code: fenced blocks (```` ``` ````) and inline spans
 /// (`` ` ``). Spoiler bars inside them are text, not markup.
-fn code_ranges(text: &str) -> Vec<(usize, usize)> {
+pub(crate) fn code_ranges(text: &str) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < text.len() {
@@ -176,6 +176,7 @@ impl RevealAllSpoilers {
             env!("CARGO_PKG_VERSION"),
             "Reveal all spoilers in a message by Ctrl-clicking a spoiler, or in the chat with Ctrl+Shift-click",
         );
+        m.layers = vec![lunacord_core::Layer::Ui];
         m.authors = vec!["whqwert".into()];
         m.vencord = Some("RevealAllSpoilers".into());
         m.menu = vec![

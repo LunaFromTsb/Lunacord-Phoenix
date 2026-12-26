@@ -118,6 +118,37 @@ fn only_one_server_owns_the_pipe_and_many_clients_can_come_one_after_another() {
     }
 }
 
+/// A restart: the new proxy starts while the old one, on its way out, still has the pipe.
+#[test]
+fn a_proxy_started_beside_an_old_one_gets_the_pipe_once_that_is_gone() {
+    let name = pipe_name("handover");
+    let old = pipe::PipeServer::bind(&name).unwrap();
+    let (same, rx, _) = start("handover");
+    assert_eq!(same, name);
+    std::thread::sleep(Duration::from_millis(400));
+    drop(old);
+    let hello = [
+        Msg::Hello {
+            loader_version: "1.5.0".into(),
+            client_version: None,
+            text_hash: "deadbeef".into(),
+            pid: std::process::id(),
+            detect_ms: 3,
+        },
+        Msg::Status {
+            ui: true,
+            reason: None,
+        },
+    ];
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while pipe::send_all(&name, &hello).is_err() {
+        assert!(std::time::Instant::now() < until, "nobody took the pipe");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let line = rx.recv_timeout(Duration::from_secs(5)).expect("a log line");
+    assert!(line.starts_with("loader connected"), "{line}");
+}
+
 #[test]
 fn no_server_is_a_plain_error_for_the_client() {
     let e = pipe::connect(&pipe_name("nobody")).unwrap_err();
@@ -129,4 +160,140 @@ fn the_pipe_is_named_after_the_user() {
     let sid = pipe::current_user_sid().unwrap();
     assert!(sid.starts_with("S-1-5-"), "{sid}");
     assert_eq!(pipe::current_pipe_name().unwrap(), ipc::pipe_name(&sid));
+}
+
+/// SoundboardToVoice on a proxy launch (P.72): the plugin's end over a real pipe. As the loader
+/// does it, the subscription waits in a read while the answers go out on connections of their own.
+#[test]
+fn a_soundboard_sound_goes_to_the_loader_and_its_answer_comes_back() {
+    use lunacord_loader::ipc::WireMic;
+    use lunacord_plugins::soundboard_to_voice::{MAX_FRAMES, Mic, Refused, VoiceMixer, unpack};
+    let (name, _rx, _) = start("mic");
+    let relay = lunacord_proxy::mic_relay::shared();
+    assert_eq!(relay.microphone(), Mic::OutOfReach, "no loader yet");
+    let (tx, sounds) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut f = pipe::connect_waiting(&name).unwrap();
+        f.write_all(
+            &ipc::encode_line(&Msg::MicSub {
+                pid: Some(std::process::id()),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        let mut r = BufReader::new(f);
+        let (mut frames, mut played) = (0, 0);
+        while let Ok(Ok(ipc::Read1::Line(line))) = ipc::read_line(&mut r) {
+            let Ok(Msg::MicPush {
+                id,
+                gain,
+                samples,
+                more,
+                ..
+            }) = ipc::decode_line(&line)
+            else {
+                panic!("not a mic.push");
+            };
+            frames += unpack(&samples).unwrap().len();
+            if id == 0 || more {
+                continue;
+            }
+            let mut mic = WireMic::Live;
+            if gain.is_some() {
+                tx.send(std::mem::take(&mut frames)).unwrap();
+                played += 1;
+                if played > 1 {
+                    mic = WireMic::Muted;
+                }
+            }
+            let done = Msg::MicDone {
+                id,
+                mic,
+                full: false,
+            };
+            pipe::send_all(&name, &[done]).unwrap();
+        }
+    });
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while relay.microphone() != Mic::Live {
+        assert!(std::time::Instant::now() < until, "the loader never came");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let sound = vec![[0.5, 0.5]; MAX_FRAMES];
+    let started = std::time::Instant::now();
+    assert_eq!(relay.play(&sound, 1.0), Ok(()));
+    eprintln!("6 s of sound over the pipe: {:?}", started.elapsed());
+    assert_eq!(sounds.recv().unwrap(), MAX_FRAMES);
+    assert_eq!(
+        relay.play(&sound[..10], 1.0),
+        Err(Refused::Microphone(Mic::Muted))
+    );
+    assert_eq!(sounds.recv().unwrap(), 10);
+}
+
+#[test]
+fn a_loader_that_missed_the_logins_reads_the_proxys_names_in_pieces() {
+    use lunacord_plugins::names::{Fact, Names, shared_names};
+    let (name, _rx, _) = start("names");
+    // Two accounts, 40 servers each, 100 roles and 50 members a server: far over one line.
+    let ready = |user: u64, first: u64| {
+        let servers: Vec<_> = (0..40)
+            .map(|s| {
+                let id = first + s * 1_000;
+                let roles: Vec<_> = (1..=100)
+                    .map(|r| {
+                        serde_json::json!({
+                            "id": (id + r).to_string(), "color": r, "position": r
+                        })
+                    })
+                    .collect();
+                let members: Vec<_> = (0..50)
+                    .map(|m| {
+                        serde_json::json!({
+                            "user": { "id": (user + m).to_string(), "username": format!("u{m}") },
+                            "nick": format!("nick {s} {m}"),
+                            "roles": [(id + 1 + m).to_string()],
+                        })
+                    })
+                    .collect();
+                serde_json::json!({
+                    "id": id.to_string(), "owner_id": user.to_string(),
+                    "roles": roles, "members": members,
+                })
+            })
+            .collect();
+        lunacord_core::Val::from_json(serde_json::json!({
+            "user": { "id": user.to_string(), "username": "me" }, "guilds": servers,
+        }))
+    };
+    shared_names().observe("READY", &ready(1_000, 1_000_000));
+    shared_names().observe("READY", &ready(2_000, 9_000_000));
+    let began = std::time::Instant::now();
+    let lines = pipe::request_until(&name, &Msg::NamesGet { id: 1 }, |m| {
+        !matches!(m, Msg::NamesValue { more: true, .. })
+    })
+    .unwrap();
+    let late = Names::default();
+    for line in &lines {
+        let Msg::NamesValue { facts, .. } = line else {
+            panic!("not a names.value");
+        };
+        let facts: Vec<Fact> = facts
+            .iter()
+            .map(|f| serde_json::from_value(f.clone()).unwrap())
+            .collect();
+        late.learn(&facts);
+    }
+    eprintln!("{} lines in {:?}", lines.len(), began.elapsed());
+    assert!(lines.len() > 1);
+    for (user, first) in [(1_000, 1_000_000), (2_000, 9_000_000)] {
+        for s in 0..40 {
+            let server = first + s * 1_000;
+            assert_eq!(late.owner(server), Some(user));
+            assert_eq!(late.role_color_of(server, server + 100), Some(100));
+            assert_eq!(late.role_color(server, user + 49), Some(50));
+            let who = late.who(Some(server), user + 49).unwrap();
+            assert_eq!(who.shown(), format!("nick {s} 49"));
+        }
+    }
 }

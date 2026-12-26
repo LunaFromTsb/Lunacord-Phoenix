@@ -5,7 +5,8 @@
 //! 2023 Vendicated and contributors; author amia). Vencord reads `GET /auth/sessions`, remembers
 //! the session ids it has seen and shows a notification for one it has not. This is the same data
 //! part: the call goes through `Host::rest`, the known session ids live in the plugin's kv store
-//! (`known_sessions`), and an unknown session raises `Host::notify`.
+//! (`known_sessions.<account id>`: each account of the switcher has its own sessions), and an
+//! unknown session raises `Host::notify`.
 //!
 //! Switching it on: `[plugins.better_sessions] enabled = true`, or
 //! `/lunacord-phoenix toggle better_sessions`.
@@ -18,7 +19,8 @@
 //!   are set: on the next `MESSAGE_CREATE` after the interval has passed. That is an approximation:
 //!   a quiet account is checked later than the interval.
 //!
-//! The first check with an empty kv store only records the sessions (Vencord alerts about every
+//! The first check of an account only records the sessions, also after an update from a Lunacord Phoenix
+//! that kept one list for all accounts (Vencord alerts about every
 //! session then; a burst of alerts on first start is not useful here).
 //!
 //! The sessions window (P.23). The devices page of the client's settings is not located yet, so
@@ -34,13 +36,14 @@
 //! Left out: the badge, icons and rename button inside the client's own devices page (needs the
 //! page's render located), and real platform icons (the window draws text, so a glyph stands in).
 
-use crate::commands::{FnCmd, Subcommand};
+use crate::commands::{Kept, Subcommand, invocation, is_interaction, kept_answer};
+use crate::late::SOON_MS;
+use lunacord_core::plugin::TIMER_EVENT;
 use lunacord_core::{
     ButtonTone, CloseReason, Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Modal,
     ModalButton, ModalItem, Plugin, UiEvent, Val, Verdict,
 };
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -63,11 +66,13 @@ const CLOSE: &str = "close";
 const PAGE: usize = 10;
 /// Vencord's default `checkInterval`, minutes.
 const DEFAULT_INTERVAL_MIN: u64 = 20;
+const CHECK_TAG: &str = "check";
 
 pub struct BetterSessions {
     manifest: Manifest,
-    /// Unix milliseconds of the last check, 0 for never.
-    last_check: Arc<AtomicU64>,
+    kept: Kept,
+    /// Each account's last check, in Unix milliseconds.
+    last_check: LastCheck,
     /// The sessions window while it is open.
     window: Mutex<Option<Window>>,
 }
@@ -84,6 +89,7 @@ struct Window {
 impl BetterSessions {
     pub fn new() -> BetterSessions {
         BetterSessions {
+            kept: Kept::default(),
             manifest: {
                 let mut m = Manifest::new(
                     PLUGIN_ID,
@@ -91,6 +97,7 @@ impl BetterSessions {
                     env!("CARGO_PKG_VERSION"),
                     "Exact timestamps for sessions and alerts about new ones",
                 );
+                m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
                 m.authors = vec!["LunaRBX".into()];
                 m.vencord = Some("BetterSessions".into());
                 m.menu = vec![
@@ -99,25 +106,18 @@ impl BetterSessions {
                 ];
                 m
             },
-            last_check: Arc::new(AtomicU64::new(0)),
+            last_check: LastCheck::default(),
             window: Mutex::new(None),
         }
     }
 
     /// The `/lunacord-phoenix sessions` command. Register it with `Commands::with`.
     pub fn command(&self) -> Box<dyn Subcommand> {
-        let last = self.last_check.clone();
-        FnCmd::new(
+        kept_answer(
             PLUGIN_ID,
             "sessions",
             "List your logged-in sessions with exact times and flag new ones",
-            move |host, _| {
-                last.store(now_ms(), Ordering::Relaxed);
-                match check(host) {
-                    Ok(report) => render(host, &report),
-                    Err(e) => host.t("sessions-error", &[("error", &e)]),
-                }
-            },
+            &self.kept,
         )
         .boxed()
     }
@@ -151,6 +151,26 @@ fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+/// When each account (0: not known) was checked last.
+#[derive(Clone, Default)]
+struct LastCheck(Arc<Mutex<HashMap<u64, u64>>>);
+
+impl LastCheck {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<u64, u64>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn note(&self, host: &dyn Host) {
+        self.lock().insert(host.self_id().unwrap_or(0), now_ms());
+    }
+
+    /// 0 for never.
+    fn of(&self, host: &dyn Host) -> u64 {
+        let account = host.self_id().unwrap_or(0);
+        self.lock().get(&account).copied().unwrap_or(0)
+    }
 }
 
 /// Is a background check due? `last` 0 means never checked.
@@ -190,6 +210,15 @@ fn parse_sessions(body: &Val) -> Vec<Session> {
             })
         })
         .collect()
+}
+
+/// The store's key of `base` for the account signed in; `base` itself while none is known, which
+/// is also where a Lunacord Phoenix before 1.4.4 kept every account's.
+fn own_key(host: &dyn Host, base: &str) -> String {
+    match host.self_id() {
+        Some(account) => format!("{base}.{account}"),
+        None => base.to_string(),
+    }
 }
 
 fn load_set(host: &dyn Host, key: &str) -> Option<HashSet<String>> {
@@ -244,7 +273,8 @@ fn check(host: &mut dyn Host) -> Result<Report, String> {
     }
     let body = r.body.ok_or("empty answer")?;
     let sessions = parse_sessions(&body);
-    let known = load_set(host, KV_KNOWN);
+    let (known_key, unseen_key) = (own_key(host, KV_KNOWN), own_key(host, KV_UNSEEN));
+    let known = load_set(host, &known_key);
     let first_run = known.is_none();
     let new = match &known {
         Some(k) => sessions
@@ -254,15 +284,23 @@ fn check(host: &mut dyn Host) -> Result<Report, String> {
             .collect(),
         None => HashSet::new(),
     };
-    if !new.is_empty() {
+    if first_run && load_set(host, &unseen_key).is_none() {
+        // The badges of before that are this account's.
         let mut unseen = load_set(host, KV_UNSEEN).unwrap_or_default();
+        unseen.retain(|id| sessions.iter().any(|s| s.id == *id));
+        if !unseen.is_empty() {
+            save_set(host, &unseen_key, &unseen);
+        }
+    }
+    if !new.is_empty() {
+        let mut unseen = load_set(host, &unseen_key).unwrap_or_default();
         unseen.extend(new.iter().cloned());
-        save_set(host, KV_UNSEEN, &unseen);
+        save_set(host, &unseen_key, &unseen);
     }
     // Like Vencord: an empty list never wipes the memory.
     if !sessions.is_empty() {
         host.kv_set(
-            KV_KNOWN,
+            &known_key,
             Val::List(sessions.iter().map(|s| Val::Str(s.id.clone())).collect()),
         );
     }
@@ -335,7 +373,7 @@ fn title_of(s: &Session, names: &HashMap<String, String>) -> String {
 
 fn draw(host: &dyn Host, w: &Window) -> Modal {
     let names = load_names(host);
-    let unseen = load_set(host, KV_UNSEEN).unwrap_or_default();
+    let unseen = load_set(host, &own_key(host, KV_UNSEEN)).unwrap_or_default();
     let count = w.sessions.len().to_string();
     let mut modal = Modal::new(
         WINDOW,
@@ -432,7 +470,7 @@ impl BetterSessions {
     /// The Sessions button: check now and open the window (the list as a notification where the
     /// host draws no windows).
     fn open(&self, host: &mut dyn Host) {
-        self.last_check.store(now_ms(), Ordering::Relaxed);
+        self.last_check.note(&*host);
         let report = match check(host) {
             Ok(r) => r,
             Err(e) => {
@@ -499,13 +537,14 @@ impl BetterSessions {
         let Some(w) = self.window().take() else {
             return;
         };
-        if let Some(mut unseen) = load_set(host, KV_UNSEEN) {
+        let key = own_key(host, KV_UNSEEN);
+        if let Some(mut unseen) = load_set(host, &key) {
             let before = unseen.len();
             for s in &w.sessions {
                 unseen.remove(&s.id);
             }
             if unseen.len() != before {
-                save_set(host, KV_UNSEEN, &unseen);
+                save_set(host, &key, &unseen);
             }
         }
     }
@@ -518,7 +557,10 @@ impl Plugin for BetterSessions {
 
     fn wants(&self, event: &EventKind) -> bool {
         match event {
-            EventKind::Dispatch { name } => matches!(*name, "READY" | "MESSAGE_CREATE"),
+            EventKind::Dispatch { name } => {
+                matches!(*name, "READY" | "MESSAGE_CREATE" | TIMER_EVENT)
+            }
+            EventKind::RestRequest { method, route } => is_interaction(method, route),
             EventKind::Ui { name } => matches!(
                 *name,
                 "settings_page_action" | "modal_field" | "modal_action" | "modal_closed"
@@ -532,6 +574,25 @@ impl Plugin for BetterSessions {
     }
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
+        if let Event::RestRequest {
+            method,
+            route,
+            body: Some(body),
+        } = &event
+            && is_interaction(method, route)
+        {
+            if let Some(inv) = invocation(body)
+                && inv.sub == "sessions"
+            {
+                self.last_check.note(&*host);
+                let answer = match check(host) {
+                    Ok(report) => render(host, &report),
+                    Err(e) => host.t("sessions-error", &[("error", &e)]),
+                };
+                *self.kept.lock() = Some(answer);
+            }
+            return Verdict::Pass;
+        }
         if let Event::Ui(ui) = event {
             match ui {
                 UiEvent::SettingsPageAction { entry: BUTTON } => self.open(host),
@@ -557,15 +618,24 @@ impl Plugin for BetterSessions {
             }
             return Verdict::Pass;
         }
-        let Event::Dispatch { name, .. } = event else {
+        let Event::Dispatch { name, payload, .. } = event else {
             return Verdict::Pass;
         };
+        if name == TIMER_EVENT {
+            let tag = payload
+                .str_at(&["d", "tag"])
+                .or_else(|| payload.str_at(&["tag"]));
+            if tag == Some(CHECK_TAG) {
+                watch(host);
+            }
+            return Verdict::Pass;
+        }
         let run = match name {
             "READY" => true,
             "MESSAGE_CREATE" => {
                 host.setting("backgroundCheck").and_then(|v| v.as_bool()) == Some(true)
                     && due(
-                        self.last_check.load(Ordering::Relaxed),
+                        self.last_check.of(&*host),
                         now_ms(),
                         number(host.setting("checkInterval")).unwrap_or(DEFAULT_INTERVAL_MIN),
                     )
@@ -573,13 +643,21 @@ impl Plugin for BetterSessions {
             _ => false,
         };
         if run {
-            self.last_check.store(now_ms(), Ordering::Relaxed);
-            match check(host) {
-                Ok(report) => notify_new(host, &report),
-                Err(e) => host.log(&format!("session check failed: {e}")),
+            self.last_check.note(&*host);
+            // On a timer: the messages behind this event do not wait for Discord's answer.
+            if host.schedule_as_event(SOON_MS, CHECK_TAG).is_err() {
+                watch(host);
             }
         }
         Verdict::Pass
+    }
+}
+
+/// The check nobody asked for: tells of sessions that are new.
+fn watch(host: &mut dyn Host) {
+    match check(host) {
+        Ok(report) => notify_new(host, &report),
+        Err(e) => host.log(&format!("session check failed: {e}")),
     }
 }
 
@@ -587,7 +665,7 @@ impl Plugin for BetterSessions {
 mod tests {
     use super::*;
     use crate::commands::Args;
-    use crate::testutil::{Rec, j};
+    use crate::testutil::{Rec, j, slash};
 
     const TWO: &str = r#"{"user_sessions":[
         {"id_hash":"a","approx_last_used_time":"2026-11-24T10:00:00.123456+00:00",
@@ -595,8 +673,8 @@ mod tests {
         {"id_hash":"b","approx_last_used_time":"2026-11-20T08:30:00+00:00",
          "client_info":{"os":"Android","platform":"Discord Android","location":"Astana"}}]}"#;
 
-    fn dispatch(p: &BetterSessions, h: &mut Rec, name: &str) -> Verdict {
-        let mut payload = j(r#"{"d":{}}"#);
+    fn event(p: &BetterSessions, h: &mut Rec, name: &str) -> Verdict {
+        let mut payload = j(r#"{"d":{"tag":"check"}}"#);
         let mut extra = Vec::new();
         p.on_event(
             h,
@@ -606,6 +684,35 @@ mod tests {
                 extra: &mut extra,
             },
         )
+    }
+
+    /// The event, then the timer it set.
+    fn dispatch(p: &BetterSessions, h: &mut Rec, name: &str) -> Verdict {
+        let verdict = event(p, h, name);
+        if h.scheduled.pop().is_some() {
+            event(p, h, TIMER_EVENT);
+        }
+        verdict
+    }
+
+    #[test]
+    fn the_gateway_does_not_wait_for_the_check_and_each_account_has_its_own() {
+        let p = BetterSessions::new();
+        let mut h = Rec::default()
+            .answer("GET", "/auth/sessions", 200, TWO)
+            .with("backgroundCheck", Val::Bool(true));
+        h.self_id = Some(1);
+        event(&p, &mut h, "READY");
+        assert!(h.rest_calls.is_empty());
+        assert_eq!(h.scheduled, vec![(SOON_MS, CHECK_TAG.to_string())]);
+        event(&p, &mut h, TIMER_EVENT);
+        assert_eq!(h.rest_calls.len(), 1);
+        // Account 1 was just checked, account 2 never.
+        event(&p, &mut h, "MESSAGE_CREATE");
+        assert_eq!(h.scheduled.len(), 1);
+        h.self_id = Some(2);
+        event(&p, &mut h, "MESSAGE_CREATE");
+        assert_eq!(h.scheduled.len(), 2);
     }
 
     #[test]
@@ -634,12 +741,41 @@ mod tests {
     }
 
     #[test]
+    fn each_account_has_its_own_sessions_and_the_update_raises_no_alert() {
+        let p = BetterSessions::new();
+        let other = TWO.replace(r#""a""#, r#""x""#).replace(r#""b""#, r#""y""#);
+        let ready = |kv: &HashMap<String, Val>, account: u64, body: &str| {
+            let mut h = Rec::default().answer("GET", "/auth/sessions", 200, body);
+            h.self_id = Some(account);
+            h.kv = kv.clone();
+            dispatch(&p, &mut h, "READY");
+            h
+        };
+        // What the version before kept: the other account's sessions, "a" still with its badge.
+        let set = |ids: &[&str]| Val::List(ids.iter().map(|s| Val::Str((*s).into())).collect());
+        let mut kv = HashMap::new();
+        kv.insert(KV_KNOWN.to_string(), set(&["x", "y"]));
+        kv.insert(KV_UNSEEN.to_string(), set(&["a", "x"]));
+        let h = ready(&kv, 1, TWO);
+        assert!(h.notes.is_empty(), "the first check after the update");
+        assert_eq!(h.kv["unseen_sessions.1"], set(&["a"]));
+        // Back and forth: nothing is new to either.
+        let h = ready(&h.kv, 2, &other);
+        let h = ready(&h.kv, 1, TWO);
+        let h = ready(&h.kv, 2, &other);
+        assert!(h.notes.is_empty());
+        // A session that is new is still told.
+        let h = ready(&h.kv, 1, &TWO.replace(r#""b""#, r#""c""#));
+        assert_eq!(h.notes.len(), 1);
+    }
+
+    #[test]
     fn command_lists_exact_times_and_marks_new() {
         let p = BetterSessions::new();
         let cmd = p.command();
         let mut h = Rec::default().answer("GET", "/auth/sessions", 200, TWO);
         h.kv.insert(KV_KNOWN.into(), Val::List(vec![Val::Str("b".into())]));
-        let out = cmd.run(&mut h, &Args { options: vec![] });
+        let out = slash(&p, &*cmd, &mut h, &Args { options: vec![] });
         assert!(out.contains("Windows \u{b7} Discord Client \u{b7} Almaty, Kazakhstan, last used 2026-11-24 10:00:00 UTC **NEW**"), "{out}");
         assert!(out.contains("2026-11-20 08:30:00 UTC"));
         assert!(!out.contains("Astana, last used 2026-11-20 08:30:00 UTC **NEW**"));
@@ -651,7 +787,7 @@ mod tests {
         let cmd = p.command();
         let mut h = Rec::default();
         h.plugins.insert(PLUGIN_ID.into(), false);
-        let out = cmd.run(&mut h, &Args { options: vec![] });
+        let out = slash(&p, &*cmd, &mut h, &Args { options: vec![] });
         assert!(out.contains("is off"));
         assert!(h.rest_calls.is_empty());
     }
@@ -776,14 +912,7 @@ mod tests {
         let p = BetterSessions::new();
         let mut h = Rec::default().answer("GET", "/auth/sessions", 200, TWO);
         h.kv = kv;
-        p.on_event(
-            &mut h,
-            Event::Dispatch {
-                name: "READY",
-                payload: &mut j(r#"{"d":{}}"#),
-                extra: &mut Vec::new(),
-            },
-        );
+        dispatch(&p, &mut h, "READY");
         assert_eq!(h.notes.len(), 1);
         let (p, mut h) = opened(Some(h.kv.clone()));
         let m = &h.modals[0];
@@ -855,7 +984,7 @@ mod tests {
             "\u{25b8} \u{1f4f1} My phone"
         );
         // The command shows the name too.
-        let out = p.command().run(&mut h, &Args { options: vec![] });
+        let out = slash(&p, &*p.command(), &mut h, &Args { options: vec![] });
         assert!(
             out.contains("My phone (Android \u{b7} Discord Android \u{b7} Astana)"),
             "{out}"

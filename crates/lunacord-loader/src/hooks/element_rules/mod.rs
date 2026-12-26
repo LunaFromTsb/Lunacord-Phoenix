@@ -25,7 +25,7 @@
 
 pub mod fonts;
 pub mod layout;
-mod paint;
+pub(crate) mod paint;
 pub(crate) mod path;
 pub mod refresh;
 
@@ -142,6 +142,10 @@ static GENERATION: AtomicU64 = AtomicU64::new(0);
 static DIV_IN: AtomicBool = AtomicBool::new(false);
 /// What the last [`apply`] was given, to leave an unchanged theme alone.
 static LAST: Mutex<Option<Arc<Elements>>> = Mutex::new(None);
+/// Rules of Lunacord Phoenix's own over whatever theme is in effect ([`set_own`]).
+static OWN: Mutex<Option<Arc<Elements>>> = Mutex::new(None);
+/// Held while rules are put in effect: the theme's thread and [`set_own`]'s caller both do it.
+static PUTTING: Mutex<()> = Mutex::new(());
 
 thread_local! {
     /// This thread's copy of [`PUBLISHED`], and the generation it is of.
@@ -235,6 +239,9 @@ pub fn start(log: &Logger, base: usize, image_len: usize) {
         names: path::Names::new(rules.ids.layout.names, image),
         rules,
     });
+    if ROW.load(Ordering::Acquire) {
+        sync(None, log);
+    }
     if let Some(theme) = PENDING
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -275,6 +282,59 @@ fn apply_elements(elements: Option<&Arc<Elements>>, dir: Option<&Path>, log: &Lo
         *last = elements.cloned();
     }
     fonts::apply(elements.map(|e| &e.faces[..]).unwrap_or_default(), dir, log);
+    put_in_effect(log);
+}
+
+/// Why Lunacord Phoenix's own rules would do nothing now: the engine did not start yet, misses on this
+/// build, or was turned off.
+pub fn unusable() -> Option<String> {
+    if let Some(why) = off_reason() {
+        return Some(why);
+    }
+    if FOUND.get().is_some() {
+        return None;
+    }
+    let missing = MISSING.lock().unwrap_or_else(PoisonError::into_inner);
+    Some(missing.clone().unwrap_or_else(|| "not started".to_owned()))
+}
+
+/// Puts rules of Lunacord Phoenix's own over the theme's, whatever theme is or comes in effect, and takes
+/// them away with `None`: they are read after the theme's, so they win. While there are any, the
+/// layout request is hooked too, for [`zoom`]. Not for Discord's UI thread: it may hold the other
+/// threads to hook.
+pub fn set_own(own: Option<Arc<Elements>>, log: &Logger) {
+    {
+        let mut kept = OWN.lock().unwrap_or_else(PoisonError::into_inner);
+        if *kept == own {
+            return;
+        }
+        *kept = own;
+    }
+    if FOUND.get().is_some() {
+        put_in_effect(log);
+    }
+}
+
+/// The theme's element rules, as the last theme load had them.
+pub fn theme_rules() -> Option<Arc<Elements>> {
+    LAST.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+/// Discord's zoom as the layout engine was last told it: 1.0 at 100%. Known on Discord's UI
+/// thread, while [`set_own`]'s rules or the theme's `px` keep the layout request hooked.
+pub fn zoom() -> f32 {
+    layout::at_zoom(1.0)
+}
+
+/// Publishes the theme's rules with Lunacord Phoenix's own over them, and hooks what they need.
+fn put_in_effect(log: &Logger) {
+    let _putting = PUTTING.lock().unwrap_or_else(PoisonError::into_inner);
+    let own = OWN.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let elements = match (theme_rules(), own) {
+        (Some(theme), Some(own)) => Some(Arc::new(theme.under(&own))),
+        (theme, own) => theme.or(own),
+    };
+    let elements = elements.as_ref();
     let has_rules =
         elements.is_some_and(|e| !(e.dark.rules.is_empty() && e.light.rules.is_empty()));
     if has_rules {
@@ -305,6 +365,42 @@ fn apply_elements(elements: Option<&Arc<Elements>>, dir: Option<&Path>, log: &Lo
     sync(published, log);
     // The hooks are in or out by now: views GPUI caches draw again with what is in effect.
     refresh::want();
+}
+
+/// Whether the server list in a row ([`crate::hooks::server_row`]) needs the container layout and
+/// the painted boxes, whatever the theme's rules need.
+static ROW: AtomicBool = AtomicBool::new(false);
+
+/// Keeps the hooks the server list in a row needs in from now on, with or without a theme's rules.
+/// Before [`start`] located them they go in as it does.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn want_row(log: &Logger) {
+    if ROW.swap(true, Ordering::AcqRel) || FOUND.get().is_none() {
+        return;
+    }
+    let now = PUBLISHED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    sync(now, log);
+}
+
+/// Whether the container layout's hook runs for the server list in a row.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn lays_row() -> bool {
+    ROW.load(Ordering::Relaxed) && DIV_IN.load(Ordering::Relaxed) && !IS_OFF.load(Ordering::Relaxed)
+}
+
+/// Why it does not, when it does not.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn row_off() -> Option<String> {
+    let missing = MISSING
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    missing
+        .or_else(off_reason)
+        .or_else(|| (!lays_row()).then(|| "the container layout is not hooked".to_owned()))
 }
 
 /// Publishes `now` and puts in the hooks it needs, takes the others out: before the rules when
@@ -371,6 +467,17 @@ struct Wanted {
 }
 
 fn wanted(sheet: Option<&Sheet>, found: &Found) -> Wanted {
+    let mut wanted = wanted_by(sheet, found);
+    if ROW.load(Ordering::Acquire) {
+        wanted.div = true;
+        let turns = |paints: &lunacord_sigs::locate::paint::Paints| paints.clips.is_some();
+        wanted.paints[paint::QUAD] |= found.rules.paints.as_ref().is_ok_and(turns);
+    }
+    wanted
+}
+
+/// Which hooks the rules in effect need.
+fn wanted_by(sheet: Option<&Sheet>, found: &Found) -> Wanted {
     let Some(sheet) = sheet else {
         return Wanted {
             div: fonts::waiting(),
@@ -381,7 +488,10 @@ fn wanted(sheet: Option<&Sheet>, found: &Found) -> Wanted {
     let paints = found.rules.paints.is_ok();
     Wanted {
         div: lays_out(sheet) || fonts::waiting(),
-        node: found.rules.nodes.is_ok() && (ending(Target::Node) || paints_px(sheet)),
+        node: found.rules.nodes.is_ok()
+            && (ending(Target::Node)
+                || paints_px(sheet)
+                || OWN.lock().unwrap_or_else(PoisonError::into_inner).is_some()),
         svg: found.rules.svg.is_ok() && ending(Target::Svg),
         paints: paint::ENDINGS.map(|target| paints && ending(target)),
     }
@@ -523,6 +633,12 @@ impl Hook {
         unsafe { call.invoke(std::mem::transmute::<usize, PassFn>(original)) }
     }
 
+    /// The relocated original, for a detour that jumps to it itself.
+    #[cfg(windows)]
+    pub(crate) fn original(&self) -> usize {
+        self.original.load(Ordering::Acquire)
+    }
+
     /// Puts the hook on `target` in or takes it out: whether that changed it.
     pub(crate) fn set(&self, target: usize, wanted: bool) -> Result<bool, String> {
         let mut made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
@@ -533,7 +649,8 @@ impl Hook {
         if made.is_none() {
             let mut set = HookSet::new();
             // SAFETY: `target` is the function the structural locator found in Discord's image,
-            // checked to take no more than the eight argument places the detour passes on; the
+            // checked to take no more than the eight argument places the detour passes on, or
+            // hooked by a detour that leaves them where they are (`paint_svg` on Win64); the
             // detour passes every place on and returns what the original does.
             let hook = unsafe { set.add(target as *const (), self.detour as *const ()) }
                 .map_err(|e| e.to_string())?;

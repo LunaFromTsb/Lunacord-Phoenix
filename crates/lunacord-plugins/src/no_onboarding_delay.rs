@@ -28,6 +28,7 @@ impl NoOnboardingDelay {
             env!("CARGO_PKG_VERSION"),
             "Skips the slow and annoying onboarding delay (Phoenix)",
         );
+        m.layers = vec![lunacord_core::Layer::Ui];
         m.authors = vec!["LunaRBX".into()];
         m.vencord = Some("NoOnboardingDelay".into());
         NoOnboardingDelay { manifest: m }

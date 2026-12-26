@@ -225,6 +225,7 @@ impl IrcColors {
             env!("CARGO_PKG_VERSION"),
             "Makes username colors in chat unique, like in IRC clients",
         );
+        m.layers = vec![lunacord_core::Layer::Ui];
         m.authors = vec!["Grzesiek11".into(), "jamesbt365".into()];
         m.vencord = Some("IrcColors".into());
         IrcColors {

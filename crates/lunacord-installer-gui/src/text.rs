@@ -1,5 +1,5 @@
 //! Localized strings for the window: `gui-*` messages in `lunacord-i18n` (English source,
-//! Russian and Polish translations). The language follows `language` in `config.toml`, else the OS.
+//! the other languages translated). The language follows `language` in `config.toml`, else the OS.
 
 use lunacord_i18n::{Localizer, resolve_language};
 
@@ -9,6 +9,7 @@ pub const LANGUAGES: &[(&str, &str)] = &[
     ("ru", "Русский"),
     ("pl", "Polski"),
     ("es", "Español"),
+    ("tr", "Türkçe"),
 ];
 
 /// The window's strings in one language.
@@ -88,6 +89,8 @@ mod tests {
         let mut keys = Vec::new();
         for src in [
             include_str!("app.rs"),
+            include_str!("bypass.rs"),
+            include_str!("tabs/bypass.rs"),
             include_str!("tabs/catalog.rs"),
             include_str!("tabs/discord_build.rs"),
             include_str!("tabs/install.rs"),
@@ -140,6 +143,9 @@ mod tests {
                 "gui-client-ptb",
                 "gui-client-canary",
                 "gui-client-phoenix",
+                "gui-tab-android",
+                "gui-android-phone",
+                "gui-android-discord",
             ]
             .contains(&k.as_str())
             {
