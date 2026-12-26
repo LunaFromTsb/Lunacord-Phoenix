@@ -104,8 +104,12 @@ jobs:
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
           mkdir -p out
+          # The helper's reduced feature graph can replace the shared loader DLL. Keep the UI
+          # build for the portable package before building the standalone static helper.
+          cp target/release/lunacord_loader.dll target/release/lunacord_loader.ui.dll
           cargo rustc --release --locked -p lunacord-flow --bin lunacord-flow -- -C target-feature=+crt-static
           python -I scripts/package/flow-zip.py target/release/lunacord-flow.exe out
+          mv target/release/lunacord_loader.ui.dll target/release/lunacord_loader.dll
           # Windows zip has no top-level folder and includes loader\\version.dll.
           bash scripts/package/windows-zip.sh "$TAG" out
           ls -l out
