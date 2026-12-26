@@ -2055,7 +2055,6 @@ gui-bypass-pick = Dobierz ponownie
 gui-bypass-pick-hint = Zapomnij, co zadziałało w tej sieci, i poszukaj od nowa, na przykład gdy coś przestało się wczytywać.
 gui-bypass-pick-button = Dobierz ponownie
 gui-bypass-pick-done = Lunacord Phoenix poszuka sposobu od nowa.
-gui-bypass-credit = Na podstawie zapret-discord-youtube autorstwa Flowseal
 phoenix-text-replace-test-title = Wypróbuj reguły
 phoenix-text-replace-test-hint = Wpisz wiadomość, aby zobaczyć przed wysłaniem, jak zmienią ją twoje reguły.
 phoenix-text-replace-test-input = Wiadomość testowa

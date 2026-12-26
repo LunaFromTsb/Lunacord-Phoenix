@@ -2070,7 +2070,6 @@ gui-bypass-pick = Pick again
 gui-bypass-pick-hint = Forget what worked on this network and look again, for example when something stopped loading.
 gui-bypass-pick-button = Pick again
 gui-bypass-pick-done = Lunacord Phoenix will look for a way again.
-gui-bypass-credit = Built on Flowseal’s zapret-discord-youtube
 
 # TextReplace plugin settings editor
 phoenix-text-replace-test-title = Test Rules

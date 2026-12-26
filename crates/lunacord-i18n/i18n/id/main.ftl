@@ -2073,7 +2073,6 @@ gui-bypass-pick = Pilih lagi
 gui-bypass-pick-hint = Lupakan metode yang berhasil di jaringan ini lalu cari ulang, misalnya saat sesuatu berhenti memuat.
 gui-bypass-pick-button = Pilih lagi
 gui-bypass-pick-done = Lunacord Phoenix akan mencari jalan lagi.
-gui-bypass-credit = Dibangun di atas zapret-discord-youtube milik Flowseal
 
 # TextReplace plugin settings editor
 phoenix-text-replace-test-title = Uji Aturan

@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+- Remove the external attribution footer from the Bypass page.
+
+## [1.6.0] - 2026-12-26
+
 - Include the latest desktop bookmark-bar, mobile-status and localization fixes, while keeping the release Windows-only.
 - Queue author-zone lookups outside message dispatch and close rejected HTTP responses promptly; keep the existing logger backend and UI unchanged.
 

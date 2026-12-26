@@ -12,8 +12,6 @@ use egui_phosphor::regular as icon;
 use lunacord_bypass::{Mode, Phase, Settings};
 use lunacord_installer::system::Os;
 
-/// Flowseal's collection, whose strategies and fakes this is built on.
-const FLOWSEAL: &str = "https://github.com/Flowseal/zapret-discord-youtube";
 /// How often the status file is read while the tab is open, in seconds.
 const EVERY: f64 = 1.0;
 
@@ -157,17 +155,6 @@ impl App {
                 app.toast(ui.ctx(), t, Tone::Neutral);
             }
         });
-
-        let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-        ui.painter().rect_filled(line, 0.0, color::LINE);
-        ui.add_space(theme::S3);
-        if Button::new(&self.tr.t("gui-bypass-credit"), Kind::Ghost)
-            .icon(icon::GITHUB_LOGO)
-            .show(ui)
-            .clicked()
-        {
-            ctx.open_url(egui::OpenUrl::new_tab(FLOWSEAL));
-        }
     }
 
     /// Reads the status file again when it is due.
