@@ -2066,7 +2066,6 @@ gui-bypass-pick = Подобрать заново
 gui-bypass-pick-hint = Забыть, что сработало в этой сети, и поискать снова. Например, если что-то перестало загружаться.
 gui-bypass-pick-button = Подобрать заново
 gui-bypass-pick-done = Lunacord Phoenix поищет способ заново.
-gui-bypass-credit = На основе zapret-discord-youtube от Flowseal
 
 # Редактор правил TextReplace
 phoenix-text-replace-test-title = Проверка правил

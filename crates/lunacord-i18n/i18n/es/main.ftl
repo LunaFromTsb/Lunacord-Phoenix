@@ -2067,7 +2067,6 @@ gui-bypass-pick = Elegir de nuevo
 gui-bypass-pick-hint = Olvida qué funcionó en esta red y vuelve a buscar, por ejemplo si algo dejó de cargar.
 gui-bypass-pick-button = Elegir de nuevo
 gui-bypass-pick-done = Lunacord Phoenix volverá a buscar un camino.
-gui-bypass-credit = Basado en zapret-discord-youtube de Flowseal
 phoenix-text-replace-test-title = Probar reglas
 phoenix-text-replace-test-hint = Escribe un mensaje para ver cómo lo cambian tus reglas antes de enviarlo.
 phoenix-text-replace-test-input = Mensaje de prueba

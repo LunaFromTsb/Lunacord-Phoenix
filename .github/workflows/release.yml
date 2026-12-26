@@ -94,10 +94,10 @@ jobs:
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"; else tag="dev-${GITHUB_SHA::7}"; fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-      - name: Build the CLI and loader (version.dll)
+      - name: Build the Windows apps and UI loader (version.dll)
         # The CLI's loader dependency disables default features. Build both packages in one Cargo
         # invocation so feature unification enables the Windows DLL UI used by download::save_as.
-        run: cargo build --release --locked -p lunacord-cli -p lunacord-loader -p lunacord-installer-gui -p lunacord-flow
+        run: cargo build --release --locked -p lunacord-cli -p lunacord-loader -p lunacord-installer-gui
       - name: Archive
         shell: bash
         env:
