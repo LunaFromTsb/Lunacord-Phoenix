@@ -778,6 +778,37 @@ impl Plugin for TimezoneDb {
     }
 }
 
+pub const MENU_TIME: &str = "local_time";
+/// What a row needs to draw a clock: numbers only, so it can cross the pipe.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Clock {
+    /// The author's offset from UTC now, in minutes; `None`: no zone known.
+    pub offset_min: Option<i32>,
+    pub h24: bool,
+    /// The author's zone is being looked up: ask again soon.
+    pub pending: bool,
+}
+
+/// `14:05`, or `2:05 PM` when `h24` is off.
+fn time_text(h: i64, m: i64, h24: bool) -> String {
+    if h24 {
+        format!("{h:02}:{m:02}")
+    } else {
+        let (h12, am) = (if h % 12 == 0 { 12 } else { h % 12 }, h < 12);
+        format!("{h12}:{m:02} {}", if am { "AM" } else { "PM" })
+    }
+}
+
+/// The local time of someone `offset_min` minutes from UTC, at `now_ms` (Unix milliseconds).
+/// `None` for an offset no zone has.
+pub fn offset_time(offset_min: i32, h24: bool, now_ms: i64) -> Option<String> {
+    if offset_min.abs() > 26 * 60 {
+        return None;
+    }
+    let minutes = (now_ms.div_euclid(60_000) + i64::from(offset_min)).rem_euclid(24 * 60);
+    Some(time_text(minutes / 60, minutes % 60, h24))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1276,35 +1307,4 @@ mod tests {
             "(20:20)"
         );
     }
-}
-
-pub const MENU_TIME: &str = "local_time";
-/// What a row needs to draw a clock: numbers only, so it can cross the pipe.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Clock {
-    /// The author's offset from UTC now, in minutes; `None`: no zone known.
-    pub offset_min: Option<i32>,
-    pub h24: bool,
-    /// The author's zone is being looked up: ask again soon.
-    pub pending: bool,
-}
-
-/// `14:05`, or `2:05 PM` when `h24` is off.
-fn time_text(h: i64, m: i64, h24: bool) -> String {
-    if h24 {
-        format!("{h:02}:{m:02}")
-    } else {
-        let (h12, am) = (if h % 12 == 0 { 12 } else { h % 12 }, h < 12);
-        format!("{h12}:{m:02} {}", if am { "AM" } else { "PM" })
-    }
-}
-
-/// The local time of someone `offset_min` minutes from UTC, at `now_ms` (Unix milliseconds).
-/// `None` for an offset no zone has.
-pub fn offset_time(offset_min: i32, h24: bool, now_ms: i64) -> Option<String> {
-    if offset_min.abs() > 26 * 60 {
-        return None;
-    }
-    let minutes = (now_ms.div_euclid(60_000) + i64::from(offset_min)).rem_euclid(24 * 60);
-    Some(time_text(minutes / 60, minutes % 60, h24))
 }
