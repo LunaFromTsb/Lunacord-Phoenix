@@ -495,67 +495,6 @@ mod tests {
         want.replace(line, "notice-background-critical = \"#ca6e8c\"")
     }
 
-    /// The `[colors]` text `lunacord theme import midnight.theme.css` makes.
-    fn midnight_import_toml() -> String {
-        // Lunacord's built-in variant keeps media labels readable and surfaces dark on the
-        // native client.
-        let mut theme = import(MIDNIGHT_THEME).to_toml("Midnight");
-        for (keys, value) in [
-            (&["background-mod-normal"][..], "hsla(220, 15%, 13%, 1)"),
-            (&["background-mod-strong"][..], "hsla(220, 15%, 16%, 1)"),
-            (
-                &[
-                    "channel-text-area-placeholder",
-                    "chat-text-muted",
-                    "icon-muted",
-                    "interactive-muted",
-                    "text-muted",
-                ][..],
-                "hsl(220, 15%, 66%)",
-            ),
-            (
-                &[
-                    "channels-default",
-                    "channel-icon",
-                    "icon-default",
-                    "icon-link",
-                    "icon-subtle",
-                    "interactive-icon-default",
-                    "interactive-text-default",
-                    "text-subtle",
-                ][..],
-                "hsl(220, 20%, 65%)",
-            ),
-            (&["text-default"][..], "hsl(220, 20%, 70%)"),
-            (
-                &[
-                    "control-overlay-primary-text-active",
-                    "control-overlay-primary-text-default",
-                    "control-overlay-primary-text-hover",
-                    "text-overlay-light",
-                ][..],
-                "hsl(220, 45%, 95%)",
-            ),
-        ] {
-            theme = theme
-                .lines()
-                .map(|line| {
-                    if keys
-                        .iter()
-                        .any(|key| line.starts_with(&format!("{key} = ")))
-                    {
-                        format!("{} = \"{value}\"", line.split(" = ").next().unwrap())
-                    } else {
-                        line.to_string()
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-                + "\n";
-        }
-        theme
-    }
-
     /// `text` without its leading `#` comment lines.
     fn without_header(text: &str) -> String {
         let lines: Vec<&str> = text.lines().collect();
@@ -651,8 +590,7 @@ mod tests {
 
     #[test]
     fn the_shipped_midnight_theme_is_what_the_import_makes() {
-        let want =
-            midnight_import_toml().replacen("name = \"Midnight\"", "name = \"Midnight v2\"", 1);
+        let want = with_readable_notice(&import(MIDNIGHT_THEME).to_toml("Midnight v2"));
         let normalized = MIDNIGHT_TOML.replace("\r\n", "\n");
         let (generated, elements) = split_elements(&normalized);
         if std::env::var_os("LUNACORD_REGEN_MIDNIGHT").is_some() {

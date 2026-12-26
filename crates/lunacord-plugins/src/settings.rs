@@ -7,6 +7,7 @@
 
 use crate::account_panel_server_profile;
 use crate::app_icon;
+use crate::channel_tabs;
 use crate::horizontal_server_list;
 use lunacord_core::{SettingKind, SettingSpec, Val};
 
@@ -14,6 +15,7 @@ use lunacord_core::{SettingKind, SettingSpec, Val};
 pub const KNOWN: &[&str] = &[
     "view_raw",
     "user_voice_show",
+    "platform_indicators",
     "view_icons",
     "show_connections",
     "expression_manager",
@@ -94,6 +96,7 @@ pub const KNOWN: &[&str] = &[
     "call_timer",
     "message_click_actions",
     "shiki_codeblocks",
+    "show_hidden_channels",
     "show_hidden_things",
     "show_timeout_duration",
     "user_messages_pronouns",
@@ -133,11 +136,26 @@ pub const KNOWN: &[&str] = &[
     "call_timer",
     "pin_dms",
     "horizontal_server_list",
+    "channel_tabs",
 ];
 
 /// The specs of built-in plugin `id`, in the order the settings tab shows them.
 pub fn specs(id: &str) -> Vec<SettingSpec> {
     match id {
+        "channel_tabs" => vec![
+            SettingSpec::new(
+                channel_tabs::BAR,
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-channel-tabs-bookmark-bar",
+            ),
+            SettingSpec::new(
+                channel_tabs::BOOKMARKS,
+                SettingKind::List,
+                Val::List(Vec::new()),
+                "setting-channel-tabs-bookmarks",
+            ),
+        ],
         "horizontal_server_list" => vec![SettingSpec::choice(
             "position",
             horizontal_server_list::POSITIONS
@@ -672,6 +690,26 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
             Val::Bool(true),
             "setting-sort-by-affinity",
         )],
+        "platform_indicators" => vec![
+            SettingSpec::new(
+                "list",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-platforms-list",
+            ),
+            SettingSpec::new(
+                "badges",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-platforms-badges",
+            ),
+            SettingSpec::new(
+                "colorMobileIndicator",
+                SettingKind::Bool,
+                Val::Bool(true),
+                "setting-platforms-color-mobile",
+            ),
+        ],
         "user_voice_show" => vec![
             SettingSpec::new(
                 "showInUserProfileModal",
@@ -1054,6 +1092,12 @@ pub fn specs(id: &str) -> Vec<SettingSpec> {
                 "setting-shiki-bg-opacity",
             ),
         ],
+        "show_hidden_channels" => vec![SettingSpec::new(
+            "voiceOnly",
+            SettingKind::Bool,
+            Val::Bool(false),
+            "setting-shc-voice-only",
+        )],
         "show_hidden_things" => vec![
             SettingSpec::new(
                 "showTimeouts",

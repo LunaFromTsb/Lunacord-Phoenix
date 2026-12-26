@@ -884,3 +884,5 @@ Timezone author fallback: `UserZone` / `WireUserZone` are optional `timezone.pus
 `crates/lunacord-bypass` holds shared optional connectivity settings; `crates/lunacord-flow` holds the optional Windows helper and signed package validation. `packaging/flow` holds its pinned component manifest and license notices. New native UI surfaces, message menu gates and locator metadata live alongside the existing loader hooks. `themes/midnight-v2.toml` follows upstream; `themes/midnight.toml` and the custom archive modules are retained from 1.4.20.
 
 Native Flow implementation is under `crates/lunacord-loader/src/flow` behind `flow-service`; `lunacord-flow` is an unsafe-free executable/API shim, keeping native operations inside the repository loader boundary.
+
+`docs/UPSTREAM_SYNC.md` records the imported upstream snapshot and the Windows/fork integration boundary; `docs/releases/1.6.0-preserved.json` records the protected-file hashes for this release. New bookmark-bar and mobile-status desktop surfaces live in `ui/bookmark_bar.rs`, `hooks/title_bar.rs`, `hooks/row_phone.rs`, and their structural locators.

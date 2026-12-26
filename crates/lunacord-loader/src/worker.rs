@@ -3904,7 +3904,9 @@ pub fn member_row_surface(
     use crate::hooks::member_row;
     use lunacord_transport::config::{Config, Paths};
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
-    if !config.is_enabled("platform_indicators") {
+    if !config.is_enabled("platform_indicators")
+        || !plugin_flag(&config, "platform_indicators", "list", true)
+    {
         return;
     }
     let found = match scan.element_builders() {
@@ -7429,8 +7431,13 @@ pub static BACKGROUND_ON: std::sync::atomic::AtomicBool = std::sync::atomic::Ato
 
 /// The built-in plugins that put a button in the title bar (`MenuKind::TitleBar`, #541): the
 /// surface is registered only while one is on at start. QuestMaster's opens its window.
-/// CollapsibleUI's is the loader's own, with a menu.
-const TITLE_BAR_PLUGINS: &[&str] = &["rmcord", "quest_master", COLLAPSIBLE_UI];
+/// CollapsibleUI's is the loader's own, with a menu. ChannelTabs' are its bookmarks.
+const TITLE_BAR_PLUGINS: &[&str] = &[
+    "rmcord",
+    "quest_master",
+    COLLAPSIBLE_UI,
+    lunacord_plugins::channel_tabs::PLUGIN_ID,
+];
 
 const COLLAPSIBLE_UI: &str = lunacord_plugins::collapsible_ui::PLUGIN_ID;
 

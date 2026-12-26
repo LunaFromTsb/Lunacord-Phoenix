@@ -351,3 +351,29 @@ impl AsyncWrite for Out {
         Pin::new(&mut self.tcp).poll_shutdown(cx)
     }
 }
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    #[tokio::test]
+    async fn an_incomplete_start_is_drained_before_shutdown() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (client, server) = tokio::join!(
+            TcpStream::connect(listener.local_addr().unwrap()),
+            listener.accept()
+        );
+        let mut out = Out::from(client.unwrap()).shaped(&super::shape::RECIPES[0]);
+        let mut peer = server.unwrap().0;
+        out.write_all(&[0x16, 3]).await.unwrap();
+        assert_eq!(
+            out.shape.as_ref().map(|s| s.held.as_slice()),
+            Some(&[0x16, 3][..]),
+            "retain the incomplete start"
+        );
+        out.shutdown().await.unwrap();
+        let mut got = Vec::new();
+        peer.read_to_end(&mut got).await.unwrap();
+        assert_eq!(got, [0x16, 3]);
+    }
+}
