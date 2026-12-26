@@ -392,7 +392,7 @@ FunctionEnd
 {{#each language_files}}
   !include "{{this}}"
 {{/each}}
-; Lunacord Phoenix: its own string; the Russian and Turkish ones are in Russian.nsh and Turkish.nsh.
+; Lunacord Phoenix: its own string; the Russian, Turkish and Indonesian ones are in Russian.nsh, Turkish.nsh and Indonesian.nsh.
 LangString lunacordSetupRunning ${LANG_ENGLISH} "${PRODUCTNAME} is being installed or updated right now. Wait until it is done, then try again."
 
 !macro SetContext

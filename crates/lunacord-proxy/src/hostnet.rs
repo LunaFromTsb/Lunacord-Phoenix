@@ -71,7 +71,30 @@ struct Kept {
 
 type KeptKey = (String, u16, Option<egress::Upstream>);
 /// A kept connection and since when it is idle.
-type Idle = (SendRequest<ReqBody>, Since);
+type Idle = (Connection, Since);
+
+/// Own the HTTP driver with its sender so refused/oversized responses and cancelled requests
+/// close their sockets immediately instead of leaving a detached reader behind.
+struct Connection {
+    sender: SendRequest<ReqBody>,
+    driver: tokio::task::JoinHandle<()>,
+}
+impl std::ops::Deref for Connection {
+    type Target = SendRequest<ReqBody>;
+    fn deref(&self) -> &Self::Target {
+        &self.sender
+    }
+}
+impl std::ops::DerefMut for Connection {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.sender
+    }
+}
+impl Drop for Connection {
+    fn drop(&mut self) {
+        self.driver.abort();
+    }
+}
 
 /// A moment on both clocks: on macOS and Linux `Instant` stands still while the computer sleeps.
 #[derive(Clone, Copy)]
@@ -90,7 +113,7 @@ impl Since {
 }
 
 impl Kept {
-    fn take(&self, key: &KeptKey) -> Option<SendRequest<ReqBody>> {
+    fn take(&self, key: &KeptKey) -> Option<Connection> {
         let mut idle = self.idle.lock().unwrap();
         let list = idle.get_mut(key)?;
         while let Some((s, since)) = list.pop() {
@@ -101,7 +124,7 @@ impl Kept {
         None
     }
 
-    fn put(&self, key: KeptKey, s: SendRequest<ReqBody>) {
+    fn put(&self, key: KeptKey, s: Connection) {
         let mut idle = self.idle.lock().unwrap();
         let list = idle.entry(key).or_default();
         let now = Since::now();
@@ -561,7 +584,7 @@ async fn open(
     tls_live: Arc<rustls::ClientConfig>,
     upstream: Option<&egress::Upstream>,
     url: &Url,
-) -> Result<SendRequest<ReqBody>> {
+) -> Result<Connection> {
     let (tcp, tls) = match target {
         Target::Live => (
             egress::connect(upstream, &url.host, url.port)
@@ -587,20 +610,29 @@ async fn open(
     }
 }
 
-async fn handshake<T>(io: TokioIo<T>) -> Result<SendRequest<ReqBody>>
+async fn handshake<T>(io: TokioIo<T>) -> Result<Connection>
 where
     T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     let (sender, conn) = hyper::client::conn::http1::handshake(io).await?;
-    tokio::spawn(async move {
+    let driver = tokio::spawn(async move {
         let _ = conn.await;
     });
-    Ok(sender)
+    Ok(Connection { sender, driver })
 }
 
 /// The whole answer, and whether its connection may carry another request.
 async fn read(resp: hyper::Response<hyper::body::Incoming>) -> Result<(Raw, bool)> {
     let (parts, mut body) = resp.into_parts();
+    if parts
+        .headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|n| n.to_str().ok())
+        .and_then(|n| n.parse::<u64>().ok())
+        .is_some_and(|n| n > MAX_BODY as u64)
+    {
+        bail!("the response is larger than {MAX_BODY} bytes");
+    }
     let mut raw = Vec::new();
     while let Some(frame) = body.frame().await {
         if let Ok(data) = frame?.into_data() {

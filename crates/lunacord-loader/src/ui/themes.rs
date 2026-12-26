@@ -604,24 +604,39 @@ const PREVIOUS: &[(&str, &[&str])] = &[
     // Modern Glass, new in the release after 1.4.3.
     (
         "modern-glass",
-        &["d4d2a2568056f0e425a1755102f40e24845168dba6ee3e750030a18f0a2f54d9"],
+        &[
+            "d4d2a2568056f0e425a1755102f40e24845168dba6ee3e750030a18f0a2f54d9",
+            "a8b8aed183c2dbe1d39ce660557f62e0838c2bc0ba370e328057925084f83714",
+        ],
     ),
     (
         "modern-glass-light",
-        &["5913f8673fd0373908628b09acdb0ad30ce62dc384922f478f710abd52696773"],
+        &[
+            "5913f8673fd0373908628b09acdb0ad30ce62dc384922f478f710abd52696773",
+            "bd464a186e05809956b0791117ab3a49e4b242fb64faac3b3fd9701f313aeb21",
+        ],
     ),
     // Three BetterDiscord themes, new in 1.6.0.
     (
         "dark-matter",
-        &["169f90e6ba17838e257ab8c7a5d68311ad72450e72f424be81050bd9cab62b57"],
+        &[
+            "169f90e6ba17838e257ab8c7a5d68311ad72450e72f424be81050bd9cab62b57",
+            "9cc7e54cb5fa7e0555dbaccd0bc0d785d31ac9e7a355290d947386943c08ec68",
+        ],
     ),
     (
         "discord-plus",
-        &["d5c8e72716694ed563ddef097df59550e66ba75fd78908dcc1ad942f90929ec0"],
+        &[
+            "d5c8e72716694ed563ddef097df59550e66ba75fd78908dcc1ad942f90929ec0",
+            "842ae377b67618a0d2a4b8bdf56c06aaba51813a62e8b2c67e857bfb31065f84",
+        ],
     ),
     (
         "not-another-anime-theme",
-        &["92cf4a0259ab8739f48ec5a36686f2f00def2288166a4846d79899d46f6933ad"],
+        &[
+            "92cf4a0259ab8739f48ec5a36686f2f00def2288166a4846d79899d46f6933ad",
+            "74148fb310c7575c1426af264b8cabbda2462fbe788b0d904fd4fdee1b22b572",
+        ],
     ),
 ];
 

@@ -104,6 +104,7 @@ jobs:
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
           mkdir -p out
+          cargo rustc --release --locked -p lunacord-flow --bin lunacord-flow -- -C target-feature=+crt-static
           python -I scripts/package/flow-zip.py target/release/lunacord-flow.exe out
           # Windows zip has no top-level folder and includes loader\\version.dll.
           bash scripts/package/windows-zip.sh "$TAG" out

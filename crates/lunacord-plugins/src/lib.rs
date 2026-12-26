@@ -31,6 +31,7 @@ pub mod bigger_stream_preview;
 pub mod block_keywords;
 mod bounded;
 pub mod call_timer;
+pub mod channel_tabs;
 pub mod character_counter;
 pub mod clear_urls;
 pub mod client_theme;
@@ -163,6 +164,7 @@ pub mod server_list_indicators;
 pub mod settings;
 pub mod shiki_codeblocks;
 pub mod show_connections;
+pub mod show_hidden_channels;
 pub mod show_hidden_things;
 pub mod show_me_your_name;
 pub mod show_timeout_duration;
@@ -2093,6 +2095,31 @@ pub const I18N: &[(&str, &str, &str)] = &[
         include_str!("../i18n/tr/fake_deafen.ftl"),
     ),
     (
+        "show_hidden_channels",
+        "en",
+        include_str!("../i18n/en/show_hidden_channels.ftl"),
+    ),
+    (
+        "show_hidden_channels",
+        "ru",
+        include_str!("../i18n/ru/show_hidden_channels.ftl"),
+    ),
+    (
+        "show_hidden_channels",
+        "pl",
+        include_str!("../i18n/pl/show_hidden_channels.ftl"),
+    ),
+    (
+        "show_hidden_channels",
+        "es",
+        include_str!("../i18n/es/show_hidden_channels.ftl"),
+    ),
+    (
+        "show_hidden_channels",
+        "tr",
+        include_str!("../i18n/tr/show_hidden_channels.ftl"),
+    ),
+    (
         "show_hidden_things",
         "en",
         include_str!("../i18n/en/show_hidden_things.ftl"),
@@ -2441,6 +2468,31 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "implicit_relationships",
         "tr",
         include_str!("../i18n/tr/implicit_relationships.ftl"),
+    ),
+    (
+        "platform_indicators",
+        "en",
+        include_str!("../i18n/en/platform_indicators.ftl"),
+    ),
+    (
+        "platform_indicators",
+        "ru",
+        include_str!("../i18n/ru/platform_indicators.ftl"),
+    ),
+    (
+        "platform_indicators",
+        "pl",
+        include_str!("../i18n/pl/platform_indicators.ftl"),
+    ),
+    (
+        "platform_indicators",
+        "es",
+        include_str!("../i18n/es/platform_indicators.ftl"),
+    ),
+    (
+        "platform_indicators",
+        "tr",
+        include_str!("../i18n/tr/platform_indicators.ftl"),
     ),
     (
         "user_voice_show",
@@ -2972,6 +3024,31 @@ pub const I18N: &[(&str, &str, &str)] = &[
     ("app_icon", "pl", include_str!("../i18n/pl/app_icon.ftl")),
     ("app_icon", "es", include_str!("../i18n/es/app_icon.ftl")),
     ("app_icon", "tr", include_str!("../i18n/tr/app_icon.ftl")),
+    (
+        "channel_tabs",
+        "en",
+        include_str!("../i18n/en/channel_tabs.ftl"),
+    ),
+    (
+        "channel_tabs",
+        "ru",
+        include_str!("../i18n/ru/channel_tabs.ftl"),
+    ),
+    (
+        "channel_tabs",
+        "pl",
+        include_str!("../i18n/pl/channel_tabs.ftl"),
+    ),
+    (
+        "channel_tabs",
+        "es",
+        include_str!("../i18n/es/channel_tabs.ftl"),
+    ),
+    (
+        "channel_tabs",
+        "tr",
+        include_str!("../i18n/tr/channel_tabs.ftl"),
+    ),
     (
         "horizontal_server_list",
         "en",
@@ -4024,6 +4101,9 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
     let translate_commands = translate.commands();
     let plugins: Vec<Box<dyn Plugin>> = vec![
         Box::new(no_track::NoTrack::new()),
+        // First of those that read channels: the others see the names it gives, and no request for a
+        // channel you cannot open gets past it.
+        Box::new(show_hidden_channels::ShowHiddenChannels::new()),
         Box::new(dearrow::Dearrow::new()),
         Box::new(fix_images_quality::FixImagesQuality::new()),
         Box::new(gif_provider_switcher::GifProviderSwitcher::new()),
@@ -4113,6 +4193,8 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(better_gif_picker::BetterGifPicker::new()),
         Box::new(replace_google_search::ReplaceGoogleSearch::new()),
         Box::new(direct_file_download::DirectFileDownload::new()),
+        // Keep AlwaysAnimate after local experiments; ChannelTabs follows upstream.
+        Box::new(channel_tabs::ChannelTabs::new()),
         // Before `experiments` as well: a variant picked there wins.
         Box::new(media_playback_speed::MediaPlaybackSpeed::new()),
         Box::new(permissions_viewer::PermissionsViewer::with_model(

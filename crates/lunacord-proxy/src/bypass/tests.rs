@@ -27,15 +27,26 @@ const NAMES: [&str; 5] = [
 /// A certificate for `names` that signs itself, and a server with it.
 fn certificate(names: &[&str]) -> (rustls::pki_types::CertificateDer<'static>, Tls) {
     let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
-    let made = rcgen::generate_simple_self_signed(names).unwrap();
-    let key = rustls::pki_types::PrivateKeyDer::try_from(made.signing_key.serialize_der()).unwrap();
+    // Use an explicit CA and server leaf, as real TLS peers do, rather than using a leaf as
+    // its own trust anchor. The roots remain local to this fake network.
+    let mut ca_params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+    ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    ca_params.key_usages = vec![rcgen::KeyUsagePurpose::KeyCertSign];
+    let ca_key = rcgen::KeyPair::generate().unwrap();
+    let root = ca_params.self_signed(&ca_key).unwrap();
+    let issuer = rcgen::Issuer::new(ca_params, ca_key);
+    let signing_key = rcgen::KeyPair::generate().unwrap();
+    let mut leaf = rcgen::CertificateParams::new(names).unwrap();
+    leaf.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
+    let cert = leaf.signed_by(&signing_key, &issuer).unwrap();
+    let key = rustls::pki_types::PrivateKeyDer::try_from(signing_key.serialize_der()).unwrap();
     let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(ca::crypto_provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_no_client_auth()
-        .with_single_cert(vec![made.cert.der().clone()], key)
+        .with_single_cert(vec![cert.der().clone(), root.der().clone()], key)
         .unwrap();
-    (made.cert.der().clone(), Arc::new(cfg).into())
+    (root.der().clone(), Arc::new(cfg).into())
 }
 
 type Tls = tokio_rustls::TlsAcceptor;
