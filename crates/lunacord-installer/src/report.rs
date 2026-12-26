@@ -26,6 +26,7 @@ const FILES: &[&str] = &[
     "proxy.log.old",
     "proxy.log",
     "launch.log",
+    "lunacord-phoenix.log",
     "lunacord.log",
     // `lunacord_bypass::STATUS_FILE`: what the bypass tried, in words.
     "bypass-status.json",

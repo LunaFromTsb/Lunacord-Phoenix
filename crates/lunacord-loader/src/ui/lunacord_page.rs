@@ -443,7 +443,7 @@ mod tests {
     #[test]
     fn the_page_shows_the_config() {
         let p = page(&Config::default(), &ui);
-        assert_eq!(p.actions.len(), 3);
+        assert_eq!(p.actions.len(), 2);
         assert!(matches!(
             &field(&p, Setting::Language).input,
             Input::Choice { options, selected: 0 } if options.len() == 1 + LANGUAGES.len() && options[0].0.is_empty()

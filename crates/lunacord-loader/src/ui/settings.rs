@@ -1313,7 +1313,15 @@ mod tests {
             ids
         };
         let were = running();
-        assert_eq!(were, ["global_badges", "message_logger", "no_track"]);
+        assert_eq!(
+            were,
+            [
+                "global_badges",
+                "message_logger",
+                "no_track",
+                "startup_splash"
+            ]
+        );
         engine_commit(&engine, &Edit::AllOff).unwrap();
         assert!(running().is_empty(), "stopped live");
         assert_eq!(Config::load(&path).unwrap().turned_off().count(), 3);

@@ -2538,7 +2538,7 @@ mod tests {
         // Same root spelled differently: same pipe.
         assert_eq!(
             a,
-            portable_pipe_name("S-1-5-21-1", Path::new(r"c:\nope\lunacord\\"))
+            portable_pipe_name("S-1-5-21-1", Path::new(r"c:\nope\lunacord phoenix\\"))
         );
         assert_eq!(
             a,

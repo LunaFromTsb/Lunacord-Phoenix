@@ -359,6 +359,7 @@ fn remove_own_ca_files(env: &Env, entries: &[Entry], report: &mut UninstallRepor
         crate::discord_build::DIR,
         crate::phoenix_release::UPDATE_DIR,
         crate::phoenix_release::CHECKS_DIR,
+        "phoenix-macos",
     ] {
         let path = env.data_dir.join(name);
         if std::fs::remove_dir_all(&path).is_ok() {

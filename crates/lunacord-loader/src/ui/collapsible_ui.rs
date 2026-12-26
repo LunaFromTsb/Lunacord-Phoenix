@@ -785,7 +785,7 @@ mod tests {
 
     #[test]
     fn the_built_in_themes_places_are_read_from_their_rules() {
-        let midnight = theme(include_str!("../../../../themes/midnight.toml"));
+        let midnight = theme(include_str!("../../../../themes/midnight-v2.toml"));
         assert_eq!(midnight.rail_margin, 12.0);
         assert!(midnight.inset_panel);
         // The server list's island ends at 12 + 64; the chat starts at 65 and the gap, 12 or 13
@@ -819,7 +819,7 @@ mod tests {
     fn hiding_wins_over_every_built_in_theme() {
         let own = Effect::of(now(&Part::ALL), Look::default()).css.unwrap();
         for text in [
-            include_str!("../../../../themes/midnight.toml"),
+            include_str!("../../../../themes/midnight-v2.toml"),
             include_str!("../../../../themes/modern-glass.toml"),
             include_str!("../../../../themes/system24.toml"),
             include_str!("../../../../themes/clearvision.toml"),

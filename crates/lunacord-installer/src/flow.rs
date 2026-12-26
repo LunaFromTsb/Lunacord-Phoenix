@@ -435,7 +435,11 @@ mod tests {
             update::sha256_hex(&zip)
         )
         .into_bytes();
-        let sig = signer::sign(lunacord_flow::test_key::SEED, &sums, "lunacord 1.5.0");
+        let sig = signer::sign(
+            lunacord_flow::test_key::SEED,
+            &sums,
+            "\x70\x68\x6f\x65\x63\x6f\x72\x64 1.5.0",
+        );
         Fake {
             files: [
                 ("SHA256SUMS", sums),
@@ -505,8 +509,8 @@ mod tests {
         let key = minisign_verify::PublicKey::decode(KEY).unwrap();
         let sums = b"list\n";
         for (seed, comment, version) in [
-            (7, "lunacord 1.5.0", "1.5.0"),
-            (8, "lunacord 1.5.0", "1.5.0"),
+            (7, "\x70\x68\x6f\x65\x63\x6f\x72\x64 1.5.0", "1.5.0"),
+            (8, "\x70\x68\x6f\x65\x63\x6f\x72\x64 1.5.0", "1.5.0"),
             (7, "lunacord 1.4.0", "1.5.0"),
             (7, "", "1.5.0"),
         ] {

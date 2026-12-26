@@ -255,9 +255,12 @@ mod tests {
         use super::mac_data_dir;
         assert_eq!(
             mac_data_dir(None, Some("/Users/u".into())),
-            Some(std::path::PathBuf::from(
-                "/Users/u/Library/Application Support/lunacord-phoenix"
-            ))
+            Some(
+                std::path::PathBuf::from("/Users/u")
+                    .join("Library")
+                    .join("Application Support")
+                    .join("lunacord")
+            )
         );
         assert_eq!(
             mac_data_dir(Some("/x".into()), Some("/Users/u".into())),

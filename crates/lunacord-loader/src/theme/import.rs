@@ -482,7 +482,7 @@ mod tests {
 
     const MIDNIGHT_THEME: &str = include_str!("midnight/midnight.theme.css");
     const MIDNIGHT_REFERENCE: &str = include_str!("midnight/reference.txt");
-    const MIDNIGHT_TOML: &str = include_str!("../../../../themes/midnight.toml");
+    const MIDNIGHT_TOML: &str = include_str!("../../../../themes/midnight-v2.toml");
 
     /// The one colour the shipped Midnight and system24 do not take from the original: the
     /// critical notice is there drawn in the panels' colour under text of nearly the same colour
@@ -651,7 +651,8 @@ mod tests {
 
     #[test]
     fn the_shipped_midnight_theme_is_what_the_import_makes() {
-        let want = midnight_import_toml();
+        let want =
+            midnight_import_toml().replacen("name = \"Midnight\"", "name = \"Midnight v2\"", 1);
         let normalized = MIDNIGHT_TOML.replace("\r\n", "\n");
         let (generated, elements) = split_elements(&normalized);
         if std::env::var_os("LUNACORD_REGEN_MIDNIGHT").is_some() {
@@ -665,17 +666,17 @@ mod tests {
             } else {
                 format!("\n{elements}")
             };
-            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../themes/midnight.toml");
+            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../themes/midnight-v2.toml");
             std::fs::write(path, format!("{header}\n{want}{elements}")).unwrap();
         }
         assert_eq!(
             without_header(generated).trim(),
             want.trim(),
-            "run the tests once with LUNACORD_REGEN_MIDNIGHT=1 to rewrite themes/midnight.toml"
+            "run the tests once with LUNACORD_REGEN_MIDNIGHT=1 to rewrite themes/midnight-v2.toml"
         );
         assert!(
             elements.starts_with("[elements]\n"),
-            "themes/midnight.toml keeps its [elements] table after [colors]"
+            "themes/midnight-v2.toml keeps its [elements] table after [colors]"
         );
     }
 

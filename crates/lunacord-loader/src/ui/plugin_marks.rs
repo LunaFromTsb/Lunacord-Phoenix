@@ -24,6 +24,7 @@ pub struct Marks {
 /// registry gets its line here (a test asks for it), else it is "new" only by the visit rule of
 /// [`Marks::visit`].
 pub const SHIPPED: &[(&str, &str)] = &[
+    ("startup_splash", "1.4.12"),
     ("greet_sticker_picker", "1.2.0"),
     ("irc_colors", "1.2.0"),
     ("mention_avatars", "1.2.0"),
@@ -37,7 +38,6 @@ pub const SHIPPED: &[(&str, &str)] = &[
     ("no_masked_url_paste", "1.4.2"),
     ("account_panel_server_profile", "1.4.3"),
     ("muted_servers_activity_badge", "1.4.3"),
-    ("no_middle_click_paste", "1.4.3"),
     ("no_server_emojis", "1.4.3"),
     ("timezone_db", "1.4.3"),
     ("instant_screenshare", "1.4.4"),
@@ -79,9 +79,11 @@ const RECENT_RELEASES: usize = 3;
 /// Every release from 1.2.0 on, oldest first (a test asks for each of `docs/releases`). One above
 /// the running version is not counted yet.
 const RELEASES: &[&str] = &[
-    "1.2.0", "1.3.0", "1.3.1", "1.3.2", "1.3.3", "1.3.4", "1.3.5", "1.3.6", "1.3.7", "1.3.8",
-    "1.3.9", "1.4.0", "1.4.1", "1.4.2", "1.4.3", "1.4.4", "1.5.0", "1.5.1", "1.5.2", "1.5.3",
-    "1.5.4", "1.5.5", "1.5.6", "1.5.7", "1.5.8", "1.5.9", "1.5.10", "1.5.11", "1.6.0", "1.6.1",
+    "1.2.0", "1.2.1", "1.2.2", "1.2.3", "1.2.4", "1.2.5", "1.3.0", "1.3.1", "1.3.2", "1.3.3",
+    "1.3.4", "1.3.5", "1.3.6", "1.3.7", "1.3.8", "1.3.9", "1.4.0", "1.4.1", "1.4.2", "1.4.3",
+    "1.4.4", "1.4.12", "1.4.13", "1.4.14", "1.4.15", "1.4.16", "1.4.17", "1.4.18", "1.4.19",
+    "1.4.20", "1.5.0", "1.5.1", "1.5.2", "1.5.3", "1.5.4", "1.5.5", "1.5.6", "1.5.7", "1.5.8",
+    "1.5.9", "1.5.10", "1.5.11", "1.6.0", "1.6.1",
 ];
 
 fn parse(version: &str) -> Option<(u32, u32, u32)> {

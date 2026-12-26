@@ -555,10 +555,7 @@ mod tests {
     #[test]
     fn the_memo_survives_a_save_and_a_load() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir
-            .path()
-            .join("Lunacord Phoenix")
-            .join("structural-ready.json");
+        let file = dir.path().join("Lunacord").join("structural-ready.json");
         ReadyMemo::change(&file, |m| {
             m.put(Path::new("a.exe"), (1, 2), "src", true, "b");
         })
@@ -619,7 +616,7 @@ mod tests {
         };
         let first = ask(&counting(&ran));
         assert_eq!(ask(&|_| panic!("remembered")), first);
-        let folder = Path::new(&local).join("Lunacord Phoenix");
+        let folder = Path::new(&local).join("Lunacord");
         // The memo, the targets or both are broken files: the search runs again and mends them.
         for (broken, text) in [
             (

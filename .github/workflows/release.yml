@@ -97,16 +97,14 @@ jobs:
       - name: Build the CLI and loader (version.dll)
         # The CLI's loader dependency disables default features. Build both packages in one Cargo
         # invocation so feature unification enables the Windows DLL UI used by download::save_as.
-        run: cargo build --release --locked -p lunacord-cli -p lunacord-loader
-      - name: Build the settings window (lunacord-phoenix-installer.exe, in the portable zip)
-        if: matrix.windows
-        run: cargo build --release --locked -p lunacord-installer-gui
+        run: cargo build --release --locked -p lunacord-cli -p lunacord-loader -p lunacord-installer-gui -p lunacord-flow
       - name: Archive
         shell: bash
         env:
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
           mkdir -p out
+          python -I scripts/package/flow-zip.py target/release/lunacord-flow.exe out
           # Windows zip has no top-level folder and includes loader\\version.dll.
           bash scripts/package/windows-zip.sh "$TAG" out
           ls -l out

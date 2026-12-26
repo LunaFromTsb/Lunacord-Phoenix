@@ -53,7 +53,6 @@ pub const AT_START: &[&str] = &[
     // The rows the client copies into its list as it starts, and the quest card's view.
     "hide_nitro_clutter",
     // Linux: the hook on the middle click's paste (`hooks::middle_paste`).
-    "no_middle_click_paste",
     // FakeNitro's `enableStreamQualityBypass` patches the client's table at start.
     tweaks::FAKE_NITRO_ID,
     // The icon is made by `lunacord launch` and set as the window opens (`taskbar`).
@@ -310,7 +309,7 @@ mod tests {
         for plugin in lunacord_plugins::builtin() {
             let id = plugin.manifest().id.as_str();
             // Lunacord Phoenix's own commands are no switch.
-            if id == "settings" || !code.contains(&format!("\"{id}\"")) {
+            if id == "commands" || !code.contains(&format!("\"{id}\"")) {
                 continue;
             }
             let live = LIVE.iter().any(|(live, _)| *live == id);

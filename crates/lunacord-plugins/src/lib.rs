@@ -4113,7 +4113,6 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
         Box::new(better_gif_picker::BetterGifPicker::new()),
         Box::new(replace_google_search::ReplaceGoogleSearch::new()),
         Box::new(direct_file_download::DirectFileDownload::new()),
-        Box::new(always_animate::AlwaysAnimate::new()),
         // Before `experiments` as well: a variant picked there wins.
         Box::new(media_playback_speed::MediaPlaybackSpeed::new()),
         Box::new(permissions_viewer::PermissionsViewer::with_model(
@@ -4345,6 +4344,14 @@ fn with_settings(plugin: Box<dyn Plugin>) -> Box<dyn Plugin> {
     let specs = settings::specs(&plugin.manifest().id);
     let mut manifest = plugin.manifest().clone();
     manifest.settings = specs;
+    // Metadata adapters keep the maintained plugin implementations unchanged.
+    match manifest.id.as_str() {
+        "message_logger" | "timezone_db" => {
+            manifest.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui]
+        }
+        "startup_splash" => manifest.layers = vec![lunacord_core::Layer::Ui],
+        _ => {}
+    }
     // This fork maintains and packages every built-in plugin under LunaRBX. Upstream source
     // credits and license notices remain in the source and NOTICE file.
     manifest.authors = vec!["LunaRBX".into()];
@@ -4372,6 +4379,9 @@ impl Plugin for WithSettings {
     }
     fn menu_label(&self, entry: &str) -> Option<&'static str> {
         self.inner.menu_label(entry)
+    }
+    fn waits(&self, host: &mut dyn Host, event: &Event<'_>) -> bool {
+        self.inner.waits(host, event)
     }
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
         self.inner.on_event(host, event)
@@ -4627,6 +4637,8 @@ mod tests {
             .collect();
         let n = ids.len();
         ids.sort();
+        let duplicate: Vec<_> = ids.windows(2).filter(|p| p[0] == p[1]).collect();
+        assert!(duplicate.is_empty(), "duplicate IDs: {duplicate:?}");
         ids.dedup();
         assert_eq!(ids.len(), n);
     }
@@ -4725,6 +4737,14 @@ mod tests {
     /// Plugins that keep to the page of a channel, and why the last messages of private channels
     /// are none of their business.
     const PAGES_ONLY: &[(&str, &str)] = &[
+        (
+            "message_logger",
+            "the maintained archive observes channel pages",
+        ),
+        (
+            "timezone_db",
+            "the maintained historical-zone observer queues channel pages",
+        ),
         ("decor", "it knows the people in private chats from READY"),
         (
             "who_reacted",

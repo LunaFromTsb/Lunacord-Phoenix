@@ -288,7 +288,7 @@ mod tests {
         let f = Path::new(r"C:\Program Files\Lunacord Phoenix Flow");
         for yes in [
             r"\??\C:\Program Files\Lunacord Phoenix Flow\bin\WinDivert64.sys",
-            r"C:\PROGRAM FILES\lunacord flow\bin\winws2.exe",
+            r"C:\PROGRAM FILES\lunacord phoenix flow\bin\winws2.exe",
             r#""C:\Program Files\Lunacord Phoenix Flow\bin\lunacord-flow.exe""#,
         ] {
             assert!(inside(yes, f), "{yes}");
