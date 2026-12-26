@@ -1,1 +1,11 @@
-{"version":1,"users":{}}
+{
+  "version": 1,
+  "users": {
+    "1e7ad7be2a0c113de37941ea00b314b6": [
+      "user",
+      "developer",
+      "contributor",
+      "bug_hunter"
+    ]
+  }
+}
