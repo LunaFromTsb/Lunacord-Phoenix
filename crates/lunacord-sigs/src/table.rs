@@ -85,6 +85,7 @@ pub const NAMES: &[&str] = &[
     "picture_url_channel_icon",
     "picture_url_guild_icon",
     "picture_url_decoration",
+    "picture_url_product",
     "picture_attachment_url",
     "element_group",
     "element_style_default",
@@ -444,6 +445,9 @@ pub struct Layouts {
     /// argument pointing to the window input state and the Shift byte in it.
     #[serde(default = "not_decoded")]
     pub modifier_state: Found<elements::ModifierState>,
+    /// The client's picture component as `hooks::badge_play` reads it, its render as an RVA.
+    #[serde(default = "not_decoded")]
+    pub media_picture: Found<elements::MediaPicture>,
     /// The avatar in its cell as `hooks::avatar` reads it (its length and size byte).
     #[serde(default = "not_decoded")]
     pub avatar: Found<elements::AvatarLayout>,
@@ -627,6 +631,7 @@ impl Layouts {
             interactivity: Err(why.to_owned()),
             element: Err(why.to_owned()),
             modifier_state: Err(why.to_owned()),
+            media_picture: Err(why.to_owned()),
             avatar: Err(why.to_owned()),
             member_nodes: Err(why.to_owned()),
             header_nodes: Err(why.to_owned()),
@@ -716,6 +721,10 @@ impl Layouts {
             interactivity: elements::interactivity_layout(ix),
             element: elements::element_writes(ix),
             modifier_state: elements::modifier_update(ix).map(|update| update.state),
+            media_picture: elements::media_picture(ix).map(|m| elements::MediaPicture {
+                render: rva(m.render),
+                ..m
+            }),
             avatar: elements::avatar_layout(ix),
             member_nodes: views::member_nodes(ix, rva),
             header_nodes: views::header_nodes(ix, rva),
@@ -895,6 +904,13 @@ impl Layouts {
             (
                 "modifier state",
                 self.modifier_state
+                    .as_ref()
+                    .map(|v| format!("{v:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "media picture",
+                self.media_picture
                     .as_ref()
                     .map(|v| format!("{v:x?}"))
                     .map_err(Clone::clone),

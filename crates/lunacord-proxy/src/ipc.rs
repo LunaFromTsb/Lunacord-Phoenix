@@ -371,7 +371,10 @@ pub fn serve_connection<R: BufRead, W: Write>(
                 // Who they are to you and since when (BetterFriendList) too.
                 let people = lunacord_plugins::better_friend_list::shared_people().told();
                 let people = people.iter().filter_map(|f| serde_json::to_value(f).ok());
-                let facts = facts.chain(friends).chain(people);
+                // And which emoji each server has (NoServerEmojis).
+                let emojis = lunacord_plugins::no_server_emojis::shared_emojis().told();
+                let emojis = emojis.iter().filter_map(|f| serde_json::to_value(f).ok());
+                let facts = facts.chain(friends).chain(people).chain(emojis);
                 let lines = ipc::names_lines(id, facts.collect());
                 if let Err(e) = lines.iter().try_for_each(|m| reply_to(&mut writer, m)) {
                     break format!("write failed: {e}");
@@ -565,11 +568,11 @@ pub fn serve_connection<R: BufRead, W: Write>(
             }
             Msg::TimezoneSub => break serve_timezones(&mut writer, settings),
             Msg::AvatarsSub => break serve_avatars(&mut writer, GATE_TICK),
-            Msg::PicturesSub { banner } => {
+            Msg::PicturesSub { banner, decoration } => {
                 break serve_pictures(
                     &mut writer,
                     &lunacord_plugins::picture_overrides::shared_pictures(),
-                    banner,
+                    (banner, decoration),
                     GATE_TICK,
                 );
             }
@@ -795,66 +798,77 @@ fn serve_avatars(writer: &mut impl Write, tick: Duration) -> String {
     }
 }
 
-/// What one loader holds of the proxy's banner overrides.
+/// What one loader holds of the proxy's picture overrides.
 #[derive(Default)]
 struct PicturePusher {
-    sent: Option<HashMap<u64, String>>,
+    started: bool,
+    banners: HashMap<u64, String>,
+    decorations: HashMap<String, String>,
+}
+
+/// What takes `sent` to `now`: the entries to put and the keys that are gone.
+fn difference<K: Ord + Clone + std::hash::Hash>(
+    sent: &mut HashMap<K, String>,
+    now: Vec<(K, String)>,
+) -> (Vec<(K, String)>, Vec<K>) {
+    let now: HashMap<K, String> = now.into_iter().collect();
+    let changed = |(k, url): &(&K, &String)| sent.get(*k) != Some(*url);
+    let put = now.iter().filter(changed);
+    let mut put: Vec<_> = put.map(|(k, url)| (k.clone(), url.clone())).collect();
+    put.sort_unstable();
+    let mut gone: Vec<K> = sent.keys().cloned().collect();
+    gone.retain(|k| !now.contains_key(k));
+    gone.sort_unstable();
+    *sent = now;
+    (put, gone)
 }
 
 impl PicturePusher {
-    /// The lines that bring the loader to `now`: everything with a reset the first time, the
-    /// difference after that.
-    fn next(&mut self, now: Vec<(u64, String)>) -> Vec<Msg> {
-        let now: HashMap<u64, String> = now.into_iter().collect();
-        let lines = match &self.sent {
-            None => {
-                let mut all: Vec<(u64, String)> =
-                    now.iter().map(|(u, url)| (*u, url.clone())).collect();
-                all.sort_unstable();
-                ipc::pictures_lines(true, &all, &[])
-            }
-            Some(sent) => {
-                let mut put: Vec<(u64, String)> = now
-                    .iter()
-                    .filter(|(u, url)| sent.get(u) != Some(url))
-                    .map(|(u, url)| (*u, url.clone()))
-                    .collect();
-                put.sort_unstable();
-                let mut gone: Vec<u64> = sent
-                    .keys()
-                    .filter(|u| !now.contains_key(u))
-                    .copied()
-                    .collect();
-                gone.sort_unstable();
-                ipc::pictures_lines(false, &put, &gone)
-            }
-        };
-        self.sent = Some(now);
+    /// The lines that bring the loader to `banners` and `decorations`: everything with a reset the
+    /// first time, the difference after that.
+    fn next(
+        &mut self,
+        banners: Vec<(u64, String)>,
+        decorations: Vec<(String, String)>,
+    ) -> Vec<Msg> {
+        let first = !std::mem::replace(&mut self.started, true);
+        let (put, gone) = difference(&mut self.banners, banners);
+        let mut lines = ipc::pictures_lines(first, &put, &gone);
+        let (put, gone) = difference(&mut self.decorations, decorations);
+        lines.extend(ipc::decoration_lines(&put, &gone));
         lines
     }
 }
 
-/// Pushes the banner overrides of `model` (USRBG's, #978) to a loader whose banner detour reads
-/// its own copy: all of them at once, then each change, until a write fails. While it runs the
-/// plugin may edit profiles (`hook_remotely`). Returns why it ended, for the log.
+/// Pushes the picture overrides of `model` (USRBG's banners, #978, and Decor's decorations) to a
+/// loader whose detours (`banner`, `decoration`: which are in) read its own copy: all of them at
+/// once, then each change, until a write fails. While it runs those plugins may edit what the
+/// client is given (`hook_remotely`). Returns why it ended, for the log.
 fn serve_pictures<W: Write>(
     writer: &mut W,
     model: &Arc<lunacord_plugins::picture_overrides::PictureOverrides>,
-    banner: bool,
+    (banner, decoration): (bool, bool),
     tick: Duration,
 ) -> String {
     use lunacord_plugins::picture_overrides::Picture;
-    if !banner {
-        return "pictures: the loader's banner detour is not in".to_string();
+    if !banner && !decoration {
+        return "pictures: the loader's detours are not in".to_string();
     }
-    let _held = model.hook_remotely(Picture::Banner);
-    tracing::info!("pictures: the loader's banner detour is in; USRBG gives banners through it");
+    let _banner = banner.then(|| model.hook_remotely(Picture::Banner));
+    let _decoration = decoration.then(|| model.hook_remotely(Picture::Decoration));
+    tracing::info!(banner, decoration, "pictures: the loader's detours are in");
     let mut pusher = PicturePusher::default();
     let mut told = false;
     loop {
         // Read the counter first: a change while this round runs makes the wait return at once.
         let seen = model.generation();
-        let mut lines = pusher.next(model.banners());
+        let banners = if banner { model.banners() } else { Vec::new() };
+        let decorations = if decoration {
+            model.decorations()
+        } else {
+            Vec::new()
+        };
+        let mut lines = pusher.next(banners, decorations);
         if !told
             && lines
                 .iter()
@@ -864,11 +878,7 @@ fn serve_pictures<W: Write>(
             tracing::info!("pictures: first banner pushed to the loader");
         }
         if lines.is_empty() {
-            lines.push(Msg::PicturesPush {
-                reset: false,
-                banners: Vec::new(),
-                remove: Vec::new(),
-            });
+            lines.push(ipc::banners_push(false, Vec::new(), Vec::new()));
         }
         if let Err(e) = lines.iter().try_for_each(|m| reply_to(writer, m)) {
             return format!("pictures push: write failed: {e}");
@@ -1941,13 +1951,13 @@ mod tests {
             left: 9,
             lines: Vec::new(),
         };
-        assert!(serve_pictures(&mut w, &model, false, Duration::ZERO).contains("not in"));
+        assert!(serve_pictures(&mut w, &model, (false, false), Duration::ZERO).contains("not in"));
         assert!(w.lines.is_empty());
         let mut w = Limited {
             left: 3,
             lines: Vec::new(),
         };
-        let end = serve_pictures(&mut w, &model, true, Duration::ZERO);
+        let end = serve_pictures(&mut w, &model, (true, false), Duration::ZERO);
         assert!(end.contains("write failed"), "{end}");
         assert!(!model.hooked(Picture::Banner), "let go with the connection");
         let msgs: Vec<Msg> = w
@@ -1957,21 +1967,38 @@ mod tests {
             .collect();
         assert_eq!(
             msgs[0],
-            Msg::PicturesPush {
-                reset: true,
-                banners: vec![(5, "https://usrbg.example/5".into())],
-                remove: Vec::new(),
-            }
+            ipc::banners_push(
+                true,
+                vec![(5, "https://usrbg.example/5".into())],
+                Vec::new()
+            )
         );
         assert_eq!(
             msgs[1],
-            Msg::PicturesPush {
-                reset: false,
-                banners: Vec::new(),
-                remove: Vec::new(),
-            },
+            ipc::banners_push(false, Vec::new(), Vec::new()),
             "a keep-alive"
         );
+    }
+
+    #[test]
+    fn a_loader_with_only_the_decoration_detour_gets_only_decorations() {
+        use lunacord_plugins::picture_overrides::PictureOverrides;
+        let model = Arc::new(PictureOverrides::default());
+        assert!(model.set_banner(5, "https://usrbg.example/5"));
+        assert!(model.set_decoration("a_cat", "https://decor.example/a_cat.png"));
+        let mut w = Limited {
+            left: 2,
+            lines: Vec::new(),
+        };
+        serve_pictures(&mut w, &model, (false, true), Duration::ZERO);
+        let msgs = w.lines.split_inclusive(|b| *b == b'\n');
+        let msgs: Vec<Msg> = msgs.map(|l| ipc::decode_line(l).unwrap()).collect();
+        let cat = (
+            "a_cat".to_string(),
+            "https://decor.example/a_cat.png".into(),
+        );
+        assert_eq!(msgs[0], ipc::banners_push(true, Vec::new(), Vec::new()));
+        assert_eq!(msgs[1..], ipc::decoration_lines(&[cat], &[]));
     }
 
     #[test]
@@ -1979,35 +2006,23 @@ mod tests {
         let mut p = PicturePusher::default();
         let a = |u: u64, url: &str| (u, url.to_string());
         assert_eq!(
-            p.next(Vec::new()),
-            vec![Msg::PicturesPush {
-                reset: true,
-                banners: Vec::new(),
-                remove: Vec::new(),
-            }]
+            p.next(Vec::new(), Vec::new()),
+            vec![ipc::banners_push(true, Vec::new(), Vec::new())]
         );
-        assert!(p.next(Vec::new()).is_empty());
+        assert!(p.next(Vec::new(), Vec::new()).is_empty());
         assert_eq!(
-            p.next(vec![a(5, "https://x/5"), a(6, "https://x/6")]),
-            vec![Msg::PicturesPush {
-                reset: false,
-                banners: vec![a(5, "https://x/5"), a(6, "https://x/6")],
-                remove: Vec::new(),
-            }]
+            p.next(vec![a(5, "https://x/5"), a(6, "https://x/6")], Vec::new()),
+            vec![ipc::banners_push(
+                false,
+                vec![a(5, "https://x/5"), a(6, "https://x/6")],
+                Vec::new()
+            )]
         );
         assert_eq!(
-            p.next(vec![a(5, "https://x/5?new")]),
+            p.next(vec![a(5, "https://x/5?new")], Vec::new()),
             vec![
-                Msg::PicturesPush {
-                    reset: false,
-                    banners: vec![a(5, "https://x/5?new")],
-                    remove: Vec::new(),
-                },
-                Msg::PicturesPush {
-                    reset: false,
-                    banners: Vec::new(),
-                    remove: vec![6],
-                }
+                ipc::banners_push(false, vec![a(5, "https://x/5?new")], Vec::new()),
+                ipc::banners_push(false, Vec::new(), vec![6]),
             ]
         );
     }

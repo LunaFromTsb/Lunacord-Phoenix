@@ -5,3 +5,4 @@ setting-look-up = Consultar en TimezoneDB las zonas horarias de otras personas
 # The user menu's entry; the loader writes "<this>: 14:05" or "<this>: <no timezone set>"
 menu-local-time = Hora local
 local-time-none = sin zona horaria configurada
+local-time-no-answer = TimezoneDB no responde. Inténtalo de nuevo en unos minutos.

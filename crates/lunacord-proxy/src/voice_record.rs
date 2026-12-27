@@ -7,6 +7,8 @@
 //! A take ends with the client its window is in: when that client's connection closes, the plugin
 //! hears that its window did ([`Client`]'s drop), and the microphone looks for itself whether the
 //! plugin is on and the window's client is there ([`wanted`]).
+//!
+//! FixEmbeds asks its mirrors only about the channel on screen, which it learns here too ([`only`]).
 
 use crate::{Proxy, modal_relay::ModalRelay};
 use lunacord_core::{CloseReason, UiEvent};
@@ -41,6 +43,13 @@ impl Channels {
     fn of(&self, client: Pid) -> Option<u64> {
         self.0.get(&client).map(|(_, channel)| *channel)
     }
+
+    /// The channel on screen, while one client alone shows any.
+    fn only(&self) -> Option<u64> {
+        let mut all = self.0.values();
+        let (_, channel) = all.next()?;
+        all.next().is_none().then_some(*channel)
+    }
 }
 
 fn channels() -> MutexGuard<'static, Channels> {
@@ -57,6 +66,7 @@ pub struct Client {
 impl Client {
     pub fn new(pid: Pid) -> Client {
         static NEXT: AtomicU64 = AtomicU64::new(1);
+        lunacord_plugins::fix_embeds::shown_channel_with(only);
         Client {
             pid,
             connection: NEXT.fetch_add(1, Ordering::Relaxed),
@@ -110,6 +120,12 @@ fn shown_channel() -> Option<u64> {
     channels().of(client)
 }
 
+/// The channel on screen for a plugin that serves no client in particular (FixEmbeds' timer);
+/// `None` with several clients, as nobody can tell whose message it is.
+fn only() -> Option<u64> {
+    channels().only()
+}
+
 /// Whether a take may go on: the plugin runs, and the client its window is in is there.
 fn wanted(proxy: &std::sync::Weak<Proxy>) -> bool {
     proxy.upgrade().is_some_and(|p| p.runs(PLUGIN_ID))
@@ -142,8 +158,10 @@ mod tests {
         assert_eq!(c.of(Some(1)), None, "never a guess");
         c.0.insert(Some(1), (7, 100));
         c.clicked(Some(1), 101);
+        assert_eq!(c.only(), Some(101));
         c.clicked(Some(2), 200);
         assert_eq!((c.of(Some(1)), c.of(Some(2))), (Some(101), Some(200)));
+        assert_eq!(c.only(), None, "whose?");
         // The loader connected anew before the old connection was seen to end.
         c.0.insert(Some(1), (8, 102));
         assert!(!c.gone(Some(1), 7));

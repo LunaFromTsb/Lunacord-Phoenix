@@ -95,7 +95,7 @@ pub enum Surface {
     Tip { above: f32, left: f32 },
     /// [`Surface::IconButton`] filled with the tone: a switch that is on.
     IconSwitch(Tone),
-    /// A round button of the server list, as wide as the list's own icons are tall.
+    /// A button of the server list, a rounded square of [`RAIL_BUTTON`] px as the list's own icons.
     RailIcon,
     /// Layout: the children centred across a column.
     Centered,
@@ -106,8 +106,9 @@ pub enum Surface {
     Dot { tone: Tone, size: f32 },
     /// A thin diagonal line from the top right to the bottom left of a `size` px square, drawn
     /// over its siblings (out of the flow, at the parent's top left): the red slash over a
-    /// switched-on icon, as Vencord's SilentMessageToggle and SilentTyping draw it.
-    Slash { tone: Tone, size: f32 },
+    /// switched-on icon, as Vencord's SilentMessageToggle and SilentTyping draw it. `reach` is how
+    /// much of it is drawn, 0 to 1 from the top right.
+    Slash { tone: Tone, size: f32, reach: f32 },
     /// A solid, round-cornered fill of the tone behind a mark that needs one (a white icon on a
     /// light background).
     Backing(Tone),
@@ -156,6 +157,9 @@ pub const TYPING_LIFT: f32 = 6.0;
 pub const TYPING_INDENT: f32 = 16.0;
 /// The side of a [`Surface::IconButton`].
 pub const ICON_BUTTON: f32 = 32.0;
+
+/// The side of a [`Surface::RailIcon`]: that of a server's icon.
+pub const RAIL_BUTTON: f32 = 40.0;
 /// How wide a [`Surface::Tip`] is.
 pub const TIP_WIDTH: f32 = 260.0;
 
@@ -303,9 +307,14 @@ impl Node {
         Node::stack(Axis::Row, 0.0, Vec::new()).surface(Surface::Dot { tone, size })
     }
 
-    /// A [`Surface::Slash`] of `size` px in `tone`.
+    /// A whole [`Surface::Slash`] of `size` px in `tone`.
     pub fn slash(tone: Tone, size: f32) -> Node {
-        Node::stack(Axis::Row, 0.0, Vec::new()).surface(Surface::Slash { tone, size })
+        Node::slash_to(tone, size, 1.0)
+    }
+
+    /// A [`Surface::Slash`] on its way: `reach` of it.
+    pub fn slash_to(tone: Tone, size: f32, reach: f32) -> Node {
+        Node::stack(Axis::Row, 0.0, Vec::new()).surface(Surface::Slash { tone, size, reach })
     }
 
     /// The box's [`Boxed`]; `None` for text.

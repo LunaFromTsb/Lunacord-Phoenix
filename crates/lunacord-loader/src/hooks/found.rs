@@ -380,6 +380,8 @@ pub enum PictureUrl {
     GuildIcon,
     /// An avatar decoration preset.
     DecorationPreset,
+    /// A shop product, by its number (Discord 2.0.x: an avatar decoration too).
+    Product,
     /// One of the two functions that append `size=`.
     SizeFirst,
     /// The other one.
@@ -389,13 +391,14 @@ pub enum PictureUrl {
 }
 
 impl PictureUrl {
-    pub const ALL: [PictureUrl; 9] = [
+    pub const ALL: [PictureUrl; 10] = [
         PictureUrl::Avatar,
         PictureUrl::UserBanner,
         PictureUrl::GuildBanner,
         PictureUrl::ChannelIcon,
         PictureUrl::GuildIcon,
         PictureUrl::DecorationPreset,
+        PictureUrl::Product,
         PictureUrl::SizeFirst,
         PictureUrl::SizeSecond,
         PictureUrl::AttachmentUrl,
@@ -410,6 +413,7 @@ impl PictureUrl {
             PictureUrl::ChannelIcon => "picture_url_channel_icon",
             PictureUrl::GuildIcon => "picture_url_guild_icon",
             PictureUrl::DecorationPreset => "picture_url_decoration",
+            PictureUrl::Product => "picture_url_product",
             PictureUrl::SizeFirst => "picture_size_first",
             PictureUrl::SizeSecond => "picture_size_second",
             PictureUrl::AttachmentUrl => "picture_attachment_url",
@@ -3016,7 +3020,9 @@ mod picture_url_tests {
         let (_, sigs) = set.select(&version).unwrap();
         let mut names: Vec<&str> = PictureUrl::ALL.iter().map(|p| p.signature()).collect();
         for name in &names {
-            assert!(sigs.iter().any(|s| s.name == *name), "{name}");
+            // Only Discord 2.0.x has the product's, found structurally.
+            let listed = sigs.iter().any(|s| s.name == *name);
+            assert!(listed || *name == PictureUrl::Product.signature(), "{name}");
         }
         names.sort_unstable();
         names.dedup();

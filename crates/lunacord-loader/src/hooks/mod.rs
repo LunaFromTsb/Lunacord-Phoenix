@@ -95,6 +95,9 @@ pub mod avatar;
 pub mod avatar_viewer;
 /// The theme's background picture behind the client, on the view-render wrap (task 3.1.4).
 pub mod background;
+/// GlobalBadges' animated pictures play.
+#[cfg(any(all(windows, target_arch = "x86_64"), test))]
+pub mod badge_play;
 /// ViewIcons' click on a profile's banner, on `BaseUserProfileBanner`'s render closures (P.1).
 pub mod banner;
 pub mod behaviour;
@@ -225,6 +228,9 @@ pub mod engine_module;
 /// FakeNitro's received emoji and stickers pushed by the proxy for message rows.
 #[cfg(feature = "dll")]
 pub mod fake_pictures;
+/// An open server folder in a column of its own beside the server list (BetterFolders).
+#[cfg(all(native_hooks, target_arch = "x86_64"))]
+pub mod folder_column;
 /// FormattingBar: a code block button in the client's bar over selected text.
 pub mod format_bar;
 pub mod gateway;
@@ -388,6 +394,8 @@ pub mod settings_title;
 /// Plugin keys in the chat, QuickReply's Ctrl+Up and Ctrl+Down (task 2.3.15).
 #[cfg(feature = "dll")]
 pub mod shortcut;
+/// The widths of the server and channel lists (CollapsibleUI, BetterFolders).
+pub mod sidebar_widths;
 pub mod skip;
 /// NotificationVolume (P.103) and SecretRingToneEnabler (P.71): the volume of the client's own
 /// sounds, by kind, and the ring tone.

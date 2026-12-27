@@ -5,7 +5,8 @@
 //! same as FixImagesQuality (which changes how pictures are loaded, not links): this one changes
 //! the text you send. On `POST /channels/{id}/messages` and `PATCH /channels/{id}/messages/{id}`
 //! the host of every `http(s)://` link in `content` is replaced when a rule matches; the path,
-//! query and everything else stay as typed:
+//! query and everything else stay as typed. Links in code and in `<>` get no embed, so they are left
+//! alone:
 //! - `x.com`, `twitter.com` (with `www.` or `mobile.`) → `twitterDomain`;
 //! - `instagram.com` (with `www.` or `m.`) → `instagramDomain`;
 //! - `tiktok.com` (with `www.`, `m.`, `vm.` or `vt.`, which is kept) → `tiktokDomain`;
@@ -178,6 +179,7 @@ fn rewrite_host(host: &str, o: &Options) -> Option<String> {
 
 /// `text` with its links rewritten, or `None` when nothing changed.
 fn fix_text(text: &str, o: &Options) -> Option<String> {
+    let code = post::code(text);
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     let mut changed = false;
@@ -200,8 +202,11 @@ fn fix_text(text: &str, o: &Options) -> Option<String> {
         let host_end = url[host_start..]
             .find(['/', '?', '#', ':'])
             .map_or(url.len(), |n| host_start + n);
+        let at = text.len() - rest.len() + start;
+        let plain = (rest[..start].ends_with('<') && rest[end..].starts_with('>'))
+            || code.iter().any(|part| part.contains(&at));
         match rewrite_host(&url[host_start..host_end], o) {
-            Some(new) if !new.eq_ignore_ascii_case(&url[host_start..host_end]) => {
+            Some(new) if !plain && !new.eq_ignore_ascii_case(&url[host_start..host_end]) => {
                 out.push_str(&url[..host_start]);
                 out.push_str(&new);
                 out.push_str(&url[host_end..]);
@@ -351,8 +356,8 @@ mod tests {
             Some("look https://fixupx.com/a/status/1?s=20 and http://fixupx.com/b")
         );
         assert_eq!(
-            fix(&h, "<https://m.instagram.com/p/xyz/>").as_deref(),
-            Some("<https://kkinstagram.com/p/xyz/>")
+            fix(&h, "||https://m.instagram.com/p/xyz/ ||").as_deref(),
+            Some("||https://kkinstagram.com/p/xyz/ ||")
         );
         assert_eq!(
             fix(&h, "(https://vm.TikTok.com/ZM123/)").as_deref(),
@@ -364,9 +369,17 @@ mod tests {
             "x.com/a without scheme",
             "https://fixupx.com/a",
             "no links",
+            "<https://x.com/a>",
+            "`curl https://x.com/a`",
+            "```sh\ncurl https://x.com/a\n```",
+            "||`https://x.com/a`||",
         ] {
             assert_eq!(fix(&h, same), None, "{same}");
         }
+        assert_eq!(
+            fix(&h, "`https://x.com/a` is https://x.com/a").as_deref(),
+            Some("`https://x.com/a` is https://fixupx.com/a")
+        );
     }
 
     #[test]

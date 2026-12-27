@@ -9,8 +9,8 @@
 use super::element::{Block, Builders, Child, Click, Hover as BlockHover, intern};
 use super::style::{Align, Border, Direction, Edges, Hsla, Justify, Length, Style};
 use crate::ui::kit::{
-    Axis, Boxed, CHIP_WIDTH, Hover, ICON_BUTTON, Node, Size, Surface, TYPING_INDENT, TYPING_LIFT,
-    TYPING_LINE, Tone,
+    Axis, Boxed, CHIP_WIDTH, Hover, ICON_BUTTON, Node, RAIL_BUTTON, Size, Surface, TYPING_INDENT,
+    TYPING_LIFT, TYPING_LINE, Tone,
 };
 
 /// How opaque each surface's tint is.
@@ -149,12 +149,12 @@ pub fn surface_style(surface: Surface, axis: Axis, gap: f32) -> Style {
             ..base
         },
         Surface::RailIcon => Style {
-            width: Some(Length::Px(ICON_BUTTON)),
-            height: Some(Length::Px(ICON_BUTTON)),
+            width: Some(Length::Px(RAIL_BUTTON)),
+            height: Some(Length::Px(RAIL_BUTTON)),
             align: Some(Align::Center),
             justify: Some(Justify::Center),
             background: tint(Tone::Muted, BUTTON_FILL),
-            radius: Some(ICON_BUTTON / 2.0),
+            radius: Some(12.0),
             shrink: Some(0.0),
             pointer: true,
             ..base
@@ -221,9 +221,10 @@ const SLASH_TO: (f32, f32) = (3.4, 20.9);
 /// Its thickness in the same units.
 const SLASH_THICK: f32 = 2.0;
 
-/// The round dots that make a [`Surface::Slash`] of `size` px: `(left, top, diameter)` of each,
-/// overlapping so they read as one line (the client's elements have no rotation).
-pub fn slash_dots(size: f32) -> Vec<(f32, f32, f32)> {
+/// The round dots that make `reach` (0 to 1) of a [`Surface::Slash`] of `size` px: `(left, top,
+/// diameter)` of each, overlapping so they read as one line (the client's elements have no
+/// rotation).
+pub fn slash_dots(size: f32, reach: f32) -> Vec<(f32, f32, f32)> {
     let scale = size / 24.0;
     let thick = (SLASH_THICK * scale).max(1.5);
     let (dx, dy) = (
@@ -232,8 +233,9 @@ pub fn slash_dots(size: f32) -> Vec<(f32, f32, f32)> {
     );
     let steps = ((dx * dx + dy * dy).sqrt() / (thick * 0.4)).ceil().max(1.0) as u32;
     (0..=steps)
-        .map(|i| {
-            let t = i as f32 / steps as f32;
+        .map(|i| i as f32 / steps as f32)
+        .take_while(|&t| t <= reach)
+        .map(|t| {
             let x = SLASH_FROM.0 * scale + dx * t;
             let y = SLASH_FROM.1 * scale + dy * t;
             (x - thick / 2.0, y - thick / 2.0, thick)
@@ -360,8 +362,8 @@ impl KitDraw<'_> {
                         children.push(bar.element);
                     }
                 }
-                if let Surface::Slash { tone, size } = b.surface {
-                    for (left, top, d) in slash_dots(size) {
+                if let Surface::Slash { tone, size, reach } = b.surface {
+                    for (left, top, d) in slash_dots(size, reach) {
                         let dot = Block {
                             style: Style {
                                 width: Some(Length::Px(d)),
@@ -507,6 +509,7 @@ mod tests {
             Surface::Slash {
                 tone: Tone::Danger,
                 size: 18.0,
+                reach: 1.0,
             },
             Axis::Row,
             0.0,
@@ -516,7 +519,7 @@ mod tests {
             (s.width, s.height),
             (Some(Length::Px(18.0)), Some(Length::Px(18.0)))
         );
-        let dots = slash_dots(18.0);
+        let dots = slash_dots(18.0, 1.0);
         let (first, last) = (dots[0], dots[dots.len() - 1]);
         assert!(first.0 > last.0 && first.1 < last.1, "{first:?} {last:?}");
         for (l, t, d) in &dots {

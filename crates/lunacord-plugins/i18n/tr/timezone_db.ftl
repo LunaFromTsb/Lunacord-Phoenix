@@ -5,3 +5,4 @@ setting-look-up = Kişilerin saat dilimlerini TimezoneDB'ye sor
 # The user menu's entry; the loader writes "<this>: 14:05" or "<this>: <no timezone set>"
 menu-local-time = Yerel saat
 local-time-none = saat dilimi ayarlanmamış
+local-time-no-answer = TimezoneDB yanıt vermiyor. Birkaç dakika sonra tekrar dene.

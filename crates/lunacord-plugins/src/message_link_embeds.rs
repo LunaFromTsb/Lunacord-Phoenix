@@ -184,17 +184,20 @@ impl Budget {
     }
 }
 
+/// (account, channel, message): what one account can read, another may not.
+type Key = (Option<u64>, u64, u64);
+
 /// Link -> the linked message (`None`: not readable, do not ask again).
 #[derive(Default)]
 struct State {
-    cache: HashMap<(u64, u64), Option<Val>>,
-    order: VecDeque<(u64, u64)>,
+    cache: HashMap<Key, Option<Val>>,
+    order: VecDeque<Key>,
     budget: Budget,
     guilds: Guilds,
 }
 
 impl State {
-    fn remember(&mut self, key: (u64, u64), linked: Option<Val>) {
+    fn remember(&mut self, key: Key, linked: Option<Val>) {
         if self.cache.insert(key, linked).is_none() {
             self.order.push_back(key);
             while self.order.len() > CACHE_CAP {
@@ -601,7 +604,7 @@ fn ask(host: &mut dyn Host, state: &Shared<State>, links: &[Link]) -> Asked {
         .filter(|n| *n >= 0)
         .unwrap_or(DEFAULT_PER_MINUTE);
     for link in links {
-        let key = (link.channel, link.message);
+        let key = (host.self_id(), link.channel, link.message);
         {
             let mut st = state.lock();
             if st.cache.contains_key(&key) {
@@ -677,7 +680,7 @@ fn fix_message(
     let mut shown = Vec::new();
     let mut unknown = Vec::new();
     for link in links {
-        match st.cache.get(&(link.channel, link.message)) {
+        match st.cache.get(&(host.self_id(), link.channel, link.message)) {
             Some(Some(m)) if rows => shown.push(build_preview(host, &st.guilds, &link, m)),
             Some(Some(m)) => add.push(build_embed(&link, m)),
             Some(None) => {}
@@ -959,6 +962,25 @@ mod tests {
             Verdict::Pass,
             "already embedded"
         );
+    }
+
+    #[test]
+    fn an_account_does_not_see_what_another_one_read() {
+        let p = MessageLinkEmbeds::new();
+        let mut one = Rec {
+            self_id: Some(1),
+            ..Rec::default().answer("GET", ROUTE, 200, LINKED)
+        };
+        assert_eq!(create(&p, &mut one, &mut msg(LINK)), Verdict::Changed);
+        let mut two = Rec {
+            self_id: Some(2),
+            ..Rec::default().answer("GET", ROUTE, 403, "{}")
+        };
+        assert_eq!(create(&p, &mut two, &mut msg(LINK)), Verdict::Pass);
+        assert_eq!(two.rest_calls.len(), 1, "asked as itself");
+        // Nor does the second one's refusal hide it from the first.
+        assert_eq!(create(&p, &mut one, &mut msg(LINK)), Verdict::Changed);
+        assert_eq!(one.rest_calls.len(), 1);
     }
 
     #[test]

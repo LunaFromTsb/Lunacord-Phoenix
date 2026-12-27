@@ -47,7 +47,7 @@ const DELETE_MODE: &str = "delete_mode";
 const LIST_MODE: &str = "list_mode";
 const CLOSE: &str = "close";
 
-const ROUTE: &str = "/users/@me/settings-proto/1";
+pub(crate) const ROUTE: &str = "/users/@me/settings-proto/1";
 const KV_PRESETS: &str = "presets";
 pub const MAX_PRESETS: usize = 50;
 const MAX_NAME: usize = 64;
@@ -62,7 +62,7 @@ const TRIES: usize = 3;
 const VERSIONS: u64 = 1;
 const DATA_VERSION: u64 = 3;
 /// `PreloadedUserSettings.status`.
-const STATUS: u64 = 11;
+pub(crate) const STATUS: u64 = 11;
 const FIXED64: u64 = 1;
 
 /// The online states Discord's settings hold.
@@ -280,7 +280,7 @@ fn delete(host: &mut dyn Host, name: &str) -> bool {
 
 /// The message `number` of `buf`, repeats joined as protobuf merges them (empty when left out).
 /// `None` if `buf` does not parse.
-fn message(buf: &[u8], number: u64) -> Option<Vec<u8>> {
+pub(crate) fn message(buf: &[u8], number: u64) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     for f in proto::fields(buf)? {
         if f.number == number && f.wire == proto::LEN {
@@ -323,7 +323,7 @@ fn put_string(out: &mut Vec<u8>, number: u64, value: &str) {
 }
 
 /// The settings' version; `None` when they do not parse or tell none.
-fn data_version(settings: &[u8]) -> Option<u64> {
+pub(crate) fn data_version(settings: &[u8]) -> Option<u64> {
     let versions = message(settings, VERSIONS)?;
     let fields = proto::fields(&versions)?;
     let field = fields
@@ -410,7 +410,7 @@ fn current(
 }
 
 /// The base64 settings of an answer.
-fn settings_of(body: Option<&Val>) -> Option<Vec<u8>> {
+pub(crate) fn settings_of(body: Option<&Val>) -> Option<Vec<u8>> {
     base64::decode(body?.str_at(&["settings"])?)
 }
 

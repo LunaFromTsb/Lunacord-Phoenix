@@ -46,6 +46,61 @@ pub fn color_tokens(s: &Settings) -> Vec<(&'static str, String)> {
     ]
 }
 
+/// What Phoenix paints under all of its panels, opaque unless a theme says otherwise.
+const FRAME: &str = "app-frame-background";
+
+/// How many panels lie on one another over a `[background]` picture, one inside another: the
+/// fewest there are (the same number as the loader's `backdrop::STACKED`).
+const STACKED: f64 = 3.0;
+
+/// The opacity of each panel when all of them together have `all`.
+fn each(all: f64) -> f64 {
+    1.0 - (1.0 - all.clamp(0.0, 1.0)).powf(1.0 / STACKED)
+}
+
+/// The reverse of [`each`].
+fn together(each: f64) -> f64 {
+    1.0 - (1.0 - each.clamp(0.0, 1.0)).powf(STACKED)
+}
+
+/// [`color_tokens`] for a theme with a picture. Phoenix draws the picture under its frame and its
+/// panels, so the frame goes wholly, the panels no editor colour reaches get the one of the
+/// surface they belong to, and the editor's opacity is shared out among the panels in a stack.
+fn over_picture(s: &Settings) -> Vec<(&'static str, String)> {
+    let ui = cssgen::derive(s);
+    let surfaces = [
+        (
+            &ui.chat,
+            &[
+                "background-base-low",
+                "chat-background",
+                "chat-background-default",
+                "home-background",
+            ][..],
+        ),
+        (
+            &ui.sidebar,
+            &[
+                "background-base-lower",
+                "background-secondary-alt",
+                "channel-background-default",
+            ][..],
+        ),
+        (&ui.rail, &["background-base-lowest"][..]),
+    ];
+    let mut out = vec![(FRAME, "#00000000".to_owned())];
+    for (shade, tokens) in surfaces {
+        let value = rgba(&shade.hex, each(shade.alpha));
+        out.extend(tokens.iter().map(|&token| (token, value.clone())));
+    }
+    for (token, value) in color_tokens(s) {
+        if !out.iter().any(|(set, _)| *set == token) {
+            out.push((token, value));
+        }
+    }
+    out
+}
+
 /// `name` for a `theme.toml`, empty text falling back as [`Theme::from_toml`] would.
 fn theme_name(s: &Settings) -> &str {
     let t = s.theme_name.trim();
@@ -70,13 +125,17 @@ fn toml_str(s: &str) -> String {
     out
 }
 
-/// The `theme.toml` text: `name`, `[colors]` ([`color_tokens`]), and `[background]` when
+/// The `theme.toml` text: `name`, `[colors]` ([`color_tokens`], or [`over_picture`]), and `[background]` when
 /// `background` names a picture already saved next to where this file will live (relative
 /// paths in `[background]` resolve against the theme file's own folder,
 /// `lunacord_loader::theme::Background::from_table`).
 pub fn to_toml(s: &Settings, background: Option<&str>) -> String {
     let mut out = format!("name = {}\n\n[colors]\n", toml_str(theme_name(s)));
-    for (token, value) in color_tokens(s) {
+    let colors = match background {
+        Some(_) => over_picture(s),
+        None => color_tokens(s),
+    };
+    for (token, value) in colors {
         out.push_str(&format!("{token} = {}\n", toml_str(&value)));
     }
     if let Some(image) = background {
@@ -119,6 +178,8 @@ pub fn from_theme(s: &mut Settings, theme: &Theme) -> Vec<&'static str> {
     };
     if let Some(c) = first(&["background-base-low", "chat-background-default"]) {
         let (hex, alpha) = hex_alpha(c);
+        let stacked = theme.background.is_some() && first(&[FRAME]).is_some_and(|f| f.a == 0.0);
+        let alpha = if stacked { together(alpha) } else { alpha };
         put(s, &mut read, "bgPrimary", hex);
         if s.set(
             "surfaceOpacity",
@@ -280,6 +341,40 @@ mod tests {
                 std::path::PathBuf::from("/themes/night-bg.png")
             ))
         );
+    }
+
+    /// The frame lies over the picture and is opaque by itself: left out, no picture ever shows.
+    #[test]
+    fn nothing_opaque_is_left_over_a_picture() {
+        let s = Settings {
+            surface_opacity: 72,
+            ..Settings::default()
+        };
+        let (theme, problems) =
+            Theme::from_toml_at(&to_toml(&s, Some("a.png")), "x", Some(Path::new("/themes")))
+                .unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(theme.colors[FRAME].a, 0.0);
+        for token in [
+            "background-base-low",
+            "background-base-lower",
+            "background-base-lowest",
+            "background-secondary-alt",
+            "channel-background-default",
+            "chat-background",
+            "chat-background-default",
+            "home-background",
+        ] {
+            let alpha = f64::from(theme.colors[token].a);
+            assert!(alpha > 0.0 && alpha < 0.8, "{token}: {alpha}");
+        }
+        // Three of them on one another are what the editor shows, and it reads that back.
+        let chat = f64::from(theme.colors["chat-background"].a);
+        assert!((together(chat) - 0.72).abs() < 0.01, "{chat}");
+        let mut back = Settings::default();
+        from_theme(&mut back, &theme);
+        assert_eq!(back.surface_opacity, 72);
+        assert_eq!(theme.colors.len(), over_picture(&s).len(), "no token twice");
     }
 
     #[test]

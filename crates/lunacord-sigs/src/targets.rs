@@ -194,6 +194,10 @@ pub struct Targets {
     pub rail: Found<Rail>,
     /// The server list in a row (HorizontalServerList).
     pub server_row: Found<ServerRow>,
+    /// What opens and closes a server folder, and where a server keeps its id
+    /// (`locate::folder_switch`): BetterFolders' settings that open and close folders.
+    #[serde(default = "folder_switch_not_run")]
+    pub folder_switch: Found<crate::locate::folder_switch::FolderSwitch>,
     /// What gives the server list's entries their tooltips, with the argument their side is.
     pub rail_tooltips: Found<Vec<crate::locate::server_row::Tooltip>>,
     /// The server that is open, as the server list keeps it (`locate::rail::open_server`): the
@@ -514,6 +518,10 @@ fn tray_icon_not_run() -> Found<TrayIcon> {
 }
 
 fn folder_grid_not_run() -> Found<FolderGrid> {
+    Err("not located by this locator code".to_owned())
+}
+
+fn folder_switch_not_run() -> Found<crate::locate::folder_switch::FolderSwitch> {
     Err("not located by this locator code".to_owned())
 }
 
@@ -1266,6 +1274,7 @@ impl Targets {
             user_menu: Err(not_x86()),
             rail: Err(not_x86()),
             server_row: Err(not_x86()),
+            folder_switch: Err(not_x86()),
             rail_tooltips: Err(not_x86()),
             open_server: Err(not_x86()),
             server_tooltip: Err(not_x86()),
@@ -1490,6 +1499,12 @@ impl Targets {
                 })
             }),
             server_row: server_row(ix, base),
+            folder_switch: crate::locate::folder_switch::folder_switch(ix).map(|f| {
+                crate::locate::folder_switch::FolderSwitch {
+                    toggle: rva(f.toggle),
+                    ..f
+                }
+            }),
             rail_tooltips: crate::locate::server_row::tooltips(ix).map(|found| {
                 found
                     .into_iter()
@@ -1836,6 +1851,13 @@ impl Targets {
                             r.folders.open
                         )
                     })
+                    .map_err(Clone::clone),
+            ),
+            (
+                "folder_switch",
+                self.folder_switch
+                    .as_ref()
+                    .map(|f| format!("click {:#010x}, server id at +{:#x}", f.toggle, f.server_id))
                     .map_err(Clone::clone),
             ),
             (
@@ -2344,7 +2366,7 @@ fn view_renders(ix: &Index<'_>, rva: impl Fn(usize) -> usize) -> Vec<(String, Fo
             // by what it draws.
             let found = match found {
                 Err(_) if name == "app_render" && ix.isa == crate::index::Isa::Aarch64 => {
-                    crate::locate::app::app_render(ix).map(&rva)
+                    crate::locate::app::app_render(ix, gpui.div_into_any).map(&rva)
                 }
                 // 2.0.101652+: the video player is a component, no view; its own render has the
                 // shape of a view's (#1154).

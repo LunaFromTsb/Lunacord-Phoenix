@@ -5,3 +5,4 @@ setting-look-up = Pytaj TimezoneDB o strefy czasowe innych osób
 # The user menu's entry; the loader writes "<this>: 14:05" or "<this>: <no timezone set>"
 menu-local-time = Czas lokalny
 local-time-none = nie ustawiono strefy czasowej
+local-time-no-answer = TimezoneDB nie odpowiada. Spróbuj ponownie za kilka minut.

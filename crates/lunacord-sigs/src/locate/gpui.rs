@@ -33,24 +33,25 @@ pub struct Gpui {
     pub div_flex_col: usize,
     pub div_style_mut: usize,
     pub div_child_div: usize,
-    pub div_child_button: usize,
+    pub div_child_button: Option<usize>,
     pub div_into_any: usize,
     pub div_push_any: Option<usize>,
     pub str_into_any: Option<usize>,
-    pub text_block: usize,
+    pub text_block: Option<usize>,
     pub switch_new: usize,
-    pub switch_into_div: usize,
-    pub button_new: usize,
-    pub action_row: usize,
+    /// `Button::new`, its `on_click` and the settings page's action row: `None` where the pages
+    /// build their buttons as nodes (Canary 2.0.102242). Nothing Lunacord Phoenix draws calls them.
+    pub button_new: Option<usize>,
+    pub action_row: Option<usize>,
     /// `Switch::on_change`'s first allocation call: `alloc_or_oom`, or `__rust_alloc` itself
     /// where it is inlined (Canary 2.0.101441).
     pub alloc_or_oom: usize,
     /// Discord's `Switch` label, description and `on_change` setters, and a
-    /// `Button::on_click`, which the layouts are read from.
+    /// `Button::on_click` (as `button_new`), which the layouts are read from.
     pub switch_label: usize,
     pub switch_desc: usize,
     pub switch_on_change: usize,
-    pub button_on_click: usize,
+    pub button_on_click: Option<usize>,
 }
 
 /// The hover refinement box in `Interactivity` and its style initializer.
@@ -275,6 +276,9 @@ pub(crate) fn anchored<'ix>(
 /// Debug Logs page its flex columns ([`flex_column`]).
 /// Canary 2.0.102196 describes the Desaturate row as data as well; the overlay page's
 /// "Enable overlay clickable regions" row is still built in place.
+///
+/// Fourth route: Canary 2.0.102242 builds the settings pages out of nodes, so neither the logs page
+/// nor the action row makes a `Div` any more ([`gpui_from_forms`]).
 pub fn gpui(ix: &Index<'_>) -> Found<Gpui> {
     ix.memo("gpui", || gpui_now(ix))
 }
@@ -298,7 +302,14 @@ fn gpui_now(ix: &Index<'_>) -> Found<Gpui> {
                             .map_err(|overlay| format!("{row}; the overlay page's: {overlay}"))
                     })
                 })
-                .map_err(|third| format!("{first}; second route: {second}; third route: {third}"))
+                .or_else(|third| {
+                    gpui_from_forms(ix).map_err(|fourth| {
+                        format!(
+                            "{first}; second route: {second}; third route: {third}; \
+                             fourth route: {fourth}"
+                        )
+                    })
+                })
         })
     })
 }
@@ -307,11 +318,24 @@ fn gpui_now(ix: &Index<'_>) -> Found<Gpui> {
 /// it makes more than once where the first loads a `Location`. Returned with such a `Location`.
 fn flex_column(ix: &Index<'_>) -> Found<(usize, [usize; 3])> {
     let (logs, ..) = anchored(ix, b"phoenix-upload-logs")?;
-    let steps = logs.steps();
-    let calls = logs.calls_at();
+    let repeated = located_runs(ix, &logs)
+        .into_iter()
+        .filter(|(_, callers)| callers.len() > 1)
+        .map(|(run, callers)| (callers[0], run))
+        .collect::<Vec<(usize, [usize; 3])>>();
+    match repeated[..] {
+        [column] => Ok(column),
+        _ => Err(format!("{} flex columns on the logs page", repeated.len())),
+    }
+}
+
+/// Every run of three calls `page` makes whose first loads a `Location`, with those `Location`s.
+fn located_runs(ix: &Index<'_>, page: &Func<'_>) -> HashMap<[usize; 3], Vec<usize>> {
+    let steps = page.steps();
+    let calls = page.calls_at();
     let mut runs = HashMap::<[usize; 3], Vec<usize>>::new();
     for (at, run) in calls.windows(3).enumerate() {
-        let from = at.checked_sub(1).map_or(logs.start, |prev| calls[prev].0);
+        let from = at.checked_sub(1).map_or(page.start, |prev| calls[prev].0);
         let caller = steps
             .iter()
             .filter(|step| (from..run[0].0).contains(&step.at))
@@ -323,19 +347,156 @@ fn flex_column(ix: &Index<'_>) -> Found<(usize, [usize; 3])> {
                 .push(caller);
         }
     }
-    let repeated = runs
-        .into_iter()
-        .filter(|(_, callers)| callers.len() > 1)
-        .map(|(run, callers)| (callers[0], run))
-        .collect::<Vec<(usize, [usize; 3])>>();
-    match repeated[..] {
-        [column] => Ok(column),
-        _ => Err(format!("{} flex columns on the logs page", repeated.len())),
-    }
+    runs
 }
 
-#[expect(clippy::too_many_lines, reason = "one block per builder")]
-fn gpui_from(ix: &Index<'_>, row: &[u8], column: Option<(usize, [usize; 3])>) -> Found<Gpui> {
+/// The builders where the settings pages are made of nodes, off two pages still made of `Div`s.
+///
+/// - The voice settings (`app-voice-auto-vad`) open their columns with `div_new`, `flex` and
+///   `flex_col`, the run with a `Location` they make most.
+/// - `Div::child::<Div>` is `into_any_element(child)`, `push(&mut self.children, any)` and the move
+///   of the `Div`: of the page's functions of that shape the one the client calls most
+///   (4175 times on Canary 2.0.102242, the next 2859). The `into_any_element` other code calls is a
+///   jump to the one it holds.
+/// - `div_style_mut`, the first call of the page's other setters, loads the base style box from the
+///   `Interactivity` that `div_new` boxes.
+/// - The feedback form's "Attach logs" row (`send-feedback-attach-logs`) is a `Switch` with a
+///   label, a description and a handler, set in that order.
+fn gpui_from_forms(ix: &Index<'_>) -> Found<Gpui> {
+    const STYLE_MUT: usize = 0x80;
+    let (voice, ..) = anchored(ix, b"app-voice-auto-vad")?;
+    let mut runs = located_runs(ix, &voice)
+        .into_iter()
+        .filter(|(run, _)| !run.iter().any(|&callee| ix.is_block_copy(callee)))
+        .map(|(run, callers)| (callers.len(), run, callers[0]))
+        .collect::<Vec<_>>();
+    runs.sort_unstable_by(|a, b| b.cmp(a));
+    let (caller_loc, [div_new, div_flex, div_flex_col]) = match runs[..] {
+        [(top, run, caller), (next, ..), ..] if top > 1 && top > next => (caller, run),
+        [(top, run, caller)] if top > 1 => (caller, run),
+        _ => return Err("the voice page has no flex column it makes most".to_owned()),
+    };
+    let mut callees = voice.calls();
+    callees.sort_unstable();
+    callees.dedup();
+    let mut children = callees
+        .iter()
+        .filter_map(|&callee| {
+            let (into_any, push) = child_adder(ix, callee)?;
+            Some((ix.call_sites(callee).len(), callee, into_any, push))
+        })
+        .collect::<Vec<_>>();
+    children.sort_unstable_by(|a, b| b.cmp(a));
+    let (div_child_div, inner, push) = match children[..] {
+        [(top, child, into_any, push), (next, ..), ..] if top > next => (child, into_any, push),
+        [(_, child, into_any, push)] => (child, into_any, push),
+        _ => return Err("the voice page adds no Div to a Div".to_owned()),
+    };
+    let div_into_any = callees
+        .iter()
+        .copied()
+        .find(|&callee| {
+            ix.func(callee).is_ok_and(
+                |func| matches!(func.steps()[..], [step, ..] if step.op == Op::Jump(inner)),
+            )
+        })
+        .unwrap_or(inner);
+
+    // What the page's style setters call first, told by its loads.
+    let interactivity = super::gpui_layout::boxed_interactivity(ix, div_new)?.field;
+    let mut opens = callees
+        .iter()
+        .filter_map(|&callee| {
+            let calls = ix.func(callee).ok()?.calls();
+            calls.into_iter().find(|&call| !ix.is_block_copy(call))
+        })
+        .filter(|&call| {
+            ix.func(call).is_ok_and(|func| func.size() <= STYLE_MUT)
+                && super::gpui_layout::base_style(ix, call, interactivity).is_some()
+        })
+        .collect::<Vec<_>>();
+    opens.sort_unstable();
+    opens.dedup();
+    let div_style_mut = crate::one("the voice page's style_mut", &opens)?;
+
+    let row = switch_row(ix, b"send-feedback-attach-logs")?;
+    Ok(Gpui {
+        caller_loc,
+        div_new,
+        div_flex,
+        div_flex_col,
+        div_style_mut,
+        div_child_div,
+        div_child_button: None,
+        div_into_any,
+        div_push_any: Some(push),
+        str_into_any: string_into_any(ix, Some(push)),
+        text_block: None,
+        switch_new: row.new,
+        button_new: None,
+        action_row: None,
+        alloc_or_oom: row.alloc_or_oom,
+        switch_label: row.label,
+        switch_desc: row.desc,
+        switch_on_change: row.on_change,
+        button_on_click: None,
+    })
+}
+
+/// `(into_any_element, push)` of a function that is `ParentElement::child` for one kind of child:
+/// two calls, the second onto a field of an argument, and the move of the parent.
+fn child_adder(ix: &Index<'_>, callee: usize) -> Option<(usize, usize)> {
+    const SIZE: usize = 0x100;
+    const PARENT: usize = 0x40;
+    let func = ix.func(callee).ok().filter(|func| func.size() <= SIZE)?;
+    let calls = func
+        .calls()
+        .into_iter()
+        .filter(|&call| !ix.is_block_copy(call))
+        .collect::<Vec<_>>();
+    // arm64 moves the parent and leaves through outlined functions.
+    let tail = if ix.isa == Isa::Aarch64 { 3 } else { 0 };
+    let (&[into_any, push], rest) = calls.split_first_chunk::<2>()?;
+    if rest.len() > tail {
+        return None;
+    }
+    // The parent comes back through the return slot, larger than any handle a helper returns.
+    let moved = super::gpui_layout::slot_stores(ix, callee, 0)
+        .into_iter()
+        .map(|(at, len)| at + len)
+        .max()?;
+    (moved > PARENT && push_of(ix, &func) == Some(push)).then_some((into_any, push))
+}
+
+/// The function `child` hands a field of its parent to, the children `SmallVec`'s push.
+fn push_of(ix: &Index<'_>, child: &Func<'_>) -> Option<usize> {
+    let arg0 = ix.isa.arg(0)?;
+    let steps = child.steps();
+    let frame = super::message::frame(ix, &steps);
+    child.calls_at().into_iter().find_map(|(site, callee)| {
+        let set = steps
+            .iter()
+            .take_while(|step| step.at < site)
+            .filter(|step| step.writes & (1 << arg0) != 0)
+            .last()?;
+        matches!(set.op, Op::Offset { reg, base, offset }
+            if reg == arg0 && !frame.contains(&base) && offset > 0)
+        .then_some(callee)
+    })
+}
+
+/// The functions that make a labelled `Switch` with a description, and the allocation its handler
+/// makes first.
+struct SwitchRowFns {
+    new: usize,
+    label: usize,
+    desc: usize,
+    on_change: usize,
+    alloc_or_oom: usize,
+}
+
+/// The switch row built in place right after its id `row`.
+fn switch_row(ix: &Index<'_>, row: &[u8]) -> Found<SwitchRowFns> {
     let (page, anchor, hit) = anchored(ix, row)?;
     let steps = page.steps();
     let calls = page.calls_at();
@@ -352,7 +513,57 @@ fn gpui_from(ix: &Index<'_>, row: &[u8], column: Option<(usize, [usize; 3])>) ->
             .filter_map(|step| pick_addr(step.op))
     };
     let split = calls.partition_point(|&(site, _)| site < anchor);
-    let (before, after) = calls.split_at(split);
+    let &[(_, new), ref rest @ ..] = &calls[split..] else {
+        return Err("the switch row makes no calls".to_owned());
+    };
+    let setters = rest
+        .iter()
+        .filter(|&&(site, callee)| {
+            ix.function(callee).is_some_and(|func| func.size() > GLUE)
+                && !ix.is_block_copy(callee)
+                && !gap_loads(site).any(|target| (hit..hit + BLOB).contains(&target))
+        })
+        .map(|&(_, callee)| callee)
+        .collect::<Vec<usize>>();
+    let [label, desc, on_change, ..] = setters[..] else {
+        return Err(format!("{} switch row setters", setters.len()));
+    };
+    // A lone `ret` (the allocator shim's no-op) is skipped: since Canary 2.0.101441 `on_change`
+    // inlines `alloc_or_oom`, calling that shim and then `__rust_alloc` itself.
+    let alloc_or_oom = ix
+        .func(on_change)?
+        .calls()
+        .into_iter()
+        .find(|&callee| ix.image.read(callee, 1) != Some(&[0xC3]))
+        .ok_or("alloc_or_oom not found in Switch::on_change")?;
+    Ok(SwitchRowFns {
+        new,
+        label,
+        desc,
+        on_change,
+        alloc_or_oom,
+    })
+}
+
+#[expect(clippy::too_many_lines, reason = "one block per builder")]
+fn gpui_from(ix: &Index<'_>, row: &[u8], column: Option<(usize, [usize; 3])>) -> Found<Gpui> {
+    let (page, anchor, _) = anchored(ix, row)?;
+    let steps = page.steps();
+    let calls = page.calls_at();
+    let gap_loads = |at: usize| {
+        let previous = calls
+            .iter()
+            .map(|&(site, _)| site)
+            .take_while(|&site| site < at)
+            .last()
+            .unwrap_or(page.start);
+        steps
+            .iter()
+            .filter(move |step| (previous..at).contains(&step.at))
+            .filter_map(|step| pick_addr(step.op))
+    };
+    let split = calls.partition_point(|&(site, _)| site < anchor);
+    let before = &calls[..split];
 
     let (caller_loc, [div_new, div_flex, div_flex_col]) = if let Some(column) = column {
         column
@@ -373,36 +584,13 @@ fn gpui_from(ix: &Index<'_>, row: &[u8], column: Option<(usize, [usize; 3])>) ->
         (caller_loc, [div_new, div_flex, div_flex_col])
     };
 
-    let &[(_, switch_new), ref rest @ ..] = after else {
-        return Err("the switch row makes no calls".to_owned());
-    };
-    let setters = rest
-        .iter()
-        .filter(|&&(site, callee)| {
-            ix.function(callee).is_some_and(|func| func.size() > GLUE)
-                && !ix.is_block_copy(callee)
-                && !gap_loads(site).any(|target| (hit..hit + BLOB).contains(&target))
-        })
-        .map(|&(_, callee)| callee)
-        .collect::<Vec<usize>>();
-    let [
-        switch_label,
-        switch_desc,
-        switch_on_change,
-        switch_into_div,
-        ..,
-    ] = setters[..]
-    else {
-        return Err(format!("{} switch row setters", setters.len()));
-    };
-    // A lone `ret` (the allocator shim's no-op) is skipped: since Canary 2.0.101441 `on_change`
-    // inlines `alloc_or_oom`, calling that shim and then `__rust_alloc` itself.
-    let alloc_or_oom = ix
-        .func(switch_on_change)?
-        .calls()
-        .into_iter()
-        .find(|&callee| ix.image.read(callee, 1) != Some(&[0xC3]))
-        .ok_or("alloc_or_oom not found in Switch::on_change")?;
+    let SwitchRowFns {
+        new: switch_new,
+        label: switch_label,
+        desc: switch_desc,
+        on_change: switch_on_change,
+        alloc_or_oom,
+    } = switch_row(ix, row)?;
 
     let (logs, anchor, _) = anchored(ix, b"phoenix-upload-logs")?;
     let after_btn = logs
@@ -528,23 +716,36 @@ fn gpui_from(ix: &Index<'_>, row: &[u8], column: Option<(usize, [usize; 3])>) ->
         _ => return Err(format!("div_style_mut has no clear winner in {ranked:x?}")),
     };
 
-    let child = ix.func(div_child_div)?;
-    // The children `SmallVec`'s push takes the parent's field as its first
-    // argument; the memcpy and `into_any_element` calls around it take frame
-    // slots or moved registers. Build 2383 copies the child first, so the
-    // push's position among the calls moved.
-    let arg0 = ix.isa.arg(0).ok_or("no first argument register")?;
-    let steps = child.steps();
-    let frame = super::message::frame(ix, &steps);
-    let div_push_any = child.calls_at().into_iter().find_map(|(site, callee)| {
-      let set = steps
-         .iter()
-         .take_while(|step| step.at < site)
-         .filter(|step| step.writes & (1 << arg0) != 0)
-         .last()?;
-      matches!(set.op, Op::Offset { reg, base, offset } if reg == arg0 && !frame.contains(&base) && offset > 0)
-         .then_some(callee)
-   });
+    // The memcpy and `into_any_element` calls around the push take frame slots or moved registers.
+    // Build 2383 copies the child first, so the push's position among the calls moved.
+    let div_push_any = push_of(ix, &ix.func(div_child_div)?);
+    let str_into_any = string_into_any(ix, div_push_any);
+
+    Ok(Gpui {
+        caller_loc,
+        div_new,
+        div_flex,
+        div_flex_col,
+        div_style_mut,
+        div_child_div,
+        div_child_button: Some(div_child_button),
+        div_into_any,
+        div_push_any,
+        str_into_any,
+        text_block: Some(text_block),
+        switch_new,
+        button_new: Some(button_new),
+        action_row: Some(action_row),
+        alloc_or_oom,
+        switch_label,
+        switch_desc,
+        switch_on_change,
+        button_on_click: Some(button_on_click),
+    })
+}
+
+/// `<SharedString as IntoElement>::into_any_element`, off the callers of `push`.
+fn string_into_any(ix: &Index<'_>, push: Option<usize>) -> Option<usize> {
     let drops_string = |callee: usize| {
         ix.func(callee).is_ok_and(|func| {
             let steps = func.steps();
@@ -560,7 +761,7 @@ fn gpui_from(ix: &Index<'_>, row: &[u8], column: Option<(usize, [usize; 3])>) ->
     // `Div::child::<SharedString>` makes one call, a string-dropping
     // `into_any_element`, before pushing onto the children list. Build 2383 on
     // macOS no longer links it next to `div_child_div`.
-    let mut str_into_any = div_push_any
+    let mut found = push
         .into_iter()
         .flat_map(|push| ix.call_sites(push))
         .filter_map(|site| {
@@ -577,35 +778,12 @@ fn gpui_from(ix: &Index<'_>, row: &[u8], column: Option<(usize, [usize; 3])>) ->
             }
         })
         .collect::<Vec<usize>>();
-    str_into_any.sort_unstable();
-    str_into_any.dedup();
-    let str_into_any = match str_into_any[..] {
+    found.sort_unstable();
+    found.dedup();
+    match found[..] {
         [callee] => Some(callee),
         _ => None,
-    };
-
-    Ok(Gpui {
-        caller_loc,
-        div_new,
-        div_flex,
-        div_flex_col,
-        div_style_mut,
-        div_child_div,
-        div_child_button,
-        div_into_any,
-        div_push_any,
-        str_into_any,
-        text_block,
-        switch_new,
-        switch_into_div,
-        button_new,
-        action_row,
-        alloc_or_oom,
-        switch_label,
-        switch_desc,
-        switch_on_change,
-        button_on_click,
-    })
+    }
 }
 
 const fn pick_addr(op: Op) -> Option<usize> {

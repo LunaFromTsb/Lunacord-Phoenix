@@ -168,6 +168,11 @@ impl Net {
         self.state.sessions.signed_in()
     }
 
+    /// Whether [`Net::rest`] has a session to call as `account`.
+    pub fn has_session(&self, account: Option<u64>) -> bool {
+        self.state.sessions.of(account).is_ok()
+    }
+
     /// A Discord API call as the client's own session of `account` (`None`: the newest).
     pub fn rest(
         &self,

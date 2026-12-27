@@ -775,7 +775,8 @@ fn wrapper_tag(ix: &Index<'_>, abi: Abi, wrapper: usize) -> Found<u32> {
     only(tags, "accessory wrapper context tests")
 }
 
-/// Discord's attachment media renderer. Its thirteenth argument asks for
+/// Discord's attachment media renderer. Its thirteenth argument (the fourteenth
+/// since Canary 2.0.102242) asks for
 /// animated playback, the only route to the animated component that draws the
 /// GIF star; without it every item becomes a plain image.
 fn attachment_renderer(ix: &Index<'_>, animation: usize) -> Found<usize> {
@@ -897,11 +898,21 @@ fn inlined_clickable(ix: &Index<'_>, render: Func<'_>) -> Found<usize> {
 /// The renderer takes seventeen arguments (eighteen on Stable 2.0.101989),
 /// three of them floats: it reads the last from the stack, a byte from the
 /// thirteenth (the playback flag) and tests the `MediaItem`'s optional
-/// animation.
+/// animation. Canary 2.0.102242 passes twenty: a pointer more before the
+/// playback flag and one more near the end.
 fn renderer_abi(ix: &Index<'_>, func: Func<'_>, animation: usize) -> bool {
     let (ints, play) = match ix.isa {
         Isa::X86_64 { win64: true } => (17, 0x68),
         _ => (14, 0x20),
+    };
+    let Some(taken) = locate::stack_arity(ix, &func) else {
+        return false;
+    };
+    // Stable 2.0.101989 takes one more byte argument after the sixteenth.
+    let play = match taken.checked_sub(ints) {
+        Some(0 | 1) => play,
+        Some(3) => play + 8,
+        _ => return false,
     };
     let steps = func.steps();
     let mut reads_play = false;
@@ -917,9 +928,7 @@ fn renderer_abi(ix: &Index<'_>, func: Func<'_>, animation: usize) -> bool {
             reads_play |= at + offset == play && matches!(step.native, Native::X86(Mnemonic::Mov));
         }
     });
-    // Stable 2.0.101989 takes one more byte argument after the sixteenth.
     reads_play
-        && locate::stack_arity(ix, &func).is_some_and(|n| n == ints || n == ints + 1)
         && steps.iter().any(|s| {
             matches!(s.op, Op::CmpMem { offset, size: 8, value: u64::MAX, .. }
             if usize::try_from(offset).ok() == Some(animation))

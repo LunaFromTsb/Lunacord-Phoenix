@@ -47,7 +47,7 @@
 //! | `members.get` | loader → proxy | `id`, `guild` |
 //! | `members.value` | proxy → loader | `id`, `guild`, `members?`, `online?` (MemberCount's counts of a server) |
 //! | `plugins.list` | proxy → loader | `id`, `plugins` ([`PluginInfo`]), `more` (another `plugins.list` with this `id` follows) |
-//! | `pictures.sub` | loader → proxy | `banner` (the picture URL hook's banner detour is in); the proxy keeps this connection and pushes `pictures.push` lines on it until it closes |
+//! | `pictures.sub` | loader → proxy | `banner`, `decoration` (that detour of the picture URL hook is in); the proxy keeps this connection and pushes `pictures.push` lines on it until it closes |
 //! | `pictures.push` | proxy → loader | `reset?`, `banners` (pairs of user id and URL, put), `remove` (user ids that no longer have one); see [`pictures_lines`] |
 //! | `channel.shown` | loader → proxy | `channel` (the one on screen now); the loader keeps the connection open and says each change on it |
 //! | `mic.sub` | loader → proxy | `pid?`; the loader can add sounds to the microphone; the proxy keeps this connection and pushes `mic.push` lines on it |
@@ -258,8 +258,9 @@ pub enum Msg {
     #[serde(rename = "names.value")]
     NamesValue {
         id: u64,
-        /// `lunacord_plugins::names::Fact`s, `quick_switcher_filter::Told`s and
-        /// `better_friend_list::Told`s as JSON, each read on its own: a kind this side does not know is skipped.
+        /// `lunacord_plugins::names::Fact`s and the `Told`s of `quick_switcher_filter`,
+        /// `better_friend_list` and `no_server_emojis` as JSON, each read on its own: a kind this
+        /// side does not know is skipped.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         facts: Vec<Value>,
         /// Another `names.value` of this `id` follows.
@@ -430,15 +431,21 @@ pub enum Msg {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         remove_users: Vec<u64>,
     },
-    /// Subscribe to the banners USRBG gives (#978): on a proxy launch the plugin runs in the
-    /// proxy, and the picture URL hook's banner detour reads the loader's own overrides. `banner`:
-    /// that detour is in, so the proxy's plugin may edit profiles while this connection stays
-    /// open. An older proxy drops the connection (an unknown `type`), and nothing is given.
+    /// Subscribe to the banners USRBG gives (#978) and the decorations Decor gives: on a proxy
+    /// launch the plugins run in the proxy, and the picture URL hook's detours read the loader's
+    /// own overrides. `banner`, `decoration`: that detour is in, so the proxy's plugin may edit
+    /// what the client is given while this connection stays open. An older loader says nothing of
+    /// decorations. An older proxy drops the connection (an unknown `type`), and nothing is given.
     #[serde(rename = "pictures.sub")]
-    PicturesSub { banner: bool },
-    /// A change to the proxy's banner overrides (pushed on a `pictures.sub` connection): `reset`
-    /// first empties what the loader holds from the proxy; `banners` are put, `remove` go. A line
-    /// with nothing in it is a keep-alive.
+    PicturesSub {
+        banner: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        decoration: bool,
+    },
+    /// A change to the proxy's picture overrides (pushed on a `pictures.sub` connection): `reset`
+    /// first empties what the loader holds from the proxy; `banners` (by user) and `decorations`
+    /// (by asset) are put, `remove` and `remove_decorations` go. A line with nothing in it is a
+    /// keep-alive.
     #[serde(rename = "pictures.push")]
     PicturesPush {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -447,6 +454,10 @@ pub enum Msg {
         banners: Vec<(u64, String)>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         remove: Vec<u64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        decorations: Vec<(String, String)>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remove_decorations: Vec<String>,
     },
     /// Subscribe to Translate's per-message translations and known message channel IDs on the
     /// proxy transport: while this connection stays open, the proxy's Translate plugin shows its
@@ -982,38 +993,58 @@ pub fn pictures_lines(reset: bool, banners: &[(u64, String)], remove: &[u64]) ->
         // An id, a URL, quotes, brackets and commas.
         let size = url.len() + 32;
         if !line.is_empty() && used + size > PICTURES_BUDGET {
-            out.push(Msg::PicturesPush {
-                reset: reset && out.is_empty(),
-                banners: std::mem::take(&mut line),
-                remove: Vec::new(),
-            });
+            out.push(banners_push(
+                reset && out.is_empty(),
+                std::mem::take(&mut line),
+                Vec::new(),
+            ));
             used = 0;
         }
         line.push((*user, url.clone()));
         used += size;
     }
     if !line.is_empty() {
-        out.push(Msg::PicturesPush {
-            reset: reset && out.is_empty(),
-            banners: line,
-            remove: Vec::new(),
-        });
+        out.push(banners_push(reset && out.is_empty(), line, Vec::new()));
     }
     for chunk in remove.chunks(GATE_CHUNK) {
-        out.push(Msg::PicturesPush {
-            reset: reset && out.is_empty(),
-            banners: Vec::new(),
-            remove: chunk.to_vec(),
-        });
+        out.push(banners_push(
+            reset && out.is_empty(),
+            Vec::new(),
+            chunk.to_vec(),
+        ));
     }
     if reset && out.is_empty() {
-        out.push(Msg::PicturesPush {
-            reset: true,
-            banners: Vec::new(),
-            remove: Vec::new(),
-        });
+        out.push(banners_push(true, Vec::new(), Vec::new()));
     }
     out
+}
+
+/// A `pictures.push` line about banners only; with nothing in it, a keep-alive.
+pub fn banners_push(reset: bool, banners: Vec<(u64, String)>, remove: Vec<u64>) -> Msg {
+    Msg::PicturesPush {
+        reset,
+        banners,
+        remove,
+        decorations: Vec::new(),
+        remove_decorations: Vec::new(),
+    }
+}
+
+/// The `pictures.push` lines that put `decorations` into the loader's copy and take `remove` out,
+/// each line within [`PICTURES_BUDGET`]. The reset is [`pictures_lines`]'s, which goes first.
+pub fn decoration_lines(decorations: &[(String, String)], remove: &[String]) -> Vec<Msg> {
+    // The longest URL, and room for an asset, which is short.
+    let most = PICTURES_BUDGET / (2048 + 512);
+    let push = |decorations: &[(String, String)], remove: &[String]| Msg::PicturesPush {
+        reset: false,
+        banners: Vec::new(),
+        remove: Vec::new(),
+        decorations: decorations.to_vec(),
+        remove_decorations: remove.to_vec(),
+    };
+    let put = decorations.chunks(most).map(|c| push(c, &[]));
+    put.chain(remove.chunks(most).map(|c| push(&[], c)))
+        .collect()
 }
 
 /// One plugin for the settings tab, its setting labels already in the user's language.
@@ -2331,17 +2362,18 @@ mod tests {
                 }],
             },
             Msg::ChannelShown { channel: 5 },
-            Msg::PicturesSub { banner: true },
+            Msg::PicturesSub {
+                banner: true,
+                decoration: true,
+            },
             Msg::PicturesPush {
                 reset: true,
                 banners: vec![(5, "https://usrbg.example/5?e".into())],
                 remove: vec![6],
+                decorations: vec![("a_cat".into(), "https://decor.example/a_cat.png".into())],
+                remove_decorations: vec!["dog".into()],
             },
-            Msg::PicturesPush {
-                reset: false,
-                banners: Vec::new(),
-                remove: Vec::new(),
-            },
+            banners_push(false, Vec::new(), Vec::new()),
         ]
     }
 
@@ -2350,11 +2382,7 @@ mod tests {
         assert!(pictures_lines(false, &[], &[]).is_empty());
         assert_eq!(
             pictures_lines(true, &[], &[]),
-            vec![Msg::PicturesPush {
-                reset: true,
-                banners: Vec::new(),
-                remove: Vec::new(),
-            }]
+            vec![banners_push(true, Vec::new(), Vec::new())]
         );
         let url = format!("https://usrbg.example/{}", "a".repeat(2000));
         let many: Vec<(u64, String)> = (0..100u64).map(|u| (u, url.clone())).collect();
@@ -2367,6 +2395,7 @@ mod tests {
                 reset,
                 banners,
                 remove,
+                ..
             } = line
             else {
                 panic!("not a push")
@@ -2379,13 +2408,19 @@ mod tests {
         }
         assert_eq!(put, 100);
         let only_remove = pictures_lines(true, &[], &[9]);
+        assert_eq!(only_remove, vec![banners_push(true, Vec::new(), vec![9])]);
+        let worn: Vec<(String, String)> = (0..100).map(|i| (i.to_string(), url.clone())).collect();
+        let lines = decoration_lines(&worn, &["x".into()]);
+        assert!(lines.iter().all(|l| encode_line(l).is_ok()));
+        assert!(lines.len() > 2 && decoration_lines(&[], &[]).is_empty());
+        // A loader from before decorations subscribes to banners alone.
+        let old = br#"{"v":1,"type":"pictures.sub","banner":true}"#;
         assert_eq!(
-            only_remove,
-            vec![Msg::PicturesPush {
-                reset: true,
-                banners: Vec::new(),
-                remove: vec![9],
-            }]
+            decode_line(old).unwrap(),
+            Msg::PicturesSub {
+                banner: true,
+                decoration: false,
+            }
         );
     }
 

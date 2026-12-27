@@ -4,8 +4,8 @@
 //! `lib/stores/UsersDecorationsStore.ts`; GPL-3.0-or-later, Copyright (c) 2023 Vendicated,
 //! FieryFlames and contributors; author FieryFlames). Vencord gives a user Decor's decoration in
 //! the web client's render and patches the URL resolver; here the user objects the client receives
-//! get Decor's `avatar_decoration_data` (`asset`, `sku_id` [`SKU_ID`]) and the picture URL hook
-//! (task 2.3.8, `lunacord-loader` `hooks/cdn.rs`) swaps the URL Phoenix builds for that asset
+//! get Decor's `avatar_decoration_data` (`asset`, `sku_id` [`decoration_sku`]) and the picture URL
+//! hook (task 2.3.8, `lunacord-loader` `hooks/cdn.rs`) swaps the URL Phoenix builds for that asset
 //! for `https://ugc.decor.fieryflames.dev/{asset}.png` through [`PictureOverrides`]. As in
 //! Vencord, a Decor decoration wins over a Discord one.
 //!
@@ -17,15 +17,19 @@
 //! you open again at once. That server learns those user ids and your IP address; the pictures
 //! are loaded by the client from `ugc.decor.fieryflames.dev`. Off by default.
 //!
+//! Your own decoration is the exception to what follows: your user comes with `READY` only, before
+//! Decor has answered, so once it has the client is told of your user again (`Decor::show_own`).
+//!
 //! What is learnt shows the next time the user's data arrives (the next message, the next time
 //! the profile is opened), since the answer that made Lunacord ask has already gone on. After a
 //! failed request the batch goes back to the front of the queue and the next try waits
 //! [`RETRY_MS`], doubled for each failure in a row up to the cooldown.
 //!
-//! Nobody is asked about and no user object is changed unless the hook's decoration detour runs
-//! in this process ([`PictureOverrides::hooked`] for [`Picture::Decoration`], an in-process launch
-//! on Phoenix whose build has the decoration builder): anywhere else nothing could show, and the
-//! client would load Decor's asset from the Discord CDN as a broken picture. Only the decoration
+//! Nobody is asked about and no user object is changed unless the hook's decoration detour reads
+//! these overrides ([`PictureOverrides::hooked`] for [`Picture::Decoration`]: in this process, or
+//! in a loader that has subscribed to them, on a build that has the decoration builder): anywhere
+//! else nothing could show, and the client would load Decor's asset from the Discord CDN as a
+//! broken picture. Only the decoration
 //! overrides this plugin set are changed, and each goes once no remembered user wears it; one
 //! named by hand in `[plugins.picture_hook]` is left alone.
 //!
@@ -37,7 +41,7 @@
 
 use crate::bounded::Bounded;
 use crate::late::Alarm;
-use crate::picture_overrides::{Picture, PictureOverrides, shared_pictures};
+use crate::picture_overrides::{Picture, PictureOverrides, decoration_sku, shared_pictures};
 use crate::state::{Shared, dispatch_data_mut};
 use lunacord_core::{
     Event, EventKind, Host, HostResponse, Manifest, Plugin, TIMER_EVENT, Val, Verdict,
@@ -52,8 +56,6 @@ const HOST: &str = "decor.fieryflames.dev";
 pub const API_URL: &str = "https://decor.fieryflames.dev/api";
 /// Vencord's `CDN_URL`.
 pub const CDN_URL: &str = "https://ugc.decor.fieryflames.dev";
-/// Vencord's `SKU_ID`: "decor" in ASCII numbers; only Decor decorations carry it.
-pub const SKU_ID: &str = "100101099111114";
 /// Vencord's `DECORATION_FETCH_COOLDOWN`: four hours.
 pub const COOLDOWN_MS: u64 = 4 * 60 * 60 * 1000;
 /// How long the first unknown user waits for others before a batch is asked.
@@ -69,6 +71,11 @@ const QUEUE: usize = 2_000;
 /// The longest asset taken from Decor.
 const MAX_ASSET: usize = 128;
 const TAG: &str = "fetch";
+/// The timer that shows your own decoration once Decor has answered, and when it looks first.
+const OWN_TAG: &str = "own";
+const OWN_MS: u64 = 3000;
+/// How often it looks again that soon: a loader may subscribe after `READY`.
+const OWN_TRIES: u32 = 10;
 
 /// The dispatches whose user objects get a decoration.
 const DISPATCHES: &[&str] = &[
@@ -118,6 +125,10 @@ struct State {
     /// The decoration overrides this plugin set, with the remembered users wearing each; any
     /// other override is someone else's and never touched.
     ours: HashMap<String, usize>,
+    /// The signed-in users, as Discord last sent them.
+    me: HashMap<u64, Val>,
+    /// How often [`OWN_TAG`] found no answer since `READY`.
+    own_tries: u32,
 }
 
 impl Default for State {
@@ -129,6 +140,8 @@ impl Default for State {
             pending: Alarm::default(),
             failures: 0,
             ours: HashMap::new(),
+            me: HashMap::new(),
+            own_tries: 0,
         }
     }
 }
@@ -309,6 +322,61 @@ impl Decor {
         }
     }
 
+    /// Keeps the signed-in user of a `READY` or `USER_UPDATE` before it is decorated.
+    fn note_me(&self, name: &str, data: &Val, me: Option<u64>) {
+        let user = match name {
+            "READY" => data.get("user"),
+            "USER_UPDATE" => Some(data),
+            _ => None,
+        };
+        if let Some(user) = user
+            && let Some(id) = user_id(user).filter(|id| Some(*id) == me)
+        {
+            self.state.lock().me.insert(id, user.clone());
+        }
+    }
+
+    /// Tells the client of its own user again, with the decoration now known.
+    fn show_own(&self, host: &mut dyn Host) {
+        let me = host.self_id();
+        let user = me.and_then(|me| self.state.lock().me.get(&me).cloned());
+        if let Some(mut user) = user {
+            self.decorate(&mut user, None);
+            let mut frame = Val::map();
+            frame.set("op", Val::Int(0));
+            frame.set("t", Val::Str("USER_UPDATE".into()));
+            frame.set("d", user);
+            host.emit_dispatch(frame);
+        }
+    }
+
+    /// [`OWN_TAG`]: shows your decoration, or looks again later while Decor has not answered.
+    fn own_due(&self, host: &mut dyn Host) {
+        let Some(me) = host.self_id() else { return };
+        let hooked = self.pictures.hooked(Picture::Decoration);
+        let (worn, tries) = {
+            let mut st = self.state.lock();
+            if hooked {
+                self.want(&mut st, me, false);
+            }
+            // Nothing is known until Decor has answered.
+            let worn = st.users.get(&me).map(|k| k.asset.is_some());
+            st.own_tries += u32::from(worn.is_none());
+            (worn, st.own_tries)
+        };
+        match worn {
+            Some(true) => self.show_own(host),
+            Some(false) => {}
+            None if tries <= OWN_TRIES => {
+                let _ = host.schedule_as_event(OWN_MS, OWN_TAG);
+            }
+            None if hooked => {
+                let _ = host.schedule_as_event(RETRY_MS, OWN_TAG);
+            }
+            None => {}
+        }
+    }
+
     /// Puts `user` in the queue unless it was asked about within the cooldown (`force`: anyway).
     fn want(&self, st: &mut State, user: u64, force: bool) {
         let now = (self.clock)();
@@ -417,8 +485,9 @@ impl Decor {
                 return;
             }
             let mut data = Val::map();
+            let sku = decoration_sku(&asset);
             data.set("asset", Val::Str(asset));
-            data.set("sku_id", Val::Str(SKU_ID.into()));
+            data.set("sku_id", Val::Str(sku.to_string()));
             data.set("expires_at", Val::Null);
             user.set("avatar_decoration_data", data);
             changed = true;
@@ -460,15 +529,24 @@ impl Plugin for Decor {
                 let tag = payload
                     .str_at(&["d", "tag"])
                     .or_else(|| payload.str_at(&["tag"]));
-                if tag == Some(TAG) {
-                    self.fetch(host);
+                match tag {
+                    Some(TAG) => self.fetch(host),
+                    Some(OWN_TAG) => self.own_due(host),
+                    _ => {}
                 }
                 false
             }
             Event::Dispatch { name, payload, .. } if DISPATCHES.contains(&name) => {
                 // Vencord's CONNECTION_OPEN: the signed-in user, asked about again.
                 let me = (name == "READY").then(|| host.self_id()).flatten();
-                self.decorate(dispatch_data_mut(payload), me)
+                let data = dispatch_data_mut(payload);
+                self.note_me(name, data, host.self_id());
+                let changed = self.decorate(data, me);
+                if me.is_some() {
+                    self.state.lock().own_tries = 0;
+                    let _ = host.schedule_as_event(OWN_MS, OWN_TAG);
+                }
+                changed
             }
             Event::RestResponse {
                 method,
@@ -582,7 +660,10 @@ mod tests {
         assert_eq!(v, Verdict::Pass);
         let (v, _) = dispatch(&mut s, "MESSAGE_CREATE", MSG);
         assert_eq!(v, Verdict::Pass, "nothing is known yet");
-        assert_eq!(s.h.scheduled, vec![(DELAY_MS, TAG.to_string())]);
+        assert_eq!(
+            s.h.scheduled,
+            vec![(OWN_MS, OWN_TAG.to_string()), (DELAY_MS, TAG.to_string())]
+        );
         answer(
             &mut s,
             &[1, 2, 3],
@@ -603,14 +684,63 @@ mod tests {
         );
         assert_eq!(
             f.str_at(&["d", "author", "avatar_decoration_data", "sku_id"]),
-            Some(SKU_ID)
+            Some(decoration_sku("a_dec2").to_string().as_str())
         );
         assert_eq!(
             f.at(&["d", "mentions"]).unwrap().as_list()[0].get("avatar_decoration_data"),
             None
         );
         // Nothing new to ask about within the cooldown.
-        assert_eq!(s.h.scheduled.len(), 1);
+        assert_eq!(s.h.scheduled.len(), 2);
+    }
+
+    fn own_timer(s: &mut Setup) {
+        s.p.on_event(
+            &mut s.h,
+            Event::Dispatch {
+                name: TIMER_EVENT,
+                payload: &mut Rec::timer_frame(OWN_TAG),
+                extra: &mut Vec::new(),
+            },
+        );
+    }
+
+    #[test]
+    fn your_own_decoration_is_shown_once_decor_has_answered() {
+        let mut s = setup(true);
+        dispatch(&mut s, "READY", r#"{"user":{"id":"1","username":"me"}}"#);
+        own_timer(&mut s);
+        assert!(s.h.dispatched.is_empty(), "no answer yet: later");
+        assert_eq!(s.h.scheduled.last().unwrap().1, OWN_TAG);
+        answer(&mut s, &[1], r#"{"1":"mine"}"#);
+        timer(&mut s);
+        own_timer(&mut s);
+        let shown = s.h.dispatched.last().unwrap();
+        assert_eq!(shown.str_at(&["t"]), Some("USER_UPDATE"));
+        assert_eq!(shown.str_at(&["d", "username"]), Some("me"));
+        assert_eq!(
+            shown.str_at(&["d", "avatar_decoration_data", "asset"]),
+            Some("mine")
+        );
+    }
+
+    #[test]
+    fn a_loader_that_subscribes_after_ready_still_shows_your_own() {
+        let mut s = setup(false);
+        dispatch(&mut s, "READY", r#"{"user":{"id":"1","username":"me"}}"#);
+        own_timer(&mut s);
+        assert!(s.h.fetch_calls.is_empty() && s.p.state.lock().queue.is_empty());
+        let _held = s.pictures.hook_remotely(Picture::Decoration);
+        own_timer(&mut s);
+        answer(&mut s, &[1], r#"{"1":"mine"}"#);
+        timer(&mut s);
+        own_timer(&mut s);
+        assert_eq!(s.h.dispatched.len(), 1);
+        // Without a detour it gives up.
+        let mut s = setup(false);
+        dispatch(&mut s, "READY", r#"{"user":{"id":"1","username":"me"}}"#);
+        (0..OWN_TRIES + 5).for_each(|_| own_timer(&mut s));
+        assert_eq!(s.h.scheduled.len(), OWN_TRIES as usize + 1);
     }
 
     #[test]
@@ -658,7 +788,8 @@ mod tests {
             f.str_at(&["d", "author", "avatar_decoration_data", "asset"])
                 .is_none()
         );
-        assert!(s.h.scheduled.is_empty());
+        // Only the look whether a loader has subscribed since.
+        assert_eq!(s.h.scheduled, [(OWN_MS, OWN_TAG.to_string())]);
         assert!(s.h.fetch_calls.is_empty());
         assert!(s.p.state.lock().queue.is_empty());
     }

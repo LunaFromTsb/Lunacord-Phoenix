@@ -14,7 +14,6 @@ use crate::hooks::element::{
     intern,
 };
 use crate::hooks::style::{Direction, Edges, Hsla, Justify, Length, Style};
-use crate::ui::kit::ICON_BUTTON;
 
 /// What is shown over the element.
 #[derive(Clone, Copy, Debug)]
@@ -87,9 +86,13 @@ pub struct Tip<'a> {
     pub width: f32,
     /// Where it sits, from the control's top edge (negative: above it).
     pub top: f32,
+    /// The control's side: it is a square.
+    pub side: f32,
+    /// Left of the control instead of centred over it (the title bar cuts off what is outside).
+    pub beside: bool,
 }
 
-/// `element`, a control [`ICON_BUTTON`] px square, with `tip` over it while the pointer is on
+/// `element`, a square control ([`Tip::side`]), with `tip` over it while the pointer is on
 /// it; as it was where that cannot be done. The tip takes no room, so nothing around moves.
 ///
 /// # Safety
@@ -122,8 +125,11 @@ pub unsafe fn tipped(
         children: &text,
         at: Placement {
             top: tip.top,
-            // Centred over the control.
-            right: (ICON_BUTTON - tip.width) / 2.0,
+            right: if tip.beside {
+                tip.side + 4.0
+            } else {
+                (tip.side - tip.width) / 2.0
+            },
             from_bottom: false,
             from_left: false,
         },
@@ -138,8 +144,8 @@ pub unsafe fn tipped(
     let inner = [Child::Ready(words)];
     let block = Block {
         style: Style {
-            width: Some(Length::Px(ICON_BUTTON)),
-            height: Some(Length::Px(ICON_BUTTON)),
+            width: Some(Length::Px(tip.side)),
+            height: Some(Length::Px(tip.side)),
             ..Style::default()
         },
         children: &inner,

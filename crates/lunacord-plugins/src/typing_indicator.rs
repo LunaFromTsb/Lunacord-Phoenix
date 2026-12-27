@@ -109,8 +109,9 @@ struct State {
     /// server (0: DMs) -> its muted channels, each with the end of a mute for a time (Unix
     /// seconds): Discord goes on calling such a channel muted after that.
     muted: HashMap<u64, HashMap<u64, Option<i64>>>,
-    blocked: HashSet<u64>,
-    ignored: HashSet<u64>,
+    /// (account, user): each `READY` brings its account's list anew.
+    blocked: HashSet<(Option<u64>, u64)>,
+    ignored: HashSet<(Option<u64>, u64)>,
 }
 
 impl Default for State {
@@ -161,21 +162,21 @@ impl State {
         self.muted.insert(guild, muted);
     }
 
-    fn learn_relationship(&mut self, r: &Val) {
+    fn learn_relationship(&mut self, r: &Val, me: Option<u64>) {
         let Some(id) = r.id_at(&["id"]).or_else(|| r.id_at(&["user_id"])) else {
             return;
         };
         if let Some(kind) = r.id_at(&["type"]) {
             if kind == BLOCKED {
-                self.blocked.insert(id);
+                self.blocked.insert((me, id));
             } else {
-                self.blocked.remove(&id);
+                self.blocked.remove(&(me, id));
             }
         }
         if r.at(&["user_ignored"]).and_then(Val::as_bool) == Some(true) {
-            self.ignored.insert(id);
+            self.ignored.insert((me, id));
         } else {
-            self.ignored.remove(&id);
+            self.ignored.remove(&(me, id));
         }
         self.learn_avatar(r.at(&["user"]));
     }
@@ -194,14 +195,16 @@ impl State {
         {
             return None;
         }
+        let has =
+            |set: &HashSet<(Option<u64>, u64)>, user: u64| set.iter().any(|(_, u)| *u == user);
         let mut typers: Vec<(Instant, u64)> = self
             .typing
             .iter()
             .filter(|((ch, user), t)| {
                 *ch == channel
                     && now.duration_since(**t) < TTL
-                    && (options.blocked || !self.blocked.contains(user))
-                    && (options.ignored || !self.ignored.contains(user))
+                    && (options.blocked || !has(&self.blocked, *user))
+                    && (options.ignored || !has(&self.ignored, *user))
             })
             .map(|((_, user), t)| (*t, *user))
             .collect();
@@ -240,19 +243,21 @@ impl State {
                 for entry in list(settings) {
                     self.learn_muted(&entry);
                 }
+                self.blocked.retain(|(account, _)| *account != me);
+                self.ignored.retain(|(account, _)| *account != me);
                 for r in list(d.get("relationships")) {
-                    self.learn_relationship(&r);
+                    self.learn_relationship(&r, me);
                 }
                 for u in list(d.get("users")) {
                     self.learn_avatar(Some(&u));
                 }
             }
             "USER_GUILD_SETTINGS_UPDATE" => self.learn_muted(d),
-            "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => self.learn_relationship(d),
+            "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => self.learn_relationship(d, me),
             "RELATIONSHIP_REMOVE" => {
                 if let Some(id) = d.id_at(&["id"]) {
-                    self.blocked.remove(&id);
-                    self.ignored.remove(&id);
+                    self.blocked.remove(&(me, id));
+                    self.ignored.remove(&(me, id));
                 }
             }
             "TYPING_START" => {
@@ -594,6 +599,27 @@ mod tests {
     }
 
     #[test]
+    fn a_new_ready_forgets_who_was_unblocked_meanwhile() {
+        let now = Instant::now();
+        let mut st = State::default();
+        let blocks = r#"{"relationships":[{"id":"5","type":2,"user_ignored":true}]}"#;
+        st.observe("READY", &j(blocks), Some(1), now);
+        st.observe(
+            "TYPING_START",
+            &j(r#"{"channel_id":"20","user_id":"5"}"#),
+            Some(1),
+            now,
+        );
+        assert!(st.indicator(20, None, now).is_none());
+        // Another account's list says nothing about this one's.
+        let none = j(r#"{"relationships":[]}"#);
+        st.observe("READY", &none, Some(2), now);
+        assert!(st.indicator(20, None, now).is_none());
+        st.observe("READY", &none, Some(1), now);
+        assert!(st.indicator(20, None, now).is_some());
+    }
+
+    #[test]
     fn muted_channels_and_blocked_or_ignored_users_are_left_out_unless_asked() {
         let t0 = Instant::now();
         let ready = r#"{"user_guild_settings":{"entries":[{"guild_id":"10",
@@ -617,7 +643,7 @@ mod tests {
             st.options.ignored = true;
             assert!(st.indicator(20, None, t0).is_some());
             st.options = Options::default();
-            st.observe("RELATIONSHIP_REMOVE", &j(r#"{"id":"5"}"#), None, t0);
+            st.observe("RELATIONSHIP_REMOVE", &j(r#"{"id":"5"}"#), Some(1), t0);
             assert!(st.indicator(20, None, t0).is_some());
         }
     }

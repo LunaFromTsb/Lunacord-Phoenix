@@ -17,7 +17,7 @@ use lunacord_installer::shortcut::Target;
 use lunacord_installer::uninstall::UninstallReport;
 use lunacord_proxy::config::Config;
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -412,16 +412,10 @@ impl App {
         }
     }
 
-    /// The real check that a staged plugin's code loads, with one WASM runtime for the window.
-    pub fn verify(dir: &Path) -> Result<(), String> {
-        use lunacord_plugin_runtime::package::PackagePlugin;
-        use lunacord_plugin_runtime::wasm::WasmRuntime;
-        use std::sync::{Arc, OnceLock};
-        static RT: OnceLock<Result<Arc<WasmRuntime>, String>> = OnceLock::new();
-        let rt = RT
-            .get_or_init(|| WasmRuntime::new().map_err(|e| e.to_string()))
-            .clone()?;
-        PackagePlugin::load(&rt, dir).map(|_| ())
+    /// The check that a staged plugin's code loads. No word about the first `.js` one: while a job
+    /// runs the tab says so itself.
+    pub fn verifier(store: &packages::Store) -> Box<packages::Verify> {
+        Box::new(store.verifier(|| {}))
     }
 
     /// Stage a package from a dropped or picked path, then show the confirm dialog.
@@ -429,7 +423,11 @@ impl App {
         self.plugin_busy = true;
         let store = self.store.clone();
         self.backend.plugin_job("stage", move || {
-            packages::Msg::Staged(store.stage_path(&path, &App::verify).map(Box::new))
+            packages::Msg::Staged(
+                store
+                    .stage_path(&path, &*App::verifier(&store))
+                    .map(Box::new),
+            )
         });
     }
 
@@ -439,7 +437,7 @@ impl App {
         self.backend.plugin_job("download", move || {
             packages::Msg::Staged(
                 packages::download(&url)
-                    .and_then(|b| store.stage_zip(&b, &App::verify))
+                    .and_then(|b| store.stage_download(&url, &b, &*App::verifier(&store)))
                     .map(Box::new),
             )
         });

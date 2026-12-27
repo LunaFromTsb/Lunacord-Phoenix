@@ -1199,7 +1199,10 @@ impl Host {
     fn install(&self) {
         let tr = self.strings();
         let title = tr.t("phoenix-settings-install-pick");
-        let kind = ("Lunacord Phoenix package", "*.zip;plugin.toml;plugin.wasm");
+        let kind = (
+            "Lunacord Phoenix package",
+            "*.zip;*.js;plugin.toml;plugin.wasm",
+        );
         let Some(path) = file_dialog::open(&title, kind) else {
             return;
         };
@@ -1210,7 +1213,14 @@ impl Host {
             (self.log)(&format!("settings page: package not installed ({why})"));
             dialogs::tell(&tr.t("phoenix-settings-install-failed"), &why);
         };
-        let candidate = match packages::stage(&store, &path) {
+        // The dialogs are the system's own and wait for an answer, so this is a toast.
+        let checking = tr.t("plugin-check-first-js");
+        let first_js = move || {
+            let overlay = crate::hooks::overlay::shared();
+            let mut overlay = overlay.lock().unwrap_or_else(PoisonError::into_inner);
+            overlay.toast("Lunacord Phoenix", &checking);
+        };
+        let candidate = match packages::stage(&store, &path, first_js) {
             Ok(c) => c,
             Err(e) => return failed(&e),
         };

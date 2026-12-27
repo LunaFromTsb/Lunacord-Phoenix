@@ -3,7 +3,8 @@
 //! No Vencord original in its official list; Lunacord's own plugin, written for 2.4.23. While it
 //! is armed, `POST /channels/{id}/messages` is changed on its way to Discord:
 //! - `content` is wrapped in `||…||`, unless it is empty, already has a `||` spoiler, or would
-//!   pass Discord's 2000 characters (then it is sent as it is, and a notification says so);
+//!   pass Discord's limit, 2000 characters or 4000 with Nitro (then it is sent as it is, and a
+//!   notification says so);
 //! - every `attachments[]` entry gets the `SPOILER_` prefix on its `filename`, which is how
 //!   Discord marks a spoilered file. It runs after AnonymiseFileNames, so both can be on.
 //!
@@ -21,7 +22,9 @@
 //! The chat bar button (2.3.15, entry [`BUTTON`] in `MenuKind::ChatBar`) flips the same flag; the
 //! loader draws it accent while it is on ([`shared_armed`]).
 
+use crate::character_counter::{Tiers, count, limit_for, real_tier};
 use crate::commands::{Args, CommandOption, Subcommand};
+use crate::state::dispatch_data;
 use lunacord_core::{
     Event, EventKind, Host, Manifest, MenuEntry, MenuKind, Plugin, UiEvent, Val, Verdict,
 };
@@ -29,8 +32,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 const PLUGIN_ID: &str = "spoiler_mode";
-/// Discord's message length.
-const LIMIT: usize = 2000;
 const PREFIX: &str = "SPOILER_";
 
 /// The chat bar button's entry id.
@@ -46,6 +47,8 @@ pub fn shared_armed() -> Arc<AtomicBool> {
 pub struct SpoilerMode {
     manifest: Manifest,
     armed: Arc<AtomicBool>,
+    /// Each account's Nitro, for the length of its messages.
+    tiers: Tiers,
 }
 
 impl SpoilerMode {
@@ -73,6 +76,7 @@ impl SpoilerMode {
                 m
             },
             armed,
+            tiers: Tiers::default(),
         }
     }
 
@@ -105,10 +109,10 @@ enum Text {
 }
 
 /// `split`: SplitLargeMessages is on and cuts a text that gets too long, a spoiler per message.
-fn wrap(text: &str, split: bool) -> Text {
+fn wrap(text: &str, limit: usize, split: bool) -> Text {
     if text.trim().is_empty() || text.contains("||") {
         Text::Kept
-    } else if !split && text.chars().count() + 4 > LIMIT {
+    } else if !split && count(text) + 4 > limit {
         Text::TooLong
     } else {
         Text::Wrapped(format!("||{text}||"))
@@ -116,11 +120,11 @@ fn wrap(text: &str, split: bool) -> Text {
 }
 
 /// Wraps the message; `true` when anything changed.
-fn spoilerize(host: &mut dyn Host, body: &mut Val) -> bool {
+fn spoilerize(host: &mut dyn Host, body: &mut Val, limit: usize) -> bool {
     let mut changed = false;
     if let Some(text) = body.str_at(&["content"]) {
         let split = host.plugin_enabled(crate::split_large_messages::PLUGIN_ID) == Some(true);
-        match wrap(text, split) {
+        match wrap(text, limit, split) {
             Text::Wrapped(w) => {
                 body.set("content", Val::Str(w));
                 changed = true;
@@ -156,8 +160,13 @@ impl Plugin for SpoilerMode {
         match event {
             EventKind::RestRequest { method, route } => is_send(method, route),
             EventKind::Ui { name } => *name == "chat_bar_action",
+            EventKind::Dispatch { name } => matches!(*name, "READY" | "USER_UPDATE"),
             _ => false,
         }
+    }
+
+    fn wants_gateway(&self) -> bool {
+        true
     }
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
@@ -166,6 +175,9 @@ impl Plugin for SpoilerMode {
                 self.armed.fetch_xor(true, Ordering::Relaxed);
             }
             return Verdict::Pass;
+        }
+        if let Event::Dispatch { name, payload, .. } = &event {
+            self.tiers.observe(host, name, dispatch_data(payload));
         }
         let Event::RestRequest {
             method,
@@ -179,7 +191,8 @@ impl Plugin for SpoilerMode {
         if !is_send(method, route) || !(always || self.armed.load(Ordering::Relaxed)) {
             return Verdict::Pass;
         }
-        if spoilerize(host, body) {
+        let tier = host.self_id().and_then(|me| real_tier(&self.tiers, me));
+        if spoilerize(host, body, limit_for(tier)) {
             Verdict::Changed
         } else {
             Verdict::Pass
@@ -251,16 +264,25 @@ mod tests {
 
     #[test]
     fn wrap_rules() {
-        assert_eq!(wrap("hi", false), Text::Wrapped("||hi||".into()));
-        assert_eq!(wrap("  ", false), Text::Kept);
-        assert_eq!(wrap("a ||b|| c", false), Text::Kept);
+        assert_eq!(wrap("hi", 2000, false), Text::Wrapped("||hi||".into()));
+        assert_eq!(wrap("  ", 2000, false), Text::Kept);
+        assert_eq!(wrap("a ||b|| c", 2000, false), Text::Kept);
         assert_eq!(
-            wrap(&"ы".repeat(1996), false),
+            wrap(&"ы".repeat(1996), 2000, false),
             Text::Wrapped(format!("||{}||", "ы".repeat(1996)))
         );
         let long = "x".repeat(1997);
-        assert_eq!(wrap(&long, false), Text::TooLong);
-        assert_eq!(wrap(&long, true), Text::Wrapped(format!("||{long}||")));
+        assert_eq!(wrap(&long, 2000, false), Text::TooLong);
+        assert_eq!(
+            wrap(&long, 2000, true),
+            Text::Wrapped(format!("||{long}||"))
+        );
+        assert_eq!(
+            wrap(&long, 4000, false),
+            Text::Wrapped(format!("||{long}||"))
+        );
+        // Discord counts an emoji as two.
+        assert_eq!(wrap(&"😀".repeat(999), 2000, false), Text::TooLong);
     }
 
     #[test]
@@ -303,6 +325,23 @@ mod tests {
         let mut body = j(r#"{"content":"ok"}"#);
         chain.rest_request(&mut h, "POST", "/channels/9/messages", Some(&mut body));
         assert_eq!(body.str_at(&["content"]), Some("||ok||"));
+    }
+
+    #[test]
+    fn nitro_has_room_for_a_longer_spoiler() {
+        let chain = Chain::new(vec![Box::new(SpoilerMode::new())]);
+        let mut h = Rec {
+            self_id: Some(7),
+            ..Rec::default().with("always", Val::Bool(true))
+        };
+        let mut ready = j(r#"{"op":0,"t":"READY","d":{"user":{"id":"7","premium_type":2}}}"#);
+        chain.dispatch(&mut h, "READY", &mut ready, &mut Vec::new());
+        let text = "x".repeat(3000);
+        let mut body = j(&format!(r#"{{"content":"{text}"}}"#));
+        let out = chain.rest_request(&mut h, "POST", "/channels/9/messages", Some(&mut body));
+        assert_eq!(out, Outcome::Changed);
+        assert_eq!(body.str_at(&["content"]), Some(&*format!("||{text}||")));
+        assert!(h.notes.is_empty());
     }
 
     /// Follow-up of PR #295 (ruling 2026-12-05): `enabled = true` (the plugin's own on-switch,

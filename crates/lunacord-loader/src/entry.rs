@@ -528,6 +528,7 @@ fn analyze(log: &Logger) -> Option<Report> {
             patched |= install_avatar_zoom(log, sigs, text, &v);
             patched |= install_picture_hook(log, sigs, text, &v);
             patched |= install_attachment_size(log, sigs, text, &v);
+            patched |= install_badge_play(log);
         }
         patched |= install_view_wraps(log, sigs, text, &v);
         if patches {
@@ -570,7 +571,10 @@ fn analyze(log: &Logger) -> Option<Report> {
         crate::hooks::element_rules::start(log, base, image_len() as usize);
         crate::hooks::icon_pack::start(log, base);
         #[cfg(target_arch = "x86_64")]
-        crate::hooks::server_row::report(log);
+        {
+            crate::hooks::server_row::report(log);
+            crate::hooks::folder_column::report(log);
+        }
     } else {
         log.log("Electron client: the in-process network hooks do not apply");
     }
@@ -2183,15 +2187,9 @@ fn install_no_server_emojis(log: &Logger) -> bool {
                 .and_then(|(_, value)| value.as_str())
         }));
         match shown {
-            Shown::OnlyUnicode => {}
+            Shown::OnlyUnicode | Shown::CurrentServer => {}
             Shown::All => {
                 log.log(&format!("{id}: off (shownEmojis = all keeps every emoji)"));
-                return false;
-            }
-            Shown::CurrentServer => {
-                log.log(&format!(
-                    "{id}: off (shownEmojis = currentServer is not supported: an emoji match carries no server)"
-                ));
                 return false;
             }
         }
@@ -2221,9 +2219,8 @@ fn install_no_server_emojis(log: &Logger) -> bool {
             // SAFETY: the target is the unique match of its locator in this image, the `:` collect
             // step under the autocomplete builder, and the offsets come from its own loop and the
             // emoji id helper its converter calls.
-            Ok(mut set) => {
-                set.install_new(|set| unsafe { hook::prepare(set, base + found.collect, at) })
-            }
+            Ok(mut set) => set
+                .install_new(|set| unsafe { hook::prepare(set, base + found.collect, at, shown) }),
             Err(_) => {
                 log.log(&format!("{id}: off (hook set poisoned)"));
                 return false;
@@ -2231,8 +2228,12 @@ fn install_no_server_emojis(log: &Logger) -> bool {
         };
         match installed {
             Ok(()) => {
+                let kept = match shown {
+                    Shown::CurrentServer => " but the current server's",
+                    _ => "",
+                };
                 log.log(&format!(
-                    "{id}: server emoji are left out of the emoji autocomplete"
+                    "{id}: server emoji{kept} are left out of the emoji autocomplete"
                 ));
                 true
             }
@@ -2629,12 +2630,13 @@ fn install_sounds(log: &Logger) -> bool {
     }
 }
 
-/// CollapsibleUI, if the user switched it on, from the structural `sidebar_widths` target: the
-/// detours on what Discord sizes the server and channel lists with. Returns whether they are in.
+/// CollapsibleUI and BetterFolders, if the user switched one on, from the structural
+/// `sidebar_widths` target: the detours on what Discord sizes the server and channel lists with.
+/// Returns whether they are in.
 fn install_sidebar_widths(log: &Logger) -> bool {
     #[cfg(all(windows, target_arch = "x86_64"))]
     {
-        use crate::hooks::collapsible_ui;
+        use crate::hooks::sidebar_widths;
         use lunacord_transport::config::{Config, Paths};
         let Ok(config) = Config::load(&Paths::resolve().config) else {
             return false;
@@ -2643,26 +2645,24 @@ fn install_sidebar_widths(log: &Logger) -> bool {
         // process.
         let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
         let Ok(mut set) = crate::hook::global().lock() else {
-            log.log("collapsible_ui: the lists cannot be hidden (hook set poisoned)");
+            log.log("sidebar widths: cannot be changed (hook set poisoned)");
             return false;
         };
         let before = set.len();
         // SAFETY: the structural locators ran on the host exe's image, which is at `base`.
         let Some(on) =
-            (unsafe { collapsible_ui::prepare_configured(log, &mut set, base, &config) })
+            (unsafe { sidebar_widths::prepare_configured(log, &mut set, base, &config) })
         else {
             return false;
         };
         match set.install_since(before) {
             Ok(()) => {
-                collapsible_ui::widths_installed();
+                sidebar_widths::installed();
                 log.log(&on);
                 true
             }
             Err(e) => {
-                log.log(&format!(
-                    "collapsible_ui: the server and channel lists cannot be hidden ({e})"
-                ));
+                log.log(&format!("sidebar widths: cannot be changed ({e})"));
                 false
             }
         }
@@ -4233,13 +4233,20 @@ fn install_picture_hook(
                 // data for a picture nobody swaps.
                 if swap {
                     cdn::mark_hooked(&model, &on);
-                    // On a proxy launch USRBG runs in the proxy: its banners come over the pipe
-                    // (#978). The proxy also learns this way that EditUsers' banners can be shown.
-                    if on.contains(&cdn::Builder::UserBanner)
-                        && (cfg.is_enabled("usrbg") || cfg.is_enabled(cdn::EDIT_USERS))
-                        && crate::worker::in_process().is_none()
-                    {
-                        crate::hooks::picture_feed::start(&|l: &str| log.log(l));
+                    // On a proxy launch USRBG and Decor run in the proxy: their pictures come over
+                    // the pipe (#978). The proxy also learns this way that EditUsers' banners can
+                    // be shown.
+                    let banner = on.contains(&cdn::Builder::UserBanner)
+                        && (cfg.is_enabled("usrbg") || cfg.is_enabled(cdn::EDIT_USERS));
+                    // Both: 2.0.x asks by product number, and Decor's stand-in one would show a
+                    // broken picture where nobody swaps it.
+                    let decoration = on.contains(&cdn::Builder::Decoration)
+                        && on.contains(&cdn::Builder::Product)
+                        && cfg.is_enabled("decor");
+                    if (banner || decoration) && crate::worker::in_process().is_none() {
+                        crate::hooks::picture_feed::start(banner, decoration, &|l: &str| {
+                            log.log(l)
+                        });
                     }
                 }
                 true
@@ -4342,6 +4349,75 @@ fn install_attachment_size(
     #[cfg(not(target_arch = "x86_64"))]
     {
         let _ = (log, sigs, text, v);
+        false
+    }
+}
+
+/// GlobalBadges' animated pictures, if the plugin and its `otherMods` are on: Lunacord Phoenix's own badges
+/// stand still. Returns whether they play.
+fn install_badge_play(log: &Logger) -> bool {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        use crate::hooks::badge_play;
+        use lunacord_plugins::global_badges::PLUGIN_ID as ID;
+        use lunacord_transport::config::{Config, Paths, same_setting};
+        let paths = Paths::resolve();
+        let others = |cfg: &Config| {
+            cfg.plugins.get(ID).is_some_and(|table| {
+                let mut set = table.iter();
+                set.any(|(key, v)| same_setting(key, "otherMods") && v.as_bool() == Some(true))
+            })
+        };
+        // An unreadable config is already reported by the patches before this one.
+        if !paths.config.is_file()
+            || !Config::load(&paths.config).is_ok_and(|cfg| cfg.is_enabled(ID) && others(&cfg))
+        {
+            return false;
+        }
+        let found = match crate::structural::layouts().map(|l| &l.media_picture) {
+            Some(Ok(found)) => *found,
+            Some(Err(e)) => {
+                log.log(&format!("{ID}: animated badges stand still ({e})"));
+                return false;
+            }
+            None => {
+                log.log(&format!(
+                    "{ID}: animated badges stand still (no structural locators on this build)"
+                ));
+                return false;
+            }
+        };
+        // SAFETY: a null module name returns the host exe's base, mapped for the life of the
+        // process.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        let hook_log: crate::hooks::guard::LogFn =
+            std::sync::Arc::new(|l: &str| Logger::from_env().log(l));
+        let installed = match crate::hook::global().lock() {
+            // SAFETY: the layout is the unique match of its locator in this image.
+            Ok(mut set) => {
+                set.install_new(|set| unsafe { badge_play::prepare(set, base, found, hook_log) })
+            }
+            Err(_) => {
+                log.log(&format!(
+                    "{ID}: animated badges stand still (hook set poisoned)"
+                ));
+                return false;
+            }
+        };
+        match installed {
+            Ok(()) => {
+                log.log(&format!("{ID}: animated badges play"));
+                true
+            }
+            Err(e) => {
+                log.log(&format!("{ID}: animated badges stand still ({e})"));
+                false
+            }
+        }
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        let _ = log;
         false
     }
 }
@@ -5905,6 +5981,7 @@ fn install_view_wraps(
                 log.log(&format!("view wrap: on ({})", on.join(", ")));
                 if rail_on {
                     crate::hooks::server_row::installed(log);
+                    crate::hooks::folder_column::installed();
                 }
                 // Install optional toolbar hooks separately. The verified row and menu
                 // hooks stay active even if the toolbar cannot be installed.

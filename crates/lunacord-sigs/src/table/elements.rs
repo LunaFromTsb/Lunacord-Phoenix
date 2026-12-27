@@ -176,14 +176,12 @@ pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found
             .map_err(Clone::clone)
             .and_then(|l| image_new(ix, l)),
     );
-    put(
-        "element_image_source",
-        layout
-            .as_ref()
-            .map_err(Clone::clone)
-            .and_then(|l| image_builders(ix, l))
-            .map(|i| i.source),
-    );
+    let source = layout
+        .as_ref()
+        .map_err(Clone::clone)
+        .and_then(|l| image_builders(ix, l))
+        .map(|i| i.source);
+    put("element_image_source", source);
     found
 }
 
@@ -402,6 +400,114 @@ pub fn image_builders(ix: &Index<'_>, layout: &GpuiLayout) -> Found<ImageBuilder
         new,
         source: one("ImageSource from a &str", &sources)?,
     })
+}
+
+/// `fn(source, how) -> source`: how an animated picture plays. The profile header makes its banner
+/// with `source` ([`ImageBuilders::source`]) and calls it next. A small function whose one call makes the source
+/// its own (`Rc::make_mut`), then one byte is written there; how the picture fits its box is set by
+/// a twin the header calls on other sources, so the first after `source` is taken.
+fn image_play(ix: &Index<'_>, source: usize) -> Found<usize> {
+    const LARGEST: usize = 0x40;
+    if !matches!(ix.isa, crate::index::Isa::X86_64 { .. }) {
+        return Err("read on x86-64 only".to_owned());
+    }
+    let ret = ix.isa.ret();
+    let sets_a_byte = |callee: usize| {
+        ix.func(callee).is_ok_and(|func| {
+            let steps = func.steps();
+            let Some(call) = steps.iter().position(|s| matches!(s.op, Op::Call(_))) else {
+                return false;
+            };
+            func.size() <= LARGEST
+                && func.calls().len() == 1
+                && steps[call..].iter().any(|s| {
+                    matches!(s.op, Op::Store { value: Value::Reg(_), base, size: 1, .. } if base == ret)
+                })
+        })
+    };
+    let calls = ix
+        .literal(locate::animate::HEADER_BANNER)
+        .one("the profile header")?
+        .calls();
+    let mut found = calls
+        .iter()
+        .enumerate()
+        .filter(|&(_, &callee)| callee == source)
+        .filter_map(|(at, _)| calls[at..].iter().copied().find(|&c| sets_a_byte(c)))
+        .collect::<Vec<_>>();
+    found.sort_unstable();
+    found.dedup();
+    one("the picture's play setter", &found)
+}
+
+/// The client's picture component, which draws a picture from its URL (a profile's badges).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MediaPicture {
+    /// `fn(out, component, window, cx)`.
+    pub render: usize,
+    /// The URL, a `SharedString` in the component.
+    pub url: usize,
+    /// The byte that is 1 for a picture that plays.
+    pub animated: usize,
+}
+
+/// Its render sets how the picture plays ([`image_play`]) only where a byte of the component is 1
+/// (`animated`). `url` is the last field it takes before it looks for `://` in it.
+pub fn media_picture(ix: &Index<'_>) -> Found<MediaPicture> {
+    const BEFORE: usize = 10;
+    let gpui = locate::gpui::gpui(ix)?;
+    let layout = locate::gpui_layout::gpui_layouts(ix, &gpui)?;
+    let play = image_play(ix, image_builders(ix, &layout)?.source)?;
+    let how = ix.isa.arg(1).ok_or("no second argument register")?;
+    let read = |func: &Func<'_>| -> Option<MediaPicture> {
+        let steps = func.steps();
+        let call = steps.iter().position(|s| s.op == Op::Call(play))?;
+        let before = &steps[call.saturating_sub(BEFORE)..call];
+        let load = |wanted: Reg, steps: &[Step]| {
+            steps.iter().rev().find_map(|s| match s.op {
+                Op::Load {
+                    reg,
+                    base,
+                    offset,
+                    size: 1,
+                } if reg == wanted => Some((base, offset)),
+                _ => None,
+            })
+        };
+        // Loaded and compared, or compared where it is (Canary 2.0.102223).
+        let (at, (component, animated)) =
+            before.iter().enumerate().find_map(|(at, s)| match s.op {
+                Op::Cmp { reg, value: 1 } => Some((at, load(reg, &before[..at])?)),
+                Op::CmpMem {
+                    base,
+                    offset,
+                    size: 1,
+                    value: 1,
+                } => Some((at, (base, offset))),
+                _ => None,
+            })?;
+        // How it plays is another byte of the same component.
+        load(how, &before[at..]).filter(|&(base, _)| base == component)?;
+        let scheme = steps.iter().position(
+            |s| matches!(s.op, Op::Addr { target, .. } if ix.image.read(target, 3) == Some(b"://")),
+        )?;
+        let url = steps[..scheme].iter().rev().find_map(|s| match s.op {
+            Op::Offset { base, offset, .. } if base == component => Some(offset),
+            _ => None,
+        })?;
+        Some(MediaPicture {
+            render: func.start,
+            url: usize::try_from(url).ok()?,
+            animated: usize::try_from(animated).ok()?,
+        })
+    };
+    let found = ix
+        .func(play)?
+        .callers()
+        .iter()
+        .filter_map(read)
+        .collect::<Vec<_>>();
+    one("the picture component", &found)
 }
 
 /// The per-event keyboard modifier writer ShowAllMessageButtons hooks

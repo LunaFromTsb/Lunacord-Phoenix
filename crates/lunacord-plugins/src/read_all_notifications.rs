@@ -35,6 +35,7 @@
 //! tells you the result in a notification.
 
 use crate::commands::{Kept, Subcommand, invocation, is_interaction, kept_answer};
+use crate::outside::{self, Toast, ToastKind};
 use crate::quest_master::parse_iso;
 use crate::state::{Shared, dispatch_data, private_channels};
 use lunacord_core::plugin::TIMER_EVENT;
@@ -597,9 +598,12 @@ fn one_request(host: &mut dyn Host, reads: &Shared<Reads>) -> Step {
     }
 }
 
+/// What to say, and how its toast looks.
+type Said = (ToastKind, String);
+
 /// Runs one request of a run (a click starts it, timers continue it) and says what happened, or
 /// `None` while the run goes on quietly (a later request will tell).
-fn round(host: &mut dyn Host, reads: &Shared<Reads>, first: bool) -> Option<String> {
+fn round(host: &mut dyn Host, reads: &Shared<Reads>, first: bool) -> Option<Said> {
     let step = one_request(host, reads);
     let mut st = reads.lock();
     let run = st.run.get_or_insert_with(Run::new);
@@ -619,24 +623,27 @@ fn round(host: &mut dyn Host, reads: &Shared<Reads>, first: bool) -> Option<Stri
     };
     if let Step::Failed(why) = step {
         st.run = None;
-        return Some(if marked > 0 {
+        let text = if marked > 0 {
             format!("Marked {marked} channels as read, then: {why}")
         } else {
             why
-        });
+        };
+        return Some((ToastKind::Critical, text));
     }
     if left == 0 {
         st.run = None;
-        return Some(if marked == 0 {
+        let text = if marked == 0 {
             "Nothing unread.".into()
         } else {
             format!("Marked {marked} channels as read.")
-        });
+        };
+        return Some((ToastKind::Success, text));
     }
     if rounds >= MAX_ROUNDS {
         st.run = None;
-        return Some(format!(
-            "Marked {marked} channels as read, {left} more are unread: click again."
+        return Some((
+            ToastKind::Wait,
+            format!("Marked {marked} channels as read, {left} more are unread: click again."),
         ));
     }
     drop(st);
@@ -651,19 +658,21 @@ fn next(
     marked: usize,
     left: usize,
     first: bool,
-) -> Option<String> {
+) -> Option<Said> {
     if let Err(e) = host.schedule(after_ms, NEXT) {
         reads.lock().run = None;
-        return Some(format!(
-            "Marked {marked} channels as read, {left} more are unread ({e}): click again."
+        return Some((
+            ToastKind::Critical,
+            format!("Marked {marked} channels as read, {left} more are unread ({e}): click again."),
         ));
     }
     first.then(|| {
-        if marked == 0 {
+        let text = if marked == 0 {
             format!("Discord asks to wait; {left} unread channels follow in a moment.")
         } else {
             format!("Marked {marked} channels as read; the other {left} follow in a moment.")
-        }
+        };
+        (ToastKind::Wait, text)
     })
 }
 
@@ -675,17 +684,19 @@ fn next(
 /// it is in flight. Leaving `run` unset until `round` returns left that whole window open: both
 /// clicks saw no run, both started their own `ack-bulk`, and the two results raced each other
 /// (one notification stepping on the other looks like the button did nothing).
-fn mark_all(host: &mut dyn Host, reads: &Shared<Reads>) -> String {
+fn mark_all(host: &mut dyn Host, reads: &Shared<Reads>) -> Said {
     {
         let mut st = reads.lock();
         match st.run {
             Some(run) if run.since.elapsed() < STALE => {
-                return "Already marking channels as read; one moment.".into();
+                let text = "Already marking channels as read; one moment.".into();
+                return (ToastKind::Wait, text);
             }
             _ => st.run = Some(Run::new()),
         }
     }
-    round(host, reads, true).unwrap_or_default()
+    // The first request of a run always says something.
+    round(host, reads, true).unwrap_or_else(|| (ToastKind::Wait, String::new()))
 }
 
 pub struct ReadAllNotificationsButton {
@@ -737,6 +748,16 @@ impl Default for ReadAllNotificationsButton {
     }
 }
 
+/// Says `text` in the client; only a client that draws no toasts gets a desktop notification.
+fn say(host: &mut dyn Host, (kind, text): Said) {
+    let toast = Toast {
+        kind,
+        text,
+        title: TITLE.into(),
+    };
+    outside::toast_or_notify(host, &toast);
+}
+
 impl Plugin for ReadAllNotificationsButton {
     fn manifest(&self) -> &Manifest {
         &self.manifest
@@ -765,7 +786,7 @@ impl Plugin for ReadAllNotificationsButton {
                 if entry == BUTTON {
                     let reads = self.reads.of(host.self_id());
                     let said = mark_all(host, &reads);
-                    host.notify(TITLE, &said);
+                    say(host, said);
                 }
             }
             Event::RestRequest {
@@ -787,7 +808,7 @@ impl Plugin for ReadAllNotificationsButton {
                         .is_some_and(|i| i.sub == SUB)
                 {
                     let reads = self.reads.of(host.self_id());
-                    let said = mark_all(host, &reads);
+                    let (_, said) = mark_all(host, &reads);
                     *self.kept.lock() = Some(said);
                 }
             }
@@ -796,7 +817,7 @@ impl Plugin for ReadAllNotificationsButton {
                 if d.str_at(&["tag"]) == Some(NEXT) {
                     let reads = self.reads.of(host.self_id());
                     if let Some(said) = round(host, &reads, false) {
-                        host.notify(TITLE, &said);
+                        say(host, said);
                     }
                 }
             }
@@ -1399,6 +1420,17 @@ mod tests {
         assert_eq!(snowflake_of(Some("2015-01-01T00:00:01+00:00")), 1000 << 22);
     }
 
+    #[test]
+    fn a_failed_round_is_said_as_a_failure() {
+        let p = ReadAllNotificationsButton::new();
+        let mut h = Rec::default().answer("POST", "/read-states/ack-bulk", 403, "{}");
+        feed(&p, &mut h, "READY", READY);
+        let (kind, text) = mark_all(&mut h, &only(&p));
+        assert_eq!(kind, ToastKind::Critical);
+        assert_eq!(text, "Discord answered 403; nothing was marked.");
+        assert!(only(&p).lock().run.is_none());
+    }
+
     /// A minimal [`Host`] whose `rest` blocks until told to answer, so a test can land a second
     /// `mark_all` call while the first one's request is still in flight.
     struct BlockingHost {
@@ -1465,11 +1497,12 @@ mod tests {
 
         // The second click, on this thread, while the first is still in flight.
         let second = mark_all(&mut h, &only(&p));
-        assert_eq!(second, "Already marking channels as read; one moment.");
+        assert_eq!(second.1, "Already marking channels as read; one moment.");
         assert!(h.rest_calls.is_empty(), "turned away before any request");
 
         go_tx.send(()).unwrap();
-        assert_eq!(first.join().unwrap(), "Marked 1 channels as read.");
+        let done = (ToastKind::Success, "Marked 1 channels as read.".into());
+        assert_eq!(first.join().unwrap(), done);
     }
 
     #[test]

@@ -16,6 +16,10 @@
 //! | user banner | `out, media_config, user_id, hash_ptr, hash_len, options` |
 //! | avatar decoration | `out, media_config, asset_ptr, asset_len, options` |
 //!
+//! Discord 2.0.x asks for a decoration's picture by its product number instead, through another
+//! builder (`out, media_config, sku_id, ..`). Decor's stand-in number is made from the
+//! asset (`picture_overrides::decoration_sku`), so its detour finds the picture by it.
+//!
 //! Open: whether the client asks for the banner of a user who has none (2.5.1).
 //!
 //! **Animated banners (#987).** Most of the client's banner surfaces (the profile's URL cache,
@@ -97,6 +101,8 @@ const MAX_ASSET: usize = 256;
 pub enum Builder {
     UserBanner,
     Decoration,
+    /// A shop product's picture, which is how Discord 2.0.x asks for a decoration.
+    Product,
     /// For AlwaysAnimate (P.46) and EditUsers.
     Avatar,
     /// For AlwaysAnimate only (P.46).
@@ -109,7 +115,12 @@ pub enum Builder {
 
 impl Builder {
     /// The builders that swap pictures (USRBG, Decor, the config's table).
-    pub const ALL: [Builder; 3] = [Builder::UserBanner, Builder::Decoration, Builder::Avatar];
+    pub const ALL: [Builder; 4] = [
+        Builder::UserBanner,
+        Builder::Decoration,
+        Builder::Avatar,
+        Builder::Product,
+    ];
     /// The builders AlwaysAnimate needs.
     pub const ANIMATE: [Builder; 5] = [
         Builder::Avatar,
@@ -119,14 +130,17 @@ impl Builder {
         Builder::GuildBanner,
     ];
 
-    /// The kind of picture this builder swaps; `None` for the ones only AlwaysAnimate detours.
+    /// The kind of picture this builder swaps; `None` for the ones only AlwaysAnimate detours, and
+    /// for the product's, which goes with the decoration's.
     pub fn picture(self) -> Option<Picture> {
         match self {
             Builder::UserBanner => Some(Picture::Banner),
             Builder::Decoration => Some(Picture::Decoration),
-            Builder::Avatar | Builder::ChannelIcon | Builder::GuildIcon | Builder::GuildBanner => {
-                None
-            }
+            Builder::Product
+            | Builder::Avatar
+            | Builder::ChannelIcon
+            | Builder::GuildIcon
+            | Builder::GuildBanner => None,
         }
     }
 
@@ -134,6 +148,7 @@ impl Builder {
         match self {
             Builder::UserBanner => "user banner",
             Builder::Decoration => "avatar decoration",
+            Builder::Product => "shop product",
             Builder::Avatar => "avatar",
             Builder::ChannelIcon => "channel icon",
             Builder::GuildIcon => "server icon",
@@ -146,6 +161,7 @@ impl Builder {
         let builds = match self {
             Builder::UserBanner => PictureUrl::UserBanner,
             Builder::Decoration => PictureUrl::DecorationPreset,
+            Builder::Product => PictureUrl::Product,
             Builder::Avatar => PictureUrl::Avatar,
             Builder::ChannelIcon => PictureUrl::ChannelIcon,
             Builder::GuildIcon => PictureUrl::GuildIcon,
@@ -305,6 +321,7 @@ mod install {
     static STATE: OnceLock<State> = OnceLock::new();
     static BANNER: AtomicUsize = AtomicUsize::new(0);
     static DECORATION: AtomicUsize = AtomicUsize::new(0);
+    static PRODUCT: AtomicUsize = AtomicUsize::new(0);
     static AVATAR: AtomicUsize = AtomicUsize::new(0);
     static CHANNEL_ICON: AtomicUsize = AtomicUsize::new(0);
     static GUILD_ICON: AtomicUsize = AtomicUsize::new(0);
@@ -316,6 +333,7 @@ mod install {
     static BANNER_SERVED: AtomicBool = AtomicBool::new(false);
     /// The first animated CDN URL upgraded to the animated WebP response, logged once.
     static ANIMATION_URL_FORCED: AtomicBool = AtomicBool::new(false);
+    static DECORATION_SERVED: AtomicBool = AtomicBool::new(false);
     /// The first avatar of EditUsers was logged.
     static AVATAR_SERVED: AtomicBool = AtomicBool::new(false);
     /// Whether AlwaysAnimate is on (set once, before the hooks are installed).
@@ -341,6 +359,11 @@ mod install {
         usize,
         *const u8,
     ) -> *mut usize;
+
+    /// `(out, config, sku, variant, suffix, suffix_len)`: which of the product's pictures (still,
+    /// animated and others), and an optional end of the path.
+    type ProductFn =
+        unsafe extern "C-unwind" fn(*mut usize, *const u8, u64, u8, *const u8, usize) -> *mut usize;
 
     type AvatarFn = unsafe extern "C-unwind" fn(
         *mut usize,
@@ -483,6 +506,7 @@ mod install {
         let (detour, original) = match builder {
             Builder::UserBanner => (user_banner as BannerFn as *const (), &BANNER),
             Builder::Decoration => (decoration as DecorationFn as *const (), &DECORATION),
+            Builder::Product => (product as ProductFn as *const (), &PRODUCT),
             Builder::Avatar => (avatar as AvatarFn as *const (), &AVATAR),
             Builder::ChannelIcon => (channel_icon as BannerFn as *const (), &CHANNEL_ICON),
             Builder::GuildIcon => (guild_icon as GuildIconFn as *const (), &GUILD_ICON),
@@ -664,10 +688,34 @@ mod install {
             let original: DecorationFn = std::mem::transmute(DECORATION.load(Ordering::Acquire));
             original(out, config, asset, asset_len, options)
         };
-        replace(out as usize, |model| {
+        let served = replace(out as usize, |model| {
             model.decoration(&read_asset(&ProcessMemory, asset as usize, asset_len)?)
         });
+        say_served(served);
         returned
+    }
+
+    unsafe extern "C-unwind" fn product(
+        out: *mut usize,
+        config: *const u8,
+        sku: u64,
+        variant: u8,
+        suffix: *const u8,
+        suffix_len: usize,
+    ) -> *mut usize {
+        // SAFETY: as in `user_banner`.
+        let returned = unsafe {
+            let original: ProductFn = std::mem::transmute(PRODUCT.load(Ordering::Acquire));
+            original(out, config, sku, variant, suffix, suffix_len)
+        };
+        say_served(replace(out as usize, |model| model.decoration_of_sku(sku)));
+        returned
+    }
+
+    fn say_served(served: bool) {
+        if served && !DECORATION_SERVED.swap(true, Ordering::Relaxed) {
+            say(&format!("{}: first decoration override served", super::ID));
+        }
     }
 
     /// Puts the override `find` knows, if any, into the `String` the original just built at `out`.
@@ -799,6 +847,28 @@ mod install {
         ) -> *mut usize {
             let text = format!("cdn/decoration/{asset_len}/{}", options as usize);
             build(out, black_box(&text))
+        }
+
+        #[inline(never)]
+        unsafe extern "C-unwind" fn product_stand_in(
+            out: *mut usize,
+            _config: *const u8,
+            sku: u64,
+            variant: u8,
+            suffix: *const u8,
+            suffix_len: usize,
+        ) -> *mut usize {
+            let text = format!(
+                "cdn/product/{sku}/{variant}/{}/{suffix_len}",
+                suffix as usize
+            );
+            build(out, black_box(&text))
+        }
+
+        fn product_of(sku: u64) -> String {
+            let f = black_box(product_stand_in as ProductFn);
+            // SAFETY: the stand-in only writes the record.
+            taken(|out| unsafe { f(out, std::ptr::null(), sku, 1, 5 as *const u8, 4) })
         }
 
         /// Calls a builder and takes the `String` it left, freeing it as the client would.
@@ -963,6 +1033,12 @@ mod install {
                 .unwrap();
                 prepare(
                     &mut set,
+                    Builder::Product,
+                    product_stand_in as ProductFn as usize,
+                )
+                .unwrap();
+                prepare(
+                    &mut set,
                     Builder::Avatar,
                     avatar_stand_in as AvatarFn as usize,
                 )
@@ -980,6 +1056,11 @@ mod install {
             assert_eq!(FREED.load(Ordering::Relaxed), before + 2);
             assert_eq!(decoration_of(b"a_asset", 7), "https://e.org/d.png");
 
+            // Discord 2.0 asks by the product number the decoration was given.
+            let sku = lunacord_plugins::picture_overrides::decoration_sku;
+            assert_eq!(product_of(sku("a_asset")), "https://e.org/d.png");
+            assert_eq!(product_of(3), "cdn/product/3/1/5/4");
+
             // No override: every argument reached the original and its answer stays.
             let before = FREED.load(Ordering::Relaxed);
             assert_eq!(banner(8), "cdn/banner/8/3/5");
@@ -990,12 +1071,14 @@ mod install {
                 decoration_of(b"a_asset", usize::MAX),
                 format!("cdn/decoration/{}/5", usize::MAX)
             );
-            // One line each, once: the first banner built and the first override served.
+            // One line each, once: the first banner built, the first of its overrides and the first
+            // decoration served.
             {
                 let mut said = lines.lock().unwrap();
-                assert_eq!(said.len(), 2, "{said:?}");
+                assert_eq!(said.len(), 3, "{said:?}");
                 assert!(said[0].contains("built a user banner URL (first: user 7"));
                 assert!(said[1].contains("picture URL served: user 7's banner override"));
+                assert!(said[2].contains("first decoration override served"));
                 said.clear();
             }
             // An edited user's avatar, a user without one of their own (a null hash) too.
@@ -1122,6 +1205,7 @@ mod tests {
             [
                 Builder::UserBanner,
                 Builder::Decoration,
+                Builder::Product,
                 Builder::Avatar,
                 Builder::ChannelIcon,
                 Builder::GuildIcon,
@@ -1134,7 +1218,12 @@ mod tests {
         assert!(Builder::GuildIcon.picture().is_none() && Builder::GuildBanner.picture().is_none());
         assert_eq!(
             builders(true, true, false, false),
-            [Builder::UserBanner, Builder::Decoration, Builder::Avatar]
+            [
+                Builder::UserBanner,
+                Builder::Decoration,
+                Builder::Product,
+                Builder::Avatar
+            ]
         );
         assert!(builders(false, false, false, false).is_empty());
         assert_eq!(
