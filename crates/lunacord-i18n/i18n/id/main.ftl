@@ -273,7 +273,7 @@ plugin-desc-dont_round_my_timestamps = Bulatkan timestamp relatif ke bawah, sehi
 plugin-desc-better_activities = Ikon aktivitas di daftar anggota dan semua aktivitas di profil (Phoenix)
 plugin-desc-oneko = Kucing kecil yang mengikuti kursor mouse di seluruh klien (Phoenix)
 plugin-desc-better_role_context = Edit role, salin warnanya, atau lihat ikonnya lewat menu klik kanan (Phoenix: Windows, role di profil dan mention role)
-plugin-desc-better_role_dot = Klik titik warna role untuk menyalin warnanya (Phoenix: titik di bawah role profil)
+plugin-desc-better_role_dot = Menambahkan "Salin Warna Role" ke menu klik kanan role (titik di bawah role profil jika menu itu tidak bisa diubah)
 plugin-desc-always_expand_roles = Tampilkan semua role di popout profil tanpa tombol "Lihat Semua Role" (Phoenix)
 plugin-desc-no_f1 = Hentikan tombol F1 agar tidak membuka halaman bantuan Discord (Phoenix)
 plugin-desc-no_pending_count = Sembunyikan jumlah permintaan pertemanan yang masuk (Phoenix)
@@ -737,6 +737,7 @@ dev-record-listening = Merekam di { $listen } ke { $path }. Gunakan akun sementa
 dev-record-done = Perekaman dihentikan. File di { $path } berisi data pribadi: bersihkan dulu, lalu hapus foldernya.
 dev-record-err-in-repo = folder perekaman harus di luar repositori git { $path }: file rekaman berisi data pribadi
 dev-record-err-port = { $listen } sudah dipakai; hentikan Lunacord Phoenix yang berjalan dulu (`lunacord stop`)
+
 
 # Launcher injection (2.1.7 prototype): `lunacord dev inject <exe>`.
 dev-inject-err-no-dll = DLL loader tidak ditemukan di { $path }
@@ -1250,6 +1251,7 @@ phoenix-translate-from = Diterjemahkan dari { $language }
 phoenix-translate-failed = Gagal menerjemahkan: { $error }
 phoenix-translate-dismiss = Tutup
 phoenix-translate-copy = Salin
+phoenix-translate-show-inline = Tampilkan terjemahan di pesan
 phoenix-translate-original = Asli
 phoenix-translate-mark = diterjemahkan
 phoenix-translate-button = Terjemahkan
@@ -1304,6 +1306,7 @@ phoenix-row-link-no-both = [tanpa isi, { $files ->
 # ReadReceipts (P.107): under your last message in a DM
 phoenix-row-receipt-sent = Terkirim
 phoenix-row-receipt-seen = Dibaca
+phoenix-row-receipt-seen-by = Dibaca oleh { $count }
 
 # Phoenix: Lunacord Phoenix's settings section, the Lunacord Phoenix page (task 2.3.24)
 phoenix-pc-title = Lunacord Phoenix

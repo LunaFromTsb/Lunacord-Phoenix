@@ -21,6 +21,8 @@
 //! * **A click** runs PermissionsViewer's user menu entry ("View Permissions"), which opens the
 //!   member's window, through the profile's menu runner, on a thread of its own.
 //!
+//! Not drawn where a role's own menu has "View Permissions" ([`crate::hooks::role_menu`]).
+//!
 //! Static RE on 0.1.0.2498 (the builder at 0x14215c8f2, its caller passing the `ProfileView`
 //! that the profile header also reads at `+0x2ce1`, the output's layout). Not run on Phoenix
 //! (2.5.1): the row's look beside the section wants a live look.
@@ -374,7 +376,11 @@ impl<M: Memory + Send + Sync + 'static> RoleButton<M> {
 
 impl<M: Memory + Send + Sync + 'static> ViewHook for RoleButton<M> {
     fn after(&self, call: &RenderCall) {
-        if self.off.load(Ordering::Acquire) || !self.clicks.has_menu() {
+        // A role's own menu opens its permissions where it can be hooked.
+        if self.off.load(Ordering::Acquire)
+            || !self.clicks.has_menu()
+            || crate::hooks::role_menu::in_place()
+        {
             return;
         }
         let reads = Reads::current();

@@ -18,7 +18,6 @@ pin-dms-edit-category = Edit Kategori
 pin-dms-dialog-now = Sekarang: { $name }, warna { $color }. Kolom yang dikosongkan tetap seperti semula.
 pin-dms-field-name = Nama kategori
 pin-dms-field-color = Warna (hex, seperti #5865F2)
-pin-dms-swatches = Beberapa warna: { $colors }
 pin-dms-save = Simpan
 pin-dms-move-up = Pindah ke Atas
 pin-dms-move-down = Pindah ke Bawah

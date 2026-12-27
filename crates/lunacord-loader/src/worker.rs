@@ -334,7 +334,13 @@ pub fn rail_surface(
             && entry == lunacord_plugins::server_list_indicators::BUTTON)
             .then(|| counts.lock().map(|t| t.clone()).unwrap_or_default())
     });
-    let buttons = server_list::RailButtons::with_texts(Some(std::sync::Arc::new(LazyMenu)), texts);
+    let tucked: server_list::Tucked = Box::new(|| {
+        use lunacord_transport::config::{Config, Paths};
+        let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+        plugin_flag(&config, "read_all_notifications_button", "tucked", true)
+    });
+    let menu = std::sync::Arc::new(LazyMenu);
+    let buttons = server_list::RailButtons::with(Some(menu), texts, tucked);
     let state = server_list::ListState {
         field: rail.field,
         borrow: rail.borrow,
@@ -1032,6 +1038,7 @@ pub fn watch_theme(
     } else {
         crate::ui::theme_hint::note_theme(paints(&state.theme));
         crate::ui::spotify_player::note_theme(&state.theme);
+        crate::ui::lists::note_theme(&state.theme);
         // The theme's `[elements]` rules: their hooks go in now, or once the locators ran.
         #[cfg(native_hooks)]
         crate::hooks::element_rules::apply(&state.theme, &log);
@@ -1247,6 +1254,7 @@ fn show_theme(state: &ThemeState, log: &Logger) {
     }
     crate::ui::theme_hint::note_theme(paints(&theme));
     crate::ui::spotify_player::note_theme(&theme);
+    crate::ui::lists::note_theme(&theme);
     // Over the user's CSS too: the panels' veil while something moves behind the client.
     let theme = &crate::backdrop::dress(&theme, state.look);
     #[cfg(native_hooks)]
@@ -4803,16 +4811,7 @@ fn preview_draft(plugin: &str, entry: &str) -> bool {
         field: &field,
         value: &text,
     };
-    let handed = match in_process() {
-        Some(t) => t.modal_event(plugin, event),
-        None => crate::ipc::modal_event(plugin, &event)
-            .ok_or_else(|| "no message for it".to_string())
-            .and_then(|msg| {
-                crate::pipe::current_pipe_name()
-                    .and_then(|name| crate::pipe::send_all(&name, &[msg]))
-                    .map_err(|e| format!("the proxy was not told ({e})"))
-            }),
-    };
+    let handed = tell_plugin(plugin, event);
     // Its size only: the text is the user's.
     match &handed {
         Ok(()) => Logger::from_env().log(&format!(
@@ -4822,6 +4821,32 @@ fn preview_draft(plugin: &str, entry: &str) -> bool {
         Err(e) => Logger::from_env().log(&format!("preview message: draft not handed over ({e})")),
     }
     handed.is_ok()
+}
+
+/// A window's `event` for `plugin`, in this process or in the proxy.
+fn tell_plugin(plugin: &str, event: lunacord_core::UiEvent<'_>) -> Result<(), String> {
+    match in_process() {
+        Some(t) => t.modal_event(plugin, event),
+        None => crate::ipc::modal_event(plugin, &event)
+            .ok_or_else(|| "no message for it".to_string())
+            .and_then(|msg| {
+                crate::pipe::current_pipe_name()
+                    .and_then(|name| crate::pipe::send_all(&name, &[msg]))
+                    .map_err(|e| format!("the proxy was not told ({e})"))
+            }),
+    }
+}
+
+/// Sends `action` of `plugin`'s window `modal` to it, on a thread of its own: the pipe may wait for
+/// the proxy.
+pub fn modal_action(plugin: &'static str, modal: &'static str, action: String) {
+    std::thread::spawn(move || {
+        let action = action.as_str();
+        let event = lunacord_core::UiEvent::ModalAction { modal, action };
+        if let Err(e) = tell_plugin(plugin, event) {
+            Logger::from_env().log(&format!("{plugin}: {e}"));
+        }
+    });
 }
 
 /// TypingTweaks' typing line (2.3.15), and NoTypingAnimation's still one (P.40): registered only
@@ -6305,6 +6330,19 @@ pub fn row_ui_surface(
             },
         )
         .with_frames(frames)
+        .with_show_inline(|channel_id, message_id| {
+            std::thread::spawn(move || {
+                use crate::hooks::menu_sink::MenuSink as _;
+                LazyMenu.click(
+                    lunacord_plugins::translate::ID,
+                    lunacord_plugins::translate::MENU_SHOW_INLINE,
+                    lunacord_transport::menu::MenuClick::Message {
+                        channel_id,
+                        message_id,
+                    },
+                );
+            });
+        })
         .with_rickroll(|channel, message| {
             // The plugin opens its window: never on the UI thread (P.8).
             std::thread::spawn(move || {
@@ -6577,7 +6615,7 @@ fn prepare_linux_chat_and_menus(
             Ok(format!("its filters are in the search menu ({found:x?})"))
         });
     }
-    if wanted(role_menu::ID, "role_menu") {
+    if role_menu::wanted(&config) && !skipped("role_menu") {
         put(role_menu::ID, &mut |set| {
             let found = layouts.role_menus.clone()?;
             let size = layouts.menu_item_size.clone()?;
@@ -6599,6 +6637,7 @@ fn prepare_linux_chat_and_menus(
             // SAFETY: every function is the unique match of its locator in this image, and the
             // record's size and icon field were read from its own menus.
             unsafe { role_menu::prepare(set, parts, hook_log()) }.map_err(refused)?;
+            role_menu::set_in_place();
             Ok(format!("on in the role menus ({found:x?})"))
         });
     }

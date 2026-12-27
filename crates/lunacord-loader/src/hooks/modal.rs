@@ -32,6 +32,7 @@
 //! thread that may lead to one ([`watch`]) asks for the next frames, and [`redraw_if_wanted`]
 //! marks the root view dirty once the flag is up.
 
+mod gallery;
 mod listing;
 mod scrollbar;
 
@@ -430,6 +431,8 @@ pub unsafe fn scrim(
     // SAFETY (both calls): forwarded from the caller's contract.
     let panel = if listing::fits(view) {
         unsafe { listing::panel(builders, view) }
+    } else if gallery::fits(view) {
+        unsafe { gallery::panel(builders, view) }
     } else {
         unsafe { form(builders, mem, view, inputs) }
     }?;
@@ -454,7 +457,7 @@ pub unsafe fn scrim(
     unsafe { block(builders, shade, Some(click), &[panel]) }
 }
 
-/// The panel of any other modal than a [`listing`].
+/// The panel of any other modal than a [`listing`] or a [`gallery`].
 ///
 /// # Safety
 /// As [`scrim`].
@@ -1312,6 +1315,11 @@ unsafe fn items(
             out.extend(part);
             continue;
         }
+        if let ModalItem::Swatches { colors, picked, .. } = item {
+            // SAFETY: forwarded from the caller's contract.
+            out.extend(unsafe { swatches(builders, seq, colors, *picked, clickable) });
+            continue;
+        }
         let slot = item.click_action().map(|_| {
             *clickable += 1;
             Slot::Item(*clickable - 1)
@@ -1368,6 +1376,71 @@ unsafe fn items(
         out.extend(part);
     }
     out
+}
+
+/// Swatches in a row, and the side of one.
+const SWATCH_ROW: f32 = 10.0;
+const SWATCH: f32 = 30.0;
+const SWATCH_GAP: f32 = 8.0;
+
+/// The colours to click ([`ModalItem::Swatches`]): boxes of the colours, [`SWATCH_ROW`] in a row,
+/// the picked one with a white frame and a ✓.
+///
+/// # Safety
+/// As [`scrim`].
+unsafe fn swatches(
+    builders: &Builders,
+    seq: u64,
+    colors: &[u32],
+    picked: Option<usize>,
+    clickable: &mut usize,
+) -> Option<Child> {
+    let mut boxes: Vec<Child> = Vec::new();
+    for (i, &rgb) in colors.iter().enumerate() {
+        let slot = Slot::Item(*clickable);
+        *clickable += 1;
+        let on = picked == Some(i);
+        let mark: Vec<Child> = on
+            .then(|| intern("\u{2713}").map(Child::Text))
+            .flatten()
+            .into_iter()
+            .collect();
+        let style = Style {
+            width: Some(Length::Px(SWATCH)),
+            height: Some(Length::Px(SWATCH)),
+            shrink: Some(0.0),
+            radius: Some(6.0),
+            align: Some(Align::Center),
+            justify: Some(Justify::Center),
+            background: Some(Hsla::rgb(rgb, 1.0)),
+            border: on.then(|| Border {
+                width: 3.0,
+                color: Hsla::rgb(0xFFFFFF, 1.0),
+            }),
+            text_color: Some(Hsla::rgb(0xFFFFFF, 1.0)),
+            text_size: Some(14.0),
+            pointer: true,
+            ..column(0.0)
+        };
+        let block = Block {
+            style,
+            click: item_click(seq, Some(slot), "s"),
+            children: &mark,
+            ..Block::default()
+        };
+        // SAFETY: forwarded from the caller's contract.
+        boxes.extend(unsafe { builders.block(&block) }.ok().map(|b| b.element));
+    }
+    let grid = Style {
+        flex: Some(Direction::Row),
+        wrap: true,
+        gap: Some(SWATCH_GAP),
+        width: Some(Length::Px(SWATCH_ROW * (SWATCH + SWATCH_GAP) - SWATCH_GAP)),
+        shrink: Some(0.0),
+        ..Style::default()
+    };
+    // SAFETY: forwarded from the caller's contract.
+    unsafe { block(builders, grid, None, &boxes) }
 }
 
 /// A click on the n-th clickable line.
@@ -2731,6 +2804,30 @@ mod tests {
         // A modal with a side pane is wide and tall; one without is neither.
         assert_eq!(panel_width(&view), TWO_PANES_WIDTH);
         assert_eq!(panel_width(&image_modal(100)), PANEL_WIDTH);
+    }
+
+    #[test]
+    fn swatches_are_drawn_with_the_mark_on_the_picked_one() {
+        let mut modals = Modals::new();
+        let modal = Modal::new("m", "t").with(ModalItem::Swatches {
+            action: "swatch".into(),
+            colors: (0..20).collect(),
+            picked: Some(3),
+        });
+        modals.open("p", modal).unwrap();
+        let view = modals.top().unwrap();
+        take();
+        let mem = Words([0; 4]);
+        // SAFETY: the stand-in builders over stand-in memory.
+        assert!(unsafe { scrim(&BUILDERS, &mem, &view, None) }.is_some());
+        let marks = take()
+            .iter()
+            .filter(|c| matches!(c, Call::Text { text, .. } if text == "\u{2713}"))
+            .count();
+        assert_eq!(marks, 1);
+        let last = crate::ui::modal::click_key(view.seq, Slot::Item(19));
+        assert!(modals.click(last));
+        assert!(format!("{:?}", modals.take_outgoing()).contains("swatch:19"));
     }
 
     #[test]

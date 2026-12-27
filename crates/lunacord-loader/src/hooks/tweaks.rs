@@ -434,6 +434,8 @@ pub enum TweakError {
     Protect,
     /// A cross-cache-line patch could not safely pause the other client threads.
     Suspend,
+    /// Linux: the writer's own account of why, and of what happened to the memory.
+    Refused(String),
 }
 
 impl fmt::Display for TweakError {
@@ -452,6 +454,7 @@ impl fmt::Display for TweakError {
             ),
             TweakError::Protect => f.write_str("the page protection could not be changed"),
             TweakError::Suspend => f.write_str("other client threads could not be paused safely"),
+            TweakError::Refused(why) => f.write_str(why),
         }
     }
 }
@@ -577,16 +580,18 @@ pub use linux_write::apply_all;
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub use write::apply_all;
 
-/// Linux (3.4.4): a switch's patches checked whole against the running code, then written with
-/// the other threads held, one patch at a time ([`crate::linux::detour::patch_code`]): no store
-/// needs to be indivisible, so a patch may be up to 8 bytes (AlwaysExpandRoles' `movzx`).
+/// Linux (3.4.4): a switch's patches checked whole against the running code, then written in one
+/// stop of the other threads, all or none ([`crate::linux::detour::patch_all`]): no store needs to
+/// be indivisible, so a patch may be up to 8 bytes (AlwaysExpandRoles' `movzx`). A patch may be
+/// code or a table of constants, which Linux maps read-only.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod linux_write {
     use super::{TweakError, check};
     use lunacord_sigs::targets::Patch;
     use std::ops::Range;
 
-    /// Writes every one of `patches` at `base + site` after checking all of them.
+    /// Writes every one of `patches` at `base + site` after checking all of them; on an error none
+    /// is written (the error says so, or what could not be put back).
     ///
     /// # Safety
     /// `image` must be the client's mapped range and `base` its load bias; `patches` must be what
@@ -607,16 +612,12 @@ mod linux_write {
                 return Err(TweakError::OutOfImage);
             }
             if check(patch, &live)? {
-                writes.push((at, patch.patched().to_vec()));
+                writes.push((at, patch.patched()));
             }
         }
-        for (at, bytes) in writes {
-            // SAFETY: `at` holds the shipped bytes of one whole instruction the locators found
-            // (checked above); the patch is whole instructions of the same length.
-            unsafe { crate::linux::detour::patch_code(at, at, &bytes) }
-                .map_err(|_| TweakError::Protect)?;
-        }
-        Ok(())
+        // SAFETY: each `at` holds the shipped bytes the locators found, an instruction or a table
+        // entry (checked above); the patch has the same length and is what they made for it.
+        unsafe { crate::linux::detour::patch_all(&writes) }.map_err(TweakError::Refused)
     }
 }
 

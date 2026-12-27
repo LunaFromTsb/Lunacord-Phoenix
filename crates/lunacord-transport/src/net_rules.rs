@@ -456,6 +456,26 @@ pub fn encode_body(body: Option<&Val>) -> Result<Option<Vec<u8>>, String> {
     Ok(Some(b))
 }
 
+/// The body of a `fetch` and its content type: bytes ([`Val::Bin`]) as they are, of the type the
+/// plugin's own `Content-Type` header says (taken out of `headers`); anything else as JSON.
+pub fn fetch_body(
+    body: Option<&Val>,
+    headers: &mut Vec<(String, String)>,
+) -> Result<Option<(Vec<u8>, String)>, String> {
+    let Some(Val::Bin(bytes)) = body else {
+        return Ok(encode_body(body)?.map(|b| (b, "application/json".to_string())));
+    };
+    if bytes.len() > MAX_REQUEST {
+        return Err(format!("request body over {MAX_REQUEST} bytes"));
+    }
+    let own = headers.iter().position(|(n, _)| n == "content-type");
+    let kind = own.map_or_else(
+        || "application/octet-stream".to_string(),
+        |at| headers.remove(at).1,
+    );
+    Ok(Some((bytes.clone(), kind)))
+}
+
 /// A random multipart boundary (no `rand` dependency: time and a counter are enough for a
 /// boundary, which only has to not occur in the parts).
 pub fn new_boundary() -> String {
@@ -808,6 +828,16 @@ mod tests {
         ] {
             assert!(parse_fetch_url(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn bytes_go_as_they_are_with_the_plugins_content_type() {
+        let mut headers = fetch_headers(&[("Content-Type", "text/x"), ("Accept", "a")]).unwrap();
+        let sent = fetch_body(Some(&Val::Bin(b"--b".to_vec())), &mut headers).unwrap();
+        assert_eq!(sent, Some((b"--b".to_vec(), "text/x".to_string())));
+        assert!(!headers.iter().any(|(n, _)| n == "content-type"));
+        let json = fetch_body(Some(&Val::Bool(true)), &mut headers).unwrap();
+        assert_eq!(json, Some((b"true".to_vec(), "application/json".into())));
     }
 
     #[test]

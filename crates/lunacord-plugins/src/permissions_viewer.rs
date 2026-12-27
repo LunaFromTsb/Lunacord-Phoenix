@@ -39,11 +39,12 @@
 //! with ✓ (allowed, green), ✕ (denied, red) or empty (passes through), Discord's name for the
 //! permission ([`permission_label`]) and an ⓘ that says what the permission is for while the
 //! pointer is on it ([`permission_description`]). A role says allowed or denied about every
-//! permission; a channel overwrite lists only those it sets. The profile's roles button
-//! (2.4.16) runs the user menu entry. Elsewhere, or for what is not known yet, a notification
+//! permission; a channel overwrite lists only those it sets. "View Permissions" in a role's own menu
+//! ([`role_action`]) opens the server's window on that role; where that menu cannot be hooked, the
+//! profile's roles button (2.4.16) runs the user menu entry. Elsewhere, or for what is not known yet, a notification
 //! says so.
 //!
-//! Not in Vencord's modal and not here: the role and member context menus, and Vencord's
+//! Not in Vencord's modal and not here: the context menus of its left pane, and Vencord's
 //! request for the members named by a channel's overwrites (the plugin sends nothing). The
 //! "granted by" popout and the sort switch of earlier versions are gone from the window; the
 //! `permissionsSortOrder` setting still decides which role [`UserPermissions::granted`] names.
@@ -739,6 +740,13 @@ impl Permissions {
             .collect()
     }
 
+    /// The server `role` is in; `None` for a role never seen.
+    pub fn server_of(&self, role: u64) -> Option<u64> {
+        let state = self.lock();
+        let mut servers = state.guilds.iter();
+        Some(*servers.find(|(_, g)| g.roles.contains_key(&role))?.0)
+    }
+
     /// A channel's name; `None` when it is not known.
     pub fn channel_name(&self, channel: u64) -> Option<String> {
         self.lock().channels.get(&channel)?.name.clone()
@@ -888,7 +896,7 @@ pub const MENU_USER: &str = "user_permissions";
 const MENU_SERVER: &str = "server_permissions";
 const MENU_CHANNEL: &str = "channel_permissions";
 /// The windows' modal id: one window at a time, a new one replaces it.
-const WINDOW: &str = "permissions";
+pub const WINDOW: &str = "permissions";
 const WINDOW_CLOSE: &str = "close";
 
 /// A permission's readable name: `MANAGE_MESSAGES` is "Manage Messages".
@@ -969,6 +977,15 @@ const PICK: &str = "pick:";
 /// The modal action of a permission's ⓘ: `info:BIT`. A click on it does nothing, as in Vencord:
 /// the pointer on it is enough.
 const INFO: &str = "info:";
+
+/// The modal action that opens a server's window on one of its roles: `role:SERVER:ROLE`.
+const ROLE: &str = "role:";
+
+/// The action of [`WINDOW`] a role's own menu sends: the roles of `guild`, `role` picked. The
+/// window need not be open.
+pub fn role_action(guild: u64, role: u64) -> String {
+    format!("{ROLE}{guild}:{role}")
+}
 
 /// What a window is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1147,8 +1164,18 @@ impl PermissionsViewer {
         Ok(true)
     }
 
-    /// A click inside the window: a line of the left pane picks it.
+    /// A click inside the window: a line of the left pane picks it. A role's own menu comes here
+    /// too ([`role_action`]).
     fn window_clicked(&self, host: &mut dyn Host, action: &str) {
+        if let Some((guild, role)) = action.strip_prefix(ROLE).and_then(|r| r.split_once(':')) {
+            if let (Ok(guild), Ok(role)) = (guild.parse(), role.parse::<u64>()) {
+                let roles = self.model.roles(guild);
+                let selected = roles.iter().position(|r| r.id == role).unwrap_or(0);
+                let target = Target::Server { guild };
+                self.open(host, Window { target, selected });
+            }
+            return;
+        }
         let Some(mut window) = *self.window_state() else {
             return;
         };
@@ -1163,7 +1190,7 @@ impl PermissionsViewer {
         }
     }
 
-    /// A menu entry: its window, or a notification of why there is none.
+    /// A menu entry: its window.
     fn clicked(&self, host: &mut dyn Host, event: &UiEvent<'_>) {
         let target = match *event {
             UiEvent::UserMenuAction {
@@ -1195,10 +1222,12 @@ impl PermissionsViewer {
             },
             _ => return,
         };
-        let window = Window {
-            target,
-            selected: 0,
-        };
+        let selected = 0;
+        self.open(host, Window { target, selected });
+    }
+
+    /// Opens `window`, or says in a notification why there is none.
+    fn open(&self, host: &mut dyn Host, window: Window) {
         match self.show(host, window) {
             Ok(true) => *self.window_state() = Some(window),
             Ok(false) => {
@@ -1635,6 +1664,36 @@ mod tests {
         assert_eq!(modals[0].title, "Server Permissions");
         let names: Vec<String> = left(&modals[0]).into_iter().map(|l| l.0).collect();
         assert_eq!(names, ["Mod", "Helper", "@everyone"]);
+    }
+
+    #[test]
+    fn a_roles_menu_opens_the_servers_window_on_that_role() {
+        let (model, chain, mut h) = setup();
+        server(&chain, &mut h);
+        assert_eq!(model.server_of(30), Some(1));
+        assert_eq!(model.server_of(31), None);
+        let plugin = PermissionsViewer::with_model(model);
+        let mut host = crate::testutil::Rec {
+            draws_modals: true,
+            ..Default::default()
+        };
+        // No window is open. The second click is in the one the first opened.
+        for action in [&role_action(1, 30), "pick:0", "role:x:30", "role:1"] {
+            let modal = WINDOW;
+            plugin.on_event(&mut host, Event::Ui(UiEvent::ModalAction { modal, action }));
+        }
+        let picked: Vec<String> = host
+            .modals
+            .iter()
+            .flat_map(left)
+            .filter_map(|(name, _, picked)| picked.then_some(name))
+            .collect();
+        assert_eq!(picked, ["Helper", "Mod"]);
+        // A server nothing told of is said in a notification.
+        let action = &role_action(2, 30);
+        let modal = WINDOW;
+        plugin.on_event(&mut host, Event::Ui(UiEvent::ModalAction { modal, action }));
+        assert_eq!((host.modals.len(), host.notes.len()), (2, 1));
     }
 
     #[test]

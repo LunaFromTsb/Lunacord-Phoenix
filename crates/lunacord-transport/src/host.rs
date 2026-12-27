@@ -70,7 +70,7 @@ pub trait Network: Send + Sync {
     ) -> Result<HostResponse, String>;
 
     /// [`Network::fetch_with`] plus an `Authorization: Bearer` the host adds itself. Only
-    /// [`ProxyHost`]'s grant ([`BEARER_GRANT`]) calls it. The default refuses.
+    /// [`ProxyHost`]'s grant ([`BEARER_GRANTS`]) calls it. The default refuses.
     #[allow(clippy::too_many_arguments)]
     fn fetch_bearer(
         &self,
@@ -98,9 +98,13 @@ pub trait Network: Send + Sync {
     ) -> Result<HostResponse, String>;
 }
 
-/// The only plugin and host a request may carry `Authorization: Bearer` to (task 2.3.17: the
-/// Spotify player's buttons call Spotify's API with the token Discord holds for the user).
-pub const BEARER_GRANT: (&str, &str) = ("spotify_controls", "api.spotify.com");
+/// The only plugins, each with its one host, whose requests may carry `Authorization: Bearer`: the
+/// Spotify player's buttons call Spotify's API with the token Discord holds for the user (task
+/// 2.3.17), and Decor's window its own service with the token the user signed in for.
+pub const BEARER_GRANTS: [(&str, &str); 2] = [
+    ("spotify_controls", "api.spotify.com"),
+    ("decor", "decor.fieryflames.dev"),
+];
 
 /// A transport without network access: every call fails with a clear error.
 pub struct NoNetwork;
@@ -1079,15 +1083,17 @@ impl Host for ProxyHost<'_> {
         headers: &[(&str, &str)],
         body: Option<&Val>,
     ) -> Result<HostResponse, String> {
-        // The one credential a plugin may send: a bearer token for Spotify's API, from the
-        // Spotify player plugin only. Everything else with an `Authorization` falls through to
+        // The one credential a plugin may send: a bearer token to the host it is granted for.
+        // Everything else with an `Authorization` falls through to
         // the refusal in `net_rules::fetch_headers`.
-        let (grant_plugin, grant_host) = BEARER_GRANT;
+        let granted = |host: &str| {
+            BEARER_GRANTS
+                .iter()
+                .any(|(plugin, to)| self.plugin == *plugin && host.eq_ignore_ascii_case(to))
+        };
         let is_auth = |n: &str| n.trim().eq_ignore_ascii_case("authorization");
-        if self.plugin == grant_plugin
-            && headers.iter().any(|(n, _)| is_auth(n))
-            && crate::net_rules::parse_fetch_url(url)
-                .is_ok_and(|u| u.host.eq_ignore_ascii_case(grant_host))
+        if headers.iter().any(|(n, _)| is_auth(n))
+            && crate::net_rules::parse_fetch_url(url).is_ok_and(|u| granted(&u.host))
         {
             let mut bearers = headers.iter().filter(|(n, _)| is_auth(n));
             let token = bearers
@@ -1671,11 +1677,14 @@ fetch_hosts = [\"LB.example.org \", \"*.evil.com\",              \"https://x.org
     }
 
     #[test]
-    fn only_the_spotify_player_may_send_a_bearer_and_only_to_spotifys_api() {
+    fn a_bearer_goes_only_from_a_granted_plugin_to_its_own_host() {
         let url = "https://api.spotify.com/v1/me/player";
         let (got, seen) = fetch_as("spotify_controls", url, "Bearer abc.def-1_2");
         assert!(got.is_ok());
         assert_eq!(seen, [format!("bearer GET {url} abc.def-1_2 1")]);
+        // A grant is for that plugin's host, not for another's.
+        let (_, seen) = fetch_as("decor", url, "Bearer abc");
+        assert_eq!(seen, [format!("plain {url} 2")]);
         // Another plugin: its Authorization reaches the plain path, which refuses it.
         let (_, seen) = fetch_as("other", url, "Bearer abc");
         assert_eq!(seen, [format!("plain {url} 2")]);

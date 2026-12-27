@@ -29,7 +29,7 @@ use crate::hooks::kit_draw::{KitDraw, surface_style};
 use crate::hooks::menu_sink::{Item, MenuSink};
 use crate::hooks::pending_redraw::PendingRedraws;
 use crate::hooks::style::{Edges, Length, Style};
-use crate::ui::kit::{Axis, Node, Press, RAIL_BUTTON, Size, Surface, Tone};
+use crate::ui::kit::{Axis, Hover, Node, Press, RAIL_BUTTON, RAIL_TAB, Size, Surface, Tone};
 use lunacord_core::MenuKind;
 use lunacord_transport::menu::MenuClick;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -59,6 +59,8 @@ pub struct Button {
     pub label: String,
     /// The client icon it is drawn as, by name (`UserCircle`); `None`: its [`compact`] text.
     pub icon: Option<String>,
+    /// Only a small tab hanging from Home ([`Tucked`]).
+    pub tucked: bool,
 }
 
 /// The server list's plugin buttons among a sink's menu entries, in order, at most
@@ -73,6 +75,7 @@ pub fn buttons_of(items: Vec<Item>) -> Vec<Button> {
             entry: i.entry,
             label: i.label,
             icon: i.icon,
+            tucked: false,
         })
         .collect()
 }
@@ -81,6 +84,10 @@ pub fn buttons_of(items: Vec<Item>) -> Vec<Button> {
 /// label, `Some(text)` for that text (ServerListIndicators' counts, 2.4.27). Called by the
 /// refresh thread, never the UI thread.
 pub type Texts = Box<dyn Fn(&str, &str) -> Option<String> + Send + Sync>;
+
+/// Whether ReadAllNotificationsButton's button is tucked under Home (its `tucked`). Called by the
+/// refresh thread, so a change shows within [`REFRESH`].
+pub type Tucked = Box<dyn Fn() -> bool + Send + Sync>;
 
 /// ReadAllNotificationsButton: an icon button, as Vencord's sits among the servers.
 const READ_ALL: &str = "read_all_notifications_button";
@@ -140,7 +147,8 @@ fn in_row() -> bool {
 /// The `index`th button as a kit node, and the name its tooltip shows. Every button is a
 /// [`Surface::RailIcon`], as wide as the list's own icons, so none is wider than the list:
 /// the plugin's icon when it names one (Read All has its own), else the first words of its text
-/// ([`compact`]). The tooltip carries the full label.
+/// ([`compact`]). The tooltip carries the full label. A tucked one is a [`Surface::RailTab`],
+/// which turns to Home's blue under the pointer.
 pub fn node(index: usize, b: &Button) -> (Node, Option<String>) {
     let press = Press {
         id: format!("server-list-{}-{}", b.plugin, b.entry),
@@ -148,10 +156,10 @@ pub fn node(index: usize, b: &Button) -> (Node, Option<String>) {
     };
     let own = b.icon.as_deref().and_then(crate::ui::kit::icon_path);
     let icon = own.or((b.plugin == READ_ALL).then_some("icons/DoubleCheckmark.svg"));
-    let inner = match icon {
+    let mut inner = vec![match icon {
         Some(path) => Node::Icon {
             path,
-            size: 20.0,
+            size: if b.tucked { 14.0 } else { 20.0 },
             color: crate::hooks::icon_colour::rest(),
             text: if b.plugin == READ_ALL {
                 "\u{2713}\u{2713}".into()
@@ -175,9 +183,27 @@ pub fn node(index: usize, b: &Button) -> (Node, Option<String>) {
             };
             Node::stack(Axis::Column, 0.0, texts)
         }
-    };
-    let button = Node::stack(Axis::Row, 0.0, vec![inner])
-        .surface(Surface::RailIcon)
+    }];
+    // The tab names the group for its tooltip ([`decorate`]).
+    if b.tucked
+        && let Some(group) = intern(&format!("{TIP_GROUP}-{index}"))
+    {
+        let mut lit = inner[0].clone();
+        if let Node::Icon { color, .. } = &mut lit {
+            *color = 0x00ff_ffff;
+        }
+        inner.push(
+            Node::stack(Axis::Row, 0.0, vec![lit])
+                .surface(Surface::RailTabLit)
+                .hover(Hover::Reveal { group, until: 0.0 }),
+        );
+    }
+    let button = Node::stack(Axis::Row, 0.0, inner)
+        .surface(if b.tucked {
+            Surface::RailTab
+        } else {
+            Surface::RailIcon
+        })
         .press(press);
     (button, Some(tip_text(&b.label)))
 }
@@ -186,6 +212,7 @@ pub fn node(index: usize, b: &Button) -> (Node, Option<String>) {
 pub struct RailButtons {
     sink: Option<Arc<dyn MenuSink>>,
     texts: Texts,
+    tucked: Tucked,
     buttons: RwLock<Vec<Button>>,
     /// Set when the buttons came or went since the list last measured its entries.
     remeasure: AtomicBool,
@@ -195,14 +222,16 @@ impl RailButtons {
     /// Buttons of `sink`'s entries (when set; call [`RailButtons::refresh`] or
     /// [`RailButtons::start`] to fill them).
     pub fn new(sink: Option<Arc<dyn MenuSink>>) -> Arc<RailButtons> {
-        RailButtons::with_texts(sink, Box::new(|_, _| None))
+        RailButtons::with(sink, Box::new(|_, _| None), Box::new(|| false))
     }
 
-    /// [`RailButtons::new`] whose buttons can take their text from `texts`.
-    pub fn with_texts(sink: Option<Arc<dyn MenuSink>>, texts: Texts) -> Arc<RailButtons> {
+    /// [`RailButtons::new`] whose buttons can take their text from `texts`, and whose Read All
+    /// button is tucked under Home while `tucked` says so.
+    pub fn with(sink: Option<Arc<dyn MenuSink>>, texts: Texts, tucked: Tucked) -> Arc<RailButtons> {
         Arc::new(RailButtons {
             sink,
             texts,
+            tucked,
             buttons: RwLock::new(Vec::new()),
             remeasure: AtomicBool::new(false),
         })
@@ -220,7 +249,10 @@ impl RailButtons {
             if let Some(text) = (self.texts)(&b.plugin, &b.entry).filter(|t| !t.is_empty()) {
                 b.label = text;
             }
+            b.tucked = b.plugin == READ_ALL && (self.tucked)();
         }
+        // The tab hangs from Home, so it comes before the others.
+        now.sort_by_key(|b| !b.tucked);
         let mut buttons = self.buttons.write().unwrap_or_else(PoisonError::into_inner);
         if *buttons != now {
             *buttons = now;
@@ -246,15 +278,25 @@ impl RailButtons {
             .is_ok()
     }
 
-    /// The buttons now; a frame never waits for a refresh.
-    pub fn now(&self) -> Vec<(Node, Option<String>)> {
+    /// The buttons now, `tuck`: a tucked one as such; a frame never waits for a refresh.
+    fn now(&self, tuck: bool) -> Vec<(Node, Option<String>, bool)> {
         // The writer only swaps the list in, so a frame's wait is nothing.
         self.buttons
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .enumerate()
-            .map(|(i, b)| node(i, b))
+            .map(|(i, b)| {
+                let tucked = tuck && b.tucked;
+                let (node, tip) = node(
+                    i,
+                    &Button {
+                        tucked,
+                        ..b.clone()
+                    },
+                );
+                (node, tip, tucked)
+            })
             .collect()
     }
 
@@ -335,18 +377,20 @@ pub unsafe fn decorate(
     buttons: &RailButtons,
     out: usize,
 ) -> bool {
-    let nodes = buttons.now();
+    let row = in_row();
+    // Beside Home, in a row, there is nothing to be tucked under.
+    let nodes = buttons.now(!row);
     if nodes.is_empty() {
         return false;
     }
-    let row = in_row();
     let kit = KitDraw {
         builders,
         key_base: RAIL_KEYS,
         secondary: None,
     };
     let mut drawn = Vec::with_capacity(nodes.len());
-    for (index, (node, name)) in nodes.iter().enumerate() {
+    let tabbed = nodes.iter().any(|(_, _, tucked)| *tucked);
+    for (index, (node, name, tucked)) in nodes.iter().enumerate() {
         // A group of its own: buttons sharing one name share the client's hover state, and one
         // button's tooltip answered for its neighbour's (as on the chat bar).
         let Some(group) = intern(&format!("{TIP_GROUP}-{index}")) else {
@@ -355,6 +399,11 @@ pub unsafe fn decorate(
         // SAFETY: forwarded from the caller's contract.
         let Some(element) = (unsafe { kit.draw(node) }) else {
             continue;
+        };
+        let (side, height) = if *tucked {
+            RAIL_TAB
+        } else {
+            (RAIL_BUTTON, RAIL_BUTTON)
         };
         drawn.push(match name {
             // Over the button, on what is painted before it: what follows would cover a tooltip
@@ -374,7 +423,8 @@ pub unsafe fn decorate(
                         } else {
                             tip_top(text)
                         },
-                        side: RAIL_BUTTON,
+                        side,
+                        height,
                         beside: false,
                     },
                 )
@@ -387,8 +437,13 @@ pub unsafe fn decorate(
         style: Style {
             width: (!row).then_some(Length::Fraction(1.0)),
             // The list's own gap between two icons; under the buttons the client leaves its own.
-            padding: (!row).then_some(Edges {
+            padding: (!row && !tabbed).then_some(Edges {
                 top: RAIL_GAP,
+                ..Edges::all(0.0)
+            }),
+            // A pixel over Home's edge: no line of the list shows between the two.
+            margin: tabbed.then_some(Edges {
+                top: -1.0,
                 ..Edges::all(0.0)
             }),
             ..surface_style(Surface::Centered, axis, RAIL_GAP)
@@ -686,6 +741,7 @@ mod tests {
             entry: "e".into(),
             label: label.into(),
             icon: icon.map(Into::into),
+            tucked: false,
         }
     }
 
@@ -814,6 +870,63 @@ mod tests {
     }
 
     #[test]
+    fn read_all_is_tucked_under_home_while_its_setting_is_on() {
+        use crate::hooks::element::stand_in;
+        use crate::hooks::frames::tests::Direct;
+        struct Both;
+        impl MenuSink for Both {
+            fn items(&self) -> Vec<Item> {
+                vec![
+                    item("b", "y", "server_list"),
+                    item(READ_ALL, "read_all", "server_list"),
+                ]
+            }
+            fn click(&self, _: &str, _: &str, _: MenuClick) {}
+        }
+        static ON: AtomicBool = AtomicBool::new(true);
+        let bar = RailButtons::with(
+            Some(Arc::new(Both)),
+            Box::new(|_, _| None),
+            Box::new(|| ON.load(Ordering::Relaxed)),
+        );
+        bar.refresh();
+        assert!(bar.take_remeasure());
+        let tucked = |bar: &RailButtons, tuck| -> Vec<bool> {
+            bar.now(tuck).into_iter().map(|(_, _, t)| t).collect()
+        };
+        assert_eq!(tucked(&bar, true), [true, false], "only Read All, first");
+        assert_eq!(tucked(&bar, false), [false, false], "never in a row");
+        stand_in::take_looks();
+        let mut out = [0x11usize, 0x22, 0x33, 0];
+        // SAFETY: the stand-ins, and an element of this test.
+        assert!(unsafe {
+            decorate(
+                &stand_in::BUILDERS,
+                &Direct,
+                &bar,
+                out.as_mut_ptr() as usize,
+            )
+        });
+        let looks = stand_in::take_looks();
+        let tabs = looks
+            .iter()
+            .filter(|l| l.layout.height.1 == RAIL_TAB.1 / 16.0)
+            .count();
+        assert_eq!(tabs, 2, "the tab and what holds its tooltip");
+        let group = format!("{TIP_GROUP}-0");
+        let waits = |l: &&stand_in::Look| l.group_hover.as_ref().is_some_and(|(g, _)| *g == group);
+        assert_eq!(
+            looks.iter().filter(waits).count(),
+            2,
+            "its blue and its tooltip"
+        );
+        ON.store(false, Ordering::Relaxed);
+        bar.refresh();
+        assert!(bar.take_remeasure(), "Home's entry is higher now");
+        assert_eq!(tucked(&bar, true), [false, false]);
+    }
+
+    #[test]
     fn a_changed_list_asks_for_the_measuring_once() {
         struct Fixed(Vec<Item>);
         impl MenuSink for Fixed {
@@ -829,7 +942,7 @@ mod tests {
         assert!(!bar.take_remeasure(), "taken");
         bar.refresh();
         assert!(!bar.take_remeasure(), "the same buttons");
-        assert_eq!(bar.now().len(), 1);
+        assert_eq!(bar.now(true).len(), 1);
     }
 
     #[test]

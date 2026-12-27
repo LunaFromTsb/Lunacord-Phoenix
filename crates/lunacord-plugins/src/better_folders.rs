@@ -73,9 +73,12 @@ pub struct Folder {
     pub servers: Vec<u64>,
 }
 
-/// What the rules go by: which folders were open and which server was on screen.
+/// What the rules go by: which folders there were, which of them were open and which server was
+/// on screen.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Seen {
+    /// Every folder of the list, to know it again: another account's list shares none.
+    pub folders: Vec<u64>,
     pub open: Vec<u64>,
     /// `None` at home (direct messages, friends).
     pub server: Option<u64>,
@@ -114,13 +117,18 @@ impl Settings {
     }
 
     /// The folders to open or close, now that `server` is on screen and `folders` are as they are,
-    /// when the list was last seen as `before` (`None`: never, as when the client starts).
+    /// when the list was last seen as `before` (`None`: never, as when the client starts). A list
+    /// that shares no folder with `before` is another account's: it is only looked at, since
+    /// nothing was opened and nobody went anywhere in it.
     pub fn toggles(
         &self,
         before: Option<&Seen>,
         server: Option<u64>,
         folders: &[Folder],
     ) -> Vec<u64> {
+        if before.is_some_and(|before| !folders.iter().any(|f| before.folders.contains(&f.id))) {
+            return Vec::new();
+        }
         let was: Vec<u64> = folders.iter().filter(|f| f.open).map(|f| f.id).collect();
         let mut open = was.clone();
         let mut opened = before.and_then(|before| {
@@ -215,6 +223,7 @@ mod tests {
 
     fn seen(open: &[u64], server: Option<u64>) -> Seen {
         Seen {
+            folders: vec![1, 2],
             open: open.to_vec(),
             server,
         }
@@ -318,5 +327,63 @@ mod tests {
         assert!(to(&all, Some(21)).is_empty());
         assert!(to(&home, Some(99)).is_empty());
         assert_eq!(to(&home, None), [1, 2]);
+    }
+
+    /// Folders `ids`, each with one server of its own (ten times its id), all open.
+    fn all_open(ids: &[u64]) -> Vec<Folder> {
+        ids.iter()
+            .map(|&id| Folder {
+                id,
+                open: true,
+                servers: vec![id * 10],
+            })
+            .collect()
+    }
+
+    fn every_rule() -> Settings {
+        Settings {
+            close_all_folders: true,
+            close_all_home_button: true,
+            close_others: true,
+            close_server_folder: true,
+            force_open: true,
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn another_accounts_folders_are_only_looked_at() {
+        let s = every_rule();
+        let before = seen(&[1], Some(11));
+        let other = all_open(&[7, 8, 9]);
+        // Whatever is on screen there: one of its folders' servers, a loose one, or Home.
+        for server in [Some(70), Some(99), None] {
+            assert!(s.toggles(Some(&before), server, &other).is_empty());
+        }
+        // Only the last look counts: a start still does what it did.
+        assert_eq!(s.toggles(None, Some(70), &other), [7]);
+    }
+
+    #[test]
+    fn a_new_folder_still_closes_the_others() {
+        let s = every_rule();
+        let before = seen(&[1], None);
+        assert_eq!(
+            s.toggles(Some(&before), None, &all_open(&[1, 2, 3])),
+            [1, 3]
+        );
+    }
+
+    #[test]
+    fn folders_replaced_one_by_one_are_still_the_same_list() {
+        let s = Settings {
+            close_all_home_button: true,
+            ..Settings::default()
+        };
+        let mut before = seen(&[1, 2], Some(10));
+        for ids in [[3, 2], [3, 4]] {
+            assert_eq!(s.toggles(Some(&before), None, &all_open(&ids)), ids);
+            before.folders = ids.to_vec();
+        }
     }
 }

@@ -289,7 +289,7 @@ impl Vars {
 }
 
 /// The design tokens: PDSTheme's own `--pds-*` surfaces and every Discord variable it themes.
-fn variables(s: &Settings, ui: &Derived) -> Vec<(&'static str, String)> {
+pub(super) fn variables(s: &Settings, ui: &Derived) -> Vec<(&'static str, String)> {
     let accent = s.accent.clone();
     let accent_on = readable_on(&accent).to_string();
     let text = s.text_color.clone();

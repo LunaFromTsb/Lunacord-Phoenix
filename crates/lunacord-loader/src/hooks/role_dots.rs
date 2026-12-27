@@ -16,6 +16,8 @@
 //!   the three words the builder wrote; the flag byte stays as the builder left it.
 //! * **A click** copies the text to the clipboard; there is no toast.
 //!
+//! Not drawn where the role's own menu has "Copy Role Color" ([`crate::hooks::role_menu`]).
+//!
 //! Not run on Phoenix (2.5.1): the look of the row under the roles wants a live look.
 
 use crate::found::View;
@@ -232,7 +234,8 @@ impl<M: Memory + Send + Sync + 'static> RoleDots<M> {
 
 impl<M: Memory + Send + Sync + 'static> ViewHook for RoleDots<M> {
     fn after(&self, call: &RenderCall) {
-        if self.off.load(Ordering::Acquire) {
+        // The role's own menu copies the colour where it can be hooked.
+        if self.off.load(Ordering::Acquire) || crate::hooks::role_menu::in_place() {
             return;
         }
         let reads = Reads::current();

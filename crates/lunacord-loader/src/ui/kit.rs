@@ -97,6 +97,10 @@ pub enum Surface {
     IconSwitch(Tone),
     /// A button of the server list, a rounded square of [`RAIL_BUTTON`] px as the list's own icons.
     RailIcon,
+    /// A small tab hanging from the bottom of Home, [`RAIL_TAB`] px wide and high.
+    RailTab,
+    /// Exactly over the [`Surface::RailTab`] it is in: its look under the pointer, Home's blue.
+    RailTabLit,
     /// Layout: the children centred across a column.
     Centered,
     /// The chat's typing line: one row, its children centred across it,
@@ -160,6 +164,8 @@ pub const ICON_BUTTON: f32 = 32.0;
 
 /// The side of a [`Surface::RailIcon`]: that of a server's icon.
 pub const RAIL_BUTTON: f32 = 40.0;
+/// The width and height of a [`Surface::RailTab`].
+pub const RAIL_TAB: (f32, f32) = (28.0, 14.0);
 /// How wide a [`Surface::Tip`] is.
 pub const TIP_WIDTH: f32 = 260.0;
 

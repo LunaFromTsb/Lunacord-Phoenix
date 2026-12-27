@@ -9,8 +9,8 @@
 use super::element::{Block, Builders, Child, Click, Hover as BlockHover, intern};
 use super::style::{Align, Border, Direction, Edges, Hsla, Justify, Length, Style};
 use crate::ui::kit::{
-    Axis, Boxed, CHIP_WIDTH, Hover, ICON_BUTTON, Node, RAIL_BUTTON, Size, Surface, TYPING_INDENT,
-    TYPING_LIFT, TYPING_LINE, Tone,
+    Axis, Boxed, CHIP_WIDTH, Hover, ICON_BUTTON, Node, RAIL_BUTTON, RAIL_TAB, Size, Surface,
+    TYPING_INDENT, TYPING_LIFT, TYPING_LINE, Tone,
 };
 
 /// How opaque each surface's tint is.
@@ -29,6 +29,11 @@ const BUTTON_FILL: f32 = 0.14;
 const LINK_PAD_X: f32 = 8.0;
 const LINK_PAD_Y: f32 = 4.0;
 const WASH_FILL: f32 = 0.08;
+const TAB_FILL: f32 = 0.3;
+/// The blue of the client's Home button, darker: the tab lies in its shade.
+const TAB_LIT: u32 = 0x3F49AE;
+/// Square where the tab meets Home.
+const TAB_CORNERS: [f32; 4] = [0.0, 0.0, 7.0, 7.0];
 
 fn tint(tone: Tone, a: f32) -> Option<Hsla> {
     // The client's text colour is not known here: its tint is a neutral grey.
@@ -157,6 +162,22 @@ pub fn surface_style(surface: Surface, axis: Axis, gap: f32) -> Style {
             radius: Some(12.0),
             shrink: Some(0.0),
             pointer: true,
+            ..base
+        },
+        Surface::RailTab => Style {
+            width: Some(Length::Px(RAIL_TAB.0)),
+            height: Some(Length::Px(RAIL_TAB.1)),
+            background: tint(Tone::Muted, TAB_FILL),
+            corners: Some(TAB_CORNERS),
+            radius: None,
+            ..surface_style(Surface::RailIcon, axis, gap)
+        },
+        Surface::RailTabLit => Style {
+            inset: Some([Some(0.0); 4]),
+            align: Some(Align::Center),
+            justify: Some(Justify::Center),
+            background: Some(Hsla::rgb(TAB_LIT, 1.0)),
+            corners: Some(TAB_CORNERS),
             ..base
         },
         Surface::Centered => Style {

@@ -10,7 +10,8 @@
 //!   "Clear Message Logs": messages it kept something of (an edit, a deletion), as the reference mod's
 //!   `action_visible` has them;
 //! * VoiceChatUtilities' "Voice Tools" and VoiceChannelLog's entry: voice and stage channels;
-//! * StatusPresets' "Status presets…": your own user menu, of any account signed in here;
+//! * StatusPresets' "Status presets…" and Decor's "Avatar decoration (Decor)…": your own user
+//!   menu, of any account signed in here;
 //! * ViewIcons' "View Server Avatar" and "View Avatar Decoration": users who have one;
 //! * MessageLogger's "Clear Deleted Messages": users it kept a deleted message of in the channel;
 //! * WaitForSlot's "Tell me when there is room": full voice channels; its "Stop waiting" and its
@@ -29,7 +30,7 @@
 //! always drawn.
 
 use crate::{
-    message_logger, status_presets, view_icons, voice_channel_log, voice_chat_utilities,
+    decor, message_logger, status_presets, view_icons, voice_channel_log, voice_chat_utilities,
     voice_download, wait_for_slot,
 };
 use lunacord_core::MenuWhen;
@@ -247,7 +248,7 @@ pub fn code(plugin: &str, entry: &str) -> Option<u8> {
         ("message_logger", message_logger::MENU_CLEAR_LOGS) => Some(3),
         (voice_chat_utilities::PLUGIN_ID, voice_chat_utilities::MENU_TOOLS)
         | (voice_channel_log::PLUGIN_ID, voice_channel_log::MENU_LOG) => Some(4),
-        (status_presets::ID, status_presets::MENU) => Some(5),
+        (status_presets::ID, status_presets::MENU) | (decor::PLUGIN_ID, decor::MENU) => Some(5),
         (view_icons::PLUGIN_ID, view_icons::MENU_SERVER_AVATAR) => Some(6),
         (view_icons::PLUGIN_ID, view_icons::MENU_DECORATION) => Some(7),
         (message_logger::PLUGIN_ID, message_logger::MENU_CLEAR_DELETED) => Some(8),

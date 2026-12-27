@@ -130,7 +130,7 @@ plugin-desc-voice_download = Скачивает голосовые сообще�
 plugin-desc-bigger_stream_preview = Открывает превью стрима крупно из меню пользователя (Phoenix)
 plugin-desc-message_click_actions = Backspace и клик — удалить, двойной клик — изменить или ответить (Phoenix)
 plugin-desc-reply_timestamp = Показывает время сообщения, на которое отвечают (Phoenix)
-plugin-desc-read_receipts = «Отправлено» и «Просмотрено» под вашим последним сообщением в личке, по активности собеседника (Phoenix)
+plugin-desc-read_receipts = «Отправлено» и «Просмотрено» под вашим последним сообщением в личке или группе, по активности собеседников (Phoenix)
 plugin-desc-shiki_codeblocks = Цвета блоков кода как в VS Code, под сообщением (Phoenix)
 plugin-desc-show_connections = Показывает привязанные аккаунты значками в профиле (Phoenix)
 plugin-desc-show_timeout_duration = Показывает, сколько ещё длится тайм-аут пользователя (Phoenix)
@@ -277,7 +277,7 @@ plugin-desc-dont_round_my_timestamps = Округляет относительн
 plugin-desc-better_activities = Иконки активностей в списке участников и все активности в профиле (Phoenix)
 plugin-desc-oneko = Кошка, которая бегает за курсором по окну клиента (Phoenix)
 plugin-desc-better_role_context = Изменить роль, скопировать её цвет или открыть значок из её контекстного меню (Phoenix: Windows, роли профиля и упоминания ролей)
-plugin-desc-better_role_dot = Клик по точке цвета роли копирует цвет (на Phoenix: точки под ролями профиля)
+plugin-desc-better_role_dot = Добавляет «Копировать цвет роли» в меню роли по правому клику (точки под ролями профиля там, где это меню нельзя изменить)
 plugin-desc-always_expand_roles = Показывать все роли во всплывающем профиле, без кнопки «Показать все роли» (Phoenix)
 plugin-desc-no_f1 = F1 больше не открывает справку Discord (Phoenix)
 plugin-desc-no_pending_count = Скрывать число входящих заявок в друзья (Phoenix)
@@ -1257,6 +1257,7 @@ phoenix-translate-from = Переведено с языка: { $language }
 phoenix-translate-failed = Не удалось перевести: { $error }
 phoenix-translate-dismiss = Скрыть
 phoenix-translate-copy = Копировать
+phoenix-translate-show-inline = Показать перевод в сообщении
 phoenix-translate-original = Оригинал
 phoenix-translate-mark = переведено
 phoenix-translate-button = Перевести
@@ -1292,9 +1293,10 @@ phoenix-row-link-server-channel = { $server } · #{ $channel }
 phoenix-row-link-no-files = [без текста, вложений: { $files }]
 phoenix-row-link-no-embeds = [без текста, встраиваний: { $embeds }]
 phoenix-row-link-no-both = [без текста, вложений: { $files }, встраиваний: { $embeds }]
-# ReadReceipts (P.107): under your last message in a DM
+# ReadReceipts (P.107): under your last message in a DM; seen-by in a group DM without avatars
 phoenix-row-receipt-sent = Отправлено
 phoenix-row-receipt-seen = Просмотрено
+phoenix-row-receipt-seen-by = Просмотрено: { $count }
 
 # Phoenix: раздел настроек Lunacord Phoenix, страница Lunacord Phoenix (задача 2.3.24)
 phoenix-pc-title = Lunacord Phoenix

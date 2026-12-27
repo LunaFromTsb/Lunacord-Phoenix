@@ -18,7 +18,6 @@ pin-dms-edit-category = Kategoriyi düzenle
 pin-dms-dialog-now = Şu an: { $name }, renk { $color }. Boş bırakılan alan olduğu gibi kalır.
 pin-dms-field-name = Kategori adı
 pin-dms-field-color = Renk (hex, örneğin #5865F2)
-pin-dms-swatches = Bazı renkler: { $colors }
 pin-dms-save = Kaydet
 pin-dms-move-up = Yukarı taşı
 pin-dms-move-down = Aşağı taşı

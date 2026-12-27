@@ -19,6 +19,7 @@ pub mod verbose;
 
 pub use modal::{
     ButtonTone, CloseReason, MAX_IMAGE_SIDE, MAX_ROWS, Modal, ModalButton, ModalError, ModalItem,
+    ModalTile,
 };
 pub use plugin::{
     ChainHost, Event, EventKind, FilePart, FrameScript, Host, HostResponse, LOCAL_DELETE_EVENT,

@@ -1,18 +1,29 @@
-//! PlatformIndicators' phone on the avatars of the member list, in every status (Discord 2.0.x,
-//! Windows): a detour on the member list's row renderers.
+//! PlatformIndicators' phone on the avatars of the member list, in every status, and
+//! ForceOwnerCrown's crown (Discord 2.0.x, Windows): a detour on the member list's row renderers.
 //!
 //! A renderer gets the row's item as its second argument, by value: a copy made for this call. One
 //! of its flags is whether the member is on a phone, which the client sets for "online" only; the
 //! avatar draws it in every status once `lunacord_sigs::locate::phone_mark` is patched. The detour
-//! sets it before the renderer runs and never clears it. The offsets are read from the renderers'
+//! sets it before the renderer runs and never clears it. Another flag is whether the member owns
+//! the server, which the client leaves out on large ones; set the same way, the row has the
+//! client's own crown with its "Server Owner" tooltip. The offsets are read from the renderers'
 //! code (`lunacord_sigs::locate::rows::row_phones`).
 #![cfg_attr(not(all(windows, target_arch = "x86_64")), allow(dead_code))]
 
 use lunacord_plugins::platform_indicators::{Indicator, Platform, Status};
 use lunacord_sigs::locate::rows::RowPhone;
 
-/// Whether a user is on a phone; asked on the UI thread, for every row.
+/// Whether something is so of a user; asked on the UI thread, for every row.
 pub type Know = Box<dyn Fn(u64) -> bool + Send + Sync>;
+
+/// Who gets which flag; `None` where the plugin is off.
+#[derive(Default)]
+pub struct Flags {
+    /// The user is on a phone ([`on_phone`]).
+    pub phone: Option<Know>,
+    /// The user owns the server whose list is shown.
+    pub owner: Option<Know>,
+}
 
 /// Whether `platforms` are a phone's, as Vencord's `colorMobileIndicator` has it: on a phone,
 /// whatever the status, and not online on a desktop.
@@ -22,18 +33,23 @@ pub fn on_phone(platforms: &[Indicator]) -> bool {
         && at(Platform::Desktop).is_none_or(|desktop| desktop.status != Status::Online)
 }
 
-/// Sets the phone flag of the row item at `item` if its member is on one.
+/// Sets the flags of the row item at `item` that `flags` say its member has.
 ///
 /// # Safety
 /// `item` must be a row item of the build `at` was read from, writable and not shared.
-unsafe fn mark(item: *mut u8, at: &RowPhone, know: impl FnOnce(u64) -> bool) {
+unsafe fn mark(item: *mut u8, at: &RowPhone, flags: &Flags) {
     if item.is_null() {
         return;
     }
     // SAFETY: what the caller promises; the offsets are fields the renderer itself reads.
     unsafe {
-        if know(item.add(at.user).cast::<u64>().read_unaligned()) {
-            item.add(at.mobile).write(1);
+        let user = item.add(at.user).cast::<u64>().read_unaligned();
+        for (know, flag) in [(&flags.phone, Some(at.mobile)), (&flags.owner, at.owner)] {
+            if let (Some(know), Some(flag)) = (know, flag)
+                && know(user)
+            {
+                item.add(flag).write(1);
+            }
         }
     }
 }
@@ -43,7 +59,7 @@ pub use install::prepare;
 
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod install {
-    use super::{Know, RowPhone, mark};
+    use super::{Flags, RowPhone, mark};
     use crate::hook::{HookError, HookSet};
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -69,7 +85,7 @@ mod install {
     const MAX: usize = 4;
     static ORIGINALS: [AtomicUsize; MAX] = [const { AtomicUsize::new(0) }; MAX];
     static AT: [OnceLock<RowPhone>; MAX] = [const { OnceLock::new() }; MAX];
-    static KNOW: OnceLock<Know> = OnceLock::new();
+    static FLAGS: OnceLock<Flags> = OnceLock::new();
 
     /// Prepares the detours over `rows` in the image at `base`; the caller installs the set.
     ///
@@ -79,9 +95,9 @@ mod install {
         set: &mut HookSet,
         base: usize,
         rows: &[RowPhone],
-        know: Know,
+        flags: Flags,
     ) -> Result<(), HookError> {
-        if KNOW.set(know).is_err() {
+        if FLAGS.set(flags).is_err() {
             return Ok(());
         }
         let detours: [RowFn; MAX] = [detour::<0>, detour::<1>, detour::<2>, detour::<3>];
@@ -111,9 +127,9 @@ mod install {
     ) -> usize {
         // A panic must not reach the client.
         let _ = std::panic::catch_unwind(|| {
-            if let (Some(know), Some(at)) = (KNOW.get(), AT[I].get()) {
+            if let (Some(flags), Some(at)) = (FLAGS.get(), AT[I].get()) {
                 // SAFETY: the renderer's own second argument, a copy made for this call.
-                unsafe { mark(item as *mut u8, at, know) };
+                unsafe { mark(item as *mut u8, at, flags) };
             }
         });
         // SAFETY: stored before the hook was enabled, so it is the trampoline.
@@ -128,11 +144,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_flag_is_set_for_a_phone_and_never_cleared() {
+    fn a_flag_is_set_for_who_has_it_and_never_cleared() {
         let at = RowPhone {
             func: 0,
             user: 8,
             mobile: 0x12,
+            owner: Some(0x14),
+        };
+        let is = |yes: bool| -> Option<Know> {
+            Some(Box::new(move |user| {
+                assert_eq!(user, 9);
+                yes
+            }))
         };
         for (before, phone, after) in [(0, true, 1), (0, false, 0), (1, false, 1)] {
             let mut item = [0u8; 0x18];
@@ -140,13 +163,20 @@ mod tests {
             item[0x12] = before;
             let mut want = item;
             want[0x12] = after;
+            let mut flags = Flags {
+                phone: is(phone),
+                owner: None,
+            };
             // SAFETY: the item holds every offset of `at`.
-            unsafe {
-                mark(item.as_mut_ptr(), &at, |user| {
-                    assert_eq!(user, 9);
-                    phone
-                });
-            }
+            unsafe { mark(item.as_mut_ptr(), &at, &flags) };
+            assert_eq!(
+                item, want,
+                "without the crown's plugin its flag is left alone"
+            );
+            flags.owner = is(true);
+            want[0x14] = 1;
+            // SAFETY: as above.
+            unsafe { mark(item.as_mut_ptr(), &at, &flags) };
             assert_eq!(item, want);
         }
     }

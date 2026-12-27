@@ -945,7 +945,7 @@ fn hide_deleted_actions(
     }
 }
 
-/// BetterRoleContext's entries in the client's role menus, if the user switched it on, from the
+/// The entries in the client's role menus, if a plugin that has one there is on, from the
 /// structural `role menus` layout. A miss leaves the client's own menus. Returns whether the
 /// detours are in place.
 fn install_role_menus(
@@ -962,7 +962,7 @@ fn install_role_menus(
         let Ok(cfg) = Config::load(&Paths::resolve().config) else {
             return false;
         };
-        if !cfg.is_enabled(id) || crate::hooks::skip::skipped("role_menu") {
+        if !role_menu::wanted(&cfg) || crate::hooks::skip::skipped("role_menu") {
             return false;
         }
         let off = |why: &str| {
@@ -1024,6 +1024,7 @@ fn install_role_menus(
         };
         match installed {
             Ok(()) => {
+                role_menu::set_in_place();
                 log.log(&format!("{id}: on in the role menus ({found:x?})"));
                 true
             }
@@ -4946,8 +4947,10 @@ fn member_nodes_surface(base: usize, log: &Logger) -> bool {
     let platforms_on = config.is_enabled("platform_indicators");
     let platform_flag =
         |key| platforms_on && crate::worker::plugin_flag(&config, "platform_indicators", key, true);
-    if platform_flag("colorMobileIndicator") {
-        phones_surface(&nodes.phones, base, log);
+    let phones = platform_flag("colorMobileIndicator");
+    let native_crown = row_flags_surface(&nodes.phones, base, phones, on.force_owner_crown, log);
+    if phones {
+        phones_surface(base, log);
     }
     let platforms = platform_flag("list");
     let voice_on = config.is_enabled("user_voice_show")
@@ -4993,7 +4996,7 @@ fn member_nodes_surface(base: usize, log: &Logger) -> bool {
             hidden: &hidden,
         };
         let guild = crate::hooks::open_server::current();
-        let marks = crate::ui::name::style(
+        let mut marks = crate::ui::name::style(
             models,
             on,
             lunacord_plugins::names::Place::MemberList,
@@ -5007,7 +5010,12 @@ fn member_nodes_surface(base: usize, log: &Logger) -> bool {
             Vec::new()
         };
         let badge = voice_on.then(|| voice.badge_of(user)).flatten();
-        let tag = staff
+        let crowned = marks.contains(&crate::ui::name::Icon::Crown);
+        if native_crown {
+            marks.retain(|mark| *mark != crate::ui::name::Icon::Crown);
+        }
+        // The crown already says who it is, the client's too.
+        let tag = (staff && !crowned)
             .then(|| crate::ui::name::staff_tag(&names, staff_tags::Place::MemberList, guild, user))
             .flatten();
         member_nodes::pieces(badge, &marks, tag.as_ref(), &indicators)
@@ -5061,13 +5069,85 @@ fn member_nodes_surface(base: usize, log: &Logger) -> bool {
     }
 }
 
-/// PlatformIndicators' phone in every status (`colorMobileIndicator`): in the DM list, on the
-/// Friends page and the rest ([`crate::hooks::on_mobile`]), and in the member list's `rows`
-/// ([`crate::hooks::row_phone`]). Each part is on or off by itself.
+/// PlatformIndicators' phone (`phones`) and ForceOwnerCrown's crown (`crown`) in the member list's
+/// `rows`, as the client draws them itself ([`crate::hooks::row_phone`]). Returns whether the crown
+/// is the client's.
 #[cfg(all(windows, target_arch = "x86_64"))]
-fn phones_surface(rows: &[lunacord_sigs::locate::rows::RowPhone], base: usize, log: &Logger) {
+fn row_flags_surface(
+    rows: &[lunacord_sigs::locate::rows::RowPhone],
+    base: usize,
+    phones: bool,
+    crown: bool,
+    log: &Logger,
+) -> bool {
+    use crate::hooks::{row_phone, skip::skipped};
+    let phones = phones && !skipped("phones");
+    let native = crown && !skipped("owner_crown") && rows.iter().any(|row| row.owner.is_some());
+    if crown && !native {
+        log.log("owner crown: a glyph (the client's own is not found)");
+    }
+    if !phones && !native {
+        return false;
+    }
+    let flags = row_phone::Flags {
+        phone: phones.then(know_phone),
+        owner: native.then(|| -> row_phone::Know {
+            let names = lunacord_plugins::names::shared_names();
+            Box::new(move |user| {
+                crate::hooks::open_server::current()
+                    .is_some_and(|guild| names.is_owner(guild, user))
+            })
+        }),
+    };
+    let done = if rows.is_empty() {
+        Err("no row item decoded on this build".to_owned())
+    } else {
+        match crate::hook::global().lock() {
+            // SAFETY: the rows are their structural locator's answer for this image, as RVAs.
+            Ok(mut set) => set
+                .install_new(|set| unsafe { row_phone::prepare(set, base, rows, flags) })
+                .map_err(|e| e.to_string()),
+            Err(_) => Err("hook set poisoned".to_owned()),
+        }
+    };
+    let said = |what: &str| match &done {
+        Ok(()) => log.log(&format!("{what} on")),
+        Err(e) => log.log(&format!("{what} off ({e})")),
+    };
+    if phones {
+        said("phones in every status: member list");
+    }
+    if native {
+        said("owner crown: the client's own in the member list");
+    }
+    native && done.is_ok()
+}
+
+#[cfg(all(not(windows), target_arch = "x86_64"))]
+fn row_flags_surface(
+    _rows: &[lunacord_sigs::locate::rows::RowPhone],
+    _base: usize,
+    _phones: bool,
+    _crown: bool,
+    _log: &Logger,
+) -> bool {
+    false
+}
+
+/// Whether a user is on a phone, as PlatformIndicators has it.
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn know_phone() -> crate::hooks::row_phone::Know {
+    let presences = lunacord_plugins::platform_indicators::shared_presences();
+    Box::new(move |user| crate::hooks::row_phone::on_phone(&presences.indicators(user)))
+}
+
+/// PlatformIndicators' phone in every status (`colorMobileIndicator`) in the DM list, on the
+/// Friends page and the rest ([`crate::hooks::on_mobile`]); the member list's is in
+/// [`row_flags_surface`]. Each part is on or off by itself.
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn phones_surface(base: usize, log: &Logger) {
     use crate::hook::{HookError, HookSet};
-    use crate::hooks::{on_mobile, row_phone};
+    use crate::hooks::on_mobile;
     if crate::hooks::skip::skipped("phones") {
         return;
     }
@@ -5077,29 +5157,17 @@ fn phones_surface(rows: &[lunacord_sigs::locate::rows::RowPhone], base: usize, l
     let Ok(mut set) = crate::hook::global().lock() else {
         return log.log("phones in every status: off (hook set poisoned)");
     };
-    let know = || -> row_phone::Know {
-        let presences = lunacord_plugins::platform_indicators::shared_presences();
-        Box::new(move |user| row_phone::on_phone(&presences.indicators(user)))
-    };
     let said = |what: &str, done: Result<(), String>| match done {
         Ok(()) => log.log(&format!("phones in every status: {what} on")),
         Err(e) => log.log(&format!("phones in every status: {what} off ({e})")),
     };
-    let done = if rows.is_empty() {
-        Err("no row item decoded on this build".to_owned())
-    } else {
-        // SAFETY: the rows are their structural locator's answer for this image, as RVAs.
-        set.install_new(|set| unsafe { row_phone::prepare(set, base, rows, know()) })
-            .map_err(|e| e.to_string())
-    };
-    said("member list", done);
     type Prepare<'a> = &'a dyn Fn(&mut HookSet, usize) -> Result<(), HookError>;
     let parts: [(&str, &Result<usize, String>, Prepare<'_>); 3] = [
         // SAFETY: each target is its structural locator's answer for this image.
         (
             "DM list and Friends",
             &tweaks.on_mobile,
-            &|set, at| unsafe { on_mobile::prepare(set, at, know()) },
+            &|set, at| unsafe { on_mobile::prepare(set, at, know_phone()) },
         ),
         // SAFETY: as above.
         ("mark at rest", &tweaks.mark_at_rest, &|set, at| unsafe {
@@ -5120,7 +5188,7 @@ fn phones_surface(rows: &[lunacord_sigs::locate::rows::RowPhone], base: usize, l
 }
 
 #[cfg(all(not(windows), target_arch = "x86_64"))]
-fn phones_surface(_rows: &[lunacord_sigs::locate::rows::RowPhone], _base: usize, _log: &Logger) {}
+fn phones_surface(_base: usize, _log: &Logger) {}
 
 /// PinDMs' saved pins, read when the list hooks go in (2.4.25): in an in-process launch `READY`
 /// goes past before the plugin sees any event, so without this the pinned DMs would move up only

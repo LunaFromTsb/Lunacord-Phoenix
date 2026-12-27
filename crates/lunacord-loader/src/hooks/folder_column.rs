@@ -395,8 +395,13 @@ unsafe fn obey(live: &Live, rules: Rules, rail: usize, window: usize, cx: usize)
         .filter(|folder| folder.open != toggles.contains(&folder.id))
         .map(|folder| folder.id)
         .collect();
+    let ids = folders.iter().map(|folder| folder.id).collect();
     // Kept first: what a toggle does must not be answered with another.
-    SEEN.set(Some(Seen { open, server }));
+    SEEN.set(Some(Seen {
+        folders: ids,
+        open,
+        server,
+    }));
     for id in toggles {
         let captures = &raw const id;
         // SAFETY: the click's own arguments: captures that refer to the id, both alive during the

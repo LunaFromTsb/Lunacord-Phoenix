@@ -8,7 +8,8 @@
 //! Here the plugin feeds [`shared_names`] (who owns which server, from the gateway); [`crown`]
 //! says whether a name gets the crown. The loader draws it on the member list's rows (task
 //! 2.3.13), whose server is the one the client's server list has open (the loader's
-//! `hooks::open_server`); while that is not known no crown is drawn. No settings. Traffic is
+//! `hooks::open_server`), on Discord 2.0.x by having the client draw its own crown
+//! (`hooks::row_phone`); while that is not known no crown is drawn. No settings. Traffic is
 //! never changed.
 
 use crate::names::{Names, Place, shared_names};

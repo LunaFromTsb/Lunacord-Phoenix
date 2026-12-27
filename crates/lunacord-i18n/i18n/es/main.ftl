@@ -271,7 +271,7 @@ plugin-desc-dont_round_my_timestamps = Redondea las marcas de tiempo relativas h
 plugin-desc-better_activities = Iconos de actividad en la lista de miembros y todas las actividades en un perfil (Phoenix)
 plugin-desc-oneko = Un gato que sigue al ratón por el cliente (Phoenix)
 plugin-desc-better_role_context = Edita un rol, copia su color o mira su icono desde su menú contextual (Phoenix: Windows, roles de un perfil y menciones de rol)
-plugin-desc-better_role_dot = Haz clic en el punto del color de un rol para copiar el color (Phoenix: puntos bajo los roles de un perfil)
+plugin-desc-better_role_dot = Añade "Copiar color del rol" al menú contextual de un rol (puntos bajo los roles del perfil donde ese menú no se puede cambiar)
 plugin-desc-always_expand_roles = Muestra todos los roles en las ventanas emergentes de perfil, sin botón «Ver todos los roles» (Phoenix)
 plugin-desc-no_f1 = Impide que F1 abra la página de ayuda de Discord (Phoenix)
 plugin-desc-no_pending_count = Oculta el contador de solicitudes de amistad entrantes (Phoenix)
@@ -736,6 +736,7 @@ dev-record-listening = Grabando en { $listen } hacia { $path }. Usa una cuenta d
 dev-record-done = Grabación detenida. Los archivos de { $path } contienen datos personales: límpialos y luego elimina la carpeta.
 dev-record-err-in-repo = la carpeta de grabación debe estar fuera del repositorio git { $path }: los archivos grabados contienen datos personales
 dev-record-err-port = { $listen } ya está en uso; detén primero el Lunacord Phoenix en ejecución (`lunacord stop`)
+
 
 # Launcher injection (2.1.7 prototype): `lunacord dev inject <exe>`.
 dev-inject-err-no-dll = no se encontró la DLL del cargador en { $path }
@@ -1248,6 +1249,7 @@ phoenix-translate-from = Traducido de { $language }
 phoenix-translate-failed = No se pudo traducir: { $error }
 phoenix-translate-dismiss = Descartar
 phoenix-translate-copy = Copiar
+phoenix-translate-show-inline = Mostrar traducción en el mensaje
 phoenix-translate-original = Original
 phoenix-translate-mark = traducido
 phoenix-translate-button = Traducir
@@ -1298,6 +1300,7 @@ phoenix-row-link-no-both = [sin contenido, { $files ->
 # ReadReceipts (P.107): under your last message in a DM
 phoenix-row-receipt-sent = Enviado
 phoenix-row-receipt-seen = Visto
+phoenix-row-receipt-seen-by = Visto por { $count }
 
 # Phoenix: Lunacord Phoenix's settings section, the Lunacord Phoenix page (task 2.3.24)
 phoenix-pc-title = Lunacord Phoenix

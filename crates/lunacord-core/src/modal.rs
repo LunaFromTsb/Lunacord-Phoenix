@@ -89,13 +89,52 @@ pub enum ModalItem {
         info: Option<String>,
         note: Option<String>,
     },
+    /// Pictures to pick one from, side by side in as many rows as they need, under a heading and a
+    /// muted `note` (Decor). A click on one comes back as
+    /// [`UiEvent::ModalAction`](crate::UiEvent::ModalAction) with its action; the modal stays open.
+    /// A modal with these in its body has [`Modal::side`] at the right, as the preview of what is
+    /// picked. All the tiles of a modal count against [`MAX_ROWS`]. Not drawn by a settings page.
+    Tiles {
+        title: String,
+        note: String,
+        tiles: Vec<ModalTile>,
+    },
+    /// Colours to pick one from, as clickable boxes, ten in a row (PinDMs). A click on the i-th
+    /// comes back as [`UiEvent::ModalAction`](crate::UiEvent::ModalAction) with `action:i`; the
+    /// modal stays open, and the host marks that box itself, so what was typed into the modal's
+    /// fields stays on screen. Not drawn by a settings page.
+    Swatches {
+        action: String,
+        /// `0xRRGGBB`.
+        colors: Vec<u32>,
+        picked: Option<usize>,
+    },
+    /// An avatar from an `https` URL, round, with a decoration over it. For the side of a modal
+    /// with [`ModalItem::Tiles`].
+    Avatar {
+        url: String,
+        decoration: Option<String>,
+    },
+}
+
+/// One picture of [`ModalItem::Tiles`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModalTile {
+    pub action: String,
+    /// An `https` URL; `None` shows the label instead.
+    pub image: Option<String>,
+    pub label: String,
+    pub selected: bool,
 }
 
 impl ModalItem {
-    /// Whether this is a list line ([`ModalItem::Entry`], [`ModalItem::Flag`]), counted against
-    /// [`MAX_ROWS`] instead of [`MAX_PARTS`].
+    /// Whether this is a list line ([`ModalItem::Entry`], [`ModalItem::Flag`]) or a group of
+    /// [`ModalItem::Tiles`], counted against [`MAX_ROWS`] instead of [`MAX_PARTS`].
     pub fn is_row(&self) -> bool {
-        matches!(self, ModalItem::Entry { .. } | ModalItem::Flag { .. })
+        matches!(
+            self,
+            ModalItem::Entry { .. } | ModalItem::Flag { .. } | ModalItem::Tiles { .. }
+        )
     }
 
     /// The action a click on this item reports, for those that take clicks in a modal: an
@@ -243,15 +282,22 @@ impl Modal {
 
     /// The actions of the items that take clicks: the side pane's first, then the body's, in
     /// order. A host numbers its clicks by this list. An entry reports its action, a flag its ⓘ,
-    /// a choice its bar's (`action`) and, while open, each option's (`action:i`).
+    /// a choice its bar's (`action`) and, while open, each option's (`action:i`), tiles each their
+    /// own, swatches one per colour (`action:i`).
     pub fn item_actions(&self) -> Vec<String> {
         let mut actions = Vec::new();
         for item in self.side.iter().chain(&self.body) {
             match item {
                 ModalItem::Entry { action, .. } => actions.push(action.clone()),
+                ModalItem::Tiles { tiles, .. } => {
+                    actions.extend(tiles.iter().map(|t| t.action.clone()));
+                }
                 ModalItem::Flag {
                     info: Some(action), ..
                 } => actions.push(action.clone()),
+                ModalItem::Swatches { action, colors, .. } => {
+                    actions.extend((0..colors.len()).map(|i| format!("{action}:{i}")));
+                }
                 ModalItem::Choice {
                     action,
                     open,
@@ -307,7 +353,11 @@ impl Modal {
         }
         let too_many = |items: &[ModalItem]| {
             let rows = items.iter().filter(|i| i.is_row()).count();
-            rows > MAX_ROWS || items.len() - rows > MAX_PARTS
+            let tiles = items.iter().map(|i| match i {
+                ModalItem::Tiles { tiles, .. } => tiles.len(),
+                _ => 0,
+            });
+            rows.max(tiles.sum()) > MAX_ROWS || items.len() - rows > MAX_PARTS
         };
         if too_many(&self.body) || too_many(&self.side) || self.buttons.len() > MAX_PARTS {
             return Err(ModalError::TooMany);
@@ -320,11 +370,23 @@ impl Modal {
                 ModalItem::Text(t) | ModalItem::Muted(t) | ModalItem::Alert(t) => long(t),
                 ModalItem::Field { label, .. } => long(label),
                 ModalItem::Image { url, .. } => !url.starts_with("data:image/") && long(url),
+                ModalItem::Avatar { url, decoration } => {
+                    long(url) || decoration.as_deref().is_some_and(long)
+                }
+                ModalItem::Tiles { title, note, tiles } => {
+                    let tile = |t: &ModalTile| {
+                        long(&t.label) || long(&t.action) || t.image.as_deref().is_some_and(long)
+                    };
+                    long(title) || long(note) || tiles.iter().any(tile)
+                }
                 ModalItem::Row {
                     title, detail, tag, ..
                 } => long(title) || long(detail) || long(tag),
                 ModalItem::Choice { label, options, .. } => {
                     long(label) || options.len() > MAX_ROWS || options.iter().any(|o| long(o))
+                }
+                ModalItem::Swatches { action, colors, .. } => {
+                    long(action) || colors.len() > MAX_ROWS
                 }
                 ModalItem::Entry {
                     action,
@@ -345,6 +407,7 @@ impl Modal {
         }
         let side = |n: u32| (1..=MAX_IMAGE_SIDE).contains(&n);
         let bad_url = |url: &str| !valid_image_url(url);
+        let bad_https = |url: &str| !url.starts_with("https://") || url.len() <= "https://".len();
         let bad_image = items().any(|item| match item {
             ModalItem::Image { url, width, height } => {
                 bad_url(url) || !side(*width) || !side(*height)
@@ -352,6 +415,14 @@ impl Modal {
             ModalItem::Entry {
                 icon: Some(url), ..
             } => !url.starts_with("https://") || url.len() <= "https://".len(),
+
+            ModalItem::Tiles { tiles, .. } => tiles
+                .iter()
+                .filter_map(|t| t.image.as_deref())
+                .any(bad_https),
+            ModalItem::Avatar { url, decoration } => {
+                bad_https(url) || decoration.as_deref().is_some_and(bad_https)
+            }
             _ => false,
         });
         if bad_image {
@@ -476,6 +547,17 @@ mod tests {
     }
 
     #[test]
+    fn each_swatch_reports_its_own_click() {
+        let modal = Modal::new("m", "t").with(ModalItem::Swatches {
+            action: "c".into(),
+            colors: vec![0x1ABC9C, 0x2ECC71],
+            picked: None,
+        });
+        assert_eq!(modal.check(), Ok(()));
+        assert_eq!(modal.item_actions(), ["c:0", "c:1"]);
+    }
+
+    #[test]
     fn close_reasons_keep_their_names() {
         for reason in CloseReason::ALL {
             assert_eq!(CloseReason::from_name(reason.name()), Some(reason));
@@ -495,6 +577,38 @@ mod tests {
         ] {
             let bad = Modal::new("m", "t").image(url, w, h);
             assert_eq!(bad.check(), Err(ModalError::BadImage), "{url} {w}x{h}");
+        }
+    }
+
+    #[test]
+    fn the_pictures_of_tiles_and_avatars_must_be_https() {
+        const GOOD: &str = "https://cdn.discordapp.com/a.png";
+        const BAD: &str = "http://cdn.discordapp.com/a.png";
+        let tiles = |image: Option<&str>| ModalItem::Tiles {
+            title: String::new(),
+            note: String::new(),
+            tiles: vec![ModalTile {
+                action: "a".into(),
+                image: image.map(str::to_string),
+                label: "l".into(),
+                selected: false,
+            }],
+        };
+        let avatar = |url: &str, decoration: Option<&str>| ModalItem::Avatar {
+            url: url.into(),
+            decoration: decoration.map(str::to_string),
+        };
+        let check = |item| Modal::new("m", "t").with_side(item).check();
+        for good in [
+            tiles(None),
+            tiles(Some(GOOD)),
+            avatar(GOOD, None),
+            avatar(GOOD, Some(GOOD)),
+        ] {
+            assert_eq!(check(good), Ok(()));
+        }
+        for bad in [tiles(Some(BAD)), avatar(BAD, None), avatar(GOOD, Some(BAD))] {
+            assert_eq!(check(bad), Err(ModalError::BadImage));
         }
     }
 

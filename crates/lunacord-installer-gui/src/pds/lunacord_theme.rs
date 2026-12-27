@@ -3,7 +3,7 @@
 //! too, not only to Electron ones.
 //!
 //! Phoenix's palette is 749 named colours (`lunacord_loader::theme::tokens`), not a stylesheet,
-//! so only PDSTheme's background, text and accent colours have anywhere to go: [`color_tokens`]
+//! so only PDSTheme's colours have anywhere to go: [`color_tokens`]
 //! maps them onto the same tokens the Vencord importer (task 2.3.2,
 //! `lunacord_loader::theme::import::MAP`) already uses for the same surfaces, so a theme saved
 //! here and one imported from a Vencord CSS file land on the same Phoenix colours. Everything
@@ -21,7 +21,7 @@ use super::color::rgba;
 use super::cssgen::{self, Shade};
 use super::model::Settings;
 use image::RgbaImage;
-use lunacord_loader::theme::{Hsla, Theme};
+use lunacord_loader::theme::{Hsla, Theme, parse_color, tokens};
 use std::path::Path;
 
 /// PDSTheme colour → Phoenix palette token, read off the three surfaces PDSTheme shades in
@@ -32,7 +32,7 @@ use std::path::Path;
 pub fn color_tokens(s: &Settings) -> Vec<(&'static str, String)> {
     let ui = cssgen::derive(s);
     let shaded = |shade: &Shade| rgba(&shade.hex, shade.alpha);
-    vec![
+    let mut out = vec![
         ("background-base-low", shaded(&ui.chat)),
         ("background-base-lower", shaded(&ui.sidebar)),
         ("background-base-lowest", shaded(&ui.rail)),
@@ -43,7 +43,46 @@ pub fn color_tokens(s: &Settings) -> Vec<(&'static str, String)> {
         ("text-link", s.accent.clone()),
         ("text-default", s.text_color.clone()),
         ("text-muted", s.muted_color.clone()),
-    ]
+    ];
+    fill(s, &ui, &mut out);
+    out
+}
+
+/// The tokens [`color_tokens`] must not take from the stylesheet: `white` is also the picture of
+/// a white logo, not only text, and the frame is the business of [`over_picture`].
+const LEFT_OUT: &[&str] = &["white", FRAME];
+
+/// Adds every other token the editor has a colour for. Without them Phoenix keeps its own values
+/// there, which are the light ones when Discord itself is light: a white activity card and dark
+/// names on a dark theme. The stylesheet for Electron clients ([`cssgen::variables`]) names most
+/// of them already; the few after it are Phoenix's alone.
+fn fill(s: &Settings, ui: &cssgen::Derived, out: &mut Vec<(&'static str, String)>) {
+    let vars = cssgen::variables(s, ui);
+    let shaded = |shade: &Shade| rgba(&shade.hex, shade.alpha);
+    let own = [
+        ("channel-background-default", shaded(&ui.sidebar)),
+        ("panel-bg", shaded(&ui.user_panel)),
+        ("card-secondary-background-default", shaded(&ui.rail)),
+        ("channel-text-area-placeholder", s.muted_color.clone()),
+        ("input-icon-default", s.muted_color.clone()),
+        ("icon-brand", s.accent.clone()),
+    ];
+    let named = vars.iter().filter_map(|(name, value)| {
+        // One variable may stand for another: `--status-online: var(--online)`.
+        let value = match value.strip_prefix("var(").and_then(|v| v.strip_suffix(')')) {
+            Some(other) => &vars.iter().find(|(name, _)| *name == other)?.1,
+            None => value,
+        };
+        let index = tokens::token_index(name.strip_prefix("--")?)?;
+        // A palette slot is one colour: gradients have no place in it.
+        parse_color(value).ok()?;
+        Some((tokens::token_name(index)?, value.clone()))
+    });
+    for (token, value) in named.chain(own) {
+        if !LEFT_OUT.contains(&token) && !out.iter().any(|(set, _)| *set == token) {
+            out.push((token, value));
+        }
+    }
 }
 
 /// What Phoenix paints under all of its panels, opaque unless a theme says otherwise.
@@ -158,7 +197,7 @@ fn hex_alpha(c: Hsla) -> (String, f64) {
     (hex, f64::from(p & 0xff) / 255.0)
 }
 
-/// The reverse of [`color_tokens`]: reads the same eight Phoenix tokens out of `theme` and puts
+/// The reverse of [`color_tokens`]: reads the eight main Phoenix tokens out of `theme` and puts
 /// them into the editor's settings, so a Lunacord Phoenix theme (Midnight, a saved one) can be the start
 /// of a project. Each editor field has one token it is read from (the first of the list that the
 /// theme sets): the chat surface, sidebar and rail colours, the accent (`background-brand`, else
@@ -294,7 +333,6 @@ fn brightened(mut img: RgbaImage, pct: i64) -> RgbaImage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lunacord_loader::theme::{Theme, tokens};
 
     #[test]
     fn every_mapped_token_is_a_real_phoenix_token() {
@@ -316,6 +354,49 @@ mod tests {
         assert_eq!(theme.name, "Midnight\"Tide");
         assert_eq!(theme.colors.len(), color_tokens(&s).len());
         assert!(theme.background.is_none());
+    }
+
+    /// What a user saw with Discord itself on light: a white activity card, dark names and icons.
+    #[test]
+    fn nothing_the_editor_has_a_colour_for_is_left_to_discord() {
+        let s = Settings {
+            bg_primary: "#141a30".into(),
+            bg_secondary: "#10152a".into(),
+            bg_tertiary: "#0c1022".into(),
+            text_color: "#f0f1f2".into(),
+            muted_color: "#8899aa".into(),
+            ..Settings::default()
+        };
+        for picture in [None, Some("a.png")] {
+            let (theme, problems) =
+                Theme::from_toml_at(&to_toml(&s, picture), "x", Some(Path::new("/themes")))
+                    .unwrap();
+            assert!(problems.is_empty(), "{problems:?}");
+            for token in [
+                "text-strong",
+                "text-subtle",
+                "channels-default",
+                "icon-default",
+                "icon-strong",
+                "interactive-text-default",
+                "interactive-icon-default",
+                "control-secondary-icon-default",
+            ] {
+                assert!(theme.colors[token].l > 0.5, "{token} is dark");
+            }
+            for token in [
+                "card-background-default",
+                "background-surface-high",
+                "background-surface-highest",
+                "bg-surface-raised",
+                "modal-background",
+                "panel-bg",
+                "input-background-default",
+            ] {
+                assert!(theme.colors[token].l < 0.3, "{token} is light");
+            }
+            assert!(!theme.colors.contains_key("white"));
+        }
     }
 
     #[test]
