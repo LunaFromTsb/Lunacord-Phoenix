@@ -206,7 +206,10 @@ impl App {
         } else {
             self.tr.f(
                 "gui-plugins-meta",
-                &[("version", version), ("authors", &authors.join(", "))],
+                &[
+                    ("version", version),
+                    ("authors", &lunacord_plugins::author_credit(authors)),
+                ],
             )
         }
     }

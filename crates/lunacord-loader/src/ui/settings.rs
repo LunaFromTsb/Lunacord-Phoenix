@@ -243,7 +243,7 @@ fn row(src: &Source<'_>, m: &Manifest, is_package: bool) -> Row {
             "{} · {} {}",
             m.version,
             (src.ui)("phoenix-settings-by"),
-            m.authors.join(", ")
+            lunacord_plugins::author_credit(&m.authors)
         )
     };
     let rights = if is_package {
