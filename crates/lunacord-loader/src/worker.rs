@@ -244,6 +244,7 @@ pub fn rail_wanted() -> bool {
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
     RAIL_PLUGINS.iter().any(|id| config.is_enabled(id))
         || crate::hooks::server_row::configured(&config).is_some()
+        || crate::hooks::folder_column::configured(&config).is_some()
 }
 
 /// The plugin buttons under Home in the server list (2.4.24): the two detours of
@@ -366,6 +367,7 @@ pub fn rail_surface(
         return false;
     }
     server_row_surface(set, scan, base, builders, log);
+    folder_column_surface(set, scan, base, builders, log);
     true
 }
 
@@ -431,6 +433,70 @@ fn server_row_surface(
         let _ = set.roll_back(before);
         server_row::not_prepared();
         log.log(&format!("server row: off ({e})"));
+    }
+}
+
+/// An open folder's own column beside the server list (BetterFolders), and its settings that open
+/// and close folders: prepared in `set` after the list's detours, on which both rest. Without the
+/// column's own a folder opens in the list; without the folder's click only those settings do
+/// nothing.
+#[cfg(target_arch = "x86_64")]
+fn folder_column_surface(
+    set: &mut crate::hook::HookSet,
+    scan: &crate::hooks::found::Scan<'_>,
+    base: usize,
+    builders: crate::hooks::element::Builders,
+    log: &Logger,
+) {
+    use crate::hooks::folder_column::{self, PLUGIN, Rules};
+    use lunacord_transport::config::{Config, Paths};
+    let config = Config::load(&Paths::resolve().config).unwrap_or_default();
+    let Some(settings) = folder_column::configured(&config) else {
+        return;
+    };
+    if crate::hooks::skip::skipped(PLUGIN) {
+        return log.log(&format!("{PLUGIN}: off (skipped)"));
+    }
+    let Some(targets) = scan.structural.map(|s| &s.targets) else {
+        return log.log(&format!("{PLUGIN}: off (no structural locators)"));
+    };
+    let mut list = match &targets.server_row {
+        Ok(list) => list.clone(),
+        Err(e) => return log.log(&format!("{PLUGIN}: off ({e})")),
+    };
+    list.folders.contains += base;
+    list.area += base;
+    list.transition += base;
+    let in_row = crate::hooks::server_row::configured(&config).is_some();
+    if in_row && settings.sidebar {
+        log.log(&format!(
+            "{PLUGIN}: no column, HorizontalServerList shows an open folder's servers beside it"
+        ));
+    }
+    let rules = match (&targets.folder_switch, &targets.open_server) {
+        (Ok(switch), Ok(open)) => Some(Rules {
+            switch: lunacord_sigs::locate::folder_switch::FolderSwitch {
+                toggle: switch.toggle + base,
+                ..*switch
+            },
+            open_server: open.field,
+        }),
+        (Err(e), _) | (_, Err(e)) => {
+            if settings.has_rules() {
+                log.log(&format!(
+                    "{PLUGIN}: folders do not open and close by themselves ({e})"
+                ));
+            }
+            None
+        }
+    };
+    let column = settings.sidebar && !in_row && builders.styling.is_some();
+    let before = set.len();
+    // SAFETY: each address is the structural locators' match for that function in this image.
+    if let Err(e) = unsafe { folder_column::prepare(set, &list, rules, builders, settings, column) }
+    {
+        let _ = set.roll_back(before);
+        log.log(&format!("{PLUGIN}: off ({e})"));
     }
 }
 
@@ -1451,12 +1517,13 @@ pub fn fetch_profile(user: u64) {
             {
                 crate::hooks::profile::observe_response("GET", &url, 200, body.as_bytes());
                 // Counts only: whose profile it is stays out of the log.
-                let (accounts, badges) = serde_json::from_str(&body).map_or((0, 0), |v| {
-                    let facts = crate::ui::profile::Facts::from_profile(&lunacord_core::Val::from_json(v));
-                    (facts.connections.len(), facts.badges.len())
+                let accounts = serde_json::from_str(&body).map_or(0, |v| {
+                    let facts =
+                        crate::ui::profile::Facts::from_profile(&lunacord_core::Val::from_json(v));
+                    facts.connections.len()
                 });
                 Logger::from_env().log(&format!(
-                    "profile surface: an answer from the proxy ({accounts} linked accounts, {badges} badges)"
+                    "profile surface: an answer from the proxy ({accounts} linked accounts)"
                 ));
             }
         });
@@ -5206,6 +5273,11 @@ pub fn title_bar_surface(
             abs(clicks.target.alloc_rva),
         ))
     };
+    // Without them a button is the first letter of its name.
+    let builders = match located_icons(base) {
+        Ok(icons) => builders.with_icons(icons),
+        Err(_) => builders,
+    };
     // Without them the title bar shows the buttons only when the client draws it again by itself.
     let frames = match scan.frame_requests() {
         // SAFETY: each address is the unique match of that function's locator in this image.
@@ -6422,7 +6494,7 @@ fn prepare_linux_chat_and_menus(
     let alloc = alloc.map_err(|e| e.to_string());
     // SAFETY (all): the structural locators ran on the client's image, which is at `base`.
     for on in [
-        unsafe { crate::hooks::collapsible_ui::prepare_configured(log, set, base, &config) },
+        unsafe { crate::hooks::sidebar_widths::prepare_configured(log, set, base, &config) },
         unsafe { loading_tip::prepare_configured(log, set, base, &config) },
         unsafe { quick_switcher::prepare_configured(log, set, base, &config) },
         unsafe { send_limit::prepare_configured(log, set, base, &config) },

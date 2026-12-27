@@ -1,0 +1,17 @@
+// Between Lunacord Phoenix and its own JavaScript engine (`crates/lunacord-plugin-runtime/js-engine`).
+// Not a part of the Plugin API: a plugin package that imports `source` is refused, and this file
+// may change with any Lunacord Phoenix version.
+
+package lunacord:js-engine@1.0.0;
+
+interface source {
+    /// The text of the plugin's `plugin.js`.
+    get: func() -> string;
+    /// The source cannot be run; `why` is shown to the user. Called at most once, at the start.
+    refuse: func(why: string);
+}
+
+world engine {
+    include lunacord:plugin/plugin@1.0.0;
+    import source;
+}

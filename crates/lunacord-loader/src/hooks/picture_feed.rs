@@ -1,15 +1,15 @@
-//! USRBG's banners on the proxy transport (#978): every launch of Discord 2.0.x goes through the
-//! proxy, since the loader cannot read its REST answers, so USRBG runs in the proxy, which gives a
-//! listed user a stand-in banner hash in their profile. The picture URL hook's banner detour
-//! (`super::cdn`) runs here, in the client, and reads this process's
+//! USRBG's banners and Decor's decorations on the proxy transport (#978): every launch of Discord
+//! 2.0.x goes through the proxy, since the loader cannot read its REST answers, so both plugins run
+//! in the proxy, which gives a listed user a stand-in banner hash or Decor's asset. The picture URL
+//! hook's detours (`super::cdn`) run here, in the client, and read this process's
 //! `lunacord_plugins::picture_overrides::shared_pictures`. This keeps a `pictures.sub` connection
-//! to the proxy, which counts the detour as in while the connection lives and pushes every change
-//! of its banners (`pictures.push`) into that model.
+//! to the proxy, which counts the detours as in while the connection lives and pushes every change
+//! of its pictures (`pictures.push`) into that model.
 //!
-//! Only the banners the proxy pushed are ever changed or removed here: one named by hand in
+//! Only the pictures the proxy pushed are ever changed or removed here: one named by hand in
 //! `[plugins.picture_hook]` (`cdn::fill`, read when the loader starts) is left alone. When the
-//! connection ends the pushed banners stay until the next one resets them: the client keeps the
-//! stand-in hash it was given, and its banner would otherwise be a broken picture.
+//! connection ends the pushed ones stay until the next one resets them: the client keeps the
+//! stand-in it was given, and its picture would otherwise be a broken one.
 //!
 //! The same shape as MessageLogger's marks push (`super::logger_marks`).
 
@@ -22,6 +22,7 @@ use std::io::BufRead;
 #[derive(Default)]
 pub struct Pushed {
     users: HashSet<u64>,
+    assets: HashSet<String>,
     /// The first banner was logged (one line for a live check).
     told: bool,
 }
@@ -60,6 +61,32 @@ impl Pushed {
         }
         first
     }
+
+    /// The same for the decorations of one `pictures.push`.
+    pub fn apply_decorations(
+        &mut self,
+        model: &PictureOverrides,
+        reset: bool,
+        decorations: Vec<(String, String)>,
+        remove: &[String],
+    ) {
+        if reset {
+            for asset in self.assets.drain() {
+                model.remove_decoration(&asset);
+            }
+        }
+        for asset in remove {
+            if self.assets.remove(asset) {
+                model.remove_decoration(asset);
+            }
+        }
+        for (asset, url) in decorations {
+            let named_by_hand = !self.assets.contains(&asset) && model.decoration(&asset).is_some();
+            if !named_by_hand && model.set_decoration(&asset, &url) {
+                self.assets.insert(asset);
+            }
+        }
+    }
 }
 
 /// Reads `pictures.push` lines into `model` until the connection ends; returns why it ended.
@@ -79,16 +106,25 @@ pub fn read_pushes(
                     reset,
                     banners,
                     remove,
+                    decorations,
+                    remove_decorations,
                 }) => {
-                    // One frame for the whole push, so a banner on screen changes now.
-                    if reset || !banners.is_empty() || !remove.is_empty() {
-                        crate::hooks::element_rules::refresh::want_frame();
-                    }
+                    let changed = reset
+                        || !(banners.is_empty()
+                            && remove.is_empty()
+                            && decorations.is_empty()
+                            && remove_decorations.is_empty());
+                    pushed.apply_decorations(model, reset, decorations, &remove_decorations);
                     if let Some(user) = pushed.apply(model, reset, banners, &remove) {
                         log(&format!(
                             "{}: first USRBG banner from the proxy (user {user})",
                             super::cdn::ID
                         ));
+                    }
+                    // One frame for the whole push, so a picture on screen changes now. Asked
+                    // after the model has it: a frame drawn in between would use up the ask.
+                    if changed {
+                        crate::hooks::element_rules::refresh::want_frame();
                     }
                 }
                 Ok(_) => return "not a pictures.push".to_string(),
@@ -101,7 +137,7 @@ pub fn read_pushes(
 /// Keeps the push connection: subscribes, reads until it breaks, tries again with a growing
 /// pause (an older proxy drops the subscription at once).
 #[cfg(native_hooks)]
-fn subscribe_forever() {
+fn subscribe_forever(banner: bool, decoration: bool) {
     use lunacord_plugins::picture_overrides::shared_pictures;
     use std::io::{BufReader, Write};
     use std::time::{Duration, Instant};
@@ -118,15 +154,12 @@ fn subscribe_forever() {
             return;
         };
         if let Ok(mut f) = crate::pipe::connect_waiting(&name)
-            && let Ok(line) = ipc::encode_line(&Msg::PicturesSub { banner: true })
+            && let Ok(line) = ipc::encode_line(&Msg::PicturesSub { banner, decoration })
             && f.write_all(&line).and_then(|()| f.flush()).is_ok()
         {
             let why = read_pushes(&mut BufReader::new(f), &model, &mut pushed, &log);
             if !said || began.elapsed() > RECONNECT_MAX {
-                log(&format!(
-                    "{}: USRBG banners push ended ({why})",
-                    super::cdn::ID
-                ));
+                log(&format!("{}: pictures push ended ({why})", super::cdn::ID));
                 said = true;
             }
         }
@@ -139,20 +172,21 @@ fn subscribe_forever() {
     }
 }
 
-/// Starts the push connection (once), on the proxy transport, after the banner detour went in.
+/// Starts the push connection (once), on the proxy transport, after the detours for banners
+/// (`banner`) and decorations (`decoration`) went in.
 #[cfg(native_hooks)]
-pub fn start(log: &dyn Fn(&str)) {
+pub fn start(banner: bool, decoration: bool, log: &dyn Fn(&str)) {
     static STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     STARTED.get_or_init(|| {
         let spawned = std::thread::Builder::new()
             .name("lunacord-pictures".into())
-            .spawn(subscribe_forever);
+            .spawn(move || subscribe_forever(banner, decoration));
         match spawned {
             Ok(_) => log(&format!(
-                "{}: the banner detour reads the proxy's USRBG banners (pictures.sub)",
+                "{}: the detours read the proxy's pictures (pictures.sub; banners {banner}, decorations {decoration})",
                 super::cdn::ID
             )),
-            Err(e) => log(&format!("{}: no banners push thread ({e})", super::cdn::ID)),
+            Err(e) => log(&format!("{}: no pictures push thread ({e})", super::cdn::ID)),
         }
     });
 }
@@ -173,6 +207,7 @@ mod tests {
         let model = PictureOverrides::default();
         let mine = "https://e.org/mine.png";
         assert!(model.set_banner(9, mine));
+        assert!(model.set_decoration("mine", mine));
         let said = Mutex::new(Vec::<String>::new());
         let log = |l: &str| said.lock().unwrap().push(l.to_string());
         let mut pushed = Pushed::default();
@@ -185,11 +220,18 @@ mod tests {
                     (7, "http://not-https".into()),
                 ],
                 remove: Vec::new(),
+                decorations: vec![
+                    ("cat".into(), "https://decor.example/cat.png".into()),
+                    ("mine".into(), "https://decor.example/mine.png".into()),
+                ],
+                remove_decorations: Vec::new(),
             },
             Msg::PicturesPush {
                 reset: false,
                 banners: vec![(6, "https://usrbg.example/6".into())],
                 remove: vec![9],
+                decorations: vec![("dog".into(), "https://decor.example/dog.png".into())],
+                remove_decorations: vec!["cat".into(), "mine".into()],
             },
         ]);
         let end = read_pushes(&mut wire.as_slice(), &model, &mut pushed, &log);
@@ -198,18 +240,19 @@ mod tests {
         assert_eq!(model.banner(6).as_deref(), Some("https://usrbg.example/6"));
         assert_eq!(model.banner(9).as_deref(), Some(mine), "named by hand");
         assert_eq!(model.banner(7), None);
+        assert_eq!(model.decoration("cat"), None);
+        assert!(model.decoration("dog").is_some());
+        assert_eq!(model.decoration("mine").as_deref(), Some(mine));
         let said = said.lock().unwrap().clone();
         assert_eq!(said.len(), 1, "{said:?}");
         assert!(said[0].contains("first USRBG banner from the proxy (user 5)"));
         // A new connection resets what came from the proxy, never the config's.
-        let wire = lines(&[Msg::PicturesPush {
-            reset: true,
-            banners: Vec::new(),
-            remove: vec![5],
-        }]);
+        let wire = lines(&[ipc::banners_push(true, Vec::new(), vec![5])]);
         read_pushes(&mut wire.as_slice(), &model, &mut pushed, &|_| {});
         assert_eq!(model.banner(5), None);
         assert_eq!(model.banner(6), None);
+        assert_eq!(model.decoration("dog"), None);
+        assert_eq!(model.decoration("mine").as_deref(), Some(mine));
         assert_eq!(model.banner(9).as_deref(), Some(mine));
     }
 

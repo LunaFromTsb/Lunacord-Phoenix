@@ -110,6 +110,8 @@ pub const AT_START: &[&str] = &[
     "plain_folder_icon",
     // The server list's own detours (`hooks::server_row`).
     lunacord_plugins::horizontal_server_list::PLUGIN_ID,
+    // The same (`hooks::folder_column`).
+    lunacord_plugins::better_folders::PLUGIN_ID,
     "no_system_badge",
     "mention_avatars",
     "typing_indicator",
@@ -122,7 +124,6 @@ pub const AT_START: &[&str] = &[
     "view_icons",
     "message_click_actions",
     "show_connections",
-    "global_badges",
     "mutual_group_dms",
     "show_hidden_things",
     "better_activities",
@@ -163,12 +164,17 @@ pub const AT_START: &[&str] = &[
     "fix_spotify_embeds",
     // Scripts of embedded pages, added when the loader starts (`hooks::frame_scripts`).
     "better_youtube_embeds",
+    // Other mods' animated badges (`hooks::badge_play`); the badges themselves are live.
+    lunacord_plugins::global_badges::PLUGIN_ID,
 ];
 
 /// The plugins of [`AT_START`] whose settings, too, are read only at start.
 pub const SETTINGS_AT_START: &[&str] = &[
     lunacord_plugins::app_icon::PLUGIN_ID,
     lunacord_plugins::horizontal_server_list::PLUGIN_ID,
+    lunacord_plugins::better_folders::PLUGIN_ID,
+    // `otherMods`.
+    lunacord_plugins::global_badges::PLUGIN_ID,
 ];
 
 /// The plugins the message rows ask at every draw: switched live while the rows are hooked.

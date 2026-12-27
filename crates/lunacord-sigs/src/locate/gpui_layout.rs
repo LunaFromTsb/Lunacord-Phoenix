@@ -138,7 +138,8 @@ pub struct GpuiLayout {
     pub style: StyleOffsets,
     pub div: DivLayout,
     pub switch: SwitchLayout,
-    pub button: ButtonLayout,
+    /// `None` where no page builds a `Button` with a handler in place ([`Gpui::button_new`]).
+    pub button: Option<ButtonLayout>,
 }
 
 /// `(step, arg0, arg1)` for each call made with constants in both of its
@@ -457,7 +458,7 @@ fn post_ctor_byte_stores(ix: &Index<'_>, ctor: usize, size: usize) -> Vec<(usize
 /// constructors call shared tails that keep writing through the caller's
 /// registers, so each callee starts with every register the caller pointed
 /// into the slot.
-fn slot_stores(ix: &Index<'_>, ctor: usize, depth: usize) -> Vec<(usize, usize)> {
+pub(super) fn slot_stores(ix: &Index<'_>, ctor: usize, depth: usize) -> Vec<(usize, usize)> {
     let Some(slot) = ix.isa.slot() else {
         return Vec::new();
     };
@@ -916,19 +917,10 @@ fn div_layout(ix: &Index<'_>, gpui: &Gpui) -> Found<DivLayout> {
         .max();
     let div_size = fits("Div", copied.ok_or("Div size not found")?, layout::DIV_CAP)?;
 
-    let new = ix.func(gpui.div_new)?.flat_steps();
-    let regs = regs_of(ix, &new);
-    let (alloc, interactivity_size) = const_calls(ix, &new, &regs)
-        .into_iter()
-        .find_map(|(at, size, align)| {
-            (align == 8 && (0x100..0x2000).contains(&size))
-                .then(|| Some((at, usize::try_from(size).ok()?)))
-                .flatten()
-        })
-        .ok_or("Div::new Interactivity allocation not found")?;
-    let (_, _, interactivity) =
-        stored_result(ix, &new, &regs, alloc).ok_or("Div::new Interactivity store not found")?;
-    let interactivity = usize::try_from(interactivity).map_err(|err| err.to_string())?;
+    let Boxed {
+        field: interactivity,
+        size: interactivity_size,
+    } = boxed_interactivity(ix, gpui.div_new)?;
     if children + 0x48 > div_size || interactivity + 8 > div_size {
         return Err("Div children or Interactivity sit past the Div".to_owned());
     }
@@ -947,9 +939,32 @@ fn div_layout(ix: &Index<'_>, gpui: &Gpui) -> Found<DivLayout> {
     })
 }
 
+/// Where a `Div` keeps its boxed `Interactivity`, and the box's size.
+pub(super) struct Boxed {
+    pub(super) field: usize,
+    size: usize,
+}
+
+pub(super) fn boxed_interactivity(ix: &Index<'_>, div_new: usize) -> Found<Boxed> {
+    let new = ix.func(div_new)?.flat_steps();
+    let regs = regs_of(ix, &new);
+    let (alloc, size) = const_calls(ix, &new, &regs)
+        .into_iter()
+        .find_map(|(at, size, align)| {
+            (align == 8 && (0x100..0x2000).contains(&size))
+                .then(|| Some((at, usize::try_from(size).ok()?)))
+                .flatten()
+        })
+        .ok_or("Div::new Interactivity allocation not found")?;
+    let (_, _, interactivity) =
+        stored_result(ix, &new, &regs, alloc).ok_or("Div::new Interactivity store not found")?;
+    let field = usize::try_from(interactivity).map_err(|err| err.to_string())?;
+    Ok(Boxed { field, size })
+}
+
 /// The field `style_mut` loads from the `Interactivity` it reads at
 /// `self + interactivity`.
-fn base_style(ix: &Index<'_>, style_mut: usize, interactivity: usize) -> Option<usize> {
+pub(super) fn base_style(ix: &Index<'_>, style_mut: usize, interactivity: usize) -> Option<usize> {
     let this = ix.isa.arg(0)?;
     let interactivity = isize::try_from(interactivity).ok()?;
     let steps = ix.func(style_mut).ok()?.flat_steps();
@@ -1039,15 +1054,30 @@ fn gpui_layouts_now(ix: &Index<'_>, gpui: &Gpui) -> Found<GpuiLayout> {
         on_change,
     };
 
+    let button = match (gpui.button_new, gpui.button_on_click) {
+        (Some(new), Some(on_click)) => Some(button_layout(ix, new, on_click)?),
+        _ => None,
+    };
+
+    let style = style_offsets(ix, style_bytes(ix, gpui.div_new)?)?;
+    Ok(GpuiLayout {
+        style,
+        div,
+        switch,
+        button,
+    })
+}
+
+fn button_layout(ix: &Index<'_>, new: usize, on_click: usize) -> Found<ButtonLayout> {
     let (on_click, button_size) =
-        handler_store(ix, gpui.button_on_click).ok_or("Button::on_click Rc store not found")?;
+        handler_store(ix, on_click).ok_or("Button::on_click Rc store not found")?;
     let button_size = fits("Button", button_size, layout::SCRATCH_CAP)?;
     if on_click + 16 > button_size {
         return Err("Button on_click sits past the Button".to_owned());
     }
     // The variant is the byte set most often after `Button::new`, the size the
     // next (877 and 153 stores, then 33, on the 2026-11 Windows build).
-    let (variant, scale) = match post_ctor_byte_stores(ix, gpui.button_new, button_size)[..] {
+    let (variant, scale) = match post_ctor_byte_stores(ix, new, button_size)[..] {
         [(top, variant), (second, scale), ref rest @ ..]
             if top >= 3 * second && rest.first().is_none_or(|&(third, _)| second >= 3 * third) =>
         {
@@ -1059,19 +1089,11 @@ fn gpui_layouts_now(ix: &Index<'_>, gpui: &Gpui) -> Found<GpuiLayout> {
         .into_iter()
         .filter(|&field| field < button_size)
         .collect::<Vec<_>>();
-    check(ix, "Button::new", gpui.button_new, button_size, &set)?;
-    let button = ButtonLayout {
+    check(ix, "Button::new", new, button_size, &set)?;
+    Ok(ButtonLayout {
         size: button_size,
         on_click,
         variant,
         scale,
-    };
-
-    let style = style_offsets(ix, style_bytes(ix, gpui.div_new)?)?;
-    Ok(GpuiLayout {
-        style,
-        div,
-        switch,
-        button,
     })
 }

@@ -66,6 +66,7 @@ use crate::hooks::user_stack::StackPin;
 use crate::hooks::voice_replay;
 use crate::ipc::WireReplay;
 use crate::ui::kit::{Axis, Hover, Node, Press, Size, Surface, Tone};
+use crate::ui::motion::{Curve, Ease};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -284,8 +285,22 @@ pub trait Toggles: Send + Sync + 'static {
     fn text(&self, key: &str, seconds: u32) -> String;
 }
 
-/// The `index`th button in the state `on` (`None`: not known, drawn unstruck).
-pub fn button_node(index: usize, b: &PanelButton, on: Option<bool>) -> Node {
+/// How long the slash takes to run over the icon after a click, or back.
+const STRIKE: Curve = Curve::new(180, Ease::OutCubic);
+
+/// How much of the slash is drawn over a button that is `on`, `since` its last click (`None`: no
+/// click lately). A state that is not known is drawn unstruck.
+fn struck(on: Option<bool>, since: Option<Duration>) -> f32 {
+    let p = since.map_or(1.0, |t| STRIKE.at(t));
+    match on {
+        Some(true) => p,
+        Some(false) => 1.0 - p,
+        None => 0.0,
+    }
+}
+
+/// The `index`th button with `struck` (0 to 1) of its slash.
+pub fn button_node(index: usize, b: &PanelButton, struck: f32) -> Node {
     let icon = Node::Icon {
         path: b.icon,
         size: ICON_SIZE,
@@ -293,8 +308,8 @@ pub fn button_node(index: usize, b: &PanelButton, on: Option<bool>) -> Node {
         text: b.glyph.into(),
     };
     let mut layers = vec![icon];
-    if on == Some(true) {
-        layers.push(Node::slash(Tone::Danger, ICON_SIZE));
+    if struck > 0.0 {
+        layers.push(Node::slash_to(Tone::Danger, ICON_SIZE, struck));
     }
     Node::stack(Axis::Row, 0.0, vec![Node::stack(Axis::Row, 0.0, layers)])
         .surface(Surface::IconButton)
@@ -516,6 +531,12 @@ impl<T: Toggles> PanelButtons<T> {
         }
     }
 
+    /// The time since the click whose state button `index` still shows.
+    fn since_click(&self, index: usize) -> Option<Duration> {
+        let shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+        shown.get(&index).map(|(_, at)| at.elapsed())
+    }
+
     /// A click on button `index`: flips it from the state it is drawn in, at once, and sends the
     /// change; clicks in quick succession send only the last one's state ([`COALESCE`]). No click
     /// is ever dropped. On the UI thread, in the click's dispatch.
@@ -621,7 +642,15 @@ impl<T: Toggles> PanelButtons<T> {
             .filter_map(|(i, b)| {
                 let shown = self.toggles.shown(b.plugin);
                 let node = match b.kind {
-                    Kind::Switch => shown.then(|| button_node(i, b, self.state(i))),
+                    Kind::Switch => shown.then(|| {
+                        let on = self.state(i);
+                        let since = self.since_click(i);
+                        if since.is_some_and(|t| t < STRIKE.duration) {
+                            #[cfg(native_hooks)]
+                            crate::hooks::element_rules::refresh::want_frame();
+                        }
+                        button_node(i, b, struck(on, since))
+                    }),
                     Kind::Replay => {
                         let tip: &dyn Fn(&str) -> String = &tip;
                         replay_node(i, drawn, b, now, shown, tips.then_some(tip))
@@ -1109,11 +1138,13 @@ mod tests {
 
     #[test]
     fn the_icon_is_struck_only_while_the_plugin_is_on() {
-        let slashed = |on| format!("{:?}", button_node(0, &GAME_ACTIVITY, on)).contains("Slash");
+        let slashed = |on| {
+            format!("{:?}", button_node(0, &GAME_ACTIVITY, struck(on, None))).contains("Slash")
+        };
         assert!(slashed(Some(true)));
         assert!(!slashed(Some(false)));
         assert!(!slashed(None));
-        let shown = format!("{:?}", button_node(0, &GAME_ACTIVITY, Some(false)));
+        let shown = format!("{:?}", button_node(0, &GAME_ACTIVITY, 0.0));
         assert!(shown.contains("icons/GameController.svg"), "{shown}");
         assert!(
             shown.contains("lunacord-panel-game_activity_toggle"),
@@ -1122,9 +1153,19 @@ mod tests {
     }
 
     #[test]
+    fn a_click_runs_the_slash_over_the_icon_and_back() {
+        let at = |on, ms| struck(Some(on), Some(Duration::from_millis(ms)));
+        assert_eq!((at(true, 0), at(true, 180)), (0.0, 1.0));
+        assert_eq!((at(false, 0), at(false, 180)), (1.0, 0.0));
+        assert!(at(true, 60) > 0.0 && at(true, 60) < at(true, 120));
+        let dots = |reach| crate::hooks::kit_draw::slash_dots(ICON_SIZE, reach).len();
+        assert!(dots(0.5) > 0 && dots(0.5) < dots(1.0));
+    }
+
+    #[test]
     fn no_button_no_row() {
         assert_eq!(row(Vec::new()), None);
-        assert!(row(vec![button_node(0, &GAME_ACTIVITY, Some(true))]).is_some());
+        assert!(row(vec![button_node(0, &GAME_ACTIVITY, 1.0)]).is_some());
         assert_eq!(room(0), 0.0);
         assert_eq!(room(1), ICON_BUTTON + 4.0);
         assert_eq!(room(2), 2.0 * ICON_BUTTON + 4.0);

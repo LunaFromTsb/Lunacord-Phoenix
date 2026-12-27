@@ -273,6 +273,32 @@ impl KvStore {
     }
 }
 
+/// The app id of the installer's Start menu shortcut (`lunacord-installer`, `shortcut.rs`).
+#[cfg(any(windows, test))]
+const APP_ID: &str = "Lunacord Phoenix.DiscordPhoenix";
+#[cfg(windows)]
+const SHORTCUT: &str = "Discord Phoenix (Lunacord Phoenix).lnk";
+
+/// Whether that shortcut is there and carries the id: Windows drops the toasts of an app id no
+/// shortcut has, and older Lunacord Phoenix versions made shortcuts without it.
+#[cfg(windows)]
+fn start_menu_shortcut() -> bool {
+    std::env::var_os("APPDATA").is_some_and(|dir| {
+        let lnk = Path::new(&dir)
+            .join("Microsoft/Windows/Start Menu/Programs")
+            .join(SHORTCUT);
+        std::fs::read(lnk).is_ok_and(|bytes| has_app_id(&bytes))
+    })
+}
+
+/// Whether the bytes of a `.lnk` carry [`APP_ID`] as UTF-16, as the shell writes it (the
+/// installer's `is_branded`).
+#[cfg(any(windows, test))]
+fn has_app_id(lnk: &[u8]) -> bool {
+    let id: Vec<u8> = APP_ID.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    lnk.windows(id.len()).any(|w| w == id)
+}
+
 /// Desktop notifications (D-Bus on Linux, toasts on Windows, Notification Center on macOS).
 pub fn desktop_notify(title: &str, body: &str) {
     // Only that there was one: it may quote a message (KeywordNotify), and users post this log.
@@ -282,12 +308,17 @@ pub fn desktop_notify(title: &str, body: &str) {
     }
     let (title, body) = (title.to_string(), body.to_string());
     std::thread::spawn(move || {
-        if let Err(e) = notify_rust::Notification::new()
-            .appname("Lunacord")
+        let mut toast = notify_rust::Notification::new();
+        toast
+            .appname("Lunacord Phoenix")
             .summary(&title)
-            .body(&body)
-            .show()
-        {
+            .body(&body);
+        // Without an app id Windows shows the toast as PowerShell's.
+        #[cfg(windows)]
+        if start_menu_shortcut() {
+            toast.app_id(APP_ID);
+        }
+        if let Err(e) = toast.show() {
             tracing::warn!("notification failed: {e}");
         }
     });
@@ -733,6 +764,7 @@ fn is_data_name(file: &str) -> bool {
     const OWN: &[&str] = &[
         "plugin.toml",
         "plugin.wasm",
+        "plugin.js",
         "kv.json",
         "kv.json.tmp",
         ".catalog.json",
@@ -1262,6 +1294,17 @@ fetch_hosts = [\"LB.example.org \", \"*.evil.com\",              \"https://x.org
     }
 
     #[test]
+    fn a_shortcut_without_the_app_id_is_not_used() {
+        let utf16 = |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+        let branded = [b"L\0\0\0".to_vec(), utf16(APP_ID), vec![0; 4]].concat();
+        assert!(has_app_id(&branded));
+        let other = [b"L\0\0\0".to_vec(), utf16("Discord.Phoenix")].concat();
+        assert!(!has_app_id(&other));
+        assert!(!has_app_id(APP_ID.as_bytes()), "UTF-16, not ASCII");
+        assert!(!has_app_id(b""));
+    }
+
+    #[test]
     fn a_damaged_store_is_put_aside() {
         let dir = temp("kv-damaged");
         let file = dir.join("a/kv.json");
@@ -1386,6 +1429,7 @@ fetch_hosts = [\"LB.example.org \", \"*.evil.com\",              \"https://x.org
             "NUL",
             "com1.txt",
             "plugin.wasm",
+            "plugin.js",
             "kv.json",
             ".catalog.json",
             "i18n",

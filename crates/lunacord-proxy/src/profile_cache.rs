@@ -1,5 +1,5 @@
 //! The last profile answers the client got, for the loader: on the proxy transport it never sees
-//! them, and its profile sections (ShowConnections, GlobalBadges) are made from them.
+//! them, and its profile sections (ShowConnections) are made from them.
 
 use lunacord_core::Val;
 use std::collections::VecDeque;
@@ -8,11 +8,7 @@ use std::sync::{Mutex, PoisonError};
 /// The most users kept; the one answered longest ago goes first.
 const MAX_USERS: usize = 64;
 /// What of an answer the loader's sections use.
-const KEPT: [&str; 3] = [
-    "user",
-    "connected_accounts",
-    lunacord_plugins::global_badges::KEY,
-];
+const KEPT: [&str; 2] = ["user", "connected_accounts"];
 
 struct Entry {
     user: u64,

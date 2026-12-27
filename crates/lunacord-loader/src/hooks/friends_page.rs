@@ -187,8 +187,8 @@ fn counted(tab: u8, at: &TabLabel) -> Option<Tab> {
 /// A `gpui::SharedString`: up to 23 bytes inline, or a pointer to the text of a `&'static str`,
 /// or to the `Arc` that holds it.
 #[derive(Debug, PartialEq, Eq)]
-struct Text {
-    text: String,
+pub(crate) struct Text {
+    pub(crate) text: String,
     /// The `Arc`, which the string owns a count of.
     arc: Option<usize>,
 }
@@ -196,7 +196,7 @@ struct Text {
 /// Before an `Arc`'s text: its strong and weak counts.
 const ARC_HEAD: usize = 16;
 
-fn read_text(mem: &dyn Memory, at: usize) -> Option<Text> {
+pub(crate) fn read_text(mem: &dyn Memory, at: usize) -> Option<Text> {
     let mut head = [0u8; 24];
     if !mem.read(at, &mut head) {
         return None;

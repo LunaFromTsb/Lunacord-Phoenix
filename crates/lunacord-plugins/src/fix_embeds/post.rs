@@ -241,9 +241,13 @@ fn run_of(text: &str, mark: char) -> usize {
 
 /// The spoilers and the code in `text`. Marks that are never closed are ordinary text.
 fn hidden(text: &str) -> Vec<Range<usize>> {
+    marked(text, &['`', '|'])
+}
+
+fn marked(text: &str, marks: &[char]) -> Vec<Range<usize>> {
     let mut found = Vec::new();
     let mut at = 0;
-    while let Some(next) = text[at..].find(['`', '|']) {
+    while let Some(next) = text[at..].find(marks) {
         let start = at + next;
         let mark = if text[start..].starts_with('`') {
             '`'
@@ -285,6 +289,11 @@ fn closing(text: &str, mut from: usize, length: usize) -> Option<usize> {
             return Some(from);
         }
     }
+}
+
+/// The code in `text`, in spoilers too.
+pub(super) fn code(text: &str) -> Vec<Range<usize>> {
+    marked(text, &['`'])
 }
 
 /// The links of `text` Discord would give an embed: not in spoilers, code or `<>`.

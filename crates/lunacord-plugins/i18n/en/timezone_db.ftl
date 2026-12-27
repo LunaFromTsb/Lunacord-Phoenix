@@ -5,3 +5,4 @@ setting-look-up = Ask TimezoneDB for people's timezones
 # The user menu's entry; the loader writes "<this>: 14:05" or "<this>: <no timezone set>"
 menu-local-time = Local time
 local-time-none = no timezone set
+local-time-no-answer = TimezoneDB does not answer. Try again in a few minutes.

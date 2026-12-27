@@ -23,10 +23,13 @@
 //! stays off and the log says which. Seen on Windows, Stable 2.0.102170.
 
 use crate::hooks::abi::Memory;
-use crate::hooks::element::{Block, Builders, Child, ElementError, Placement, holds_element};
+use crate::hooks::element::{
+    Block, Builders, Child, ElementError, Placement, holds_element, intern,
+};
 use crate::hooks::element_rules::{self, Owner};
 use crate::hooks::frames::Frames;
 use crate::hooks::guard::LogFn;
+use crate::hooks::hover_card::{self, Tip};
 use crate::hooks::kit_draw::KitDraw;
 use crate::hooks::menu_sink::{Item, MenuSink};
 use crate::hooks::pending_redraw::PendingRedraws;
@@ -35,7 +38,7 @@ use crate::hooks::view_wrap::{RenderCall, ViewHook};
 use crate::log::Logger;
 use crate::theme::elements::Elements;
 use crate::ui::bookmark_bar;
-use crate::ui::kit::{Node, Press, Tone};
+use crate::ui::kit::{Axis, ICON_BUTTON, Node, Press, Surface, Tone};
 use lunacord_core::MenuKind;
 use lunacord_plugins::channel_tabs;
 use lunacord_transport::config::Paths;
@@ -79,6 +82,15 @@ pub const PLACE_BY_TABS: Placement = Placement {
     ..PLACE
 };
 
+/// Where a row of icons sits on Windows: left of Discord's inbox and help, in line with them
+/// (their middles are 36 px apart, the inbox's 175 from the right edge; measured at 125%).
+const PLACE_OF_ICONS: Placement = Placement {
+    top: 0.0,
+    right: 195.0,
+    from_bottom: false,
+    from_left: false,
+};
+
 /// Where the bookmark bar begins; its rule ends it at the right edge.
 const BAR_PLACE: Placement = Placement {
     top: bookmark_bar::TOP,
@@ -103,6 +115,14 @@ pub struct Button {
     pub entry: String,
     /// Its label, already in the user's language.
     pub label: String,
+    /// The name of the client's icon it is drawn as; its label is then the tooltip.
+    pub icon: Option<String>,
+}
+
+impl Button {
+    fn icon_path(&self) -> Option<&'static str> {
+        self.icon.as_deref().and_then(crate::ui::kit::icon_path)
+    }
 }
 
 /// The title bar's buttons among a sink's menu entries, in order, at most [`MAX_BUTTONS`].
@@ -117,20 +137,30 @@ pub fn buttons_of(items: Vec<Item>) -> Vec<Button> {
             plugin: i.plugin,
             entry: i.entry,
             label: i.label,
+            icon: i.icon,
         })
         .collect()
 }
 
-/// The `index`th button as a kit node: the toolbox's kind of button, in the text colour.
+/// The `index`th button as a kit node: its icon as Discord's own beside it, else its label as the
+/// toolbox's kind of button.
 pub fn node(index: usize, b: &Button) -> Node {
-    Node::button(
-        b.label.clone(),
-        Tone::Text,
-        Press {
-            id: format!("title-bar-{}-{}", b.plugin, b.entry),
-            key: index,
-        },
-    )
+    let press = Press {
+        id: format!("title-bar-{}-{}", b.plugin, b.entry),
+        key: index,
+    };
+    let Some(path) = b.icon_path() else {
+        return Node::button(b.label.clone(), Tone::Text, press);
+    };
+    let icon = Node::Icon {
+        path,
+        size: 18.0,
+        color: crate::hooks::icon_colour::rest(),
+        text: crate::ui::kit::icon_fallback(&b.label),
+    };
+    Node::stack(Axis::Row, 0.0, vec![icon])
+        .surface(Surface::IconButton)
+        .press(press)
 }
 
 /// The channel shown now, when the loader knows it.
@@ -186,7 +216,33 @@ impl TitleButtons {
     }
 
     fn place(&self) -> Placement {
-        if self.tabs { PLACE_BY_TABS } else { PLACE }
+        let buttons = self.buttons.read().unwrap_or_else(PoisonError::into_inner);
+        let icons = cfg!(windows)
+            && !buttons.is_empty()
+            && buttons.iter().all(|b| b.icon_path().is_some())
+            && crate::hooks::collapsible_ui::title_button(PANELS_KEY).is_none()
+            && (self.own_line.load(Ordering::Acquire) || self.bookmark_nodes().is_empty());
+        if icons {
+            PLACE_OF_ICONS
+        } else if self.tabs {
+            PLACE_BY_TABS
+        } else {
+            PLACE
+        }
+    }
+
+    /// The tooltip of each of [`TitleButtons::now`]'s nodes: an icon's label.
+    fn tips(&self) -> Vec<Option<String>> {
+        let buttons = self.buttons.read().unwrap_or_else(PoisonError::into_inner);
+        crate::hooks::collapsible_ui::title_button(PANELS_KEY)
+            .map(|_| None)
+            .into_iter()
+            .chain(
+                buttons
+                    .iter()
+                    .map(|b| b.icon_path().map(|_| b.label.clone())),
+            )
+            .collect()
     }
 
     /// Asks the sink for the buttons. May block (IPC): never on the UI thread.
@@ -436,7 +492,17 @@ impl<M: Memory + Send + Sync + 'static> TitleBarHook<M> {
             ..Style::default()
         };
         // SAFETY: forwarded from the caller's contract.
-        unsafe { self.pin_row(call, nodes, style, self.buttons.place(), ID, false) }
+        unsafe {
+            self.pin_row(
+                call,
+                nodes,
+                &self.buttons.tips(),
+                style,
+                self.buttons.place(),
+                ID,
+                false,
+            )
+        }
     }
 
     /// The bookmarks' line under the title bar; what does not fit scrolls sideways.
@@ -455,17 +521,20 @@ impl<M: Memory + Send + Sync + 'static> TitleBarHook<M> {
             ..Style::default()
         };
         // SAFETY: forwarded from the caller's contract.
-        unsafe { self.pin_row(call, nodes, style, BAR_PLACE, bookmark_bar::ID, true) }
+        unsafe { self.pin_row(call, nodes, &[], style, BAR_PLACE, bookmark_bar::ID, true) }
     }
 
-    /// `nodes` in a row of `style`, pinned at `place` as `id`; with `whole` each keeps its width.
+    /// `nodes` in a row of `style`, with the `tips` they have, pinned at `place` as `id`; with
+    /// `whole` each keeps its width.
     ///
     /// # Safety
     /// As [`TitleBarHook::pin`].
+    #[allow(clippy::too_many_arguments)]
     unsafe fn pin_row(
         &self,
         call: &RenderCall,
         nodes: &[Node],
+        tips: &[Option<String>],
         style: Style,
         place: Placement,
         id: &'static str,
@@ -477,7 +546,8 @@ impl<M: Memory + Send + Sync + 'static> TitleBarHook<M> {
             secondary: None,
         };
         let mut children = Vec::with_capacity(nodes.len());
-        for n in nodes {
+        for (i, n) in nodes.iter().enumerate() {
+            let tip = tips.get(i).and_then(Option::as_deref);
             // SAFETY: forwarded from the caller's contract.
             match unsafe { kit.draw(n) } {
                 Some(child) if whole => {
@@ -493,7 +563,21 @@ impl<M: Memory + Send + Sync + 'static> TitleBarHook<M> {
                     // SAFETY: forwarded; the child is used once.
                     children.push(unsafe { self.builders.block(&kept) }?.element);
                 }
-                Some(child) => children.push(child),
+                Some(child) => children.push(match (tip, intern(&format!("{ID}-tip-{i}"))) {
+                    (Some(text), Some(group)) => {
+                        let tip = Tip {
+                            group,
+                            text,
+                            width: 16.0 + 7.0 * text.chars().count().min(30) as f32,
+                            top: 4.0,
+                            side: ICON_BUTTON,
+                            beside: true,
+                        };
+                        // SAFETY: forwarded; the child is used once.
+                        unsafe { hover_card::tipped(&self.builders, &self.memory, child, &tip) }
+                    }
+                    _ => child,
+                }),
                 // No room for a new text: nothing in this draw, not off for good.
                 None => return Ok(crate::hooks::element::strings_full()),
             }
@@ -709,6 +793,28 @@ mod tests {
             "from the left edge"
         );
         assert!(lines.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_button_with_an_icon_is_the_icon_beside_discords_own() {
+        let quests = Item {
+            icon: Some("Quests".into()),
+            ..item("quest_master", "open", "title_bar")
+        };
+        let of = |items: Vec<Item>| {
+            let buttons = TitleButtons::new(Some(Arc::new(Fixed(items))), || None);
+            buttons.refresh();
+            buttons
+        };
+        let icons = of(vec![quests.clone()]);
+        let shown = format!("{:?}", icons.now());
+        assert!(shown.contains("icons/Quests.svg"), "{shown}");
+        assert_eq!(icons.tips(), [Some("quest_master open".to_string())]);
+        assert_eq!(icons.place().from_left, !cfg!(windows));
+        // A text button among them needs the old place's room.
+        let mixed = of(vec![quests, item("rmcord", "panel", "title_bar")]);
+        assert!(mixed.place().from_left);
+        assert_eq!(mixed.tips()[1], None);
     }
 
     /// Hands each click on.

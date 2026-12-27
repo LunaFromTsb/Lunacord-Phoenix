@@ -41,10 +41,11 @@ use std::time::Duration;
 /// just left of its two icons (noise suppression, disconnect). Anchored to the right edge, not
 /// after the "Voice Connected" text: that text is wider with another font (Luna's screenshot of
 /// 2026-12-13 had the time over "Connected" at 156 from the left), while the icons keep their
-/// place at the panel's right edge whatever its width. 80 leaves the two icons and a gap.
+/// place at the panel's right edge whatever its width. 84 leaves the two icons and a gap; 16 puts
+/// the middle of the time on the middle of the icons (measured at 125%, 2026-12-27).
 pub const AT: Placement = Placement {
-    top: 8.0,
-    right: 80.0,
+    top: 16.0,
+    right: 84.0,
     from_bottom: false,
     from_left: false,
 };

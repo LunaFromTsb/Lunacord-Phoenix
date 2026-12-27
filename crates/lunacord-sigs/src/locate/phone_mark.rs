@@ -33,7 +33,7 @@
 //! cmovne eax, ecx     any status but online: its own shape
 //! ```
 //!
-//! That `cmovne` becomes a `nop`, which gives the hole the phone's shape. The mark in the hole is
+//! Canary 2.0.102242 no longer sets the typing slot in between. That `cmovne` becomes a `nop`, which gives the hole the phone's shape. The mark in the hole is
 //! made by two more functions, [`mark_at_rest`] nearly all the time and [`mark_shape`] while it
 //! changes. Both are told of the phone and heed it for an online user only.
 
@@ -150,14 +150,15 @@ fn view_cmov(code: &[u8]) -> Option<(usize, u8)> {
             .iter()
             .zip(code)
             .all(|(want, byte)| want.is_none_or(|want| want == *byte));
-    // The status' slot, compared with 0; another slot set to 0; the `cmovne`.
+    // The status' slot, compared with 0; another slot set to 0, or not; the `cmovne`.
     let rest = code.get(VIEW_KIND.len()..VIEW_LEN)?;
-    (starts
-        && rest[4] == 0
-        && rest[5..7] == [0xC7, 0x85]
-        && rest[11..15] == [0; 4]
-        && rest[15..18] == [0x0F, 0x45, 0xC1])
-    .then_some((VIEW_KIND.len() + 15, rest[18]))
+    let cmov = if rest[5..7] == [0xC7, 0x85] && rest[11..15] == [0; 4] {
+        15
+    } else {
+        5
+    };
+    (starts && rest[4] == 0 && rest[cmov..cmov + 3] == [0x0F, 0x45, 0xC1])
+        .then_some((VIEW_KIND.len() + cmov, rest[cmov + 3]))
 }
 
 /// `xor al, 1; and dil, r9b; and dil, al; test dil, dil`: a phone is drawn for a user who is online,
@@ -262,6 +263,19 @@ mod tests {
             assert_eq!(view_cmov(&code), None, "{at}");
         }
         assert_eq!(view_cmov(&VIEW[..34]), None);
+    }
+
+    /// Canary 2.0.102242 at `0xcf272c4`: nothing between the compare and the `cmovne`.
+    #[test]
+    fn the_component_without_the_typing_slot() {
+        let mut code: [u8; VIEW_LEN] = [
+            0xB8, 0x02, 0x00, 0x00, 0x00, 0x45, 0x84, 0xE4, 0x75, 0x02, 0x8B, 0x01, 0x31, 0xC9,
+            0x80, 0xBD, 0x18, 0x10, 0x00, 0x00, 0x00, 0x0F, 0x45, 0xC1, 0x88, 0x85, 0xEA, 0x0F,
+            0x00, 0x00, 0x80, 0xBD, 0x18, 0x10, 0x00,
+        ];
+        assert_eq!(view_cmov(&code), Some((21, 0x88)));
+        code[22] = 0x44;
+        assert_eq!(view_cmov(&code), None);
     }
 
     #[test]

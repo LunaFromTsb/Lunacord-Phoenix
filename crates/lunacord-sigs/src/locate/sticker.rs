@@ -17,6 +17,14 @@ use crate::{
 const NEEDS_NITRO: isize = 0x58;
 const NO_SELECT: isize = 0x5A;
 
+/// The sources of the chat's sticker picker, the one a build opens first.
+///
+/// Up to Canary 2.0.102230 the chat opens `discord_desktop_expressions`'s `StickerTab`, and the one
+/// of `discord_desktop_expression_picker_view` is in the client as well, with a press of its own,
+/// but no view element is made for it. Canary 2.0.102237 opens that one, and the older one's press
+/// is gone.
+const PICKERS: [&str; 2] = ["sticker_picker.rs", "expression-picker-view/src/sticker.rs"];
+
 /// `ChatPaneView::chat_send_sticker_now`, `fn(&mut ChatPaneView, sticker,
 /// bool, bool, ...)`, which every sticker choice goes through.
 ///
@@ -36,9 +44,9 @@ pub fn sticker_send(ix: &Index<'_>) -> Found<usize> {
 /// One shows the Nitro ad, the next drops the press. Patched, the first
 /// always falls through to the second, and the second never skips the select.
 ///
-/// The press is called from a `sticker_picker.rs` closure. It reads both
-/// flags as bytes of the item, and the first test's branch lands on the
-/// second test:
+/// The press is called from a function of the picker's source ([`PICKERS`]), and the older picker's
+/// counts while the client has it. It reads both flags as bytes of the item, and the first test's
+/// branch lands on the second test:
 ///
 /// - x86-64 has `cmp byte [item+58h], 0; je second` and `cmp byte [item+5Ah],
 ///   0; jne skip`. A compare with 0 clears OF, so `jno` always jumps and `jo`
@@ -46,18 +54,11 @@ pub fn sticker_send(ix: &Index<'_>) -> Found<usize> {
 /// - arm64 has `ldrb w, [item, #0x58]; tbz w, #0, second` and `ldrb w, [item,
 ///   #0x5a]; tbnz w, #0, skip`, rewritten to `b second` and `nop`.
 pub fn locked_gates(ix: &Index<'_>) -> Found<[CodePatch; 2]> {
-    let mut seen = BTreeSet::new();
-    let mut found = Vec::new();
-    for closure in ix.source("sticker_picker.rs") {
-        for callee in closure.calls() {
-            if seen.insert(callee)
-                && let Ok(press) = ix.func(callee)
-                && let Some(gates) = gates(ix, &press)
-            {
-                found.push(gates);
-            }
-        }
-    }
+    let found = PICKERS
+        .iter()
+        .map(|source| presses(ix, source))
+        .find(|found| !found.is_empty())
+        .unwrap_or_default();
     let [needs_nitro, no_select] = crate::one("sticker picker gates", &found)?;
     match ix.isa {
         #[cfg(desktop_locators)]
@@ -80,6 +81,23 @@ pub fn locked_gates(ix: &Index<'_>) -> Found<[CodePatch; 2]> {
         }
         Isa::Thumb2 => Err("Desktop Phoenix has no Thumb-2 build".into()),
     }
+}
+
+/// The flag tests of every item press that the functions of `source` call.
+fn presses(ix: &Index<'_>, source: &str) -> Vec<[Step; 2]> {
+    let mut seen = BTreeSet::new();
+    let mut found = Vec::new();
+    for closure in ix.source(source) {
+        for callee in closure.calls() {
+            if seen.insert(callee)
+                && let Ok(press) = ix.func(callee)
+                && let Some(gates) = gates(ix, &press)
+            {
+                found.push(gates);
+            }
+        }
+    }
+    found
 }
 
 const ARM64_NOP: u32 = 0xD503_201F;

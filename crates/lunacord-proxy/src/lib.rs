@@ -68,6 +68,9 @@ pub struct Stats {
 /// Local payloads kept for a gateway connection that is busy. A plugin may make a hundred at once
 /// (ReadAllNotificationsButton's acks, MessageLogger after a bulk deletion).
 const LOCALS: usize = 1024;
+/// How long [`Proxy::spawn_game_activity_sync`] waits for a session: `SESSION_POLLS` of these.
+const SESSION_POLL: Duration = Duration::from_millis(500);
+const SESSION_POLLS: u32 = 60;
 
 /// A server → client payload made here, for the gateway connections.
 #[derive(Clone, Debug)]
@@ -127,6 +130,8 @@ pub struct Proxy {
     /// Servers the gateway never carried that were fetched over REST ([`Proxy::complete_guild`]):
     /// each is asked once per account, and the answer (`None` when it failed) is kept.
     completed: std::sync::Mutex<Completed>,
+    /// Held by [`Proxy::sync_game_activity`].
+    game_activity: std::sync::Mutex<()>,
     pub stats: Stats,
     /// The dev console's token for this start (also in `dev-token` in the data folder).
     pub dev_token: String,
@@ -204,6 +209,7 @@ impl Proxy {
             force_decode,
             recorder: std::sync::OnceLock::new(),
             completed: std::sync::Mutex::new(std::collections::HashMap::new()),
+            game_activity: std::sync::Mutex::new(()),
             stats: Stats::default(),
             dev_token,
         }))
@@ -335,6 +341,44 @@ impl Proxy {
     pub fn fire_timer_as(&self, account: Option<u64>, plugin: &str, tag: &str) {
         let effects = self.engine.fire_timer_as(account, plugin, tag);
         self.deliver(effects);
+    }
+
+    /// [`Proxy::sync_game_activity`] beside the gateway's task. Right after `READY` the client may
+    /// have made no request as `account` yet, so there is no session to call as: waited for.
+    fn spawn_game_activity_sync(self: &Arc<Self>, account: Option<u64>) {
+        let proxy = self.clone();
+        tokio::spawn(async move {
+            for _ in 0..SESSION_POLLS {
+                if proxy.net.has_session(account) {
+                    break;
+                }
+                tokio::time::sleep(SESSION_POLL).await;
+            }
+            let _ = tokio::task::spawn_blocking(move || proxy.sync_game_activity(account)).await;
+        });
+    }
+
+    /// Discord's own activity setting of `account` follows GameActivityToggle's switch
+    /// ([`lunacord_plugins::game_activity_toggle::sync`]): called when it was switched and after
+    /// each `READY`. Not an event: the chain gives none to a plugin that is off. Blocks on the
+    /// network.
+    fn sync_game_activity(&self, account: Option<u64>) {
+        use lunacord_core::ChainHost;
+        use lunacord_plugins::game_activity_toggle::{PLUGIN_ID, sync};
+        use lunacord_transport::host::ProxyHost;
+        // Before the config is read: of two quick clicks the last has to win.
+        let _one = self
+            .game_activity
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let cfg = self.cfg();
+        // Safe mode reads every plugin as off, which is not the user switching it off.
+        if cfg.held {
+            return;
+        }
+        let mut host = ProxyHost::new(&self.engine.shared, &cfg).acting_as(account);
+        host.begin_plugin(PLUGIN_ID);
+        sync(&mut host);
     }
 
     /// Run sends plugins queued with `Host::emit_send` through the Send chain once and return
@@ -858,12 +902,10 @@ fn number(v: &toml::Value) -> Option<i64> {
     v.as_integer().or_else(|| v.as_float().map(|f| f as i64))
 }
 
-/// The rights in a package's `plugin.toml`; none when it is missing or broken (the runtime
+/// The rights a package asks for; none when it is missing or broken (the runtime
 /// refused such a package already).
 fn package_rights(dir: &std::path::Path) -> Vec<String> {
-    std::fs::read_to_string(dir.join("plugin.toml"))
-        .ok()
-        .and_then(|t| lunacord_plugin_runtime::package::PackageManifest::parse(&t).ok())
+    lunacord_plugin_runtime::package::read_manifest(dir)
         .map(|m| m.rights)
         .unwrap_or_default()
 }

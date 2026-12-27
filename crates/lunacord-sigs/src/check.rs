@@ -297,6 +297,8 @@ pub const OPTIONAL_VIEWS: &[&str] = &["member_row_render"];
 /// card in the new channel list and PlatformIndicators' phone in every status. By the names of the
 /// locators, the layouts, the plugin targets and the signature table.
 const WINDOWS_ONLY: &[&str] = &[
+    // GlobalBadges' animated badges (`hooks::badge_play`).
+    "media picture",
     "taskbar_overlay",
     "tray_icon",
     "go live",

@@ -47,6 +47,22 @@ impl Tiers {
         self.lock().get(&account).copied()
     }
 
+    /// Learns the tier of a signed-in account from its `READY` and `USER_UPDATE`.
+    pub fn observe(&self, host: &dyn Host, name: &str, d: &Val) {
+        let user = match name {
+            "READY" => d.get("user"),
+            "USER_UPDATE" => Some(d),
+            _ => None,
+        };
+        if let Some(user) = user
+            && let Some(id) = user.id_at(&["id"])
+            && (name == "READY" || host.self_ids().contains(&id))
+        {
+            let tier = user.get("premium_type").and_then(Val::as_i64);
+            self.set(id, tier.unwrap_or(0));
+        }
+    }
+
     pub fn accounts(&self) -> BTreeSet<u64> {
         self.lock().keys().copied().collect()
     }
@@ -191,19 +207,8 @@ impl Plugin for CharacterCounter {
 
     fn on_event(&self, host: &mut dyn Host, event: Event<'_>) -> Verdict {
         if let Event::Dispatch { name, payload, .. } = event {
-            let d = crate::state::dispatch_data(payload);
-            let user: Option<&Val> = match name {
-                "READY" => d.get("user"),
-                "USER_UPDATE" => Some(d),
-                _ => None,
-            };
-            if let Some(user) = user
-                && let Some(id) = user.id_at(&["id"])
-                && (name == "READY" || host.self_ids().contains(&id))
-            {
-                let tier = user.get("premium_type").and_then(Val::as_i64);
-                self.tiers.set(id, tier.unwrap_or(0));
-            }
+            self.tiers
+                .observe(host, name, crate::state::dispatch_data(payload));
         }
         Verdict::Pass
     }

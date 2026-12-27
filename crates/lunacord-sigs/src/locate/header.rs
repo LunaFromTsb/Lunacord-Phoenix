@@ -723,6 +723,7 @@ fn reads_color_tag(ix: &Index<'_>, producer: usize) -> bool {
 /// time to that line after it. A node added by the second call so lands after the name and before
 /// the time. [`MessageHeader::sites`] can be the call adding the whole line into the message's
 /// column (Stable 2.0.102170), where an added node takes a line of its own.
+/// Since Canary 2.0.102242 the helper takes the name as its fourth argument, not its third.
 pub fn name_line(ix: &Index<'_>, header: &MessageHeader) -> Found<Vec<usize>> {
     builders(header)
         .into_iter()
@@ -732,7 +733,9 @@ pub fn name_line(ix: &Index<'_>, header: &MessageHeader) -> Found<Vec<usize>> {
 
 fn builder_line(ix: &Index<'_>, builder: usize, child_node: usize) -> Found<usize> {
     let isa = ix.isa;
-    let (Some(node), Some(child), Some(third)) = (isa.arg(0), isa.arg(1), isa.arg(2)) else {
+    let (Some(node), Some(child), Some(third), Some(fourth)) =
+        (isa.arg(0), isa.arg(1), isa.arg(2), isa.arg(3))
+    else {
         return Err("no argument registers".to_owned());
     };
     let mut sites = Vec::new();
@@ -755,9 +758,12 @@ fn builder_line(ix: &Index<'_>, builder: usize, child_node: usize) -> Found<usiz
             let onto_before = feeder(isa, &inner, at, node).is_some_and(|(from, callee)| {
                 callee == child_node && carries(isa, &inner, from, child, child)
             });
-            // A wrapper of the helper's third argument.
-            let adds_name = feeder(isa, &inner, at, child)
-                .is_some_and(|(from, _)| carries(isa, &inner, from, third, node));
+            // A wrapper of the name.
+            let adds_name = feeder(isa, &inner, at, child).is_some_and(|(from, _)| {
+                [third, fourth]
+                    .into_iter()
+                    .any(|name| carries(isa, &inner, from, name, node))
+            });
             if onto_before && adds_name {
                 sites.push(*call);
             }

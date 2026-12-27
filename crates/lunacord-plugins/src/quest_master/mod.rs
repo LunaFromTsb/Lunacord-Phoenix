@@ -2339,7 +2339,9 @@ impl QuestMaster {
                 m.vencord = Some("QuestMaster".into());
                 m.fetch = vec!["*.discordsays.com".into()];
                 m.menu = vec![
-                    MenuEntry::new(ui::TITLE_BUTTON, "qm-ui-open").in_menu(MenuKind::TitleBar),
+                    MenuEntry::new(ui::TITLE_BUTTON, "qm-ui-open")
+                        .in_menu(MenuKind::TitleBar)
+                        .with_icon("Quests"),
                     MenuEntry::new(ui::PAGE, "qm-ui-open").in_menu(MenuKind::SettingsPage),
                 ];
                 m

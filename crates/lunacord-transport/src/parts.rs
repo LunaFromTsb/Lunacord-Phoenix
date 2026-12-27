@@ -141,12 +141,6 @@ pub const REQUIRES: &[Part] = &[
         whole: false,
     },
     Part {
-        plugin: "global_badges",
-        views: &[PROFILE_USER],
-        label: "profile",
-        whole: false,
-    },
-    Part {
         plugin: "better_activities",
         views: &[PROFILE_USER],
         label: "profile",

@@ -12,6 +12,7 @@ use hyper::header::{self, HeaderValue};
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use lunacord_core::Val;
+use lunacord_plugins::game_activity_toggle;
 use rustls::pki_types::ServerName;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -321,6 +322,10 @@ where
                         if name.as_deref() == Some("READY") && !app.engine.missing_guilds(session).is_empty() {
                             app.complete_missing_guilds(session);
                         }
+                        // The switch may have changed while this account was not connected.
+                        if name.as_deref() == Some("READY") && session.is_some() {
+                            app.spawn_game_activity_sync(session);
+                        }
                         t.chain = lap(&mut at);
                         sends = d.sends;
                         let out = match to_client(d.drop, d.changed || app.force_decode, d.payload, d.extra) {
@@ -402,6 +407,10 @@ where
             Ok(()) = reloads.changed() => {
                 let now = app.chain.enabled_ids();
                 if now != active {
+                    let games = |on: &[String]| on.iter().any(|p| p == game_activity_toggle::PLUGIN_ID);
+                    if games(&now) != games(&active) && session.is_some() {
+                        app.spawn_game_activity_sync(session);
+                    }
                     active = now;
                     if let Some(mut p) = last_presence.clone() {
                         let r = app.on_send_as(session, &mut p);
@@ -442,6 +451,8 @@ fn replayable_presence(frame: &Val) -> Option<Val> {
 mod tests {
     use super::{replayable_presence, to_client};
     use lunacord_core::Val;
+    use lunacord_plugins::game_activity_toggle;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     fn v(text: &str) -> Val {
         Val::Str(text.to_owned())
@@ -558,6 +569,157 @@ mod tests {
         for name in made {
             assert_eq!(gets(&mut client_1).await.0, name);
             assert_eq!(gets(&mut client_2).await.0, name);
+        }
+    }
+
+    /// Discord's settings status with the activity shared and not, as an upload names it.
+    const SHARED: &str = "WgQaAggB";
+    const HIDDEN: &str = "WgIaAA==";
+    /// The account of the `READY`s below and a token that names it.
+    const ME: (&str, &str) = ("101", "MTAx.not.real");
+
+    /// What a stand-in for Discord's settings route was asked: `GET`, or `PATCH <settings>`.
+    type Asked = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+
+    /// The calls of `app` go to a stand-in whose account shares its activity or not.
+    async fn settings_route(app: &crate::Proxy, shared: bool) -> Asked {
+        use http_body_util::{BodyExt, Full};
+        use hyper::{Request, Response, body::Incoming, service::service_fn};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        app.net.set_test_target(crate::hostnet::Target::Test {
+            addr: l.local_addr().unwrap(),
+            tls: None,
+        });
+        let asked = Asked::default();
+        let (log, on) = (asked.clone(), std::sync::Arc::new(AtomicBool::new(shared)));
+        tokio::spawn(async move {
+            while let Ok((s, _)) = l.accept().await {
+                let (log, on) = (log.clone(), on.clone());
+                let service = service_fn(move |req: Request<Incoming>| {
+                    let (log, on) = (log.clone(), on.clone());
+                    async move {
+                        let get = req.method() == hyper::Method::GET;
+                        let body = req.into_body().collect().await?.to_bytes();
+                        let answer = if get {
+                            log.lock().unwrap().push("GET".into());
+                            // `versions { data_version: 7 }` and the status.
+                            let settings = match on.load(Ordering::SeqCst) {
+                                true => "CgIYB1oEGgIIAQ==",
+                                false => "CgIYB1oCGgA=",
+                            };
+                            serde_json::json!({ "settings": settings })
+                        } else {
+                            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                            let settings = body["settings"].as_str().unwrap().to_string();
+                            on.store(settings == SHARED, Ordering::SeqCst);
+                            log.lock().unwrap().push(format!("PATCH {settings}"));
+                            serde_json::json!({})
+                        };
+                        let body = Full::new(bytes::Bytes::from(answer.to_string()));
+                        let mut r = Response::new(body);
+                        let json = hyper::header::HeaderValue::from_static("application/json");
+                        r.headers_mut().insert("content-type", json);
+                        Ok::<_, hyper::Error>(r)
+                    }
+                });
+                tokio::spawn(
+                    hyper::server::conn::http1::Builder::new()
+                        .serve_connection(hyper_util::rt::TokioIo::new(s), service),
+                );
+            }
+        });
+        asked
+    }
+
+    /// GameActivityToggle's config: the switch on or off.
+    fn switched(on: bool) -> crate::config::Config {
+        let mut cfg = crate::config::Config::default();
+        cfg.set_enabled(game_activity_toggle::PLUGIN_ID, on)
+            .unwrap();
+        cfg
+    }
+
+    fn with_game_activity_toggle(name: &str, on: bool) -> std::sync::Arc<crate::Proxy> {
+        let dir =
+            std::env::temp_dir().join(format!("lunacord-bridge-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let paths = crate::config::Paths {
+            config: dir.join("config.toml"),
+            data: dir.join("data"),
+        };
+        let plugin = game_activity_toggle::GameActivityToggle::new();
+        let chain = lunacord_plugin_runtime::Chain::new(vec![Box::new(plugin)]);
+        crate::Proxy::new(paths, switched(on), chain, true).unwrap()
+    }
+
+    /// The client's own request, which gives the host its session.
+    fn signs_in(app: &crate::Proxy) {
+        let mut headers = hyper::HeaderMap::new();
+        headers.insert("authorization", ME.1.parse().unwrap());
+        app.net.observe("discord.com", "/api/v9/x", &headers);
+    }
+
+    async fn ready(discord: &mut Socket, client: &mut Socket) {
+        sends(discord, event("READY", ME.0)).await;
+        assert_eq!(gets(client).await.0, "READY");
+    }
+
+    async fn asks(asked: &Asked, expected: &[&str]) {
+        let wait = async {
+            while asked.lock().unwrap().len() < expected.len() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        };
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(10), wait).await;
+        assert_eq!(*asked.lock().unwrap(), expected);
+    }
+
+    /// Time for a request that should not be made to show up.
+    async fn still_asks(asked: &Asked, expected: &[&str]) {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        assert_eq!(*asked.lock().unwrap(), expected);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_ready_brings_discords_activity_setting_in_line_with_the_switch() {
+        let app = with_game_activity_toggle("activity", true);
+        let asked = settings_route(&app, true).await;
+        let (mut discord, mut client) = bridged(&app).await;
+        // On already, and the client has made no request yet at its `READY`.
+        ready(&mut discord, &mut client).await;
+        still_asks(&asked, &[]).await;
+        signs_in(&app);
+        let hide = format!("PATCH {HIDDEN}");
+        asks(&asked, &["GET", &hide]).await;
+
+        // Safe mode reads the plugin as off; the user did not switch it off.
+        let mut held = switched(true);
+        held.held = true;
+        app.apply(held);
+        ready(&mut discord, &mut client).await;
+        still_asks(&asked, &["GET", &hide]).await;
+
+        // Switched off while this account was not connected.
+        app.apply(switched(false));
+        ready(&mut discord, &mut client).await;
+        let show = format!("PATCH {SHARED}");
+        let both = ["GET", &hide, "GET", &show];
+        asks(&asked, &both).await;
+        // Given back: nothing left to do.
+        ready(&mut discord, &mut client).await;
+        still_asks(&asked, &both).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_ready_asks_nothing_for_a_toggle_that_was_never_on() {
+        // The setting on, and off as the user left it in Discord themselves.
+        for (name, shared) in [("unused-on", true), ("unused-off", false)] {
+            let app = with_game_activity_toggle(name, false);
+            let asked = settings_route(&app, shared).await;
+            signs_in(&app);
+            let (mut discord, mut client) = bridged(&app).await;
+            ready(&mut discord, &mut client).await;
+            still_asks(&asked, &[]).await;
         }
     }
 

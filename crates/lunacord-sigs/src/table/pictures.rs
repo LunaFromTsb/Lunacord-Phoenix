@@ -34,10 +34,7 @@ const BUILDERS: [(&str, &[&[u8]]); 7] = [
         "picture_url_guild_icon",
         &[b"\x06icons/\xc0", b"\x07guilds/\xc0\x06/icons"],
     ),
-    (
-        "picture_url_decoration",
-        &[b"\xc0\x1b/avatar-decoration-presets/"],
-    ),
+    (DECORATION, &[b"\xc0\x1b/avatar-decoration-presets/"]),
     ("picture_attachment_url", &[b"\x06width=\xc0\x08&height="]),
 ];
 
@@ -46,10 +43,47 @@ const MAX_BUILDER: usize = 0x1000;
 
 /// Every name of this area with its RVA (`rva` turns an address into one), or why it missed.
 pub fn names(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Vec<(String, Found<usize>)> {
-    BUILDERS
+    let mut found = BUILDERS
         .iter()
-        .map(|&(name, templates)| (name.to_owned(), builder(ix, name, templates).map(rva)))
+        .map(|&(name, templates)| (name.to_owned(), builder(ix, name, templates)))
+        .collect::<Vec<_>>();
+    let product = found
+        .iter()
+        .find(|(name, _)| name == DECORATION)
+        .map_or_else(
+            || Err("no decoration builder".to_owned()),
+            |(_, d)| d.clone(),
+        )
+        .and_then(|decoration| product(ix, decoration));
+    found.push((PRODUCT.to_owned(), product));
+    found
+        .into_iter()
+        .map(|(name, at)| (name, at.map(rva)))
         .collect()
+}
+
+const DECORATION: &str = "picture_url_decoration";
+/// The builder of a shop product's picture URL.
+const PRODUCT: &str = "picture_url_product";
+
+/// On 2.0.x an avatar's decoration goes through one small function: with a product (`sku_id`) it
+/// calls the product's builder, else the preset's (`decoration`). It calls nothing else.
+fn product(ix: &Index<'_>, decoration: usize) -> Found<usize> {
+    const LARGEST: usize = 0x100;
+    let mut found = ix
+        .call_sites(decoration)
+        .into_iter()
+        .filter_map(|site| ix.function(site))
+        .filter(|func| func.size() <= LARGEST)
+        .filter_map(|func| match func.calls()[..] {
+            [a, b] if a != b && b == decoration => Some(a),
+            [a, b] if a != b && a == decoration => Some(b),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    found.sort_unstable();
+    found.dedup();
+    crate::one(PRODUCT, &found)
 }
 
 /// The one function that loads every one of `templates` where it starts.

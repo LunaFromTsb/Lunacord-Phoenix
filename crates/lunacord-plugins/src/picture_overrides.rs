@@ -10,10 +10,10 @@
 //! does not have.
 //!
 //! On a proxy launch (every launch of Discord 2.0.x, whose REST answers the loader cannot read)
-//! the plugins run in the proxy, not next to the hook. The loader then says over its pipe that its
-//! banner detour is in (`pictures.sub`); the proxy holds [`PictureOverrides::hook_remotely`] for
-//! as long as that connection lasts and pushes every change of its banners
-//! ([`PictureOverrides::generation`]) to the loader's copy, which the detour reads (#978).
+//! the plugins run in the proxy, not next to the hook. The loader then says over its pipe which of
+//! its detours are in (`pictures.sub`); the proxy holds [`PictureOverrides::hook_remotely`] for
+//! each of them as long as that connection lasts and pushes every change of its pictures
+//! ([`PictureOverrides::generation`]) to the loader's copy, which the detours read (#978).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -22,6 +22,16 @@ use std::time::Duration;
 
 /// The longest URL accepted.
 pub const MAX_URL: usize = 2048;
+
+/// The product number (`sku_id`) that stands for the decoration `asset`. Phoenix 2.0 asks for a
+/// decoration's picture by its product and shows none without one, so each override needs its own.
+/// 48 bits of FNV-1a: far below every real id, which is a snowflake.
+pub fn decoration_sku(asset: &str) -> u64 {
+    let hash = asset.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    (hash >> 16).max(1)
+}
 
 /// The two kinds of picture the hook replaces, one detour each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,6 +182,16 @@ impl PictureOverrides {
             .collect()
     }
 
+    /// Every decoration override, by asset.
+    pub fn decorations(&self) -> Vec<(String, String)> {
+        self.decorations
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(asset, url)| (asset.clone(), url.clone()))
+            .collect()
+    }
+
     fn bump(&self) {
         *self
             .generation
@@ -207,6 +227,21 @@ impl PictureOverrides {
             .unwrap_or_else(PoisonError::into_inner)
             .get(asset)
             .cloned()
+    }
+
+    /// The override of the decoration [`decoration_sku`] gave the product number `sku`.
+    // Hashes every override on a decoration of ours: worth a map by number if Decor's users in
+    // sight ever reach the thousands.
+    pub fn decoration_of_sku(&self, sku: u64) -> Option<String> {
+        if sku >> 48 != 0 {
+            return None;
+        }
+        self.decorations
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|(asset, _)| decoration_sku(asset) == sku)
+            .map(|(_, url)| url.clone())
     }
 
     fn flag(&self, kind: Picture) -> &AtomicBool {
@@ -282,6 +317,12 @@ mod tests {
             Some("https://example.org/d.png")
         );
         assert_eq!(p.decoration("other"), None);
+        assert_eq!(
+            p.decoration_of_sku(decoration_sku("a_asset")).as_deref(),
+            Some("https://example.org/d.png")
+        );
+        assert_eq!(p.decoration_of_sku(decoration_sku("other")), None);
+        assert_eq!(p.decoration_of_sku(1_212_569_433_839_636_530), None);
         p.remove_banner(7);
         assert_eq!(p.banner(7), None);
         p.remove_decoration("a_asset");
