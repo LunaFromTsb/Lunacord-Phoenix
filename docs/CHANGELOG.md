@@ -4,6 +4,9 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+- Sync the Windows/shared runtime and built-in plugins through upstream `48d1c8473a4f4a4a1e7ea022a6f1fd3db0ef7099` as 1.6.3: native role menus/crowns, Decor selection, PinDMs color swatches, group-DM ReadReceipts, translation restoration and theme-editor palette fixes.
+- Preserve the custom MessageLogger and original Midnight exactly. Midnight v2 remains the upstream Midnight slot; upstream made no Midnight changes in this snapshot. Keep Luna branding, StartupSplash, existing badges and historical author-time headers. No Android app or phone-listener command is included.
+
 - Use Luna for app/plugin/theme author labels and website display names; use Ren and GroupNil in the website demos.
 - Add Withermind (guideofchroma) directly below Luna in the credits, with the Tester role and requested description. Add the Tester badge kind and hashed assignment.
 - Render GitHub repository/release-page links as colored, non-underlined text across all website pages while preserving direct installer downloads.

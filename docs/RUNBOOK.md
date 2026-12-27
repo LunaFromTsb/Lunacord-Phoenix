@@ -295,3 +295,10 @@ Local TLS test interference: on the release workstation, a standalone Python loo
 JavaScript plugins (1.6.2): the engine is a separate `wasm32-wasip2` build under `crates/lunacord-plugin-runtime/js-engine`. Both Windows workflows set `LUNACORD_JS_ENGINE` before compiling native programs. A build without that variable intentionally reports that JavaScript plugins are unavailable. The packaging check must find the engine digest in the CLI, installer and loader before shipping.
 
 Shared UI tests: the preserved archive/profile regression and native modal tests use one process-global modal manager. Run the workspace suite with `cargo test --workspace -- --test-threads=1` when checking the release; parallel tests can close another test's modal and report an unrelated title. This changes test execution only, not the logger implementation.
+
+## Windows sync 1.6.3 checks
+
+- Restart Discord to load the updated native hooks. Check role-menu color copying, the owner crown and PinDMs category color swatches.
+- Decor remains optional. Its own-user menu opens the preview/preset picker; sign-in authorizes the third-party Decor service with identify scope. Sign-out removes its saved token. Do not include plugin `kv.json` files in diagnostics.
+- Translate restores original text when turned off, handles supported snapshots/embeds inline and can return a card to inline display. ReadReceipts in group DMs remains an activity-based estimate, not proof a message was read.
+- Run the existing archive/profile/selection/pagination/media logger regression tests. Compare every hash in `docs/releases/1.6.3-preserved.json`; original Midnight and the custom logger must have zero source changes. Midnight v2 tracks upstream separately.
