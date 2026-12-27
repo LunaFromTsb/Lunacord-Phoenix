@@ -156,9 +156,9 @@ const en = {
     editHint: "Found a mistake? Docs live in the repository: pull requests are welcome.",
   },
   creditsPage: {
-    group: "LunaRBX",
+    group: "Luna",
     title: "Credits",
-    lead: "Lunacord Phoenix is a solo project by LunaRBX, an independent game and software developer known for creating bots, Roblox games, and open-source tools.",
+    lead: "Lunacord Phoenix is a solo project by Luna, an independent game and software developer known for creating bots, Roblox games, and open-source tools.",
     team: "Team",
     helped: "Also helped",
     thanks: "Thanks",
@@ -322,9 +322,9 @@ const ru: typeof en = {
     editHint: "Нашли ошибку? Документация лежит в репозитории: pull request'ы приветствуются.",
   },
   creditsPage: {
-    group: "LunaRBX",
+    group: "Luna",
     title: "Авторы",
-    lead: "Lunacord Phoenix — сольный проект LunaRBX, малоизвестного разработчика игр и программного обеспечения: боты, игры Roblox и инструменты с открытым исходным кодом.",
+    lead: "Lunacord Phoenix — сольный проект Luna, малоизвестного разработчика игр и программного обеспечения: боты, игры Roblox и инструменты с открытым исходным кодом.",
     team: "Команда",
     helped: "Также помогали",
     thanks: "Спасибо",

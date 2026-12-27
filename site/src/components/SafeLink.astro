@@ -1,0 +1,9 @@
+---
+import { isGitHubNavigation } from "../lib/github-links.mjs";
+
+interface Props { href: string; class?: string; [key: string]: unknown }
+const { href, ...attributes } = Astro.props;
+---
+{isGitHubNavigation(href)
+  ? <span class="link-label"><slot /></span>
+  : <a href={href} {...attributes}><slot /></a>}
