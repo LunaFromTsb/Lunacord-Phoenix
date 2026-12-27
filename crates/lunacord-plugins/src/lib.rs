@@ -5203,6 +5203,21 @@ fn build(observer: bool) -> Vec<Box<dyn Plugin>> {
     plugins
 }
 
+/// Current display credits, including legacy author labels in imported packages.
+pub fn author_credit(authors: &[String]) -> String {
+    authors
+        .iter()
+        .map(|name| {
+            if name.eq_ignore_ascii_case(concat!("Luna", "RBX")) {
+                "Luna"
+            } else {
+                name.as_str()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// `plugin` with [`settings::specs`] in its manifest; a plugin with none is returned as it is.
 fn with_settings(plugin: Box<dyn Plugin>) -> Box<dyn Plugin> {
     let specs = settings::specs(&plugin.manifest().id);
@@ -5676,5 +5691,15 @@ mod tests {
             assert!(!later, "{id} asks later");
             assert!(lunacord_core::route::is_preloaded(&body), "{id}");
         }
+    }
+}
+
+#[cfg(test)]
+mod author_credit_tests {
+    #[test]
+    fn legacy_package_credits_use_luna_without_relabeling_other_authors() {
+        let names = [concat!("Luna", "RBX").into(), "Arbaz".into()];
+        assert_eq!(super::author_credit(&names), "Luna, Arbaz");
+        assert_eq!(names[0], concat!("Luna", "RBX"));
     }
 }

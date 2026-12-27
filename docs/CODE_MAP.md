@@ -1107,3 +1107,5 @@ Native Flow implementation is under `crates/lunacord-loader/src/flow` behind `fl
 - `site/src/lib/github-links.mjs` classifies GitHub navigation versus direct release downloads and strips navigation anchors from generated HTML. `site/astro.config.mjs` applies it to every built page.
 - `site/src/components/SafeLink.astro` renders dynamic download/release links consistently in previews and production. `github-links.test.ts` covers the navigation/download distinction.
 - `site/src/lib/credits.ts` owns the displayed team order and Discord handles; `site/public/badges.json` stores hashed public badge assignments. The native GlobalBadges `KINDS` registry must support a kind before a client can display it.
+
+Plugin author credits: `lunacord_plugins::author_credit` maps legacy project author labels at display time for installer and native package/settings views; stored third-party manifests and unrelated authors remain unchanged.

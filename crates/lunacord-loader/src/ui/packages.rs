@@ -89,7 +89,10 @@ pub fn confirm(c: &Candidate, ui: Ui<'_>) -> Confirm {
     } else {
         ui(
             "gui-plugins-meta",
-            &[("version", &m.version), ("authors", &m.authors.join(", "))],
+            &[
+                ("version", &m.version),
+                ("authors", &lunacord_plugins::author_credit(&m.authors)),
+            ],
         )
     };
     let mut sees: Vec<Line> = c
