@@ -1094,3 +1094,10 @@ Timezone author fallback: `UserZone` / `WireUserZone` are optional `timezone.pus
 Native Flow implementation is under `crates/lunacord-loader/src/flow` behind `flow-service`; `lunacord-flow` is an unsafe-free executable/API shim, keeping native operations inside the repository loader boundary.
 
 `docs/UPSTREAM_SYNC.md` records the imported upstream snapshot and the Windows/fork integration boundary; `docs/releases/1.6.0-preserved.json` records the protected-file hashes for this release. New bookmark-bar and mobile-status desktop surfaces live in `ui/bookmark_bar.rs`, `hooks/title_bar.rs`, `hooks/row_phone.rs`, and their structural locators.
+
+## Desktop sync 1.6.2 additions
+
+- `crates/lunacord-plugin-runtime/js-engine/` builds the sandboxed JavaScript component; `src/js.rs` caches it and `build.rs` embeds it when `LUNACORD_JS_ENGINE` is set.
+- `crates/lunacord-plugins/src/better_folders.rs` and the loader's folder-column/sidebar-width hooks implement the optional separate folder column.
+- `site/src/lib/phoenix/*.ts`, `site/src/components/Phoenix.astro` and `PluginDemo.astro` provide the animated website design. `os.ts` and `links.ts` support download labels and canonical paths.
+- `scripts/package/check-js-engine.py` verifies that packaged programs contain the exact engine built for the release.

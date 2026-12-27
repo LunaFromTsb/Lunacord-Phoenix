@@ -39,7 +39,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
       - uses: Swatinem/rust-cache@v2
+      - name: Build the JavaScript plugin engine
+        run: |
+          cargo build --release --locked --target wasm32-wasip2 --manifest-path crates/lunacord-plugin-runtime/js-engine/Cargo.toml --target-dir target/js-engine
+          echo "LUNACORD_JS_ENGINE=$GITHUB_WORKSPACE/target/js-engine/wasm32-wasip2/release/lunacord_js_engine.wasm" >> "$GITHUB_ENV"
       - name: Install cargo-packager
         shell: bash
         run: cargo install cargo-packager --locked --version "$PACKAGER_VERSION"

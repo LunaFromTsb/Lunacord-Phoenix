@@ -7,6 +7,10 @@ export const SITE_BASE = "/Lunacord-Phoenix";
 export const DISCORD = "https://discord.gg/shMmM2uS86";
 
 const en = {
+  figHead: { title: "Every request goes through the fire", lead: "Lunacord Phoenix stands between Discord and the internet, on your own computer. A plugin lets a request pass, rewrites it, or burns it." },
+  demos: { said: "so who won?", secret: "I lost to a bot", deleted: "deleted", saw: "I saw that", typing: "is typing…" },
+  reborn: { title: "Set your Discord on fire", text: "Free and open source. The installer sets everything up and keeps Lunacord Phoenix up to date on its own." },
+  stopFire: "Stop the fire",
   htmlLang: "en",
   prefix: SITE_BASE,
   title: "Lunacord Phoenix: plugins for Discord's native client",
@@ -169,6 +173,10 @@ const en = {
 };
 
 const ru: typeof en = {
+  figHead: { title: "Каждый запрос проходит через огонь", lead: "Lunacord Phoenix стоит между Discord и интернетом, прямо на вашем компьютере. Плагин пропускает запрос, переписывает его или сжигает." },
+  demos: { said: "ну и кто выиграл?", secret: "я проиграл боту", deleted: "удалено", saw: "я всё видел", typing: "печатает…" },
+  reborn: { title: "Подожгите свой Discord", text: "Бесплатно и с открытым кодом. Установщик всё настроит и дальше сам будет обновлять Lunacord Phoenix." },
+  stopFire: "Остановить огонь",
   htmlLang: "ru",
   prefix: `${SITE_BASE}/ru`,
   title: "Lunacord Phoenix: плагины для нативного клиента Discord",

@@ -1,10 +1,13 @@
 ---
 import { t, DISCORD, type Lang } from "../i18n";
+import { page } from "../lib/links";
 import { loadPlugins } from "../lib/plugins";
 import { getRelease } from "../lib/release";
 import { getDownloads } from "../lib/downloads";
 import PluginCard from "./PluginCard.astro";
 import Fig from "./Fig.astro";
+import Phoenix from "./Phoenix.astro";
+import PluginDemo from "./PluginDemo.astro";
 
 interface Props { lang: Lang }
 const { lang } = Astro.props;
@@ -14,70 +17,92 @@ const ready = plugins.filter((p) => p.status === "done" || p.status === "partial
 const planned = plugins.filter((p) => p.status === "planned").length;
 const release = await getRelease();
 const downloads = await getDownloads();
-const HIGHLIGHTS = ["FakeNitro", "MessageLogger", "NoTrack", "SilentTyping", "ClearURLs", "PlatformIndicators"];
-const highlights = HIGHLIGHTS.map((n) => plugins.find((p) => p.name === n)).filter((p) => p !== undefined);
+const download = page(s.prefix + "/download");
+const names = { "data-windows": s.hero.downloadFor.windows };
+// In the order of the grid: two thirds and a third, three thirds, the whole width.
+const HIGHLIGHTS = ["MessageLogger", "NoTrack", "SilentTyping", "FakeNitro", "PlatformIndicators", "ClearURLs"];
+const highlights = HIGHLIGHTS.map((n) => plugins.find((p) => p.name === n)).filter((p) => p !== undefined)
+  // The settings in brackets are for the plugin's own page.
+  .map((p) => ({ ...p, description: p.description.replace(/\s*\([^()]*\)$/, "") }));
 ---
+<Phoenix stage="home" lang={lang} />
+
 <section class="hero">
-  <div class="wrap hero-grid">
-    <div>
+  <div class="wrap hero-in">
+    <div class="hero-words">
       <p class="kicker">{s.hero.tag}</p>
-      <h1><span>{s.hero.title1}</span><span class="l2">{s.hero.title2}</span></h1>
+      <h1><span>{s.hero.title1}</span> <span class="l2">{s.hero.title2}</span></h1>
       <p class="lead">{s.hero.lead}</p>
       <div class="actions">
-        <a
-          class="btn btn-primary"
-          id="hero-download"
-          href={s.prefix + "/download"}
-          data-windows={s.hero.downloadFor.windows}
-        >{s.hero.download}</a>
-        <a class="btn btn-ghost" href={s.prefix + "/about"}>{s.hero.about}</a>
-      </div>
-      <div class="ledger">
-        <p><b>{ready}</b><span>{s.stats.ready}</span></p>
-        <p><b>{planned}+</b><span>{s.stats.planned}</span></p>
-        <p title={s.stats.downloadsHint}>
-          <b data-download-count data-locale={lang}>{downloads === null ? "—" : downloads.toLocaleString(lang)}</b>
-          <span>{s.stats.downloads}</span>
-        </p>
-        <p class="sys"><b>{s.stats.systems}</b>{release.tag && <span>{s.hero.version}: <span class="release-version">{release.tag}</span></span>}</p>
+        <a class="btn btn-primary btn-lg" data-burn data-os-name {...names} href={download}>{s.hero.download}</a>
+        <a class="btn btn-ghost btn-lg" href={page(s.prefix + "/about")}>{s.hero.about}</a>
       </div>
     </div>
-    <Fig lang={lang} />
+    <div class="ledger">
+      <p><b>{ready}</b><span>{s.stats.ready}</span></p>
+      {planned > 0 && <p><b>{planned}+</b><span>{s.stats.planned}</span></p>}
+      <p title={s.stats.downloadsHint}><b>{downloads === null ? "—" : downloads.toLocaleString(lang)}</b><span>{s.stats.downloads}</span></p>
+      <p class="sys"><b>{s.stats.systems}</b>{release.tag && <span>{s.hero.version}: <span class="release-version">{release.tag}</span></span>}</p>
+    </div>
   </div>
 </section>
 
-<hr class="divider" />
-
 <div class="wrap home-rest">
+  <section class="section proxy">
+    <div class="proxy-head">
+      <h2>{s.figHead.title}</h2>
+      <p>{s.figHead.lead}</p>
+    </div>
+    <Fig lang={lang} />
+  </section>
+
   <section class="section">
     <div class="sec-head">
       <h2>{s.highlights.title}</h2>
-      <a href={s.prefix + "/plugins"}>{s.highlights.all} →</a>
+      <a href={page(s.prefix + "/plugins")}>{s.highlights.all} →</a>
     </div>
-    <div class="plugin-grid">
-      {highlights.map((p) => <PluginCard plugin={p} lang={lang} />)}
+    <div class="bento">
+      {highlights.map((p) => <PluginCard plugin={p} lang={lang}><PluginDemo name={p.name} lang={lang} /></PluginCard>)}
     </div>
   </section>
 
-  <section class="community">
-    <div>
-      <h2>{s.community.title}</h2>
-      <p>{s.community.text}</p>
+
+  <section class="reborn" data-reborn>
+    <h2>{s.reborn.title}</h2>
+    <p>{s.reborn.text}</p>
+    <div class="cta">
+      <a class="btn btn-primary btn-lg" data-burn data-os-name {...names} href={download}>{s.hero.download}</a>
+      <a class="btn btn-ghost btn-lg" href={DISCORD} rel="noopener">{s.community.button}</a>
     </div>
-    <a class="btn btn-light" href={DISCORD} rel="noopener">{s.community.button}</a>
   </section>
 </div>
 
 <script>
-  import { getDownloads } from "../lib/downloads";
-  const counter = document.querySelector<HTMLElement>("[data-download-count]");
-  if (counter) {
-    void getDownloads().then((count) => {
-      if (count !== null) counter.textContent = count.toLocaleString(counter.dataset.locale || "en");
-    });
+  import { osOf } from "../lib/os";
+  // Obsidian's idea: name the visitor's system on the buttons. Without JS they stay "Download".
+  const os = osOf(navigator.userAgent, navigator.maxTouchPoints);
+  for (const a of document.querySelectorAll<HTMLElement>("[data-os-name]")) {
+    if (os && a.dataset[os]) a.textContent = a.dataset[os]!;
   }
-  // Obsidian's idea: name the visitor's system on the button. Without JS it stays "Download".
-  const a = document.getElementById("hero-download");
-  const ua = navigator.userAgent;
-  if (a && /Windows/i.test(ua) && a.dataset.windows) a.textContent = a.dataset.windows;
+
+  // fig. 1 and the cards' demos run when they come into view; a card's runs again under the mouse.
+  // Without this script everything stands in its final state.
+  if (matchMedia("(prefers-reduced-motion: no-preference)").matches) {
+    const play = (el: Element) => {
+      el.classList.remove("play");
+      void (el as HTMLElement).offsetWidth;
+      el.classList.add("play");
+    };
+    const seen = new IntersectionObserver((list) => {
+      for (const e of list) {
+        if (!e.isIntersecting) continue;
+        seen.unobserve(e.target);
+        play(e.target);
+      }
+    }, { threshold: 0.45 });
+    for (const el of document.querySelectorAll(".proxy .wire, .bento .plugin")) seen.observe(el);
+    for (const el of document.querySelectorAll(".bento .plugin")) {
+      el.addEventListener("pointerenter", (e) => { if ((e as PointerEvent).pointerType === "mouse") play(el); });
+    }
+  }
 </script>
