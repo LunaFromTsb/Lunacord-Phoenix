@@ -19,7 +19,7 @@ export interface Member {
 }
 
 export const GROUP_LINKS: Link[] = [
-  { label: "LunaRBX · GitHub", href: "https://github.com/LunaFromTsb/Lunacord-Phoenix" },
+  { label: "Luna · GitHub", href: "https://github.com/LunaFromTsb/Lunacord-Phoenix" },
 ];
 
 /** The contact block's label for the person who answers mail: a founder, not the only developer. */
@@ -27,13 +27,23 @@ export const FOUNDER_ROLE: Text = { en: "Founder / maintainer", ru: "Основ�
 
 export const TEAM: Member[] = [
   {
-    name: "LunaRBX",
+    name: "Luna",
     role: { en: "Founder, main developer", ru: "Основатель, главный разработчик" },
     area: {
       en: "Reverse engineering of Phoenix, the Plugin API, security and releases.",
       ru: "Реверс Phoenix, Plugin API, безопасность и релизы.",
     },
     handle: "xaronplayz9624",
+    links: [],
+  },
+  {
+    name: "Withermind",
+    role: { en: "Tester", ru: "Тестировщик" },
+    area: {
+      en: "A tester for Lunacord Phoenix.",
+      ru: "Тестировщик Lunacord Phoenix.",
+    },
+    handle: "guideofchroma",
     links: [],
   },
   {

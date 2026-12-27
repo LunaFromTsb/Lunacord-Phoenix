@@ -2,6 +2,7 @@
 import { t, type Lang } from "../i18n";
 import { page } from "../lib/links";
 import Phoenix from "./Phoenix.astro";
+import SafeLink from "./SafeLink.astro";
 import { getRelease, getPortableRelease, PORTABLE_REPO, REPO } from "../lib/release";
 
 interface Props { lang: Lang }
@@ -25,12 +26,12 @@ const pr = await getPortableRelease();
     <div class="os" data-os="windows">
       <h2>{s.os.windows.name}</h2>
       <p class="note">{s.os.windows.note}</p>
-      <a class="btn btn-primary" data-burn href={r.assets.windows}>{s.os.windows.button}</a>
+      <SafeLink class="btn btn-primary" data-burn href={r.assets.windows}>{s.os.windows.button}</SafeLink>
     </div>
   </div>
   <p class="dl-meta">
-    {r.tag && <>{s.release} <a href={r.url}>{r.tag}</a> · </>}
-    <a href={r.url}>{s.allFiles}</a> · {s.verify}
+    {r.tag && <>{s.release} <SafeLink href={r.url}>{r.tag}</SafeLink> · </>}
+    <SafeLink href={r.url}>{s.allFiles}</SafeLink> · {s.verify}
   </p>
 
 
@@ -38,9 +39,9 @@ const pr = await getPortableRelease();
     <h2>{s.portable.title}</h2>
     <p class="muted">{s.portable.text}</p>
     {pr.zip
-      ? <a class="btn btn-primary" data-burn href={pr.zip}>{s.portable.button}</a>
+      ? <SafeLink class="btn btn-primary" data-burn href={pr.zip}>{s.portable.button}</SafeLink>
       : <span class="btn btn-ghost" aria-disabled="true">{s.portable.soon}</span>}
-    <p class="note"><a href={PORTABLE_REPO}>{s.portable.repo}</a></p>
+    <p class="note"><SafeLink href={PORTABLE_REPO}>{s.portable.repo}</SafeLink></p>
   </section>
 
   <section class="section">

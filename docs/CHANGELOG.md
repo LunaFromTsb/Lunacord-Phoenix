@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+- Use Luna for app/plugin/theme author labels and website display names; use Ren and GroupNil in the website demos.
+- Add Withermind (guideofchroma) directly below Luna in the credits, with the Tester role and requested description. Add the Tester badge kind and hashed assignment.
+- Render GitHub repository/release-page links as colored, non-underlined text across all website pages while preserving direct installer downloads.
+
 - Sync desktop runtime, native Discord compatibility and built-in plugins through upstream `e12e7bc6381e850e0a9b13a77fa98ba45b115acd` for Windows release 1.6.2. Include BetterFolders, decoration/badge fixes and one-file JavaScript plugin support.
 - Preserve the custom MessageLogger, both Midnight themes, StartupSplash, logos, badge assignments, data paths and update signing trust.
 - Bring the animated phoenix, burning download buttons, adaptive rendering and reduced-motion fallback to the existing branded English/Russian website and plugin routes.
@@ -89,6 +93,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - Archived image previews remain downloadable from the image viewer.
 
 ## [Unreleased]
+
+- Use Luna for app/plugin/theme author labels and website display names; use Ren and GroupNil in the website demos.
+- Add Withermind (guideofchroma) directly below Luna in the credits, with the Tester role and requested description. Add the Tester badge kind and hashed assignment.
+- Render GitHub repository/release-page links as colored, non-underlined text across all website pages while preserving direct installer downloads.
 
 - Sync desktop runtime, native Discord compatibility and built-in plugins through upstream `e12e7bc6381e850e0a9b13a77fa98ba45b115acd` for Windows release 1.6.2. Include BetterFolders, decoration/badge fixes and one-file JavaScript plugin support.
 - Preserve the custom MessageLogger, both Midnight themes, StartupSplash, logos, badge assignments, data paths and update signing trust.

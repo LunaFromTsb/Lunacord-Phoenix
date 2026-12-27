@@ -86,6 +86,7 @@ Lunacord Phoenix is a solo project by Luna, an independent game and software dev
 | Who | Role | What they work on |
 |:---|:---|:---|
 | Luna | Founder, main developer | Reverse engineering of Phoenix, the Plugin API, security and releases. |
+| Withermind (guideofchroma) | Tester | A tester for Lunacord Phoenix. |
 | Placeholder | Logo designer | The logo designer for Lunacord Phoenix. |
 
 The same list is on [the Lunacord Phoenix website](https://lunafromtsb.github.io/Lunacord-Phoenix/credits/).
