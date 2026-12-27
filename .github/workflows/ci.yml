@@ -68,8 +68,9 @@ jobs:
         run: cargo check --workspace --all-targets
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      # The preserved archive/modal regression tests share process-global UI state.
       - name: cargo test
-        run: cargo test --workspace
+        run: cargo test --workspace -- --test-threads=1
   sdk-example:
     name: SDK example (wasm32-wasip2)
     runs-on: windows-latest
