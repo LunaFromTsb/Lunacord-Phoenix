@@ -1,4 +1,5 @@
-//! BetterRoleContext's entries in the client's own role menus.
+//! BetterRoleContext's entries in the client's own role menus, with BetterRoleDot's "Copy Role
+//! Color" and PermissionsViewer's "View Permissions".
 //!
 //! Phoenix has two: the right click on a role pill of a profile ("Copy Role ID" alone), and on a
 //! role mention in the chat ("Mention", "Open in Server Settings", "Copy Role ID"). Both hand the
@@ -17,7 +18,11 @@
 //! picture viewer ([`crate::hooks::avatar_viewer::show`]), or a window where that is not
 //! possible. The role's colour and picture, and whether you may
 //! manage roles, come from the names model ([`lunacord_plugins::names::Names::role`]); a role it
-//! does not know gets no entry.
+//! does not know gets no entry of those. "View Permissions" asks PermissionsViewer, in this process
+//! or in the proxy, for its window on that role.
+//!
+//! Once the menus are hooked ([`in_place`]), the shield and the colour dots under a profile's roles
+//! are not drawn (`hooks::role_button`, `hooks::role_dots`): the menu has both.
 //!
 //! x86-64, Discord 2.0.x. On Linux "Edit Role" is not offered in a pill's menu (the client's
 //! workspace is not found there), and "View Role Icon" always opens the window. The functions
@@ -28,11 +33,32 @@
 
 use crate::ui::context_menu::{IconFields, RecordShape, inline_id, known_label_form, write_icon};
 use lunacord_plugins::better_role_context::{self as plugin, Entry};
+use lunacord_transport::config::Config;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 /// The plugin's table in `config.toml`.
 pub const ID: &str = plugin::PLUGIN_ID;
+
+/// Whether a plugin with an entry in the role menus is on in `cfg`.
+pub fn wanted(cfg: &Config) -> bool {
+    let mut plugins = Entry::ALL.iter().flat_map(|entry| entry.plugins());
+    plugins.any(|id| cfg.is_enabled(id))
+}
+
+/// Whether the menus are hooked.
+static IN_PLACE: AtomicBool = AtomicBool::new(false);
+
+/// Whether the entries are in the client's role menus.
+pub fn in_place() -> bool {
+    IN_PLACE.load(Ordering::Acquire)
+}
+
+/// Notes that the menus are hooked.
+pub fn set_in_place() {
+    IN_PLACE.store(true, Ordering::Release);
+}
 
 /// The first word of a record that is a plain entry.
 const ACTION: usize = 2;
@@ -202,11 +228,20 @@ fn clicked(value: [u64; 3]) -> Option<(Entry, u64, u64)> {
     Some((entry, value[1], value[2]))
 }
 
+/// Whether "View Permissions" has a window to open. In process this one draws it, from the
+/// permissions this process knows (`known`). With the proxy the proxy draws it from its own, which
+/// saw every `READY`; this process may have started to listen after it (the first start of a
+/// build), so a role the names know (`named`, their names come from the proxy too) is enough.
+fn viewable(known: bool, named: bool, in_process: bool) -> bool {
+    known || (named && !in_process)
+}
+
 /// The element id of `entry` in a menu.
 fn element_id(entry: Entry) -> &'static str {
     match entry {
         Entry::EditRole => "lunacord-edit",
         Entry::CopyColor => "lunacord-color",
+        Entry::ViewPermissions => "lunacord-perms",
         Entry::ViewIcon => "lunacord-icon",
     }
 }
@@ -216,16 +251,18 @@ pub use install::{Parts, Workspace, prepare};
 
 #[cfg(all(native_hooks, target_arch = "x86_64"))]
 mod install {
-    use super::{Added, ID, click_of, clicked, element_id, insert, last, record};
+    use super::{Added, ID, click_of, clicked, element_id, insert, last, record, viewable};
     use crate::hook::{HookError, HookSet};
     use crate::hooks::element::intern;
     use crate::hooks::guard::{Breaker, LogFn};
     #[cfg(windows)]
     use lunacord_plugins::better_role_context::SIDE;
     use lunacord_plugins::better_role_context::{
-        Entry, KEY_FORMAT, color_text, entries, format_of, icon_url, window,
+        Entry, KEY_FORMAT, entries, format_of, icon_url, window,
     };
+    use lunacord_plugins::better_role_dot;
     use lunacord_plugins::names::shared_names;
+    use lunacord_plugins::permissions_viewer::{self, shared_permissions};
     use lunacord_transport::modal::ModalSink;
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -455,11 +492,12 @@ mod install {
     /// `items` must be the `Vec` of records a client's role menu is about to show, or its `None`.
     unsafe fn extend(state: &State, items: *mut usize, role: u64, editable: bool) {
         let parts = &state.parts;
-        // The plugin can be switched off while the client runs.
-        let Some(engine) = crate::start::engine().filter(|e| e.cfg().is_enabled(ID)) else {
+        let Some(engine) = crate::start::engine() else {
             return;
         };
-        let Some(facts) = shared_names().role(role, on_screen) else {
+        let facts = shared_names().role(role, on_screen);
+        let server = shared_permissions().server_of(role);
+        let Some(guild) = facts.as_ref().map(|f| f.guild).or(server) else {
             return;
         };
         // SAFETY: forwarded from the caller's contract.
@@ -471,16 +509,21 @@ mod install {
                 .into_iter()
                 .map(|entry| {
                     let added = Added {
-                        label: intern(&engine.plugin_text(ID, entry.label()))?,
+                        label: intern(&engine.plugin_text(entry.plugins()[0], entry.label()))?,
                         icon: (parts.icon)(entry.icon()),
-                        click: (click_of(entry, facts.guild, role)?, state.vtable),
+                        click: (click_of(entry, guild, role)?, state.vtable),
                         id: element_id(entry),
                     };
                     record(template, parts.icons, &added)
                 })
                 .collect()
         };
-        let (before, after) = entries(&facts, editable);
+        // A plugin can be switched off while the client runs.
+        let cfg = engine.cfg();
+        let on = |id: &str| cfg.is_enabled(id);
+        let in_process = crate::worker::in_process().is_some();
+        let permissions = viewable(server.is_some(), facts.is_some(), in_process);
+        let (before, after) = entries(facts.as_ref(), permissions, editable, on);
         let (Some(before), Some(after)) = (made(before), made(after)) else {
             if !state.logged.swap(true, Ordering::Relaxed) {
                 (state.log)(&format!("{ID}: a role menu's entry is in no known form"));
@@ -600,11 +643,30 @@ mod install {
             &state.log,
             || (),
             || {
+                if entry == Entry::ViewPermissions {
+                    crate::worker::modal_action(
+                        permissions_viewer::PLUGIN_ID,
+                        permissions_viewer::WINDOW,
+                        permissions_viewer::role_action(guild, role),
+                    );
+                    // SAFETY: a click runs on the UI thread, outside a draw, with its own window.
+                    unsafe { crate::hooks::modal::watch(win) };
+                    return;
+                }
                 let Some(facts) = shared_names().role(role, on_screen) else {
                     return;
                 };
                 if entry == Entry::CopyColor {
-                    crate::ui::clipboard::copy_later(&color_text(facts.color));
+                    let config = crate::start::engine().map(|e| e.cfg());
+                    let table = config
+                        .as_ref()
+                        .filter(|c| c.is_enabled(better_role_dot::ID))
+                        .and_then(|c| c.plugins.get(better_role_dot::ID));
+                    let options = crate::hooks::role_dots::options(table);
+                    crate::ui::clipboard::copy_later(&better_role_dot::copied(
+                        facts.color,
+                        options,
+                    ));
                     return;
                 }
                 let (Some(hash), Some(engine)) = (facts.icon, crate::start::engine()) else {
@@ -687,6 +749,15 @@ mod tests {
             click: (0x4000, 0x5000),
             id: element_id(Entry::CopyColor),
         }
+    }
+
+    #[test]
+    fn view_permissions_needs_a_role_the_window_s_process_knows() {
+        // With the proxy the names are enough; in process only the permissions themselves.
+        assert!(viewable(false, true, false));
+        assert!(!viewable(false, true, true));
+        assert!(viewable(true, false, false) && viewable(true, false, true));
+        assert!(!viewable(false, false, false) && !viewable(false, false, true));
     }
 
     #[test]

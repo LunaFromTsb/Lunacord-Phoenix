@@ -34,7 +34,7 @@
 //! for the user (`GET /users/@me/connections/spotify/{id}/access-token`, through the client's
 //! session) and calls Spotify's player API with it. [`Host::fetch_with`] carries that
 //! `Authorization: Bearer` for this plugin and `api.spotify.com` only (`lunacord_transport`'s
-//! `BEARER_GRANT`); every other plugin and host is still refused it. A click on the
+//! `BEARER_GRANTS`); every other plugin and host is still refused it. A click on the
 //! progress bar is the action `seek:` and the milliseconds to go to.
 //!
 //! Only this client's user counts: an activity in someone else's `PRESENCE_UPDATE` is ignored.

@@ -10,12 +10,15 @@
 //! model they read ([`crate::names::Names::role`]) and opens a role's picture in the browser when
 //! the picture's window asks for it.
 //!
+//! Two other plugins have an entry in the same menus ([`Entry::plugins`]): BetterRoleDot the role's
+//! colour, PermissionsViewer the role's permissions.
+//!
 //! Not ported: "View Role Members" (its list needs a request of its own), and a menu on the member
 //! list's role headers, where the client has none.
 
 use crate::names::{EVENTS, Names, RoleFacts, plausible_hash, shared_names};
-use crate::outside;
 use crate::state::is_one_of;
+use crate::{better_role_dot, outside, permissions_viewer};
 use lunacord_core::{
     ButtonTone, Event, EventKind, Host, Manifest, Modal, ModalButton, ModalItem, Plugin, UiEvent,
     Verdict,
@@ -34,53 +37,76 @@ const OPEN: &str = "open:";
 const CLOSE: &str = "close";
 pub const SIDE: u32 = 128;
 
-/// An entry this plugin adds to a role's menu.
+/// An entry added to a role's menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Entry {
     EditRole,
     CopyColor,
+    ViewPermissions,
     ViewIcon,
 }
 
 impl Entry {
-    pub const ALL: [Entry; 3] = [Entry::EditRole, Entry::CopyColor, Entry::ViewIcon];
+    pub const ALL: [Entry; 4] = [
+        Entry::EditRole,
+        Entry::CopyColor,
+        Entry::ViewPermissions,
+        Entry::ViewIcon,
+    ];
 
-    /// The label's key in the plugin's strings.
+    /// The plugins that ask for it, one being on is enough. The first has its label.
+    pub fn plugins(self) -> &'static [&'static str] {
+        match self {
+            Entry::CopyColor => &[PLUGIN_ID, better_role_dot::ID],
+            Entry::ViewPermissions => &[permissions_viewer::PLUGIN_ID],
+            Entry::EditRole | Entry::ViewIcon => &[PLUGIN_ID],
+        }
+    }
+
+    /// The label's key in the strings of the first of [`Entry::plugins`].
     pub fn label(self) -> &'static str {
         match self {
             Entry::EditRole => "menu-edit-role",
             Entry::CopyColor => "menu-copy-role-color",
+            Entry::ViewPermissions => "menu-view-permissions",
             Entry::ViewIcon => "menu-view-role-icon",
         }
     }
 
-    /// The client's icon beside it: a pencil, a palette and a picture, as Vencord draws them.
+    /// The client's icon beside it: a pencil, a palette and a picture, as Vencord draws them, and the
+    /// shield of PermissionsViewer's other entries.
     pub fn icon(self) -> &'static str {
         match self {
             Entry::EditRole => "Pencil",
             Entry::CopyColor => "PaintPalette",
+            Entry::ViewPermissions => "ShieldLock",
             Entry::ViewIcon => "Image",
         }
     }
 }
 
-/// The entries before and after "Copy Role ID" for `role`, in Vencord's order. `editable`: the
-/// menu has no entry of its own that opens the role's settings.
-pub fn entries(role: &RoleFacts, editable: bool) -> (Vec<Entry>, Vec<Entry>) {
-    let mut before = Vec::new();
-    if editable && role.can_edit {
-        before.push(Entry::EditRole);
-    }
-    if role.color != 0 {
-        before.push(Entry::CopyColor);
-    }
-    let after = role.icon.iter().map(|_| Entry::ViewIcon).collect();
-    (before, after)
-}
-
-/// A role's colour as Vencord copies it.
-pub fn color_text(color: u32) -> String {
-    format!("#{:06x}", color & 0x00ff_ffff)
+/// The entries before and after "Copy Role ID" for `role`, in Vencord's order, of the plugins that
+/// are `on`. `permissions`: the role's permissions are known. `editable`: the menu has no entry of
+/// its own that opens the role's settings.
+pub fn entries(
+    role: Option<&RoleFacts>,
+    permissions: bool,
+    editable: bool,
+    on: impl Fn(&str) -> bool,
+) -> (Vec<Entry>, Vec<Entry>) {
+    let applies = |entry: &Entry| {
+        entry.plugins().iter().any(|plugin| on(plugin))
+            && match entry {
+                Entry::EditRole => editable && role.is_some_and(|r| r.can_edit),
+                Entry::CopyColor => role.is_some_and(|r| r.color != 0),
+                Entry::ViewPermissions => permissions,
+                Entry::ViewIcon => role.is_some_and(|r| r.icon.is_some()),
+            }
+    };
+    Entry::ALL
+        .into_iter()
+        .filter(applies)
+        .partition(|entry| *entry != Entry::ViewIcon)
 }
 
 /// The format `value` names; anything else is the default.
@@ -203,25 +229,38 @@ mod tests {
 
     #[test]
     fn the_entries_are_those_that_apply_in_vencords_order() {
+        let own = |role, editable| entries(Some(&role), true, editable, |id| id == PLUGIN_ID);
         assert_eq!(
-            entries(&role(255, true, true), true),
+            own(role(255, true, true), true),
             (
                 vec![Entry::EditRole, Entry::CopyColor],
                 vec![Entry::ViewIcon]
             )
         );
-        assert_eq!(entries(&role(0, false, false), true), (vec![], vec![]));
+        assert_eq!(own(role(0, false, false), true), (vec![], vec![]));
         // The mention's menu has "Open in Server Settings" already.
         assert_eq!(
-            entries(&role(255, false, true), false),
+            own(role(255, false, true), false),
             (vec![Entry::CopyColor], vec![])
         );
     }
 
     #[test]
-    fn a_colour_is_copied_as_vencord_does() {
-        assert_eq!(color_text(0x00000a), "#00000a");
-        assert_eq!(color_text(0x1abc9c), "#1abc9c");
+    fn the_other_plugins_have_their_entry_without_this_one() {
+        let known = role(255, true, true);
+        let of = |id: &'static str, role, permissions| {
+            entries(role, permissions, true, move |on| on == id).0
+        };
+        let dot = better_role_dot::ID;
+        let viewer = permissions_viewer::PLUGIN_ID;
+        assert_eq!(of(dot, Some(&known), true), [Entry::CopyColor]);
+        assert_eq!(of(viewer, Some(&known), true), [Entry::ViewPermissions]);
+        // PermissionsViewer knows the role from its own model.
+        assert_eq!(of(viewer, None, true), [Entry::ViewPermissions]);
+        assert_eq!(of(viewer, Some(&known), false), []);
+        // With both colour plugins on there is one entry.
+        let (before, _) = entries(Some(&known), true, false, |_| true);
+        assert_eq!(before, [Entry::CopyColor, Entry::ViewPermissions]);
     }
 
     #[test]

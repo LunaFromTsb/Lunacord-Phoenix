@@ -728,8 +728,9 @@ pub fn client_new(ix: &Index<'_>) -> Found<usize> {
     if !whole.is_empty() {
         return whole.one("Client::new").map(|func| func.start);
     }
-    ix.literal(b" must run on a tokio runtime")
-        .callers()
+    // Canary 2.0.102242 (arm64) calls the helper through a branch island.
+    let helpers = ix.literal(b" must run on a tokio runtime");
+    ix.funcs(helpers.iter().flat_map(crate::index::Func::flat_call_sites))
         .and(&ix.literal(b"Client::new"))
         .one("Client::new")
         .map(|func| func.start)

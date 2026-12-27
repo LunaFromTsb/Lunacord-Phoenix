@@ -571,6 +571,7 @@ impl<M: Memory + Send + Sync + 'static> TitleBarHook<M> {
                             width: 16.0 + 7.0 * text.chars().count().min(30) as f32,
                             top: 4.0,
                             side: ICON_BUTTON,
+                            height: ICON_BUTTON,
                             beside: true,
                         };
                         // SAFETY: forwarded; the child is used once.

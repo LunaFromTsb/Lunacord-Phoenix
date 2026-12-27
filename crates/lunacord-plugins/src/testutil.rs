@@ -478,6 +478,12 @@ impl Host for DuringFetch<'_> {
     fn schedule(&mut self, after_ms: u64, tag: &str) -> Result<(), String> {
         self.rec.schedule(after_ms, tag)
     }
+    fn open_modal(&mut self, modal: lunacord_core::Modal) -> Result<(), String> {
+        self.rec.open_modal(modal)
+    }
+    fn close_modal(&mut self, id: &str) {
+        self.rec.close_modal(id)
+    }
     fn fetch_with(
         &mut self,
         method: &str,

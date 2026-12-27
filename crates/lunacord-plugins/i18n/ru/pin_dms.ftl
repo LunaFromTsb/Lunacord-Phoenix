@@ -18,7 +18,6 @@ pin-dms-edit-category = Изменить категорию
 pin-dms-dialog-now = Сейчас: { $name }, цвет { $color }. Пустое поле оставляет как есть.
 pin-dms-field-name = Название категории
 pin-dms-field-color = Цвет (hex, например #5865F2)
-pin-dms-swatches = Несколько цветов: { $colors }
 pin-dms-save = Сохранить
 pin-dms-move-up = Выше
 pin-dms-move-down = Ниже

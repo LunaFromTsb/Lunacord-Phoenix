@@ -33,24 +33,28 @@
 //! overrides this plugin set are changed, and each goes once no remembered user wears it; one
 //! named by hand in `[plugins.picture_hook]` is left alone.
 //!
-//! Settings: none. Vencord's `changeDecoration` is its settings panel for picking and creating
-//! your own decoration (signed in to Decor through Discord OAuth), and `agreedToGuidelines` a
-//! hidden flag of that panel; neither is ported *(2)*. The hook is installed when the client
-//! starts, so switching the plugin on takes a restart of the client. Needs a live Phoenix run
-//! (2.5.1).
+//! Picking your own is [`picker`]'s window, opened from your own user menu. Vencord's form to
+//! create a decoration is not ported *(2)*: decor.fieryflames.dev has one.
+//!
+//! Settings: none. The hook is installed when the client starts, so switching the plugin on takes a
+//! restart of the client.
+
+mod picker;
 
 use crate::bounded::Bounded;
 use crate::late::Alarm;
 use crate::picture_overrides::{Picture, PictureOverrides, decoration_sku, shared_pictures};
 use crate::state::{Shared, dispatch_data_mut};
 use lunacord_core::{
-    Event, EventKind, Host, HostResponse, Manifest, Plugin, TIMER_EVENT, Val, Verdict,
+    Event, EventKind, Host, HostResponse, Manifest, MenuEntry, MenuKind, Plugin, TIMER_EVENT, Val,
+    Verdict,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const PLUGIN_ID: &str = "decor";
+pub const PLUGIN_ID: &str = "decor";
+pub use picker::MENU;
 const HOST: &str = "decor.fieryflames.dev";
 /// Vencord's `API_URL`.
 pub const API_URL: &str = "https://decor.fieryflames.dev/api";
@@ -292,6 +296,9 @@ pub struct Decor {
     pictures: Arc<PictureOverrides>,
     clock: Clock,
     state: Shared<State>,
+    picker: Shared<picker::Picker>,
+    /// Changes when the user opens or closes the window: an answer asked for before is not shown.
+    window: std::sync::atomic::AtomicU64,
 }
 
 impl Decor {
@@ -314,11 +321,18 @@ impl Decor {
                 m.authors = vec!["FieryFlames".into()];
                 m.vencord = Some("Decor".into());
                 m.fetch = vec![HOST.into()];
+                m.menu = vec![
+                    MenuEntry::new(MENU, "decor-menu")
+                        .in_menu(MenuKind::User)
+                        .with_icon("ImageSparkle"),
+                ];
                 m
             },
             pictures,
             clock,
             state: Shared::default(),
+            picker: Shared::default(),
+            window: Default::default(),
         }
     }
 
@@ -375,6 +389,17 @@ impl Decor {
             }
             None => {}
         }
+    }
+
+    /// What Decor's window set for the account of `host`, shown at once.
+    fn own_is(&self, host: &mut dyn Host, asset: Option<String>) {
+        let Some(me) = host.self_id() else { return };
+        let known = Known {
+            asset,
+            fetched_at: (self.clock)(),
+        };
+        self.state.lock().learn(&self.pictures, me, known);
+        self.show_own(host);
     }
 
     /// Puts `user` in the queue unless it was asked about within the cooldown (`force`: anyway).
@@ -511,6 +536,9 @@ impl Plugin for Decor {
         match event {
             EventKind::Dispatch { name } => *name == TIMER_EVENT || DISPATCHES.contains(name),
             EventKind::RestResponse { method, route } => wanted_route(method, route),
+            EventKind::Ui { name } => {
+                matches!(*name, "user_menu_action" | "modal_action" | "modal_closed")
+            }
             _ => false,
         }
     }
@@ -547,6 +575,10 @@ impl Plugin for Decor {
                     let _ = host.schedule_as_event(OWN_MS, OWN_TAG);
                 }
                 changed
+            }
+            Event::Ui(event) => {
+                self.on_ui(host, event);
+                return Verdict::Pass;
             }
             Event::RestResponse {
                 method,

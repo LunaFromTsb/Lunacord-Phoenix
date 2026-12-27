@@ -18,7 +18,6 @@ pin-dms-edit-category = Edit Category
 pin-dms-dialog-now = Now: { $name }, colour { $color }. A field left empty keeps what it is.
 pin-dms-field-name = Category name
 pin-dms-field-color = Colour (hex, like #5865F2)
-pin-dms-swatches = Some colours: { $colors }
 pin-dms-save = Save
 pin-dms-move-up = Move Up
 pin-dms-move-down = Move Down

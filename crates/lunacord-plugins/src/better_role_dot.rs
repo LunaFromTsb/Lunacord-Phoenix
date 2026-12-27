@@ -15,9 +15,10 @@
 //! header and the autocomplete never draw a role dot (no role-colour style setting exists in
 //! Phoenix's Accessibility page), so `bothStyles` has nothing to switch and is kept only so a
 //! config carried over from Vencord reads. Phoenix's own role pills draw their dot inside a
-//! builder with no hook for a click, so the loader (`lunacord_loader::hooks::role_dots`) draws a
-//! row of the member's role colours as dots under the profile's roles, each a button that copies
-//! its colour. The colours come from the names model ([`crate::names::Names::role_colors`]).
+//! builder with no hook for a click, so "Copy Role Color" is in the role's own right-click menu,
+//! the entry BetterRoleContext has there too (`lunacord_loader::hooks::role_menu`). Where that menu
+//! cannot be hooked, the loader (`lunacord_loader::hooks::role_dots`) draws a row of the member's
+//! role colours as dots under the profile's roles, each a button that copies its colour. The colours come from the names model ([`crate::names::Names::role_colors`]).
 //!
 //! The plugin feeds [`shared_names`] (the roles' colours and each member's roles, from the
 //! gateway) and never changes traffic.

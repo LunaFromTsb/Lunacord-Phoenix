@@ -272,7 +272,7 @@ plugin-desc-dont_round_my_timestamps = Göreli zamanları aşağı yuvarlar; 7,6
 plugin-desc-better_activities = Üye listesinde etkinlik simgeleri ve profilde tüm etkinlikler (Phoenix)
 plugin-desc-oneko = İstemcide fareyi takip eden bir kedi (Phoenix)
 plugin-desc-better_role_context = Sağ tık menüsünden bir rolü düzenle, rengini kopyala veya simgesini görüntüle (Phoenix: Windows, profildeki roller ve rol bahsetmeleri)
-plugin-desc-better_role_dot = Rol rengi noktasına tıklayınca rengi kopyalar (Phoenix: profildeki rollerin altındaki noktalar)
+plugin-desc-better_role_dot = Rolün sağ tık menüsüne "Rol Rengini Kopyala" ekler (bu menünün değiştirilemediği yerlerde profildeki rollerin altında noktalar)
 plugin-desc-always_expand_roles = Profil pencerelerinde tüm rolleri gösterir, "Tüm Rolleri Görüntüle" düğmesi olmaz (Phoenix)
 plugin-desc-no_f1 = F1'in Discord'un yardım sayfasını açmasını engeller (Phoenix)
 plugin-desc-no_pending_count = Gelen arkadaşlık isteklerinin sayısını gizler (Phoenix)
@@ -737,6 +737,7 @@ dev-record-listening = { $listen } adresinde kaydediliyor, hedef klasör: { $pat
 dev-record-done = Kayıt durdu. { $path } klasöründeki dosyalar kişisel veri barındırıyor: önce onları temizle, sonra klasörü sil.
 dev-record-err-in-repo = kayıt klasörü { $path } git deposunun dışında olmalı: kaydedilen dosyalar kişisel veri barındırır
 dev-record-err-port = { $listen } zaten kullanımda; önce çalışan Lunacord Phoenix'u durdur (`lunacord stop`)
+
 
 # Launcher injection (2.1.7 prototype): `lunacord dev inject <exe>`.
 dev-inject-err-no-dll = yükleyici DLL'i bu yolda bulunamadı: { $path }
@@ -1250,6 +1251,7 @@ phoenix-translate-from = Çevrildi, kaynak dil: { $language }
 phoenix-translate-failed = Çevrilemedi: { $error }
 phoenix-translate-dismiss = Kapat
 phoenix-translate-copy = Kopyala
+phoenix-translate-show-inline = Çeviriyi mesajda göster
 phoenix-translate-original = Orijinal
 phoenix-translate-mark = çevrildi
 phoenix-translate-button = Çevir
@@ -1300,6 +1302,7 @@ phoenix-row-link-no-both = [içerik yok, { $files ->
 # ReadReceipts (P.107): under your last message in a DM
 phoenix-row-receipt-sent = Gönderildi
 phoenix-row-receipt-seen = Görüldü
+phoenix-row-receipt-seen-by = { $count } kişi gördü
 
 # Phoenix: Lunacord Phoenix's settings section, the Lunacord Phoenix page (task 2.3.24)
 phoenix-pc-title = Lunacord Phoenix

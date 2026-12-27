@@ -273,7 +273,7 @@ plugin-desc-dont_round_my_timestamps = Zaokrągla względne znaczniki czasu w d�
 plugin-desc-better_activities = Ikony aktywności na liście członków i wszystkie aktywności w profilu (Phoenix)
 plugin-desc-oneko = Kot, który goni kursor po kliencie (Phoenix)
 plugin-desc-better_role_context = Edytuj rolę, skopiuj jej kolor lub obejrzyj ikonę z menu kontekstowego (Phoenix: Windows, role w profilu i wzmianki o rolach)
-plugin-desc-better_role_dot = Kliknij kolorową kropkę roli, aby skopiować kolor (Phoenix: kropki pod rolami w profilu)
+plugin-desc-better_role_dot = Dodaje „Kopiuj kolor roli” do menu roli pod prawym przyciskiem (kropki pod rolami w profilu tam, gdzie tego menu nie da się zmienić)
 plugin-desc-always_expand_roles = Wszystkie role w okienkach profilu, bez przycisku „Pokaż wszystkie role” (Phoenix)
 plugin-desc-no_f1 = F1 nie otwiera strony pomocy Discorda (Phoenix)
 plugin-desc-no_pending_count = Ukryj liczbę przychodzących zaproszeń do znajomych (Phoenix)
@@ -738,6 +738,7 @@ dev-record-listening = Nagrywanie na { $listen } do { $path }. Użyj konta jedno
 dev-record-done = Nagrywanie zatrzymane. Pliki w { $path } zawierają dane osobowe: oczyść je, a potem usuń folder.
 dev-record-err-in-repo = folder nagrań musi być poza repozytorium git { $path }: nagrane pliki zawierają dane osobowe
 dev-record-err-port = { $listen } jest już używany; najpierw zatrzymaj działający Lunacord Phoenix (`lunacord stop`)
+
 
 # Launcher injection (2.1.7 prototype): `lunacord dev inject <exe>`.
 dev-inject-err-no-dll = nie znaleziono DLL loadera w { $path }
@@ -1230,6 +1231,7 @@ phoenix-translate-from = Przetłumaczono z: { $language }
 phoenix-translate-failed = Nie udało się przetłumaczyć: { $error }
 phoenix-translate-dismiss = Odrzuć
 phoenix-translate-copy = Kopiuj
+phoenix-translate-show-inline = Pokaż tłumaczenie w wiadomości
 phoenix-translate-original = Oryginał
 phoenix-translate-mark = przetłumaczono
 phoenix-translate-button = Przetłumacz
@@ -1288,6 +1290,7 @@ phoenix-row-link-no-both = [brak treści, { $files ->
 # ReadReceipts (P.107): under your last message in a DM
 phoenix-row-receipt-sent = Wysłano
 phoenix-row-receipt-seen = Wyświetlono
+phoenix-row-receipt-seen-by = Wyświetlono: { $count }
 
 # Phoenix: Lunacord Phoenix's settings section, the Lunacord Phoenix page (task 2.3.24)
 phoenix-pc-title = Lunacord Phoenix

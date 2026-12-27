@@ -241,6 +241,7 @@ impl<M: Memory + Send + Sync + 'static> EditBoxHook<M> {
                     width: TIP_WIDTH,
                     top: -34.0,
                     side: crate::ui::kit::ICON_BUTTON,
+                    height: crate::ui::kit::ICON_BUTTON,
                     beside: false,
                 },
             )

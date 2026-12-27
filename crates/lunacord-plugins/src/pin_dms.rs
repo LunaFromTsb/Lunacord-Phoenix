@@ -128,6 +128,8 @@ const LIST_EDIT: &str = "edit_";
 const LIST_MAX: usize = 12;
 const FIELD_NAME: &str = "name";
 const FIELD_COLOR: &str = "color";
+/// The dialog's colour boxes ([`ModalItem::Swatches`]): a click comes back as `swatch:i`.
+const SWATCH: &str = "swatch";
 const SAVE: &str = "save";
 const UP: &str = "up";
 const DOWN: &str = "down";
@@ -740,6 +742,8 @@ struct Dialog {
     new: bool,
     name: Option<String>,
     color: Option<String>,
+    /// The box last clicked, an index into [`categories::SWATCHES`].
+    swatch: Option<usize>,
 }
 
 pub struct PinDms {
@@ -1061,21 +1065,21 @@ impl PinDms {
             "pin-dms-edit-category"
         };
         let color = categories::color_text(cat.color);
-        let swatches = categories::SWATCHES[..10]
-            .iter()
-            .map(|&c| categories::color_text(c))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let picked = dialog
+            .swatch
+            .or_else(|| categories::SWATCHES.iter().position(|&c| c == cat.color));
         let mut modal = Modal::new(DIALOG, host.t(title, &[]))
             .text(host.t(
                 "pin-dms-dialog-now",
                 &[("name", &cat.name), ("color", &color)],
             ))
             .field(FIELD_NAME, host.t("pin-dms-field-name", &[]))
+            .with(ModalItem::Swatches {
+                action: SWATCH.into(),
+                colors: categories::SWATCHES.to_vec(),
+                picked,
+            })
             .field(FIELD_COLOR, host.t("pin-dms-field-color", &[]))
-            .with(ModalItem::Muted(
-                host.t("pin-dms-swatches", &[("colors", &swatches)]),
-            ))
             .button(ModalButton::new(SAVE, host.t("pin-dms-save", &[])).tone(ButtonTone::Primary));
         if categories::can_move(&cats, index, -1) {
             modal = modal.button(ModalButton::new(UP, host.t("pin-dms-move-up", &[])).keep_open());
@@ -1097,6 +1101,24 @@ impl PinDms {
                 host.log(&format!("pin_dms: no category dialog on this host ({e})"));
             }
         }
+    }
+
+    /// A click on one of the dialog's colour boxes; the loader marks it. `false` for any other
+    /// action. A hex typed before the click is forgotten: one still in its field is sent again
+    /// with Save, and wins.
+    fn pick(&self, action: &str) -> bool {
+        let Some(i) = action
+            .strip_prefix(SWATCH)
+            .and_then(|rest| rest.strip_prefix(':'))
+            .and_then(|i| i.parse::<usize>().ok())
+        else {
+            return false;
+        };
+        if let Some(d) = self.dialog().as_mut() {
+            d.swatch = Some(i);
+            d.color = None;
+        }
+        true
     }
 
     /// A button of the dialog.
@@ -1127,7 +1149,9 @@ impl PinDms {
                             None
                         }
                     },
-                    None => None,
+                    None => dialog
+                        .swatch
+                        .and_then(|i| categories::SWATCHES.get(i).copied()),
                 };
                 self.pins.update(|cats| {
                     let Some(i) = at(cats) else { return false };
@@ -1402,6 +1426,9 @@ impl Plugin for PinDms {
                 modal: DIALOG,
                 action,
             } => {
+                if self.pick(action) {
+                    return Verdict::Pass;
+                }
                 let (named, color) = self
                     .dialog()
                     .as_ref()
@@ -1763,6 +1790,98 @@ mod tests {
             },
         );
         assert!(stored(&h).is_empty());
+    }
+
+    /// A plugin with one new category, its dialog open.
+    fn dialog_open() -> (PinDms, Rec) {
+        let mut h = modal_host();
+        let p = PinDms::with_model(Arc::new(Pins::default()));
+        click(&p, &mut h, NEW, None, Some(10));
+        (p, h)
+    }
+
+    fn action(p: &PinDms, h: &mut Rec, action: &str) {
+        ui(
+            p,
+            h,
+            UiEvent::ModalAction {
+                modal: DIALOG,
+                action,
+            },
+        );
+    }
+
+    fn typed(p: &PinDms, h: &mut Rec, value: &str) {
+        ui(
+            p,
+            h,
+            UiEvent::ModalField {
+                modal: DIALOG,
+                field: FIELD_COLOR,
+                value,
+            },
+        );
+    }
+
+    fn swatches_of(h: &Rec) -> (Vec<u32>, Option<usize>) {
+        let modal = h.modals.last().unwrap();
+        modal
+            .body
+            .iter()
+            .find_map(|item| match item {
+                ModalItem::Swatches { colors, picked, .. } => Some((colors.clone(), *picked)),
+                _ => None,
+            })
+            .expect("the dialog has colour boxes")
+    }
+
+    #[test]
+    fn a_clicked_colour_is_stored_by_save() {
+        let (p, mut h) = dialog_open();
+        let (colors, picked) = swatches_of(&h);
+        assert_eq!(colors, categories::SWATCHES);
+        assert_eq!(picked, None, "the default colour is none of the boxes");
+        let before = stored(&h)[0].color;
+        action(&p, &mut h, "swatch:11");
+        assert_eq!(stored(&h)[0].color, before, "nothing is kept before Save");
+        action(&p, &mut h, SAVE);
+        assert_eq!(stored(&h)[0].color, 0x1F8B4C);
+        // Opened again, the category's colour is the marked box.
+        click(&p, &mut h, MENU_EDIT, None, Some(10));
+        assert_eq!(swatches_of(&h).1, Some(11));
+    }
+
+    #[test]
+    fn a_clicked_colour_stays_marked_when_the_dialog_is_drawn_again() {
+        let (p, mut h) = dialog_open();
+        click(&p, &mut h, NEW, None, Some(20));
+        action(&p, &mut h, "swatch:3");
+        action(&p, &mut h, UP);
+        assert_eq!(swatches_of(&h).1, Some(3));
+    }
+
+    #[test]
+    fn a_typed_hex_wins_over_a_clicked_colour() {
+        let (p, mut h) = dialog_open();
+        action(&p, &mut h, "swatch:0");
+        typed(&p, &mut h, "#123456");
+        action(&p, &mut h, SAVE);
+        assert_eq!(stored(&h)[0].color, 0x123456);
+    }
+
+    #[test]
+    fn a_bad_hex_keeps_the_colour_and_says_so() {
+        let (p, mut h) = dialog_open();
+        let before = stored(&h)[0].color;
+        action(&p, &mut h, "swatch:0");
+        typed(&p, &mut h, "green");
+        action(&p, &mut h, SAVE);
+        assert_eq!(stored(&h)[0].color, before);
+        assert!(
+            h.notes.iter().any(|n| n.1.contains("is not a colour")),
+            "{:?}",
+            h.notes
+        );
     }
 
     #[test]

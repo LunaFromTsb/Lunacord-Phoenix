@@ -264,7 +264,7 @@ impl Net {
     }
 
     /// [`Net::fetch_with`] plus an `Authorization: Bearer` the host adds (not the plugin: its
-    /// own `Authorization` header is still refused). See `host::BEARER_GRANT`.
+    /// own `Authorization` header is still refused). See `host::BEARER_GRANTS`.
     #[allow(clippy::too_many_arguments)]
     pub fn fetch_bearer(
         &self,
@@ -292,23 +292,18 @@ impl Net {
     ) -> Result<HostResponse, String> {
         let method = to_method(net_rules::check_method(method)?);
         let url = net_rules::fetch_target(allowed, url)?;
+        let mut sent = net_rules::fetch_headers_bearer(extra, bearer)?;
+        let body = net_rules::fetch_body(body, &mut sent)?;
         let mut headers = HeaderMap::new();
-        for (n, v) in net_rules::fetch_headers_bearer(extra, bearer)? {
+        for (n, v) in sent {
             let name = HeaderName::from_bytes(n.as_bytes())
                 .map_err(|_| format!("bad header name {n:?}"))?;
             let value =
                 HeaderValue::from_str(&v).map_err(|_| format!("bad value for header {n:?}"))?;
             headers.insert(name, value);
         }
-        let json = net_rules::encode_body(body)?;
         Ok(self
-            .run(
-                method,
-                url,
-                headers,
-                json.map(|b| (b, "application/json".to_string())),
-                upstream,
-            )?
+            .run(method, url, headers, body, upstream)?
             .into_response())
     }
 

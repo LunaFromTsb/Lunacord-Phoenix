@@ -14,8 +14,10 @@
 //!
 //! The plugin counts when it was on at start ([`On`]); PinDMs' pins are read live.
 
+use crate::theme::Theme;
 use crate::ui::kit::{Node, Press, Size, Surface, Tone};
 use lunacord_plugins::pin_dms::Header;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// The most DMs reordered; a longer list is left as it is.
 pub const MAX_ENTRIES: usize = 4096;
@@ -51,8 +53,35 @@ pub fn dm_header(index: usize, header: &Header) -> Node {
 /// The longest category name the chip over a DM row shows, in characters.
 pub const CHIP_NAME: usize = 14;
 
+/// The chip's fill with no theme, the dark theme's popout colour: the client's own theme is not
+/// known here.
+const CHIP_FILL: u32 = 0x232428;
+
+/// [`chip_fill`] of the theme in effect.
+static FILL: AtomicU32 = AtomicU32::new(CHIP_FILL);
+
+/// The solid colour behind the chip under `theme`: the first of its popout and panel colours that
+/// is not see-through, else [`CHIP_FILL`].
+pub fn chip_fill(theme: &Theme) -> u32 {
+    [
+        "background-surface-high",
+        "panel-bg",
+        "background-base-lowest",
+    ]
+    .iter()
+    .filter_map(|&name| theme.colors.get(name))
+    .find(|color| color.a >= 1.0)
+    .map_or(CHIP_FILL, |color| color.to_packed_rgba() >> 8)
+}
+
+/// The theme in effect changed: the chips drawn from now on have its fill.
+pub fn note_theme(theme: &Theme) {
+    FILL.store(chip_fill(theme), Ordering::Relaxed);
+}
+
 /// The same header as a small chip drawn over the right of the category's first DM row: a DM
 /// row has a fixed height, so a line above it would push the row's content onto the next row.
+/// The chip has a solid fill, so that it can be read over a name plate.
 pub fn dm_chip(index: usize, header: &Header) -> Node {
     let name: String = if header.name.chars().count() > CHIP_NAME {
         let cut: String = header.name.chars().take(CHIP_NAME - 1).collect();
@@ -61,6 +90,7 @@ pub fn dm_chip(index: usize, header: &Header) -> Node {
         header.name.clone()
     };
     header_node(index, header, &name)
+        .surface(Surface::Backing(Tone::Rgb(FILL.load(Ordering::Relaxed))))
 }
 
 fn header_node(index: usize, header: &Header, name: &str) -> Node {
@@ -269,6 +299,30 @@ mod tests {
             .map(|p| p.key)
             .collect();
         assert_eq!(keys, full);
+    }
+
+    #[test]
+    fn the_chip_has_a_solid_fill_and_the_header_line_is_unchanged() {
+        let header = Header {
+            name: "Work".into(),
+            color: 0x5865F2,
+            collapsed: false,
+        };
+        let surface = |node: Node| node.boxed().unwrap().surface;
+        assert!(matches!(
+            surface(dm_chip(0, &header)),
+            Surface::Backing(Tone::Rgb(_))
+        ));
+        assert_eq!(surface(dm_header(0, &header)), Surface::Inset);
+    }
+
+    #[test]
+    fn the_chips_fill_follows_the_theme() {
+        let theme = |text: &str| Theme::from_toml(text, "x").expect("a theme").0;
+        let light = include_str!("../../../../themes/light.toml");
+        assert_eq!(chip_fill(&theme(light)), 0xFF_FFFF);
+        let none = include_str!("../../../../themes/default.toml");
+        assert_eq!(chip_fill(&theme(none)), CHIP_FILL);
     }
 
     #[test]

@@ -47,13 +47,13 @@ const TIP_LINE: f32 = 16.0;
 /// A letter's width in it, on the wide side.
 const TIP_LETTER: f32 = 7.6;
 
-const PANEL: u32 = 0x242429;
-const PANEL_EDGE: u32 = 0x303135;
+pub(super) const PANEL: u32 = 0x242429;
+pub(super) const PANEL_EDGE: u32 = 0x303135;
 const RULES: u32 = 0x343539;
-const PICKED: u32 = 0x393A3F;
-const BOX_EDGE: u32 = 0x3A3B3F;
-const TITLE_TEXT: u32 = 0xFBFBFB;
-const LINE_TEXT: u32 = 0xDFE0E2;
+pub(super) const PICKED: u32 = 0x393A3F;
+pub(super) const BOX_EDGE: u32 = 0x3A3B3F;
+pub(super) const TITLE_TEXT: u32 = 0xFBFBFB;
+pub(super) const LINE_TEXT: u32 = 0xDFE0E2;
 const QUIET: u32 = 0x4E515A;
 const BRIGHT: u32 = 0xECECEC;
 const CROSS: u32 = 0xADAEB2;
@@ -176,7 +176,7 @@ pub(super) unsafe fn panel(builders: &Builders, view: &ModalView) -> Option<Chil
     unsafe { block(builders, edge, None, &[inner]) }
 }
 
-fn row(gap: f32) -> Style {
+pub(super) fn row(gap: f32) -> Style {
     Style {
         flex: Some(Direction::Row),
         align: Some(Align::Center),
@@ -186,20 +186,20 @@ fn row(gap: f32) -> Style {
     }
 }
 
-fn right_only(px: f32) -> Edges {
+pub(super) fn right_only(px: f32) -> Edges {
     Edges {
         right: px,
         ..Edges::default()
     }
 }
 
-fn text_of(size: f32, color: u32) -> Style {
+pub(super) fn text_of(size: f32, color: u32) -> Style {
     super::text_style(size, color)
 }
 
 /// # Safety
 /// As [`super::scrim`].
-unsafe fn scrolling(
+pub(super) unsafe fn scrolling(
     builders: &Builders,
     style: Style,
     id: &'static str,
@@ -254,7 +254,7 @@ unsafe fn icon(builders: &Builders, name: &str, glyph: &str, size: f32, rgb: u32
 ///
 /// # Safety
 /// As [`super::scrim`].
-unsafe fn close(builders: &Builders, seq: u64, n: usize) -> Option<Child> {
+pub(super) unsafe fn close(builders: &Builders, seq: u64, n: usize) -> Option<Child> {
     let click = Click {
         id: intern(&format!("lunacord-modal-b{n}"))?,
         key: KEYS + click_key(seq, Slot::Button(n)),
@@ -269,7 +269,7 @@ unsafe fn close(builders: &Builders, seq: u64, n: usize) -> Option<Child> {
 }
 
 /// A box of `side` px with its content in the middle.
-fn square(side: f32) -> Style {
+pub(super) fn square(side: f32) -> Style {
     Style {
         width: Some(Length::Px(side)),
         height: Some(Length::Px(side)),

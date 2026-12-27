@@ -86,13 +86,15 @@ pub struct Tip<'a> {
     pub width: f32,
     /// Where it sits, from the control's top edge (negative: above it).
     pub top: f32,
-    /// The control's side: it is a square.
+    /// The control's width.
     pub side: f32,
+    /// Its height: the same, but for a control that is not a square.
+    pub height: f32,
     /// Left of the control instead of centred over it (the title bar cuts off what is outside).
     pub beside: bool,
 }
 
-/// `element`, a square control ([`Tip::side`]), with `tip` over it while the pointer is on
+/// `element`, a control of [`Tip::side`] by [`Tip::height`], with `tip` over it while the pointer is on
 /// it; as it was where that cannot be done. The tip takes no room, so nothing around moves.
 ///
 /// # Safety
@@ -145,7 +147,7 @@ pub unsafe fn tipped(
     let block = Block {
         style: Style {
             width: Some(Length::Px(tip.side)),
-            height: Some(Length::Px(tip.side)),
+            height: Some(Length::Px(tip.height)),
             ..Style::default()
         },
         children: &inner,

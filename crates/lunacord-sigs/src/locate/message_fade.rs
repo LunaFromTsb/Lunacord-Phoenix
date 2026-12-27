@@ -5,12 +5,19 @@
 //! skip their spring when it returns true (as in an unfocused window). Making only those two
 //! call sites answer true skips the message fades without touching the renders themselves or the
 //! check's other callers.
+//!
+//! Since Canary 2.0.102245 `MessageArrival` is gone: a function of its own takes the finished row
+//! and wraps it in an element named `message-arrival-row`. It asks the same check first and gives
+//! the row back as it is when that says true.
 
 use crate::{
     Found,
     index::{Func, Index, Isa, Op},
     locate::CodePatch,
 };
+
+/// The element id of an arriving row, from Canary 2.0.102245 on.
+const ARRIVAL_ROW: &[u8] = b"message-arrival-row";
 
 /// Upper bound on the instant-motion check's size (22 bytes on Linux x86-64, 30 bytes on
 /// Windows x86-64).
@@ -19,9 +26,14 @@ const MOST: usize = 0x30;
 /// `mov al, 1` and `jmp +1`: four bytes over the call's opcode and the first three of its
 /// displacement, the jump skipping the displacement's last byte.
 const TRUE_X86: [u8; 4] = [0xB0, 0x01, 0xEB, 0x01];
+/// The same over a call through the GOT, one byte longer: the jump skips the last two.
+const TRUE_GOT_X86: [u8; 4] = [0xB0, 0x01, 0xEB, 0x02];
 
-/// A near call's length, and what the client does with the answer next: `test al, al`.
+/// A near call's length; the Linux client calls through the GOT, `call [rip + d]`, which is longer.
 const CALL_X86: usize = 5;
+const CALL_GOT_X86: usize = 6;
+const GOT_X86: [u8; 2] = [0xFF, 0x15];
+/// What the client does with the answer next: `test al, al`.
 const TEST_AL: [u8; 2] = [0x84, 0xC0];
 const NOP: u8 = 0x90;
 /// `or al, 1` over that test.
@@ -37,7 +49,7 @@ const MOST_ARM64: usize = 0x200;
 /// The two call sites to Mana's instant-motion check (`fn(&App) -> bool`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MessageFade {
-    /// Call site in `MessageArrival::render`.
+    /// Call site in `MessageArrival::render`, or in the function wrapping an arriving row.
     pub arrival: usize,
     /// Call site in `chat::row_motion`'s deleted row render.
     pub deletion: usize,
@@ -46,7 +58,12 @@ pub struct MessageFade {
 pub fn message_fade(ix: &Index<'_>) -> Found<MessageFade> {
     let arrival = ix
         .source("features_ui/message_arrival.rs")
-        .one("MessageArrival::render")?;
+        .one("MessageArrival::render")
+        .or_else(|e| {
+            ix.literal(ARRIVAL_ROW)
+                .one("arriving message row")
+                .map_err(|new| format!("{e}; {new}"))
+        })?;
     let instant = crate::only(
         arrival
             .calls()
@@ -73,33 +90,39 @@ pub fn fade_patches(ix: &Index<'_>) -> Found<[CodePatch; 2]> {
             // Four aligned bytes never cross a line.
             return CodePatch::at(ix, site, &TRUE_ARM64);
         }
+        let got = ix.image.read(site, GOT_X86.len()) == Some(&GOT_X86[..]);
         let after = ix
             .image
-            .read(site + CALL_X86, 1 + TEST_AL.len())
+            .read(site + call_len(got), 1 + TEST_AL.len())
             .unwrap_or_default();
-        let (at, answer) = answer_x86(site, after);
+        let (at, answer) = answer_x86(site, got, after);
         CodePatch::at(ix, at, answer)
     };
     Ok([patch(found.arrival)?, patch(found.deletion)?])
 }
 
-/// Where the x86-64 call at `site` is made to answer true, and with which bytes. A patch inside one
+/// The length of the call: through the GOT or straight.
+fn call_len(got: bool) -> usize {
+    if got { CALL_GOT_X86 } else { CALL_X86 }
+}
+
+/// Where the x86-64 call at `site` (`got`: through the GOT) is made to answer true, and with which bytes. A patch inside one
 /// cache line needs no stop of the client's threads, so where the call crosses one and the `test
 /// al, al` right after it (`after`) does not, the call is left alone and the test made `or al, 1`
 /// instead, which sets the flags as for true and leaves `al` at 1 (the arrival's call on Canary
 /// 2.0.102155). Otherwise the call is patched, across the line or not.
-fn answer_x86(site: usize, after: &[u8]) -> (usize, &'static [u8]) {
+fn answer_x86(site: usize, got: bool, after: &[u8]) -> (usize, &'static [u8]) {
     let inside = |at: usize, len: usize| at / 64 == (at + len - 1) / 64;
     // The compiler may put a `nop` between the call and the test.
     let gap = usize::from(after.first() == Some(&NOP));
-    let test = site + CALL_X86 + gap;
+    let test = site + call_len(got) + gap;
     if !inside(site, TRUE_X86.len())
         && after[gap..].starts_with(&TEST_AL)
         && inside(test, TRUE_AFTER_X86.len())
     {
         return (test, &TRUE_AFTER_X86);
     }
-    (site, &TRUE_X86)
+    (site, if got { &TRUE_GOT_X86 } else { &TRUE_X86 })
 }
 
 /// The one hookable call to `target` in `func` whose boolean result is branched on right after.
@@ -194,13 +217,13 @@ mod tests {
     #[test]
     fn a_call_across_a_cache_line_is_answered_at_the_test_after_it() {
         let test = [0x84, 0xC0, 0x74];
-        assert_eq!(answer_x86(0x1000, &test), (0x1000, &TRUE_X86[..]));
-        assert_eq!(answer_x86(0x103C, &[]), (0x103C, &TRUE_X86[..]));
+        assert_eq!(answer_x86(0x1000, false, &test), (0x1000, &TRUE_X86[..]));
+        assert_eq!(answer_x86(0x103C, false, &[]), (0x103C, &TRUE_X86[..]));
         // Three bytes before the line's end, as Canary 2.0.102155's, which has a `nop` after it.
         let at = 0x1_4810_7EBD;
-        assert_eq!(answer_x86(at, &test), (at + 5, &TRUE_AFTER_X86[..]));
+        assert_eq!(answer_x86(at, false, &test), (at + 5, &TRUE_AFTER_X86[..]));
         assert_eq!(
-            answer_x86(at, &[0x90, 0x84, 0xC0]),
+            answer_x86(at, false, &[0x90, 0x84, 0xC0]),
             (at + 6, &TRUE_AFTER_X86[..])
         );
     }
@@ -209,7 +232,24 @@ mod tests {
     fn a_call_across_a_cache_line_with_no_test_after_it_is_patched_itself() {
         let at = 0x1_4810_7EBD;
         for after in [&[0x89, 0xC3, 0x90][..], &[0x90], &[]] {
-            assert_eq!(answer_x86(at, after), (at, &TRUE_X86[..]));
+            assert_eq!(answer_x86(at, false, after), (at, &TRUE_X86[..]));
         }
+    }
+
+    /// The jump lands right after the call, whichever of the two it is: a byte short of that is
+    /// the call's own last byte, run as code.
+    #[test]
+    fn the_jump_ends_where_the_call_does() {
+        for got in [false, true] {
+            let (at, answer) = answer_x86(0x1000, got, &[]);
+            assert_eq!(answer[..3], [0xB0, 0x01, 0xEB]);
+            assert_eq!(at + 4 + usize::from(answer[3]), 0x1000 + call_len(got));
+        }
+        // Across a cache line the test after the longer call is one byte further.
+        let test = [0x84, 0xC0, 0x74];
+        assert_eq!(
+            answer_x86(0x103D, true, &test),
+            (0x1043, &TRUE_AFTER_X86[..])
+        );
     }
 }

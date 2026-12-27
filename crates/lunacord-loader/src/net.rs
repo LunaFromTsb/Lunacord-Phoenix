@@ -308,14 +308,10 @@ impl LoaderNet {
         no_upstream(upstream)?;
         let method = net_rules::check_method(method)?;
         let target = net_rules::fetch_target(allowed, url)?;
-        let headers = net_rules::fetch_headers_bearer(headers, bearer)?;
-        let json = net_rules::encode_body(body)?;
-        let (status, h, b) = self.run(
-            method,
-            &self.url(&target.host, &target.path),
-            headers,
-            json.map(|b| (b, "application/json".to_string())),
-        )?;
+        let mut headers = net_rules::fetch_headers_bearer(headers, bearer)?;
+        let body = net_rules::fetch_body(body, &mut headers)?;
+        let (status, h, b) =
+            self.run(method, &self.url(&target.host, &target.path), headers, body)?;
         let lookup = |n: &str| h.get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
         Ok(net_rules::response(status, &lookup, &b))
     }

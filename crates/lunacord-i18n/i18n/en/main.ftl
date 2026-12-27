@@ -125,7 +125,7 @@ plugin-desc-voice_download = Download voice messages from the message menu
 plugin-desc-bigger_stream_preview = Opens a stream's preview at a large size from the user menu (Phoenix)
 plugin-desc-message_click_actions = Hold Backspace and click to delete, double click to edit or reply (Phoenix)
 plugin-desc-reply_timestamp = Shows the time of the message a reply answers (Phoenix)
-plugin-desc-read_receipts = "Sent" and "Seen" under your last message in a DM, estimated from the other person's activity (Phoenix)
+plugin-desc-read_receipts = "Sent" and "Seen" under your last message in a DM or a group DM, estimated from the others' activity (Phoenix)
 plugin-desc-shiki_codeblocks = VS Code-style colours for code blocks, under the message (Phoenix)
 plugin-desc-show_connections = Shows the linked accounts as icons on a profile (Phoenix)
 plugin-desc-show_timeout_duration = Shows how much longer a user's timeout lasts (Phoenix)
@@ -272,7 +272,7 @@ plugin-desc-dont_round_my_timestamps = Round relative timestamps down, so 7.6 ye
 plugin-desc-better_activities = Activity icons in the member list and every activity on a profile (Phoenix)
 plugin-desc-oneko = A cat that follows the mouse over the client (Phoenix)
 plugin-desc-better_role_context = Edit a role, copy its colour or view its icon from its right-click menu (Phoenix: Windows, a profile's roles and role mentions)
-plugin-desc-better_role_dot = Click a role colour dot to copy the colour (Phoenix: dots under a profile's roles)
+plugin-desc-better_role_dot = Adds "Copy Role Color" to a role's right-click menu (dots under a profile's roles where that menu cannot be changed)
 plugin-desc-always_expand_roles = Draw every role in profile popouts, with no "View All Roles" button (Phoenix)
 plugin-desc-no_f1 = Stop F1 from opening Discord's help page (Phoenix)
 plugin-desc-no_pending_count = Hide the count of incoming friend requests (Phoenix)
@@ -737,6 +737,7 @@ dev-record-listening = Recording on { $listen } into { $path }. Use a throwaway 
 dev-record-done = Recording stopped. The files in { $path } hold personal data: scrub them, then delete the folder.
 dev-record-err-in-repo = the recording folder must be outside the git repository { $path }: recorded files hold personal data
 dev-record-err-port = { $listen } is already in use; stop the running Lunacord Phoenix first (`lunacord stop`)
+
 
 # Launcher injection (2.1.7 prototype): `lunacord dev inject <exe>`.
 dev-inject-err-no-dll = loader DLL not found at { $path }
@@ -1249,6 +1250,7 @@ phoenix-translate-from = Translated from { $language }
 phoenix-translate-failed = Could not translate: { $error }
 phoenix-translate-dismiss = Dismiss
 phoenix-translate-copy = Copy
+phoenix-translate-show-inline = Show translation in message
 phoenix-translate-original = Original
 phoenix-translate-mark = translated
 phoenix-translate-button = Translate
@@ -1296,9 +1298,10 @@ phoenix-row-link-no-both = [no content, { $files ->
         [one] { $embeds } embed
        *[other] { $embeds } embeds
     }]
-# ReadReceipts (P.107): under your last message in a DM
+# ReadReceipts (P.107): under your last message in a DM; seen-by in a group DM without avatars
 phoenix-row-receipt-sent = Sent
 phoenix-row-receipt-seen = Seen
+phoenix-row-receipt-seen-by = Seen by { $count }
 
 # Phoenix: Lunacord Phoenix's settings section, the Lunacord Phoenix page (task 2.3.24)
 phoenix-pc-title = Lunacord Phoenix

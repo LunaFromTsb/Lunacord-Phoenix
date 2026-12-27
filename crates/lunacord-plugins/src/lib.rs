@@ -91,6 +91,7 @@ pub mod image_link;
 pub mod image_zoom;
 pub mod implicit_relationships;
 pub mod instant_screenshare;
+pub mod iphone;
 pub mod irc_colors;
 pub mod jump_to_top;
 pub mod keyword_notify;
@@ -3359,6 +3360,12 @@ pub const I18N: &[(&str, &str, &str)] = &[
         "id",
         include_str!("../i18n/id/silent_message_toggle.ftl"),
     ),
+    ("decor", "en", include_str!("../i18n/en/decor.ftl")),
+    ("decor", "ru", include_str!("../i18n/ru/decor.ftl")),
+    ("decor", "pl", include_str!("../i18n/pl/decor.ftl")),
+    ("decor", "es", include_str!("../i18n/es/decor.ftl")),
+    ("decor", "tr", include_str!("../i18n/tr/decor.ftl")),
+    ("decor", "id", include_str!("../i18n/id/decor.ftl")),
     (
         "game_activity_toggle",
         "en",
@@ -4674,8 +4681,10 @@ pub fn register_strings(strings: &lunacord_i18n::PluginStrings) {
 /// - `better_role_dot`: feeds the names model (the role colours of the dots under a profile's roles, P.58).
 /// - `better_role_context`: feeds the names model (what the role menus say of a role); its window's button
 ///   goes to the proxy's copy.
+/// - `permissions_viewer`: the roles of each server (whether a role's menu has "View Permissions"); the
+///   click and the window's go to the proxy's copy.
 /// - `reply_timestamp`: when a replied-to message was sent (the reply row).
-/// - `read_receipts`: your last message in each DM and the other person's activity after it
+/// - `read_receipts`: your last message in each DM and group DM and the others' activity after it
 ///   (the "Sent" / "Seen" line, P.107).
 /// - `shiki_codeblocks`: the code blocks of each message (the highlight).
 /// - `show_timeout_duration`: each member's timeout end (the timeout line).
@@ -4716,7 +4725,7 @@ pub fn register_strings(strings: &lunacord_i18n::PluginStrings) {
 /// Left out on purpose:
 /// - Everything else whose loader UI acts through a click (the in-process transport only):
 ///   `quick_reply`, `message_click_actions`, `spoiler_mode`, `silent_message_toggle`,
-///   `permissions_viewer`, `view_icons`, `show_connections`.
+///   `view_icons`, `show_connections`.
 /// - `streamer_mode_on_stream`: it records nothing and acts through `Host::set_streamer_mode`,
 ///   which no host offers yet (P.73); it joins here once the loader's host flips the switch.
 /// - Everything that needs the network (`translate`, `usrbg`, `decor`, ...) and every plugin that
@@ -4737,6 +4746,7 @@ pub const OBSERVER_PLUGINS: &[&str] = &[
     "staff_tags",
     "better_role_dot",
     "better_role_context",
+    "permissions_viewer",
     "show_me_your_name",
     "reply_timestamp",
     "read_receipts",
@@ -5420,6 +5430,13 @@ mod tests {
         assert_eq!(all, obs, "the observer's set is the same plugins");
         for out in ["message_logger", "translate"] {
             assert!(!super::OBSERVER_PLUGINS.contains(&out), "{out} is in it");
+        }
+        // The role menus are drawn from these plugins' models, in the client's process.
+        for id in super::better_role_context::Entry::ALL
+            .iter()
+            .flat_map(|e| e.plugins())
+        {
+            assert!(super::OBSERVER_PLUGINS.contains(id), "{id} is not in it");
         }
     }
 
