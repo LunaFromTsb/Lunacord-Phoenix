@@ -45,7 +45,7 @@ impl CustomCommands {
                     env!("CARGO_PKG_VERSION"),
                     "Your own text snippets with arguments, sent with a command",
                 );
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.vencord = Some("CustomCommands".into());
                 m
             },

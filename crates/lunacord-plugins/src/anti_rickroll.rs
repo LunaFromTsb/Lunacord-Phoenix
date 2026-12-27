@@ -1082,7 +1082,7 @@ impl AntiRickroll {
                     "Find rickroll links in messages (local check)",
                 );
                 m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.vencord = Some("AntiRickroll".into());
                 m.menu =
                     vec![MenuEntry::new(MENU_CHECK, "menu-rickroll-check").with_icon("Shield")];

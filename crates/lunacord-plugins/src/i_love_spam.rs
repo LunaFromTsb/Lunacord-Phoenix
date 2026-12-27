@@ -27,7 +27,7 @@ impl ILoveSpam {
                     env!("CARGO_PKG_VERSION"),
                     "Do not hide messages from 'likely spammers'",
                 );
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.vencord = Some("iLoveSpam".into());
                 m
             },

@@ -78,7 +78,7 @@ impl ImplicitRelationships {
                     "Lists people you talk to a lot but are not friends with",
                 );
                 m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.vencord = Some("ImplicitRelationships".into());
                 m.menu = vec![
                     MenuEntry::new(BUTTON, "implicit-friends").in_menu(MenuKind::SettingsPage),

@@ -248,7 +248,7 @@ impl FixEmbeds {
                     env!("CARGO_PKG_VERSION"),
                     "Rewrite X, Instagram and TikTok links you send for working embeds",
                 );
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.fetch = post::FETCH.iter().map(|h| (*h).into()).collect();
                 m
             },

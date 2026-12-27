@@ -434,7 +434,7 @@ impl BetterActivities {
             "Shows activity icons in the member list and allows showing all activities",
         );
         m.layers = vec![lunacord_core::Layer::Ui];
-        m.authors = vec!["LunaRBX".into()];
+        m.authors = vec!["Luna".into()];
         m.vencord = Some("BetterActivities".into());
         BetterActivities {
             manifest: m,

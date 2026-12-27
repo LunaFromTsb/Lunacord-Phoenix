@@ -1074,7 +1074,7 @@ impl PermissionsViewer {
             "What users, channels and roles are allowed to do",
         );
         m.layers = vec![lunacord_core::Layer::Ui];
-        m.authors = vec!["LunaRBX".into()];
+        m.authors = vec!["Luna".into()];
         m.vencord = Some("PermissionsViewer".into());
         m.menu = vec![
             // Under "Roles", without an icon, as Vencord's.

@@ -418,7 +418,7 @@ impl KeywordNotify {
                     env!("CARGO_PKG_VERSION"),
                     "Notify you when someone says one of your keywords",
                 );
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m
             },
             state: Shared::default(),

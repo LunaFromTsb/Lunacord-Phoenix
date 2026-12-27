@@ -75,7 +75,7 @@ impl CustomRpc {
                     env!("CARGO_PKG_VERSION"),
                     "Add a fully custom Rich Presence to your profile",
                 );
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.vencord = Some("CustomRPC".into());
                 m.menu = vec![
                     MenuEntry::new(BUTTON, "server-list-rpc-preview")

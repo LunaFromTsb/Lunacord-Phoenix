@@ -67,7 +67,7 @@ impl SpoilerMode {
                     "Send your messages and files behind a spoiler",
                 );
                 m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.menu = vec![
                     MenuEntry::new(BUTTON, "chat-bar-spoiler")
                         .with_icon("EyeSlash")

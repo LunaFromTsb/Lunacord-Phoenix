@@ -332,7 +332,7 @@ impl UserVoiceShow {
                     "Show who is in voice (collects voice states)",
                 );
                 m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.vencord = Some("UserVoiceShow".into());
                 m
             },

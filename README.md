@@ -81,11 +81,11 @@ Branches, commits and PRs: [`CONTRIBUTING.md`](CONTRIBUTING.md). Rules for peopl
 
 ## Team
 
-Lunacord Phoenix is a solo project by LunaRBX, an independent game and software developer known for creating bots, Roblox games, and open-source tools.
+Lunacord Phoenix is a solo project by Luna, an independent game and software developer known for creating bots, Roblox games, and open-source tools.
 
 | Who | Role | What they work on |
 |:---|:---|:---|
-| LunaRBX | Founder, main developer | Reverse engineering of Phoenix, the Plugin API, security and releases. |
+| Luna | Founder, main developer | Reverse engineering of Phoenix, the Plugin API, security and releases. |
 | Placeholder | Logo designer | The logo designer for Lunacord Phoenix. |
 
 The same list is on [the Lunacord Phoenix website](https://lunafromtsb.github.io/Lunacord-Phoenix/credits/).
@@ -97,5 +97,5 @@ Thanks to [Vencord](https://github.com/Vendicated/Vencord) for the plugin ideas 
 ---
 
 <p align="center">
-  <sub>© 2026 LunaRBX · <a href="LICENSE">GPL-3.0</a> · <a href="SECURITY.md">report a leak privately</a></sub>
+  <sub>© 2026 Luna · <a href="LICENSE">GPL-3.0</a> · <a href="SECURITY.md">report a leak privately</a></sub>
 </p>

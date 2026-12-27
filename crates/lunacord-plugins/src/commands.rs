@@ -277,7 +277,7 @@ impl Commands {
                     env!("CARGO_PKG_VERSION"),
                     "The /lunacord-phoenix slash command: plugins, toggle",
                 );
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.vencord = Some("CommandsAPI".into());
                 m
             },

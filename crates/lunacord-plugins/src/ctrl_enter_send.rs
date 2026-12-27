@@ -26,7 +26,7 @@ impl CtrlEnterSend {
             "Enter starts a new line in the message box and Ctrl+Enter sends",
         );
         m.layers = vec![lunacord_core::Layer::Ui];
-        m.authors = vec!["LunaRBX".into()];
+        m.authors = vec!["Luna".into()];
         CtrlEnterSend { manifest: m }
     }
 }

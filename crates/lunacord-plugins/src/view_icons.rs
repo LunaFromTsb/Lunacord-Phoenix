@@ -689,7 +689,7 @@ impl ViewIcons {
             "Full-size links to avatars, banners and server icons",
         );
         m.layers = vec![lunacord_core::Layer::Ui];
-        m.authors = vec!["LunaRBX".into()];
+        m.authors = vec!["Luna".into()];
         m.vencord = Some("ViewIcons".into());
         m.menu = vec![
             MenuEntry::new(MENU_AVATAR, "menu-view-avatar")

@@ -25,7 +25,7 @@ impl NoF1 {
             "Stop F1 from opening Discord's help page (Phoenix)",
         );
         m.layers = vec![lunacord_core::Layer::Ui];
-        m.authors = vec!["LunaRBX".into()];
+        m.authors = vec!["Luna".into()];
         NoF1 { manifest: m }
     }
 }

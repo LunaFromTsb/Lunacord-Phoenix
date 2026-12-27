@@ -593,7 +593,7 @@ impl VoiceChatUtilities {
                     "Move, mute, deafen or disconnect everyone in a voice channel",
                 );
                 m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.vencord = Some("VoiceChatUtilities".into());
                 m.menu = vec![
                     MenuEntry::new(MENU_TOOLS, "menu-voice-tools")

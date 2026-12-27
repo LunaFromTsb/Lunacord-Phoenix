@@ -88,7 +88,7 @@ impl NoBlockedMessages {
                     env!("CARGO_PKG_VERSION"),
                     "Hide all blocked/ignored messages from chat completely",
                 );
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.vencord = Some("NoBlockedMessages".into());
                 m
             },

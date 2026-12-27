@@ -36,7 +36,7 @@ impl ComposerSelect {
             "Ctrl+Shift+Up/Down select the text above or below the caret in the message box, Ctrl+Up/Down move the caret by paragraph",
         );
         m.layers = vec![lunacord_core::Layer::Ui];
-        m.authors = vec!["LunaRBX".into()];
+        m.authors = vec!["Luna".into()];
         ComposerSelect { manifest: m }
     }
 }
@@ -70,7 +70,7 @@ mod tests {
     fn it_is_a_switch_that_wants_no_traffic() {
         let p = ComposerSelect::new();
         assert_eq!(p.manifest().id, "composer_select");
-        assert_eq!(p.manifest().authors, ["LunaRBX"]);
+        assert_eq!(p.manifest().authors, ["Luna"]);
         assert!(!p.wants(&EventKind::Dispatch {
             name: "MESSAGE_CREATE"
         }));

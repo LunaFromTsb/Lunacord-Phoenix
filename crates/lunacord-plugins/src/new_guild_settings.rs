@@ -61,7 +61,7 @@ impl NewGuildSettings {
                     env!("CARGO_PKG_VERSION"),
                     "Automatically mute new servers and change other settings on joining",
                 );
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.vencord = Some("NewGuildSettings".into());
                 m
             },

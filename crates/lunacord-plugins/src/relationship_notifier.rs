@@ -59,7 +59,7 @@ impl RelationshipNotifier {
                     env!("CARGO_PKG_VERSION"),
                     "Notify you when you're unfriended or removed from a server or group",
                 );
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.vencord = Some("RelationshipNotifier".into());
                 m
             },

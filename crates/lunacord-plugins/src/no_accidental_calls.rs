@@ -26,7 +26,7 @@ impl NoAccidentalCalls {
             "Hides the DM header's call buttons; call from the \"+\" menu or a right-click instead (Phoenix)",
         );
         m.layers = vec![lunacord_core::Layer::Ui];
-        m.authors = vec!["LunaRBX".into()];
+        m.authors = vec!["Luna".into()];
         NoAccidentalCalls { manifest: m }
     }
 }

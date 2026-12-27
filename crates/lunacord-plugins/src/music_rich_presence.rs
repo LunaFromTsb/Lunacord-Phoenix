@@ -133,7 +133,7 @@ impl MusicRichPresence {
                     env!("CARGO_PKG_VERSION"),
                     "Rich Presence for what you scrobble to Last.fm or ListenBrainz",
                 );
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.vencord = Some("MusicRichPresence".into());
                 m.fetch = vec![
                     LASTFM_HOST.into(),
