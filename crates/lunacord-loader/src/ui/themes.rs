@@ -575,6 +575,7 @@ const PREVIOUS: &[(&str, &[&str])] = &[
             "f525dfab2e0729ba6eec1f9ea350bbf78e470f4ee0b27e02afaaf16c4606adae",
             "234864c53662cf52f5c44fb0271160071ea21aa18c10c7331352840d2ff14ebb",
             "a75f79add697ce1bb9e4881812bc20ea138bc16301f018ea51defdbe49c3f9ea",
+            "e25913232cd5452e1bc8e187a81cb83e9083df8a52b39c607bb7637a2d597667",
         ],
     ),
     // system24, new in the release after 1.3.8.
@@ -624,6 +625,7 @@ const PREVIOUS: &[(&str, &[&str])] = &[
             "169f90e6ba17838e257ab8c7a5d68311ad72450e72f424be81050bd9cab62b57",
             "9cc7e54cb5fa7e0555dbaccd0bc0d785d31ac9e7a355290d947386943c08ec68",
             "30c0053f701db759a287f712f6d21dda302e52b769ccd7bbfafc208f09ab03f8",
+            "4b93a775ba11f08fe560d2f7e4a07fb6647bd5491cdf6ed4bf4095fcc8979cb9",
         ],
     ),
     (
@@ -639,6 +641,7 @@ const PREVIOUS: &[(&str, &[&str])] = &[
             "92cf4a0259ab8739f48ec5a36686f2f00def2288166a4846d79899d46f6933ad",
             "74148fb310c7575c1426af264b8cabbda2462fbe788b0d904fd4fdee1b22b572",
             "5357407a568958a7c8b33053804f5d3a1a12e4116c0504a690fe54c7aa611047",
+            "c075cddc595a57bfa2eaca02e4d02696f1173fb71e994cee149274af76219427",
         ],
     ),
 ];
