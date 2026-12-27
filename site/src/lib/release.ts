@@ -4,7 +4,7 @@
 
 export const REPO = "https://github.com/LunaFromTsb/Lunacord-Phoenix";
 export const LATEST = `${REPO}/releases/latest`;
-const WINDOWS_INSTALLER = `${REPO}/releases/download/v1.0.6/lunacord-phoenix-installer_1.0.6_x64-setup.exe`;
+const WINDOWS_INSTALLER = `${REPO}/releases/download/v1.6.2/lunacord-phoenix-installer_1.6.2_x64-setup.exe`;
 
 export type Target = "windows";
 
