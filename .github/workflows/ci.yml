@@ -116,3 +116,17 @@ jobs:
           toolchain: "1.88"
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --workspace
+
+  js-plugins:
+    name: JavaScript plugin runtime (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the engine
+        run: cargo build --release --locked --target wasm32-wasip2 --manifest-path crates/lunacord-plugin-runtime/js-engine/Cargo.toml
+      - name: Test JavaScript plugins
+        run: cargo test --release --locked -p lunacord-plugin-runtime --test js
