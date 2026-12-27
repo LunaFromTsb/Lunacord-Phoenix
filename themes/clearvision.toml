@@ -184,7 +184,7 @@ css = '''
 #rail-nav > div:not([id]) { background: #00000000; border-width: 0; }
 #rail-nav > SurfaceFill > div, #rail-nav > div:not([id]) > SurfaceFill > div { display: none; }
 /* The DMs button on --card-shading, --hover-color under the pointer (.homeWrapper). */
-#home-face { background: var(--card-shading); }
+#home-face { background: var(--card-shading); border-radius: 12px; }
 #home-face:hover { background: var(--hover-color); }
 
 /* Channel list and DM list (.sidebar container, .privateChannels): 0.2, the top-left corner

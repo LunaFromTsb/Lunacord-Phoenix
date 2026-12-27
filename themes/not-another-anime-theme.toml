@@ -273,7 +273,7 @@ css = '''
 #home NativeHalfPill > div > div:nth-child(1),
 #guild NativeHalfPill > div > div:nth-child(1),
 #folder NativeHalfPill > div > div:nth-child(1) { background: var(--main); }
-#home-face { background: #c8c8c826; }
+#home-face { background: #c8c8c826; border-radius: 12px; }
 #home-face:hover { background: #c8c8c840; }
 
 /* Account panel and message box: black at 60%. */

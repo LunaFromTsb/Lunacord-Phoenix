@@ -27,6 +27,7 @@ Copyright holder: **Cheterin Group** (see [`NOTICE`](../NOTICE)). License: GPL-3
 | Local CA key (`ca.key`) of each user | The user's own Lunacord data folder, owner-only permissions | Each user, never the project | The user's proxy |
 | Dev console token (`dev-token`) | The user's own Lunacord data folder, new at every proxy start, owner-only permissions on Unix | Each user, never the project | `lunacord dev console` against the user's own proxy (loopback only) |
 | GitHub repository admin | GitHub account `Nanda070` | Nanda | Repository settings, secrets, releases |
+| Decor authorization token (optional, identify scope) | The user's data folder, Decor plugin `kv.json`, key `token-<account-id>`; removed on sign-out | Each user, never the project | Decor preset/owned-decoration picker through the Host bearer grant |
 | The user's Discord session header (`Authorization`) | In the proxy's memory only, never on disk | Each user, never the project | `Host::rest` (30 min TTL, dropped on 401) |
 | Other GitHub Actions secrets | Repository settings → Secrets; none yet | Nanda | CI |
 

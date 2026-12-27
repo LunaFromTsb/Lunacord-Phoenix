@@ -271,7 +271,7 @@ css = '''
 /* Server list: the darker strip with a thin dark edge; the DMs button plain; the mark of an open
    or unread server in the accent. */
 #rail-nav { background: var(--rail); border: 1px solid var(--edge); border-width: 0 1px 0 0; }
-#home-face { background: #ffffff1a; }
+#home-face { background: #ffffff1a; border-radius: 12px; }
 #home-face:hover { background: var(--accent-alt); }
 #home NativeHalfPill > div > div:nth-child(1),
 #guild NativeHalfPill > div > div:nth-child(1),

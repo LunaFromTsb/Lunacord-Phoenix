@@ -1109,3 +1109,11 @@ Native Flow implementation is under `crates/lunacord-loader/src/flow` behind `fl
 - `site/src/lib/credits.ts` owns the displayed team order and Discord handles; `site/public/badges.json` stores hashed public badge assignments. The native GlobalBadges `KINDS` registry must support a kind before a client can display it.
 
 Plugin author credits: `lunacord_plugins::author_credit` maps legacy project author labels at display time for installer and native package/settings views; stored third-party manifests and unrelated authors remain unchanged.
+
+## Windows sync 1.6.3
+
+- `crates/lunacord-core/src/modal.rs`: additive picture tiles, avatar previews and clickable color swatches; retained bounded raster data URLs for the custom logger. The plugin WIT and core Host/Event contract are unchanged.
+- `crates/lunacord-plugins/src/decor/picker.rs`: Decor presets and account-owned decoration selection, optional identify-only authorization, per-account token, sign-out and preview.
+- `crates/lunacord-loader/src/hooks/modal/gallery.rs`: native tile gallery and avatar preview for Decor.
+- `crates/lunacord-plugins/src/iphone.rs`: shared legacy-client payload parsing used by ImageLink; no mobile app or phone-listener command is built in this sync.
+- `docs/releases/1.6.3-preserved.json`: source hashes for the custom logger, original Midnight, StartupSplash, command/installer branding, historical TimezoneDB implementation and badge list. Midnight v2 remains the upstream theme slot.
