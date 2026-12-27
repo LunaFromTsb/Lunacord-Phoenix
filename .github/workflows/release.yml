@@ -87,7 +87,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
       - uses: Swatinem/rust-cache@v2
+      - name: Build the JavaScript plugin engine
+        run: |
+          cargo build --release --locked --target wasm32-wasip2 --manifest-path crates/lunacord-plugin-runtime/js-engine/Cargo.toml --target-dir target/js-engine
+          echo "LUNACORD_JS_ENGINE=$GITHUB_WORKSPACE/target/js-engine/wasm32-wasip2/release/lunacord_js_engine.wasm" >> "$GITHUB_ENV"
       - name: Release tag
         id: tag
         shell: bash
@@ -98,6 +104,8 @@ jobs:
         # The CLI's loader dependency disables default features. Build both packages in one Cargo
         # invocation so feature unification enables the Windows DLL UI used by download::save_as.
         run: cargo build --release --locked -p lunacord-cli -p lunacord-loader -p lunacord-installer-gui
+      - name: Verify the bundled JavaScript engine
+        run: python -I scripts/package/check-js-engine.py target/js-engine/wasm32-wasip2/release/lunacord_js_engine.wasm target/release/lunacord-phoenix.exe target/release/lunacord-phoenix-installer.exe target/release/lunacord_loader.dll
       - name: Archive
         shell: bash
         env:

@@ -4,6 +4,12 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+- Sync desktop runtime, native Discord compatibility and built-in plugins through upstream `e12e7bc6381e850e0a9b13a77fa98ba45b115acd` for Windows release 1.6.2. Include BetterFolders, decoration/badge fixes and one-file JavaScript plugin support.
+- Preserve the custom MessageLogger, both Midnight themes, StartupSplash, logos, badge assignments, data paths and update signing trust.
+- Bring the animated phoenix, burning download buttons, adaptive rendering and reduced-motion fallback to the existing branded English/Russian website and plugin routes.
+
+## [1.6.1] - 2026-12-26
+
 - Remove the external attribution footer from the Bypass page.
 
 ## [1.6.0] - 2026-12-26
@@ -83,6 +89,12 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - Archived image previews remain downloadable from the image viewer.
 
 ## [Unreleased]
+
+- Sync desktop runtime, native Discord compatibility and built-in plugins through upstream `e12e7bc6381e850e0a9b13a77fa98ba45b115acd` for Windows release 1.6.2. Include BetterFolders, decoration/badge fixes and one-file JavaScript plugin support.
+- Preserve the custom MessageLogger, both Midnight themes, StartupSplash, logos, badge assignments, data paths and update signing trust.
+- Bring the animated phoenix, burning download buttons, adaptive rendering and reduced-motion fallback to the existing branded English/Russian website and plugin routes.
+
+## [1.6.1] - 2026-12-26
 
 ## [1.4.12] - 2026-12-20
 
