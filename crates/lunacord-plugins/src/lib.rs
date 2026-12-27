@@ -5216,9 +5216,9 @@ fn with_settings(plugin: Box<dyn Plugin>) -> Box<dyn Plugin> {
         "startup_splash" => manifest.layers = vec![lunacord_core::Layer::Ui],
         _ => {}
     }
-    // This fork maintains and packages every built-in plugin under LunaRBX. Upstream source
+    // This fork maintains and packages every built-in plugin under Luna. Upstream source
     // credits and license notices remain in the source and NOTICE file.
-    manifest.authors = vec!["LunaRBX".into()];
+    manifest.authors = vec!["Luna".into()];
     Box::new(WithSettings {
         inner: plugin,
         manifest,

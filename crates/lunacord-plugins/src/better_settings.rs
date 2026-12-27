@@ -48,7 +48,7 @@ impl BetterSettings {
             "Settings that open and close with no fade, and the cog's menu in submenus (Phoenix)",
         );
         m.layers = vec![lunacord_core::Layer::Ui];
-        m.authors = vec!["LunaRBX".into()];
+        m.authors = vec!["Luna".into()];
         BetterSettings { manifest: m }
     }
 }
@@ -82,7 +82,7 @@ mod tests {
     fn it_is_a_switch_only() {
         let p = BetterSettings::new();
         assert_eq!(p.manifest().id, PLUGIN_ID);
-        assert_eq!(p.manifest().authors, vec!["LunaRBX".to_owned()]);
+        assert_eq!(p.manifest().authors, vec!["Luna".to_owned()]);
         assert!(!p.wants(&EventKind::Dispatch {
             name: "MESSAGE_CREATE"
         }));

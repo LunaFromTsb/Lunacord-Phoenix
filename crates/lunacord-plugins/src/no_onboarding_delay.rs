@@ -29,7 +29,7 @@ impl NoOnboardingDelay {
             "Skips the slow and annoying onboarding delay (Phoenix)",
         );
         m.layers = vec![lunacord_core::Layer::Ui];
-        m.authors = vec!["LunaRBX".into()];
+        m.authors = vec!["Luna".into()];
         m.vencord = Some("NoOnboardingDelay".into());
         NoOnboardingDelay { manifest: m }
     }

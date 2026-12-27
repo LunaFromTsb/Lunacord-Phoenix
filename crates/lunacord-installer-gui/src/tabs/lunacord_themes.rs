@@ -529,7 +529,7 @@ fn card_ui(ui: &mut egui::Ui, tr: &crate::text::Tr, card: &Card, enter: f32) -> 
     let name_pos = pos2(strip.left(), text_top);
     p.galley(name_pos, name_galley.clone(), fade(color::TEXT));
     let sub = match (card.builtin, card.credit, &card.from) {
-        (true, _, _) => tr.f("gui-pt-by", &[("who", "LunaRBX")]),
+        (true, _, _) => tr.f("gui-pt-by", &[("who", "Luna")]),
         (false, _, Some(host)) => tr.f("gui-pt-from", &[("host", host)]),
         (false, _, None) => tr.t("gui-pt-saved"),
     };

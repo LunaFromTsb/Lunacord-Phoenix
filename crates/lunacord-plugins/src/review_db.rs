@@ -164,7 +164,7 @@ impl ReviewDb {
                     "Read the reviews people left on a user with /lunacord-phoenix reviews",
                 );
                 m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.vencord = Some("ReviewDB".into());
                 m.fetch = vec![HOST.into()];
                 m.menu = vec![

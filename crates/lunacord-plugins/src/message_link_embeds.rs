@@ -232,7 +232,7 @@ impl MessageLinkEmbeds {
                     "Previews of linked Discord messages",
                 );
                 m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.vencord = Some("MessageLinkEmbeds".into());
                 m
             },

@@ -1134,7 +1134,7 @@ impl MessageLogger {
                     env!("CARGO_PKG_VERSION"),
                     "Keeps deleted messages and edit history",
                 );
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.vencord = Some("MessageLogger".into());
                 m.fetch = vec!["cdn.discordapp.com".into(), "media.discordapp.net".into()];
                 m.menu = vec![

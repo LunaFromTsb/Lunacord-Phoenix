@@ -100,7 +100,7 @@ impl FakeNitro {
                     "Send any emoji without Nitro (as linked images)",
                 );
                 m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.vencord = Some("FakeNitro".into());
                 m
             },

@@ -25,7 +25,7 @@ impl NoProfileThemes {
                     env!("CARGO_PKG_VERSION"),
                     "Removes Nitro profile themes from everyone but you",
                 );
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.vencord = Some("NoProfileThemes".into());
                 m
             },

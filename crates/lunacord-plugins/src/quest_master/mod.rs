@@ -2334,7 +2334,7 @@ impl QuestMaster {
                               achievements). Fakes quest progress: Discord may void rewards or \
                               act against the account",
                 );
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
                 m.vencord = Some("QuestMaster".into());
                 m.fetch = vec!["*.discordsays.com".into()];

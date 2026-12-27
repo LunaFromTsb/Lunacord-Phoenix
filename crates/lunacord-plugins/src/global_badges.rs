@@ -71,6 +71,8 @@ const KINDS: &[(&str, &str, &str)] = &[
         "1586160882587668480",
     ),
     ("user", "Lunacord Phoenix User", "1586160874018840677"),
+    // Tester uses the existing testing artwork, with its own badge id and tooltip.
+    ("tester", "Lunacord Phoenix Tester", "1586160882587668480"),
 ];
 
 /// A badge of [`KINDS`] as Discord's own `badges` have them. The client takes a badge's picture from
@@ -324,7 +326,7 @@ impl GlobalBadges {
                     "Lunacord Phoenix badges on profiles, and badges from other client mods if you want them",
                 );
                 m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.fetch = vec![LIST_HOST.into(), HOST.into()];
                 m
             },
@@ -698,6 +700,17 @@ mod tests {
         assert_eq!(
             list_key(1219803151180370021),
             "6073214f0bf2e74cf4514182bea7d317"
+        );
+    }
+
+    #[test]
+    fn a_tester_assignment_adds_the_tester_badge_to_the_profile() {
+        let mut h = Rec::default().answer_fetch("GET", LIST, 200, &ours(&[(7, r#"["tester"]"#)]));
+        let p = GlobalBadges::new();
+        timer(&p, &mut h, LIST_TAG);
+        assert_eq!(
+            names(&p, &mut h, "/users/7/profile"),
+            ["Lunacord Phoenix Tester"]
         );
     }
 

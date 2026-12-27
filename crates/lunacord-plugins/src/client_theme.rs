@@ -47,7 +47,7 @@ impl ClientTheme {
             "Recreation of the old client theme experiment. Add a color to your Discord client theme",
         );
         m.layers = vec![lunacord_core::Layer::Theme];
-        m.authors = vec!["LunaRBX".into()];
+        m.authors = vec!["Luna".into()];
         m.vencord = Some("ClientTheme".into());
         ClientTheme {
             manifest: m,

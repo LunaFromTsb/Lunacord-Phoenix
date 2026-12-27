@@ -326,7 +326,7 @@ impl FollowUser {
                     "Follow a user from voice channel to voice channel",
                 );
                 m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.vencord = Some("FollowUser".into());
                 m.menu = vec![
                     MenuEntry::new(MENU_FOLLOW, "menu-follow-user")

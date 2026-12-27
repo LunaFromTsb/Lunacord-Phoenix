@@ -717,7 +717,7 @@ impl ReadAllNotificationsButton {
                     "Read all server notifications at once",
                 );
                 m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.vencord = Some("ReadAllNotificationsButton".into());
                 m.menu = vec![
                     MenuEntry::new(BUTTON, "server-list-read-all").in_menu(MenuKind::ServerList),

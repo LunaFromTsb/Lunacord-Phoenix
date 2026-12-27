@@ -16,7 +16,7 @@ impl Default for StartupSplash {
             env!("CARGO_PKG_VERSION"),
             "Plays a fiery welcome startup",
         );
-        m.authors = vec!["LunaRBX".into()];
+        m.authors = vec!["Luna".into()];
         m.settings = vec![
             SettingSpec::new(
                 "title",

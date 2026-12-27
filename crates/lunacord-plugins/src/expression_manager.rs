@@ -103,7 +103,7 @@ impl ExpressionManager {
             "Clone, rename and delete custom emoji",
         );
         m.layers = vec![lunacord_core::Layer::Ui];
-        m.authors = vec!["LunaRBX".into()];
+        m.authors = vec!["Luna".into()];
         m.vencord = Some("ExpressionManager".into());
         m.fetch = vec![CDN.into()];
         m.menu = vec![

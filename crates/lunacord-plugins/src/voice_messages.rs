@@ -235,7 +235,7 @@ impl VoiceMessages {
                     "Record a voice message, or send an .ogg file as one, with /lunacord-phoenix voicemessage",
                 );
                 m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.vencord = Some("VoiceMessages".into());
                 m.fetch = vec![CDN.into(), MEDIA.into()];
                 m.menu = vec![

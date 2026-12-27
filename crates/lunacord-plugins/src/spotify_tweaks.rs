@@ -40,7 +40,7 @@ impl SpotifyTweaks {
             "Keeps Spotify playing while you talk in voice, keeps its activity while you are idle, and can offer Listen Along without Premium (Phoenix)",
         );
         m.layers = vec![lunacord_core::Layer::Ui];
-        m.authors = vec!["LunaRBX".into()];
+        m.authors = vec!["Luna".into()];
         SpotifyTweaks { manifest: m }
     }
 }

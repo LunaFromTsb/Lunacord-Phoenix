@@ -36,7 +36,7 @@ impl SendTimestamps {
                     env!("CARGO_PKG_VERSION"),
                     "Turn `12:34` in your messages into a Discord timestamp",
                 );
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.vencord = Some("SendTimestamps".into());
                 m
             },

@@ -26,7 +26,7 @@ fn main() {
         .set("FileDescription", "Lunacord Phoenix proxy")
         .set(
             "LegalCopyright",
-            "Copyright (C) 2026 LunaRBX. GPL-3.0-or-later.",
+            "Copyright (C) 2026 Luna. GPL-3.0-or-later.",
         );
     res.compile().expect("embedding the Windows icon resource");
 }

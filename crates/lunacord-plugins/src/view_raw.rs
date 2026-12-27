@@ -63,7 +63,7 @@ impl ViewRaw {
                     "View the raw JSON of a message, channel, server, role or user",
                 );
                 m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.vencord = Some("ViewRaw".into());
                 m.menu = vec![
                     MenuEntry::new(MENU_VIEW, "menu-view-raw").with_icon("AngleBrackets"),

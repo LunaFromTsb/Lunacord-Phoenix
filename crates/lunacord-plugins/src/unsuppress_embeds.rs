@@ -40,7 +40,7 @@ impl UnsuppressEmbeds {
                     "Show the embeds of a message again, or hide them",
                 );
                 m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.vencord = Some("UnsuppressEmbeds".into());
                 m.menu = vec![MenuEntry::new(MENU_TOGGLE, "menu-toggle-embeds").with_icon("Embed")];
                 m

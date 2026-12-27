@@ -28,7 +28,7 @@ impl HideComposerButtons {
             "Hides the Nitro Gift button in the message bar (Phoenix)",
         );
         m.layers = vec![lunacord_core::Layer::Ui];
-        m.authors = vec!["LunaRBX".into()];
+        m.authors = vec!["Luna".into()];
         HideComposerButtons { manifest: m }
     }
 }

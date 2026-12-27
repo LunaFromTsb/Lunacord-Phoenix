@@ -36,7 +36,7 @@ impl FixCodeblockGap {
             env!("CARGO_PKG_VERSION"),
             "Removes the gap between codeblocks and text below it",
         );
-        m.authors = vec!["LunaRBX".into()];
+        m.authors = vec!["Luna".into()];
         m.vencord = Some("FixCodeblockGap".into());
         FixCodeblockGap { manifest: m }
     }

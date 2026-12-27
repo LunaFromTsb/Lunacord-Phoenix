@@ -120,7 +120,7 @@ impl FakeDeafen {
                     "Fake deafen yourself",
                 );
                 m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.vencord = Some("FakeDeafen".into());
                 m.menu = vec![
                     MenuEntry::new(BUTTON, "menu-on").in_menu(MenuKind::ChatBar),

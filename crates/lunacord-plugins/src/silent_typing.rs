@@ -47,7 +47,7 @@ impl SilentTyping {
                     "Your typing indicator is never sent",
                 );
                 m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
-                m.authors = vec!["LunaRBX".into()];
+                m.authors = vec!["Luna".into()];
                 m.vencord = Some("SilentTyping".into());
                 m.menu = vec![
                     MenuEntry::new(BUTTON, "chat-bar-silent-typing").in_menu(MenuKind::ChatBar),

@@ -196,7 +196,7 @@ impl ServerListIndicators {
             "Online friend and server counts under Home in the server list",
         );
         m.layers = vec![lunacord_core::Layer::Ui];
-        m.authors = vec!["LunaRBX".into()];
+        m.authors = vec!["Luna".into()];
         m.vencord = Some("ServerListIndicators".into());
         m.menu = vec![MenuEntry::new(BUTTON, "server-list-counts").in_menu(MenuKind::ServerList)];
         ServerListIndicators {

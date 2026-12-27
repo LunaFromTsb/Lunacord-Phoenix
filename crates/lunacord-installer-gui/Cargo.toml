@@ -57,8 +57,8 @@ workspace = true
 [package.metadata.packager]
 product-name = "Lunacord Phoenix"
 identifier = "dev.lunacord.installer"
-publisher = "LunaRBX"
-copyright = "Copyright (C) 2026 LunaRBX. GPL-3.0-or-later."
+publisher = "Luna"
+copyright = "Copyright (C) 2026 Luna. GPL-3.0-or-later."
 category = "Utility"
 description = "Native mod loader for Discord: install, repair and remove Lunacord Phoenix and its plugins"
 homepage = "https://github.com/LunaFromTsb/Lunacord-Phoenix"

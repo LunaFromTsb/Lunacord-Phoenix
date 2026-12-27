@@ -791,7 +791,7 @@ impl Translate {
                     "Translate messages, and optionally everything you send",
                 );
                 m.layers = vec![lunacord_core::Layer::Network, lunacord_core::Layer::Ui];
-                m.authors = vec!["LunaRBX".into(), "KAVALDi".into(), "Vrunnx".into()];
+                m.authors = vec!["Luna".into(), "KAVALDi".into(), "Vrunnx".into()];
                 m.vencord = Some("Translate".into());
                 m.fetch = vec![HOST.into()];
                 m.menu = vec![
