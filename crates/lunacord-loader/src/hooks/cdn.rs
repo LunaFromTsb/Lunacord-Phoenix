@@ -1205,8 +1205,8 @@ mod tests {
             [
                 Builder::UserBanner,
                 Builder::Decoration,
-                Builder::Product,
                 Builder::Avatar,
+                Builder::Product,
                 Builder::ChannelIcon,
                 Builder::GuildIcon,
                 Builder::GuildBanner
@@ -1221,8 +1221,8 @@ mod tests {
             [
                 Builder::UserBanner,
                 Builder::Decoration,
-                Builder::Product,
-                Builder::Avatar
+                Builder::Avatar,
+                Builder::Product
             ]
         );
         assert!(builders(false, false, false, false).is_empty());
