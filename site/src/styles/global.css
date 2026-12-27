@@ -9,6 +9,7 @@
 html { scroll-behavior: smooth; }
 body {
   position: relative;
+  isolation: isolate;
   /* The whole site renders at 80% (owner's call): denser, closer to an app than a poster. */
   zoom: 0.8;
   margin: 0;
