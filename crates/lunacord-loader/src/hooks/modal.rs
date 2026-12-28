@@ -904,7 +904,11 @@ unsafe fn archive_scrim(
                         let (preview_width, preview_height) =
                             archive::image_dimensions(width as u32, height as u32, 320);
                         let preview_url = attachment
-                            .and_then(|item| item["archive_preview"].as_str())
+                            .and_then(|item| {
+                                item["archive_preview"]
+                                    .as_str()
+                                    .or_else(|| item["archive_original"].is_string().then_some(""))
+                            })
                             .unwrap_or(url);
                         let preview = archive_image(
                             builders,

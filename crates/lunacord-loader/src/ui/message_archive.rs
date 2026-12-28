@@ -96,6 +96,7 @@ struct Archive {
     cached: Option<(PageKey, Arc<[Value]>)>,
     desired: Option<PageKey>,
     cached_sources: Vec<(Span, Option<Span>)>,
+    cached_epoch: u64,
     open: bool,
     busy: bool,
     checked: Option<Instant>,
@@ -454,6 +455,9 @@ pub fn register_image(url: &str, width: u32, height: u32) -> usize {
 
 /// Check previews off the UI thread so failed/expired requests show a useful state.
 pub fn preview_status(url: &str) -> Option<bool> {
+    if url.is_empty() {
+        return Some(false);
+    }
     if url.starts_with("data:image/") {
         return Some(true);
     }
@@ -773,10 +777,16 @@ pub fn consume(event: &Outgoing) -> bool {
             }
             true
         }
-        Outgoing::Closed { plugin, modal, .. } if plugin == OWNER => {
+        Outgoing::Closed {
+            plugin,
+            modal,
+            reason,
+        } if plugin == OWNER => {
             if modal == ID {
                 release_page();
-            } else if modal == "message_archive_image" {
+            } else if modal == "message_archive_image"
+                && *reason != lunacord_core::CloseReason::Replaced
+            {
                 *image_preview_url()
                     .lock()
                     .unwrap_or_else(|e| e.into_inner()) = None;
@@ -990,6 +1000,17 @@ fn refresh(key: PageKey) {
                     remember_authors(std::slice::from_ref(row));
                     EntryMeta::new(row)
                 })?;
+                let epoch = store.epoch;
+                let frozen = if state()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .cached_epoch
+                    == epoch
+                {
+                    frozen
+                } else {
+                    None
+                };
                 let visible = frozen
                     .unwrap_or(store.records.len())
                     .min(store.records.len());
@@ -1010,14 +1031,24 @@ fn refresh(key: PageKey) {
                     archive.open && archive.desired.as_ref() == Some(&key)
                 };
                 if !current {
-                    return Ok((visible, matches.len(), page, Vec::new(), None));
+                    return Ok((visible, matches.len(), page, Vec::new(), epoch, None));
                 }
                 let chosen: Vec<_> = if key.oldest {
-                    matches.iter().copied().collect()
+                    matches
+                        .iter()
+                        .skip(page * limit)
+                        .take(limit)
+                        .copied()
+                        .collect()
                 } else {
-                    matches.iter().rev().copied().collect()
+                    matches
+                        .iter()
+                        .rev()
+                        .skip(page * limit)
+                        .take(limit)
+                        .copied()
+                        .collect()
                 };
-                let chosen: Vec<_> = chosen.into_iter().skip(page * limit).take(limit).collect();
                 let sources: Vec<_> = chosen
                     .iter()
                     .map(|&index| {
@@ -1032,9 +1063,10 @@ fn refresh(key: PageKey) {
                         .as_ref()
                         .is_some_and(|(saved, _)| saved == &key)
                         && archive.cached_sources == sources
+                        && archive.cached_epoch == epoch
                 };
                 if already_cached {
-                    return Ok((visible, matches.len(), page, sources, None));
+                    return Ok((visible, matches.len(), page, sources, epoch, None));
                 }
                 let mut rows = Vec::new();
                 let mut budget = PAGE_PREVIEW_BYTES;
@@ -1043,7 +1075,7 @@ fn refresh(key: PageKey) {
                     for index in chosen {
                         let current = state().lock().unwrap_or_else(|e| e.into_inner());
                         if !current.open || current.desired.as_ref() != Some(&key) {
-                            return Ok((visible, matches.len(), page, Vec::new(), None));
+                            return Ok((visible, matches.len(), page, Vec::new(), epoch, None));
                         }
                         drop(current);
                         let (mut row, source, patched) = store.row(&mut file, index)?;
@@ -1056,6 +1088,7 @@ fn refresh(key: PageKey) {
                     matches.len(),
                     page,
                     sources,
+                    epoch,
                     Some(Arc::<[Value]>::from(rows)),
                 ))
             })();
@@ -1063,7 +1096,7 @@ fn refresh(key: PageKey) {
             archive.busy = false;
             if archive.open && archive.desired.as_ref() == Some(&key) {
                 match result {
-                    Ok((visible, total, page, sources, rows)) => {
+                    Ok((visible, total, page, sources, epoch, rows)) => {
                         archive.snapshot_len = Some(visible);
                         archive.matched_total = total;
                         archive.page = page;
@@ -1072,6 +1105,7 @@ fn refresh(key: PageKey) {
                             saved.page = page;
                             archive.desired = Some(saved.clone());
                             archive.cached_sources = sources;
+                            archive.cached_epoch = epoch;
                             archive.cached = Some((saved, rows));
                         }
                         archive.error = None;

@@ -20,8 +20,11 @@ pub(crate) struct Record<M> {
 
 pub(crate) struct Store<M> {
     pub records: Vec<Record<M>>,
+    pub epoch: u64,
     offset: u64,
     prefix: Vec<u8>,
+    boundary: Vec<u8>,
+    created: Option<std::time::SystemTime>,
     deleted: HashMap<String, Vec<usize>>,
     patches: HashMap<String, Span>,
 }
@@ -30,8 +33,11 @@ impl<M> Default for Store<M> {
     fn default() -> Self {
         Self {
             records: Vec::new(),
+            epoch: 0,
             offset: 0,
             prefix: Vec::new(),
+            boundary: Vec::new(),
+            created: None,
             deleted: HashMap::new(),
             patches: HashMap::new(),
         }
@@ -46,6 +52,12 @@ fn id(row: &Value) -> Option<String> {
 }
 
 impl<M> Store<M> {
+    fn reset(&mut self) {
+        let epoch = self.epoch.wrapping_add(1);
+        *self = Self::default();
+        self.epoch = epoch;
+    }
+
     /// Index complete appended lines, keeping incomplete tails for the next poll. Rebuild on
     /// truncation/replacement; the source is opened read-only and never rewritten.
     pub fn refresh(
@@ -57,19 +69,35 @@ impl<M> Store<M> {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 let changed = !self.records.is_empty();
-                *self = Self::default();
+                if changed {
+                    self.reset();
+                }
                 return Ok(changed);
             }
             Err(error) => return Err(error.to_string()),
         };
-        let end = file.metadata().map_err(|e| e.to_string())?.len();
+        let stat = file.metadata().map_err(|e| e.to_string())?;
+        let end = stat.len();
+        let created = stat.created().ok();
         let mut prefix = vec![0; end.min(64) as usize];
         file.read_exact(&mut prefix).map_err(|e| e.to_string())?;
-        let reset = end < self.offset || !prefix.starts_with(&self.prefix);
+        let mut boundary = vec![0; self.boundary.len()];
+        let boundary_matches = end >= self.offset && {
+            file.seek(SeekFrom::Start(
+                self.offset.saturating_sub(boundary.len() as u64),
+            ))
+            .map_err(|e| e.to_string())?;
+            file.read_exact(&mut boundary).map_err(|e| e.to_string())?;
+            boundary == self.boundary
+        };
+        let reset = !boundary_matches
+            || !prefix.starts_with(&self.prefix)
+            || (self.created.is_some() && self.created != created);
         if reset {
-            *self = Self::default();
+            self.reset();
         }
         self.prefix = prefix;
+        self.created = created;
         let old_offset = self.offset;
         let mut reader = BufReader::new(File::open(path).map_err(|e| e.to_string())?);
         reader
@@ -126,6 +154,11 @@ impl<M> Store<M> {
                 meta: metadata(&row),
             });
         }
+        self.boundary.resize(self.offset.min(64) as usize, 0);
+        file.seek(SeekFrom::Start(self.offset - self.boundary.len() as u64))
+            .map_err(|e| e.to_string())?;
+        file.read_exact(&mut self.boundary)
+            .map_err(|e| e.to_string())?;
         Ok(reset || old_offset != self.offset)
     }
 
@@ -196,5 +229,25 @@ mod tests {
         store.refresh(&path, meta).unwrap();
         assert_eq!(store.records.len(), 1);
         assert_eq!(store.records[0].meta, "replacement");
+    }
+
+    #[test]
+    fn replacement_with_same_prefix_and_size_invalidates_the_page_epoch() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("messages.jsonl");
+        let prefix = format!(
+            "{{\"padding\":\"{}\",\"kind\":\"deleted\",\"content\":",
+            "x".repeat(100)
+        );
+        std::fs::write(&path, format!("{prefix}\"old\"}}\n")).unwrap();
+        let mut store = Store::default();
+        let metadata = |row: &Value| row["content"].as_str().unwrap().to_owned();
+        store.refresh(&path, metadata).unwrap();
+        let epoch = store.epoch;
+        std::fs::write(&path, format!("{prefix}\"new\"}}\n")).unwrap();
+        assert!(store.refresh(&path, metadata).unwrap());
+        assert_ne!(store.epoch, epoch);
+        assert_eq!(store.records.len(), 1);
+        assert_eq!(store.records[0].meta, "new");
     }
 }
