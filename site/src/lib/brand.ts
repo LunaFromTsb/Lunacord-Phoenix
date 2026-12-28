@@ -1,5 +1,5 @@
 // Reads the flame's gradient stops from assets/logo.svg at build time: the logo is the single
-// source of the brand colours (3.3.2, Ren's review of step 1).
+// source of the brand colours (3.3.2, Withermind's review of step 1).
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
