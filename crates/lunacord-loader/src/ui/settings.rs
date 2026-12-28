@@ -1318,9 +1318,9 @@ mod tests {
                 "global_badges",
                 "message_logger",
                 "no_track",
+                "startup_splash",
                 "sticker_server_icons",
-                "valid_reply",
-                "startup_splash"
+                "valid_reply"
             ]
         );
         engine_commit(&engine, &Edit::AllOff).unwrap();
