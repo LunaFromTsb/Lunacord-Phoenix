@@ -142,7 +142,7 @@ export const WIKI: Record<Lang, Group[]> = {
             { p: "**Check before you run.** Releases have no publisher certificate. Compare the file with `SHA256SUMS` from the same release:" },
             { code: "Get-FileHash .\\<file> -Algorithm SHA256" },
             { p: "`SHA256SUMS` itself is signed with the owner's minisign key: `minisign -Vm SHA256SUMS -p update-key.pub` must print \"Signature and comment signature verified\"." },
-            { p: "**Automatic updates.** At most once an hour an installed Lunacord Phoenix checks GitHub for a newer published Windows release (no drafts, no prereleases), in the background of the window and of the proxy and a few seconds after Discord has started through the shortcut. It downloads the installer, `SHA256SUMS` and `SHA256SUMS.minisig` and verifies them. It installs the update when you start Discord with the **Discord Phoenix (Lunacord Phoenix)** shortcut while no Discord is open, or when the Lunacord Phoenix window or the background proxy starts, or in the background once Discord is closed. Never mid-session. In Discord a toast says \"Lunacord Phoenix <version> is ready\" within seconds of the download and how to get it (restart Discord with Ctrl+R: it installs before the client starts), and after an update another one links to \"What's new\"." },
+            { p: "**Automatic updates.** Once a day an installed Lunacord Phoenix checks GitHub for a newer published Windows release (no drafts, no prereleases), in the background of the window and of the proxy and a few seconds after Discord has started through the shortcut. It downloads the installer, `SHA256SUMS` and `SHA256SUMS.minisig` and verifies them. It installs the update when you start Discord with the **Discord Phoenix (Lunacord Phoenix)** shortcut while no Discord is open, or when the Lunacord Phoenix window or the background proxy starts, or in the background once Discord is closed. Never mid-session. In Discord a toast says \"Lunacord Phoenix <version> is ready\" within seconds of the download and how to get it (restart Discord with Ctrl+R: it installs before the client starts), and after an update another one links to \"What's new\"." },
             { ul: [
               "Turn it off: Settings in the window, or `[update] auto = false` in `config.toml`.",
               "Check now: `lunacord-phoenix upgrade`. State is in `updates/state.json` in the data folder.",
@@ -304,6 +304,7 @@ export const WIKI: Record<Lang, Group[]> = {
           id: "security",
           title: "Security model",
           blocks: [
+            { p: "No telemetry is collected for the developers. External services still see your IP address: GitHub serves updates, badges and catalogs; user-added catalogs are read from their own sites. Optional Translate sends translated message text to Google, and FontLoader sends font searches and family names to Google Fonts only when you search or apply. No external service receives your Discord session token." },
             {
               table: {
                 head: ["", ""],
@@ -612,7 +613,7 @@ export const WIKI: Record<Lang, Group[]> = {
             { p: "**Проверьте перед запуском.** У релизов нет сертификата издателя. Сверьте файл с `SHA256SUMS` из того же релиза:" },
             { code: "Get-FileHash .\\<файл> -Algorithm SHA256" },
             { p: "Сам `SHA256SUMS` подписан ключом minisign владельца: `minisign -Vm SHA256SUMS -p update-key.pub` должен вывести «Signature and comment signature verified»." },
-            { p: "**Автообновление.** Не чаще раза в час установленный Lunacord Phoenix проверяет на GitHub новый опубликованный релиз для Windows (не черновик и не пре-релиз): в фоне окна и прокси и через несколько секунд после запуска Discord ярлыком. Он скачивает установщик, `SHA256SUMS` и `SHA256SUMS.minisig` и проверяет их. Ставит обновление, когда вы запускаете Discord ярлыком **Discord Phoenix (Lunacord Phoenix)** и другой Discord не открыт, или при запуске окна Lunacord Phoenix или фонового прокси, или в фоне, когда Discord закрыт. Посреди сессии никогда. В Discord уведомление «Lunacord Phoenix <версия> is ready» появляется через несколько секунд после загрузки и говорит, как получить обновление (перезапустите Discord через Ctrl+R: оно ставится до старта клиента), а после обновления второе уведомление даёт ссылку на список изменений." },
+            { p: "**Автообновление.** Раз в сутки установленный Lunacord Phoenix проверяет на GitHub новый опубликованный релиз для Windows (не черновик и не пре-релиз): в фоне окна и прокси и через несколько секунд после запуска Discord ярлыком. Он скачивает установщик, `SHA256SUMS` и `SHA256SUMS.minisig` и проверяет их. Ставит обновление, когда вы запускаете Discord ярлыком **Discord Phoenix (Lunacord Phoenix)** и другой Discord не открыт, или при запуске окна Lunacord Phoenix или фонового прокси, или в фоне, когда Discord закрыт. Посреди сессии никогда. В Discord уведомление «Lunacord Phoenix <версия> is ready» появляется через несколько секунд после загрузки и говорит, как получить обновление (перезапустите Discord через Ctrl+R: оно ставится до старта клиента), а после обновления второе уведомление даёт ссылку на список изменений." },
             { ul: [
               "Отключить: настройки окна или `[update] auto = false` в `config.toml`.",
               "Проверить сейчас: `lunacord-phoenix upgrade`. Состояние лежит в `updates/state.json` в папке данных.",
@@ -774,6 +775,7 @@ export const WIKI: Record<Lang, Group[]> = {
           id: "security",
           title: "Модель безопасности",
           blocks: [
+            { p: "Телеметрия для разработчиков не собирается. Внешние сервисы всё же видят ваш IP-адрес: GitHub отдаёт обновления, значки и каталоги; добавленные вами каталоги читаются с их сайтов. Необязательный Translate отправляет переводимый текст в Google, а FontLoader отправляет запросы и названия шрифтов в Google Fonts только при поиске или применении. Токен сессии Discord внешним сервисам не передаётся." },
             {
               table: {
                 head: ["", ""],

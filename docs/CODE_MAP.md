@@ -1129,3 +1129,5 @@ Plugin author credits: `lunacord_plugins::author_credit` maps legacy project aut
 - `docs/releases/1.6.4-preserved.json` records exact preserved source hashes for the custom logger, original Midnight, StartupSplash, logos, historical TimezoneDB and badge assignments. Midnight v2 remains the upstream slot.
 
 - `site/src/lib/settings.ts` resolves constant-backed built-in setting keys from their Rust module declarations, so FontLoader detail pages show actual config keys instead of translation labels.
+
+- `TERMS.md` / `TERMS.ru.md` are the embedded version 2 consent texts; `docs/TERMS.md` / `docs/TERMS.ru.md` mirror them for documentation. They retain the fork's daily update schedule, public-key instructions and support contact.
