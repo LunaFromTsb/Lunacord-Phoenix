@@ -4,6 +4,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+- Sync version 2 of the embedded terms and external-service disclosures, retaining the fork's daily update schedule, existing signing-key instructions and support contact. Existing users are asked to accept the updated terms.
+
 - Resolve Rust constant-backed setting keys for generated plugin pages, including FontLoader, without duplicating the defaults.
 
 - Sync Windows/shared updates through upstream `0bb4e93a67cbfa8ab5cd74b09254b96846a99923` for 1.6.4: FontLoader, user catalog sources and native catalog settings, opt-in translation of incoming chat messages, native menu/settings fixes and pending-update restart handling.
