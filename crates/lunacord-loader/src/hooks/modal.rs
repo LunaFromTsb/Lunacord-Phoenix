@@ -1156,12 +1156,16 @@ unsafe fn archive_scrim(
         parts.push(
             builders
                 .block_with(&scrolling, |div| {
-                    crate::hooks::archive_scroll::attach(
-                        builders,
-                        div,
-                        (0, snapshot.scroll_epoch),
-                        snapshot.start_at_bottom,
-                    );
+                    // Anchor only after the background page has arrived. Anchoring the
+                    // loading placeholder would clamp a newer page's bottom offset to zero.
+                    if !snapshot.loading {
+                        crate::hooks::archive_scroll::attach(
+                            builders,
+                            div,
+                            (0, snapshot.scroll_epoch),
+                            snapshot.start_at_bottom,
+                        );
+                    }
                 })
                 .ok()?
                 .element,
