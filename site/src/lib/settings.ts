@@ -117,13 +117,26 @@ const CRATE = resolve(process.cwd(), "../crates/lunacord-plugins");
 let cache: Map<string, Setting[]> | null = null;
 const ftlCache = new Map<string, Map<string, string>>();
 
+/** Resolve string constants used as setting keys from their defining built-in module. */
+function settingKeys(rs: string): string {
+  const modules = new Map<string, string>();
+  return rs.replace(/crate::([a-z_]+)::([A-Z_][A-Z_0-9]*)/g, (reference, module, key) => {
+    if (!modules.has(module)) {
+      const path = resolve(CRATE, "src", `${module}.rs`);
+      modules.set(module, existsSync(path) ? readFileSync(path, "utf8") : "");
+    }
+    const declaration = new RegExp(`\\bconst\\s+${key}\\s*:\\s*&str\\s*=\\s*("(?:[^"\\\\]|\\\\.)*")\\s*;`);
+    return declaration.exec(modules.get(module)!)?.[1] ?? reference;
+  });
+}
+
 /** The settings of the plugin called `name` in docs/PLUGINS.md, or an empty list. */
 export function settingsOf(name: string): { id: string; settings: Setting[] } | null {
   if (name === "StartupSplash") return { id: "startup_splash", settings: [
     { key: "title", kind: "text", default: "LUNACORD PHOENIX", options: [], label: "startup-splash-title" },
     { key: "logo_path", kind: "text", default: "", options: [], label: "startup-splash-logo" },
   ] };
-  cache ??= parseSettingsRs(readFileSync(resolve(CRATE, "src/settings.rs"), "utf8"));
+  cache ??= parseSettingsRs(settingKeys(readFileSync(resolve(CRATE, "src/settings.rs"), "utf8")));
   for (const [id, settings] of cache) if (idKey(id) === idKey(name)) return { id, settings };
   return null;
 }
