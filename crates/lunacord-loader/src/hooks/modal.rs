@@ -311,9 +311,6 @@ pub const APP_CONTENT: usize = crate::hooks::overlay::APP_CONTENT;
 
 /// Registers the hook for every render of the root view.
 pub fn add<C: ModalClient>(hooks: &mut ViewHooks, surface: Surface<C>, log: LogFn) {
-    if !cfg!(test) {
-        crate::ui::message_archive::preload();
-    }
     hooks.add(View::App, ModalHook::new(surface, log));
 }
 
@@ -878,7 +875,11 @@ unsafe fn archive_scrim(
                         // Prefer the live GIF URL while it is still available: the client's
                         // image source can animate it, while the archived data URL is retained
                         // as a local fallback after Discord expires the attachment.
-                        let saved_url = attachment.and_then(|item| item["archived_data"].as_str());
+                        let saved_url = attachment.and_then(|item| {
+                            item["archived_data"]
+                                .as_str()
+                                .or_else(|| item["archive_preview"].as_str())
+                        });
                         let live_url = original_url;
                         let is_gif = file_name
                             .is_some_and(|name| name.to_ascii_lowercase().ends_with(".gif"))
@@ -895,7 +896,11 @@ unsafe fn archive_scrim(
                             saved_url.unwrap_or(live_url)
                         };
                         let fallback_url = if is_gif { saved_url } else { None };
-                        let image_key = archive::register_image(url, width as u32, height as u32);
+                        let click_url = attachment
+                            .and_then(|item| item["archive_original"].as_str())
+                            .unwrap_or(url);
+                        let image_key =
+                            archive::register_image(click_url, width as u32, height as u32);
                         let (preview_width, preview_height) =
                             archive::image_dimensions(width as u32, height as u32, 320);
                         let preview_url = attachment

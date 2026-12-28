@@ -1,11 +1,11 @@
 //! MessageLogger's persistent archive, displayed by the client's existing modal surface.
+use super::archive_store::{Span, Store};
 use crate::ui::modal::{Outgoing, SharedSink};
 use base64::Engine as _;
 use lunacord_core::{ButtonTone, Modal, ModalButton};
 use lunacord_transport::modal::ModalSink;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -34,6 +34,7 @@ fn page_size(file_type: usize) -> usize {
     }
 }
 
+#[cfg(test)]
 fn query_page_size(filter: &str) -> usize {
     let kind = filter
         .lines()
@@ -71,15 +72,19 @@ fn reserve_preview(active: &std::sync::atomic::AtomicUsize) -> Option<PreviewPer
         }
     }
 }
-type CachedPage = (usize, usize, bool, usize, String, Arc<[Value]>);
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PageKey {
+    tab: usize,
+    oldest: bool,
+    page: usize,
+    filter: String,
+    epoch: u64,
+}
 
 #[derive(Default)]
 struct Archive {
-    rows: Vec<Value>,
-    loaded: bool,
     snapshot_len: Option<usize>,
     matched_total: usize,
-    offset: u64,
     tab: usize,
     oldest: bool,
     page: usize,
@@ -88,34 +93,16 @@ struct Archive {
     filters_open: bool,
     file_type: usize,
     messages_only: bool,
-    cached: Option<CachedPage>,
+    cached: Option<(PageKey, Arc<[Value]>)>,
+    desired: Option<PageKey>,
+    cached_sources: Vec<(Span, Option<Span>)>,
+    open: bool,
     busy: bool,
     checked: Option<Instant>,
     error: Option<String>,
 }
 
 impl Archive {
-    fn add_rows(&mut self, rows: Vec<Value>) {
-        for row in rows {
-            if row["kind"] == "media-cache" {
-                for original in &mut self.rows {
-                    if original["id"] == row["id"] && original["kind"] == "deleted" {
-                        original["message"]["attachments"] = row["attachments"].clone();
-                    }
-                }
-                self.cached = None;
-            } else {
-                self.rows.push(row);
-            }
-        }
-    }
-    fn visible_len(&mut self) -> usize {
-        if self.loaded && self.snapshot_len.is_none() {
-            self.snapshot_len = Some(self.rows.len());
-        }
-        self.snapshot_len.unwrap_or(0).min(self.rows.len())
-    }
-
     fn navigate(&mut self, older: bool) {
         self.start_at_bottom = !older;
         self.page = if older {
@@ -473,6 +460,9 @@ pub fn preview_status(url: &str) -> Option<bool> {
     static STATUS: OnceLock<Mutex<HashMap<String, Option<bool>>>> = OnceLock::new();
     let statuses = STATUS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut status = statuses.lock().unwrap_or_else(|e| e.into_inner());
+    if status.len() >= 512 {
+        status.retain(|_, ready| ready.is_none());
+    }
     if let Some(status) = status.get(url) {
         return *status;
     }
@@ -561,6 +551,82 @@ pub fn full_resolution_url(url: &str) -> String {
 
 /// Opens an image in the client's own image-capable modal surface, over the persistent log.
 pub fn open_image(target: ImageTarget) {
+    if !target.url.starts_with(LOCAL_IMAGE) {
+        show_image(target);
+        return;
+    }
+    static ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    if ACTIVE
+        .compare_exchange(
+            0,
+            1,
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Acquire,
+        )
+        .is_err()
+    {
+        return;
+    }
+    let permit = PreviewPermit(&ACTIVE);
+    let _ = std::thread::Builder::new()
+        .name("lunacord-archive-image".into())
+        .spawn(move || {
+            let _permit = permit;
+            match read_saved_image(&archive_path(), &target.url) {
+                Ok(url) => {
+                    if state().lock().unwrap_or_else(|e| e.into_inner()).open {
+                        show_image(ImageTarget { url, ..target });
+                    }
+                }
+                Err(error) => crate::log::Logger::from_env()
+                    .log(&format!("message archive: saved image: {error}")),
+            }
+        });
+}
+
+fn read_saved_image(path: &std::path::Path, reference: &str) -> Result<String, String> {
+    let parts: Vec<_> = reference
+        .strip_prefix(LOCAL_IMAGE)
+        .ok_or("invalid saved image reference")?
+        .split(':')
+        .collect();
+    if parts.len() != 4 {
+        return Err("invalid saved image reference".into());
+    }
+    let number = |at: usize| {
+        parts[at]
+            .parse::<u64>()
+            .map_err(|_| "invalid saved image reference".to_owned())
+    };
+    let span = Span {
+        offset: number(0)?,
+        bytes: number(1)?,
+    };
+    let kind = number(2)?;
+    let slot = usize::try_from(number(3)?).map_err(|_| "invalid image slot")?;
+    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let row = super::archive_store::read(&mut file, span)?;
+    if kind == 2 {
+        return row["attachments"][slot]
+            .as_str()
+            .filter(|url| url.starts_with("data:image/"))
+            .map(str::to_owned)
+            .ok_or_else(|| "saved image is unavailable".into());
+    }
+    let item = if kind == 1 {
+        &row["attachments"][slot]
+    } else {
+        &row["message"]["attachments"][slot]
+    };
+    item["archived_data"]
+        .as_str()
+        .or_else(|| item["url"].as_str())
+        .filter(|url| url.starts_with("data:image/"))
+        .map(str::to_owned)
+        .ok_or_else(|| "saved image is unavailable".into())
+}
+
+fn show_image(target: ImageTarget) {
     let scale = (2048.0 / target.width as f32)
         .min(2048.0 / target.height as f32)
         .min(1.0);
@@ -587,7 +653,10 @@ fn image_preview_url() -> &'static Mutex<Option<String>> {
 pub fn open() {
     {
         let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
-        archive.snapshot_len = archive.loaded.then_some(archive.rows.len());
+        archive.snapshot_len = None;
+        archive.open = true;
+        archive.scroll_epoch = archive.scroll_epoch.wrapping_add(1);
+        archive.checked = None;
     }
     let modal = Modal::new(ID, TITLE)
         .field("filter", "Filter Messages")
@@ -610,7 +679,6 @@ pub fn open() {
     if let Err(error) = crate::ui::modal::SharedSink.open(OWNER, modal) {
         crate::log::Logger::from_env().log(&format!("message archive: {error}"));
     }
-    refresh();
 }
 
 /// Consume this local surface's actions instead of sending them to a network plugin.
@@ -705,51 +773,316 @@ pub fn consume(event: &Outgoing) -> bool {
             }
             true
         }
-        Outgoing::Field { plugin, .. } | Outgoing::Closed { plugin, .. } => plugin == OWNER,
+        Outgoing::Closed { plugin, modal, .. } if plugin == OWNER => {
+            if modal == ID {
+                release_page();
+            } else if modal == "message_archive_image" {
+                *image_preview_url()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) = None;
+            }
+            true
+        }
+        Outgoing::Field { plugin, .. } => plugin == OWNER,
         _ => false,
     }
 }
 
-/// Read new complete entries off the render thread. The viewer never rewrites the archive.
-pub fn preload() {
-    refresh();
+fn archive_path() -> std::path::PathBuf {
+    lunacord_transport::config::Paths::resolve()
+        .plugin_dir("message_logger")
+        .join("messages.jsonl")
 }
 
-fn refresh() {
-    let offset = {
+/// Small filter fields only: no JSON trees, embeds, image bytes or thumbnails in this index.
+struct EntryMeta {
+    kind: u8,
+    ghost: bool,
+    bot: bool,
+    visible: bool,
+    text_only: bool,
+    files: u8,
+    author_id: Option<Box<str>>,
+    alias: Box<str>,
+    username: Box<str>,
+    fields: Box<[Box<str>]>,
+}
+
+impl EntryMeta {
+    fn new(row: &Value) -> Self {
+        let author = raw_author(row);
+        let mut fields: Vec<Box<str>> =
+            ["author", "content", "was", "time", "channel", "guild", "id"]
+                .iter()
+                .filter_map(|key| row[key].as_str())
+                .map(|s| s.to_lowercase().into_boxed_str())
+                .collect();
+        if let Some(items) = row["attachments"].as_array() {
+            fields.extend(
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|s| !s.starts_with("data:"))
+                    .map(|s| s.to_lowercase().into_boxed_str()),
+            );
+        }
+        Self {
+            kind: match row["kind"].as_str() {
+                Some("deleted") => 0,
+                Some("edited") => 1,
+                _ => 3,
+            },
+            ghost: row["ghost_pinged"].as_bool() == Some(true),
+            bot: author["bot"].as_bool() == Some(true)
+                || row["author_bot"].as_bool() == Some(true)
+                || row["message"]["webhook_id"].is_string(),
+            visible: has_visible_content(row),
+            text_only: has_text_only_content(row),
+            files: (1..=5).fold(0, |bits, kind| {
+                bits | if has_file_type(row, kind) {
+                    1 << kind
+                } else {
+                    0
+                }
+            }),
+            author_id: author["id"].as_str().map(Into::into),
+            alias: author["global_name"]
+                .as_str()
+                .unwrap_or("")
+                .to_lowercase()
+                .into_boxed_str(),
+            username: row["message"]["author"]["username"]
+                .as_str()
+                .or_else(|| row["username"].as_str())
+                .unwrap_or("")
+                .to_ascii_lowercase()
+                .into_boxed_str(),
+            fields: fields.into_boxed_slice(),
+        }
+    }
+
+    fn matches(&self, tab: usize, query: &Query, authors: &AuthorCache) -> bool {
+        let id = self
+            .author_id
+            .as_deref()
+            .or_else(|| authors.by_alias.get(self.alias.as_ref())?.as_deref());
+        let bot = self.bot
+            || id
+                .and_then(|id| authors.by_id.get(id))
+                .is_some_and(|a| a["bot"].as_bool() == Some(true));
+        !bot && self.visible
+            && (if tab == 2 {
+                self.kind == 0 && self.ghost
+            } else {
+                self.kind as usize == tab
+            })
+            && (query.username.is_empty() || self.username.as_ref() == query.username)
+            && (query.kind == 0 || (query.kind <= 5 && self.files & (1 << query.kind) != 0))
+            && (!query.messages_only || self.text_only)
+            && (query.needle.is_empty()
+                || self
+                    .fields
+                    .iter()
+                    .any(|field| field.contains(&query.needle)))
+    }
+}
+
+struct Query {
+    username: String,
+    kind: usize,
+    messages_only: bool,
+    needle: String,
+}
+
+impl Query {
+    fn parse(filter: &str) -> Self {
+        let normalized = filter.trim().to_lowercase();
+        let (username, remaining) = if let Some(query) = normalized.strip_prefix("username:") {
+            query.split_once('\n').unwrap_or((query, ""))
+        } else {
+            ("", normalized.as_str())
+        };
+        let mut kind = 0;
+        let mut messages_only = false;
+        let mut terms = Vec::new();
+        let mut metadata = true;
+        let mut read_type = false;
+        for line in remaining.lines() {
+            if metadata
+                && !read_type
+                && let Some(value) = line.strip_prefix("type:")
+            {
+                read_type = true;
+                let (value, text) = value.split_once(' ').unwrap_or((value, ""));
+                kind = value.parse().unwrap_or(0);
+                if !text.is_empty() {
+                    terms.push(text);
+                }
+            } else if metadata
+                && read_type
+                && let Some(value) = line.strip_prefix("messages-only:")
+            {
+                messages_only = value == "true";
+                metadata = false;
+            } else {
+                metadata = false;
+                if !line.is_empty() {
+                    terms.push(line);
+                }
+            }
+        }
+        Self {
+            username: username.to_owned(),
+            kind,
+            messages_only,
+            needle: terms.join(" "),
+        }
+    }
+}
+
+fn store() -> &'static Mutex<Store<EntryMeta>> {
+    static STORE: OnceLock<Mutex<Store<EntryMeta>>> = OnceLock::new();
+    STORE.get_or_init(Mutex::default)
+}
+
+fn release_page() {
+    let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
+    archive.open = false;
+    archive.desired = None;
+    archive.cached = None;
+    archive.cached_sources.clear();
+    drop(archive);
+    *image_links().lock().unwrap_or_else(|e| e.into_inner()) = ImageLinks::default();
+    *profile_links().lock().unwrap_or_else(|e| e.into_inner()) = ProfileLinks::default();
+    *link_targets().lock().unwrap_or_else(|e| e.into_inner()) = LinkTargets::default();
+    *image_preview_url()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// Only compact metadata is retained between pages; all disk I/O, filtering and image decoding
+/// happen on this worker. A new request supersedes an old page without blocking Discord.
+fn refresh(key: PageKey) {
+    let frozen = {
         let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
-        if archive.busy
-            || archive
-                .checked
-                .is_some_and(|last| last.elapsed() < Duration::from_secs(1))
+        let changed = archive.desired.as_ref() != Some(&key);
+        archive.desired = Some(key.clone());
+        if !archive.open
+            || archive.busy
+            || (!changed
+                && archive
+                    .checked
+                    .is_some_and(|last| last.elapsed() < Duration::from_secs(1)))
         {
             return;
         }
         archive.busy = true;
         archive.checked = Some(Instant::now());
-        archive.offset
+        archive.snapshot_len
     };
     let spawned = std::thread::Builder::new()
         .name("lunacord-archive-reader".into())
         .spawn(move || {
-            let path = lunacord_transport::config::Paths::resolve()
-                .plugin_dir("message_logger")
-                .join("messages.jsonl");
-            let result = read_tail(&path, offset);
-            if let Ok((_, rows)) = &result {
-                remember_authors(rows);
-            }
+            let result = (|| {
+                let path = archive_path();
+                let mut store = store().lock().unwrap_or_else(|e| e.into_inner());
+                store.refresh(&path, |row| {
+                    remember_authors(std::slice::from_ref(row));
+                    EntryMeta::new(row)
+                })?;
+                let visible = frozen
+                    .unwrap_or(store.records.len())
+                    .min(store.records.len());
+                let query = Query::parse(&key.filter);
+                let authors = author_cache().lock().unwrap_or_else(|e| e.into_inner());
+                let matches: Vec<usize> = store.records[..visible]
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, row)| {
+                        row.meta.matches(key.tab, &query, &authors).then_some(index)
+                    })
+                    .collect();
+                drop(authors);
+                let limit = page_size(query.kind);
+                let page = key.page.min(matches.len().div_ceil(limit).max(1) - 1);
+                let current = {
+                    let archive = state().lock().unwrap_or_else(|e| e.into_inner());
+                    archive.open && archive.desired.as_ref() == Some(&key)
+                };
+                if !current {
+                    return Ok((visible, matches.len(), page, Vec::new(), None));
+                }
+                let chosen: Vec<_> = if key.oldest {
+                    matches.iter().copied().collect()
+                } else {
+                    matches.iter().rev().copied().collect()
+                };
+                let chosen: Vec<_> = chosen.into_iter().skip(page * limit).take(limit).collect();
+                let sources: Vec<_> = chosen
+                    .iter()
+                    .map(|&index| {
+                        let row = &store.records[index];
+                        (row.source, row.patch)
+                    })
+                    .collect();
+                let already_cached = {
+                    let archive = state().lock().unwrap_or_else(|e| e.into_inner());
+                    archive
+                        .cached
+                        .as_ref()
+                        .is_some_and(|(saved, _)| saved == &key)
+                        && archive.cached_sources == sources
+                };
+                if already_cached {
+                    return Ok((visible, matches.len(), page, sources, None));
+                }
+                let mut rows = Vec::new();
+                let mut budget = PAGE_PREVIEW_BYTES;
+                if !matches.is_empty() {
+                    let mut file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+                    for index in chosen {
+                        let current = state().lock().unwrap_or_else(|e| e.into_inner());
+                        if !current.open || current.desired.as_ref() != Some(&key) {
+                            return Ok((visible, matches.len(), page, Vec::new(), None));
+                        }
+                        drop(current);
+                        let (mut row, source, patched) = store.row(&mut file, index)?;
+                        prepare_page_media(&mut row, source, patched, &mut budget);
+                        rows.push(row);
+                    }
+                }
+                Ok::<_, String>((
+                    visible,
+                    matches.len(),
+                    page,
+                    sources,
+                    Some(Arc::<[Value]>::from(rows)),
+                ))
+            })();
             let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
             archive.busy = false;
-            match result {
-                Ok((offset, rows)) => {
-                    archive.offset = offset;
-                    archive.add_rows(rows);
-                    archive.loaded = true;
-                    archive.error = None;
+            if archive.open && archive.desired.as_ref() == Some(&key) {
+                match result {
+                    Ok((visible, total, page, sources, rows)) => {
+                        archive.snapshot_len = Some(visible);
+                        archive.matched_total = total;
+                        archive.page = page;
+                        if let Some(rows) = rows {
+                            let mut saved = key;
+                            saved.page = page;
+                            archive.desired = Some(saved.clone());
+                            archive.cached_sources = sources;
+                            archive.cached = Some((saved, rows));
+                        }
+                        archive.error = None;
+                    }
+                    Err(error) => archive.error = Some(error),
                 }
-                Err(error) => archive.error = Some(error),
+            } else {
+                archive.checked = None;
             }
+            drop(archive);
+            crate::ui::modal::request_redraw();
         });
     if let Err(error) = spawned {
         let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
@@ -758,36 +1091,114 @@ fn refresh() {
     }
 }
 
-fn read_tail(path: &std::path::Path, mut offset: u64) -> Result<(u64, Vec<Value>), String> {
-    let file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok((offset, Vec::new()));
-        }
-        Err(error) => return Err(error.to_string()),
+/// Page snapshots keep thumbnails, not embedded originals. Clicks carry a small disk reference.
+const PAGE_PREVIEW_BYTES: usize = 16 * 1024 * 1024;
+const LOCAL_IMAGE: &str = "lunacord-archive-image:";
+
+fn prepare_page_media(row: &mut Value, source: Span, patched: bool, budget: &mut usize) {
+    let reference = |slot, kind| {
+        format!(
+            "{LOCAL_IMAGE}{}:{}:{kind}:{slot}",
+            source.offset, source.bytes
+        )
     };
-    let end = file.metadata().map_err(|e| e.to_string())?.len();
-    let mut reader = BufReader::new(file);
-    reader
-        .seek(SeekFrom::Start(offset))
-        .map_err(|e| e.to_string())?;
-    let mut rows = Vec::new();
-    while offset < end {
-        let mut line = String::new();
-        let bytes = reader.read_line(&mut line).map_err(|e| e.to_string())?;
-        if bytes == 0 || !line.ends_with('\n') {
-            break;
-        }
-        offset += bytes as u64;
-        if let Ok(mut row) = serde_json::from_str::<Value>(&line) {
-            prepare_media(&mut row);
-            rows.push(row);
+    if let Some(items) = row["message"]["attachments"].as_array_mut() {
+        for item in items {
+            if item["archived_data"].is_null()
+                && let Some(url) = item["url"]
+                    .as_str()
+                    .filter(|url| url.starts_with("data:image/"))
+            {
+                item["archived_data"] = url.to_owned().into();
+            }
         }
     }
-    Ok((offset, rows))
+    prepare_media(row);
+    if let Some(items) = row["message"]["attachments"].as_array_mut() {
+        for (index, item) in items.iter_mut().enumerate() {
+            if item["archived_data"].is_string() {
+                let saved = reference(index, u8::from(patched));
+                if item["url"]
+                    .as_str()
+                    .is_some_and(|url| url.starts_with("data:"))
+                {
+                    item["url"] = saved.clone().into();
+                }
+                item["archive_original"] = saved.into();
+                item.as_object_mut().unwrap().remove("archived_data");
+            }
+            if let Some(preview) = item["archive_preview"].as_str() {
+                if preview.len() <= *budget {
+                    *budget -= preview.len();
+                } else {
+                    item.as_object_mut().unwrap().remove("archive_preview");
+                }
+            }
+        }
+    }
+    // Older archives sometimes put an inline image directly in the top-level URL list.
+    // Normalize it into the same bounded preview + original-on-disk representation.
+    if row["message"]["attachments"]
+        .as_array()
+        .is_none_or(Vec::is_empty)
+    {
+        let mut items = Vec::new();
+        if let Some(urls) = row["attachments"].as_array_mut() {
+            for (slot, url) in urls.iter_mut().enumerate() {
+                if let Some(original) = url.as_str().filter(|url| url.starts_with("data:image/")) {
+                    let preview = thumbnail(original).filter(|preview| preview.len() <= *budget);
+                    let saved = reference(slot, 2);
+                    let mut item = serde_json::json!({"url":saved, "archive_original":saved,
+                        "filename":"archived-image.png", "content_type":"image/png"});
+                    if let Some(preview) = preview {
+                        *budget -= preview.len();
+                        item["archive_preview"] = preview.into();
+                    }
+                    *url = saved.into();
+                    items.push(item);
+                }
+            }
+        }
+        if !items.is_empty() {
+            row["message"]["attachments"] = items.into();
+        }
+    } else {
+        let links: Vec<_> = row["message"]["attachments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| item["url"].as_str().map(|url| Value::String(url.into())))
+            .collect();
+        if !links.is_empty() {
+            row["attachments"] = links.into();
+        }
+    }
 }
 
-/// Prepare small previews on the archive reader, never on Discord's UI thread.
+/// Generate thumbnails only for the requested page, with a bounded per-image decode.
+fn thumbnail(url: &str) -> Option<String> {
+    let (_, encoded) = url.split_once(',')?;
+    if encoded.len() > 8 * 1024 * 1024 {
+        return None;
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .ok()?;
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader.decode().ok()?.thumbnail(380, 280);
+    let mut png = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(png.into_inner())
+    ))
+}
+
 fn prepare_media(row: &mut Value) {
     let patch = row["kind"] == "media-cache";
     let attachments = if patch {
@@ -797,36 +1208,8 @@ fn prepare_media(row: &mut Value) {
     };
     if let Some(items) = attachments.as_array_mut() {
         for item in items {
-            let Some(encoded) = item["archived_data"]
-                .as_str()
-                .and_then(|url| url.split_once(",").map(|(_, data)| data))
-            else {
-                continue;
-            };
-            if encoded.len() > 8 * 1024 * 1024 {
-                continue;
-            }
-            let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(encoded) else {
-                continue;
-            };
-            let reader = image::ImageReader::new(std::io::Cursor::new(bytes));
-            let Ok(mut reader) = reader.with_guessed_format() else {
-                continue;
-            };
-            let mut limits = image::Limits::default();
-            limits.max_alloc = Some(64 * 1024 * 1024);
-            reader.limits(limits);
-            let Ok(image) = reader.decode() else {
-                continue;
-            };
-            let image = image.thumbnail(380, 280);
-            let mut png = std::io::Cursor::new(Vec::new());
-            if image.write_to(&mut png, image::ImageFormat::Png).is_ok() {
-                item["archive_preview"] = format!(
-                    "data:image/png;base64,{}",
-                    base64::engine::general_purpose::STANDARD.encode(png.into_inner())
-                )
-                .into();
+            if let Some(preview) = item["archived_data"].as_str().and_then(thumbnail) {
+                item["archive_preview"] = preview.into();
             }
         }
     }
@@ -860,62 +1243,46 @@ pub struct Snapshot {
 }
 
 pub fn snapshot(filter: &str, username: &str) -> Snapshot {
-    refresh();
-    let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
-    let filter = format!(
-        "username:{}\ntype:{}\nmessages-only:{}\n{}",
-        username.trim().trim_start_matches('@').to_ascii_lowercase(),
-        archive.file_type,
-        archive.messages_only,
-        filter.trim().to_lowercase()
-    );
-    if archive
-        .cached
-        .as_ref()
-        .is_some_and(|cached| cached.4 != filter)
-    {
-        archive.page = 0;
-        archive.start_at_bottom = false;
-        archive.scroll_epoch = archive.scroll_epoch.wrapping_add(1);
-    }
-    let visible_len = archive.visible_len();
-    let page_size = page_size(archive.file_type);
-    let cache_is_current = archive.cached.as_ref().is_some_and(
-        |(count, tab, oldest, cached_page, cached_filter, _)| {
-            *count == visible_len
-                && *tab == archive.tab
-                && *oldest == archive.oldest
-                && *cached_page == archive.page
-                && *cached_filter == filter
-        },
-    );
-    if !cache_is_current {
-        let total = count_matches(&archive.rows[..visible_len], archive.tab, &filter);
-        archive.matched_total = total;
-        let pages = total.div_ceil(page_size).max(1);
-        archive.page = archive.page.min(pages - 1);
-        let rows = select(
-            &archive.rows[..visible_len],
-            archive.tab,
-            archive.oldest,
-            &filter,
-            archive.page,
+    let key = {
+        let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
+        let filter = format!(
+            "username:{}\ntype:{}\nmessages-only:{}\n{}",
+            username.trim().trim_start_matches('@').to_ascii_lowercase(),
+            archive.file_type,
+            archive.messages_only,
+            filter.trim().to_lowercase()
         );
-        archive.cached = Some((
-            visible_len,
-            archive.tab,
-            archive.oldest,
-            archive.page,
-            filter.clone(),
-            rows.into(),
-        ));
-    }
+        if archive
+            .desired
+            .as_ref()
+            .is_some_and(|saved| saved.filter != filter)
+        {
+            archive.page = 0;
+            archive.start_at_bottom = false;
+            archive.scroll_epoch = archive.scroll_epoch.wrapping_add(1);
+        }
+        PageKey {
+            tab: archive.tab,
+            oldest: archive.oldest,
+            page: archive.page,
+            filter,
+            epoch: archive.scroll_epoch,
+        }
+    };
+    refresh(key.clone());
+    let archive = state().lock().unwrap_or_else(|e| e.into_inner());
     let rows = archive
         .cached
         .as_ref()
-        .map(|cache| cache.5.clone())
+        .filter(|(saved, _)| saved == &key)
+        .map(|(_, rows)| rows.clone())
         .unwrap_or_default();
-    let total = archive.matched_total;
+    let loading = archive
+        .cached
+        .as_ref()
+        .is_none_or(|(saved, _)| saved != &key);
+    let total = if loading { 0 } else { archive.matched_total };
+    let page_size = page_size(archive.file_type);
     let first = if total == 0 {
         0
     } else {
@@ -924,7 +1291,7 @@ pub fn snapshot(filter: &str, username: &str) -> Snapshot {
     Snapshot {
         page_size,
         scroll_epoch: archive.scroll_epoch,
-        loading: !archive.loaded,
+        loading,
         start_at_bottom: archive.start_at_bottom,
         filters_open: archive.filters_open,
         file_type: archive.file_type,
@@ -944,6 +1311,7 @@ pub fn snapshot(filter: &str, username: &str) -> Snapshot {
     }
 }
 
+#[cfg(test)]
 fn count_matches(rows: &[Value], tab: usize, filter: &str) -> usize {
     let authors = author_cache().lock().unwrap_or_else(|e| e.into_inner());
     rows.iter()
@@ -961,6 +1329,7 @@ fn count_matches(rows: &[Value], tab: usize, filter: &str) -> usize {
         .count()
 }
 
+#[cfg(test)]
 fn select(rows: &[Value], tab: usize, oldest: bool, filter: &str, page: usize) -> Vec<Value> {
     let authors = author_cache().lock().unwrap_or_else(|e| e.into_inner());
     let filter = filter.trim().to_lowercase();
@@ -989,6 +1358,7 @@ fn select(rows: &[Value], tab: usize, oldest: bool, filter: &str, page: usize) -
 
 /// Filter only the viewer. The append-only file and deleted messages kept in DMs stay intact.
 /// Older sparse records can inherit a bot flag from another saved entry with the same ID.
+#[cfg(test)]
 fn bot_author(row: &Value, authors: &AuthorCache) -> bool {
     let author = raw_author(row);
     let id = author["id"].as_str().map(str::to_owned).or_else(|| {
@@ -1022,6 +1392,7 @@ fn has_visible_content(row: &Value) -> bool {
         .any(|items| items.as_array().is_some_and(|a| !a.is_empty()))
 }
 
+#[cfg(test)]
 fn matches_filter(row: &Value, needle: &str) -> bool {
     let (username, remaining) = if let Some(query) = needle.strip_prefix("username:") {
         let (username, remaining) = query.split_once('\n').unwrap_or((query, ""));
@@ -1219,6 +1590,130 @@ fn avatar_for_author(user: &Value, size: usize) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn compact_index_matches_existing_filters_without_retaining_media() {
+        use super::*;
+        let rows = vec![
+            serde_json::json!({"id":"11","kind":"deleted","author":"One","content":"hello world","ghost_pinged":true,"message":{"author":{"id":"1","username":"one"},"attachments":[{"filename":"a.png","archived_data":format!("data:image/png;base64,{}", "A".repeat(1024 * 1024))}]}}),
+            serde_json::json!({"id":"12","kind":"edited","author":"Two","content":"second","was":"hello","message":{"author":{"id":"2","username":"two"}}}),
+            serde_json::json!({"id":"13","kind":"deleted","content":"bot","message":{"author":{"bot":true}}}),
+            serde_json::json!({"id":"14","kind":"deleted","content":"text only"}),
+        ];
+        let metadata: Vec<_> = rows.iter().map(EntryMeta::new).collect();
+        let authors = AuthorCache::default();
+        for filter in [
+            "",
+            "hello",
+            "username:one\ntype:1",
+            "type:1",
+            "type:2",
+            "type:0\nmessages-only:true",
+            "username:two\ntype:0\nhello",
+        ] {
+            for tab in 0..3 {
+                let query = Query::parse(filter);
+                let indices: Vec<_> = metadata
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(at, meta)| meta.matches(tab, &query, &authors).then_some(at))
+                    .collect();
+                let expected = select(&rows, tab, true, filter, 0);
+                assert_eq!(
+                    indices
+                        .iter()
+                        .map(|&at| rows[at].clone())
+                        .collect::<Vec<_>>(),
+                    expected,
+                    "{tab}: {filter}"
+                );
+            }
+        }
+        assert!(
+            metadata[0]
+                .fields
+                .iter()
+                .map(|field| field.len())
+                .sum::<usize>()
+                < 100
+        );
+    }
+
+    #[test]
+    fn page_keeps_bounded_previews_and_resolves_full_originals_from_disk() {
+        use super::*;
+        let image = image::DynamicImage::new_rgb8(400, 300);
+        let mut png = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let original = format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(png.into_inner())
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("messages.jsonl");
+        let row = serde_json::json!({"id":"123","kind":"deleted","content":"saved sender","message":{"attachments":[{"url":"https://cdn.discordapp.com/a.png","archived_data":original}]}});
+        let bytes = format!("{row}\n");
+        std::fs::write(&path, &bytes).unwrap();
+        let source = Span {
+            offset: 0,
+            bytes: bytes.len() as u64,
+        };
+        let mut page = row.clone();
+        let mut budget = PAGE_PREVIEW_BYTES;
+        prepare_page_media(&mut page, source, false, &mut budget);
+        let item = &page["message"]["attachments"][0];
+        assert!(item["archived_data"].is_null());
+        assert!(item["archive_preview"].is_string());
+        assert_eq!(
+            read_saved_image(&path, item["archive_original"].as_str().unwrap()).unwrap(),
+            original
+        );
+        let mut no_budget = row;
+        prepare_page_media(&mut no_budget, source, false, &mut 0);
+        assert!(no_budget["message"]["attachments"][0]["archive_preview"].is_null());
+        assert_eq!(
+            read_saved_image(
+                &path,
+                no_budget["message"]["attachments"][0]["archive_original"]
+                    .as_str()
+                    .unwrap()
+            )
+            .unwrap(),
+            original
+        );
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            bytes,
+            "opening a page never rewrites saved originals"
+        );
+    }
+
+    #[test]
+    fn patched_originals_and_legacy_inline_images_expand_after_paging() {
+        use super::*;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("messages.jsonl");
+        let original = "data:image/png;base64,AQID";
+        let deleted = serde_json::json!({"kind":"deleted","id":"123","author":"sender","message":{"attachments":[{"url":"https://example.com/a.png"}]}});
+        let patch = serde_json::json!({"kind":"media-cache","id":"123","attachments":[{"url":"https://example.com/a.png","archived_data":original}]});
+        let legacy = serde_json::json!({"kind":"deleted","id":"456","attachments":[original]});
+        let bytes = format!("{deleted}\n{patch}\n{legacy}\n");
+        std::fs::write(&path, &bytes).unwrap();
+        let mut index = Store::default();
+        index.refresh(&path, EntryMeta::new).unwrap();
+        assert_eq!(index.records.len(), 2);
+        let mut file = std::fs::File::open(&path).unwrap();
+        for at in 0..2 {
+            let (mut row, source, patched) = index.row(&mut file, at).unwrap();
+            prepare_page_media(&mut row, source, patched, &mut 0);
+            let item = &row["message"]["attachments"][0];
+            assert_eq!(
+                read_saved_image(&path, item["archive_original"].as_str().unwrap()).unwrap(),
+                original
+            );
+            assert!(!row.to_string().contains(original));
+        }
+    }
+
+    #[test]
     fn ghost_tab_needs_both_a_deletion_and_a_recorded_ping() {
         let rows = vec![
             serde_json::json!({"kind":"deleted","ghost_pinged":true,"content":"ping"}),
@@ -1277,18 +1772,6 @@ mod tests {
     }
     use super::*;
     #[test]
-    fn media_patches_update_the_saved_sender_without_extra_entries() {
-        let mut archive = Archive::default();
-        archive.add_rows(vec![serde_json::json!({"kind":"deleted","id":"123","author":"sender","message":{"attachments":[{"url":"https://cdn.discordapp.com/test.png"}]}})]);
-        archive.add_rows(vec![serde_json::json!({"kind":"media-cache","id":"123","attachments":[{"url":"https://cdn.discordapp.com/test.png","archived_data":"data:image/png;base64,AQID"}]})]);
-        assert_eq!(archive.rows.len(), 1);
-        assert_eq!(archive.rows[0]["author"], "sender");
-        assert_eq!(
-            archive.rows[0]["message"]["attachments"][0]["archived_data"],
-            "data:image/png;base64,AQID"
-        );
-    }
-    #[test]
     fn archived_previews_are_small_and_original_bytes_are_retained() {
         let image = image::DynamicImage::new_rgb8(4000, 3000);
         let mut png = std::io::Cursor::new(Vec::new());
@@ -1328,30 +1811,6 @@ mod tests {
         let updated = merged_profile_user(&saved, &serde_json::json!({"username":"new_username"}));
         assert_eq!(updated["username"], "new_username");
         assert_eq!(updated["avatar"], "hash");
-    }
-
-    #[test]
-    fn a_complete_initial_read_is_not_published_in_2048_record_batches() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("messages.jsonl");
-        let data = "{\"kind\":\"deleted\"}\n".repeat(3000);
-        std::fs::write(&path, &data).unwrap();
-        let (offset, rows) = read_tail(&path, 0).unwrap();
-        assert_eq!(rows.len(), 3000);
-        assert_eq!(offset, data.len() as u64);
-    }
-
-    #[test]
-    fn new_records_do_not_reorder_the_open_view() {
-        let mut archive = Archive::default();
-        archive.rows.push(serde_json::json!({"content":"first"}));
-        assert_eq!(archive.visible_len(), 0);
-        archive.loaded = true;
-        assert_eq!(archive.visible_len(), 1);
-        archive.rows.push(serde_json::json!({"content":"second"}));
-        assert_eq!(archive.visible_len(), 1);
-        archive.snapshot_len = None;
-        assert_eq!(archive.visible_len(), 2);
     }
 
     #[test]
@@ -1543,16 +2002,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("messages.jsonl");
         std::fs::write(&path, "{\"kind\":\"deleted\"}\n{\"kind\":").unwrap();
-        let (offset, rows) = read_tail(&path, 0).unwrap();
-        assert_eq!(rows.len(), 1);
+        let mut index = Store::default();
+        index.refresh(&path, EntryMeta::new).unwrap();
+        assert_eq!(index.records.len(), 1);
         use std::io::Write;
         let mut file = std::fs::OpenOptions::new()
             .append(true)
             .open(&path)
             .unwrap();
         writeln!(file, "\"edited\"}}").unwrap();
-        let (end, next) = read_tail(&path, offset).unwrap();
-        assert_eq!(next.len(), 1);
-        assert!(read_tail(&path, end).unwrap().1.is_empty());
+        assert!(index.refresh(&path, EntryMeta::new).unwrap());
+        assert_eq!(index.records.len(), 2);
+        assert!(!index.refresh(&path, EntryMeta::new).unwrap());
+        assert_eq!(index.records.len(), 2);
     }
 }
