@@ -1127,3 +1127,5 @@ Plugin author credits: `lunacord_plugins::author_credit` maps legacy project aut
 - `crates/lunacord-plugins/src/translate/incoming.rs` and its tests implement opt-in translation of new messages in selected chats, with consent, bounded queues and backoff.
 - `examples/hide-buttons-js/` is an importable JavaScript example using declarative `hide` permissions.
 - `docs/releases/1.6.4-preserved.json` records exact preserved source hashes for the custom logger, original Midnight, StartupSplash, logos, historical TimezoneDB and badge assignments. Midnight v2 remains the upstream slot.
+
+- `site/src/lib/settings.ts` resolves constant-backed built-in setting keys from their Rust module declarations, so FontLoader detail pages show actual config keys instead of translation labels.

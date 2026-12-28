@@ -194,3 +194,10 @@ test("ships TimezoneDB and StartupSplash detail routes with current settings", (
   }
   assert.equal(plugins.find(p => p.name === "StartupSplash")?.description, "Plays a fiery welcome startup");
 });
+
+test("FontLoader exposes its config keys rather than its translation labels", () => {
+  const font = settingsOf("FontLoader");
+  assert.ok(font);
+  assert.deepEqual(font.settings.map(s => s.key), ["selectedFont", "applyOnCodeBlocks", "monoFont"]);
+  assert.deepEqual(font.settings.map(s => s.default), ['""', "false", '""']);
+});

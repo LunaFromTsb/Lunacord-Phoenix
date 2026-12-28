@@ -4,6 +4,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+- Resolve Rust constant-backed setting keys for generated plugin pages, including FontLoader, without duplicating the defaults.
+
 - Sync Windows/shared updates through upstream `0bb4e93a67cbfa8ab5cd74b09254b96846a99923` for 1.6.4: FontLoader, user catalog sources and native catalog settings, opt-in translation of incoming chat messages, native menu/settings fixes and pending-update restart handling.
 - Keep the custom MessageLogger and original Midnight byte-for-byte unchanged. Midnight v2 stays the upstream Midnight slot; there were no upstream Midnight file changes in this snapshot. Preserve Luna branding, Withermind website names, StartupSplash defaults, existing badges/data paths and signing trust.
 - Include additive Host font methods and declarative message-box control permissions while retaining frozen WASM v1 compatibility. Windows packages only; no Android application is built.
