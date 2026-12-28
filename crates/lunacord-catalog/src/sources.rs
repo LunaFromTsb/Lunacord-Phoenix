@@ -20,7 +20,7 @@ pub const MAX_SOURCES: usize = 20;
 pub const MAX_NAME: usize = 64;
 const MAX_LINK: usize = 2048;
 /// Names that mean the official list (`--source official`), so no source can take them.
-const OFFICIAL_NAMES: &[&str] = &["official", "lunacord-phoenix"];
+const OFFICIAL_NAMES: &[&str] = &["official", "lunacord", "lunacord phoenix", "lunacord-phoenix"];
 
 /// Why a source could not be added, found or removed.
 #[derive(Clone, Debug, PartialEq, Eq)]

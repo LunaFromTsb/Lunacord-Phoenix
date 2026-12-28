@@ -492,6 +492,7 @@ fn a_list_names_itself_but_not_as_lunacords() {
     for bad in [
         "",
         "Lunacord Phoenix catalog",
+        "Lunacord-Phoenix catalog",
         "The OFFICIAL list",
         "https://x.example",
     ] {
