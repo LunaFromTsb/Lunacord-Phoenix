@@ -1314,15 +1314,21 @@ mod tests {
         assert_eq!(
             were,
             [
+                "fix_codeblock_gap",
                 "global_badges",
                 "message_logger",
                 "no_track",
+                "sticker_server_icons",
+                "valid_reply",
                 "startup_splash"
             ]
         );
         engine_commit(&engine, &Edit::AllOff).unwrap();
         assert!(running().is_empty(), "stopped live");
-        assert_eq!(Config::load(&path).unwrap().turned_off().count(), 4);
+        assert_eq!(
+            Config::load(&path).unwrap().turned_off().count(),
+            were.len()
+        );
         engine_commit(&engine, &Edit::BackOn).unwrap();
         assert_eq!(running(), were);
         assert_eq!(Config::load(&path).unwrap().turned_off().count(), 0);

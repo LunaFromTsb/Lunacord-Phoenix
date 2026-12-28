@@ -12,7 +12,7 @@
 //!    is the one listed. A build without a key, a missing or bad signature, a missing asset, a
 //!    missing sums file, a file that is not listed in it or any mismatch is refused.
 //! 2. **Apply** ([`Updater::ready`] then [`plan`], at the next start of the window or of
-//!    `lunacord run`): the downloaded file is hashed again, then handed to the OS's own installer
+//!    `lunacord run` while no Discord is open, [`apply_at_start`]): the downloaded file is hashed again, then handed to the OS's own installer
 //!    (Windows: the NSIS setup, silent; macOS: the `.app` is replaced from the `.dmg`; Linux: `dpkg`
 //!    or `rpm` through `pkexec`, from the window only, since `lunacord run` has nobody to ask for the
 //!    password).
@@ -295,7 +295,7 @@ impl Fetch for HttpFetch {
     }
 }
 
-/// The network for the check `lunacord launch` makes before the client starts: looking for a
+/// The network for the check `lunacord-phoenix launch` makes before the client starts: looking for a
 /// release (the list, `SHA256SUMS` and its signature) shares one short budget, so a slow or dead
 /// network cannot hold Discord's start; the installer itself is downloaded as by [`HttpFetch`] (it runs on a thread of its own).
 pub struct LaunchFetch {
@@ -947,7 +947,7 @@ impl<'a> Updater<'a> {
     }
 }
 
-/// Who applies the update: the installer window, `lunacord run` (autostart), or `lunacord launch`
+/// Who applies the update: the installer window, `lunacord run` (autostart), or `lunacord-phoenix launch`
 /// (the "Discord Phoenix (Lunacord Phoenix)" shortcut) before it starts the client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Who {
@@ -1106,7 +1106,7 @@ pub fn execute(
         match a {
             Action::Spawn { program, args } => {
                 // The setup must not inherit the "this is the copy without a window" mark of a
-                // `lunacord launch` that started it: what it starts has to decide for itself
+                // `lunacord-phoenix launch` that started it: what it starts has to decide for itself
                 // (`lunacord-cli`'s `detach`).
                 let mut setup = Command::new(program);
                 add_args(&mut setup, args);
@@ -1222,7 +1222,7 @@ pub fn now() -> u64 {
 /// [`CHECK_EVERY`]): a found download is installed if no Discord runs.
 pub const RECHECK_EVERY: u64 = CHECK_EVERY;
 
-/// Whether `lunacord launch` looks for a release before it starts the client (owner,
+/// Whether `lunacord-phoenix launch` looks for a release before it starts the client (owner,
 /// 2026-12-12): automatic updates on, no download waiting to be installed (that is done by
 /// [`apply_at_launch`] without a lookup; one that failed [`MAX_ATTEMPTS`] times is not waiting,
 /// and a newer release may be out), and the last check at least [`CHECK_EVERY`] ago or
@@ -1247,7 +1247,7 @@ pub const RELAUNCH_FILE: &str = "relaunch.json";
 /// A [`RELAUNCH_FILE`] older than this is not followed: that click is long forgotten.
 pub const RELAUNCH_MAX_AGE: u64 = 15 * 60;
 
-/// What [`save_relaunch`] keeps: the arguments of `lunacord launch` (after the program) and the
+/// What [`save_relaunch`] keeps: the arguments of `lunacord-phoenix launch` (after the program) and the
 /// environment that picked its client.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Relaunch {
@@ -1277,7 +1277,7 @@ pub fn take_relaunch(data_dir: &Path, now: u64) -> Option<Relaunch> {
     (now.saturating_sub(r.at) <= RELAUNCH_MAX_AGE).then_some(r)
 }
 
-/// Why `lunacord launch` does not install the downloaded update before it starts the client.
+/// Why `lunacord-phoenix launch` does not install the downloaded update before it starts the client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LaunchSkip {
     /// `[update] auto = false`.
@@ -1289,7 +1289,7 @@ pub enum LaunchSkip {
     ClientRunning,
 }
 
-/// Whether `lunacord launch` installs the update before it starts the client (owner,
+/// Whether `lunacord-phoenix launch` installs the update before it starts the client (owner,
 /// 2026-12-11): only with automatic updates on, a verified download, and no Discord running.
 pub fn apply_at_launch(auto: bool, ready: bool, client_running: bool) -> Result<(), LaunchSkip> {
     if !auto {
@@ -1301,6 +1301,13 @@ pub fn apply_at_launch(auto: bool, ready: bool, client_running: bool) -> Result<
     } else {
         Ok(())
     }
+}
+
+/// Whether the window or `lunacord run` installs a waiting update as it starts: not under a running
+/// Discord, whose proxy the setup would stop. Then it waits for the client to close
+/// ([`proxy_may_apply`]) or for the next start. `by_hand`: the user pressed "Update to X".
+pub fn apply_at_start(by_hand: bool, client_running: impl FnOnce() -> bool) -> bool {
+    by_hand || !client_running()
 }
 
 /// Whether a running `lunacord run` may install a download now: nobody uses it. `loaders` is the
@@ -2410,7 +2417,12 @@ mod tests {
             }
         );
         let r = plan(&Kind::Rpm, file, Who::Window, win, true).unwrap();
-        assert!(matches!(&r[0], Action::Run { args, .. } if args[0] == "rpm"));
+        let file_arg = file.display().to_string();
+        assert!(matches!(
+            &r[0],
+            Action::Run { args, .. }
+                if *args == ["rpm", "-U", "--replacepkgs", &file_arg]
+        ));
         assert_eq!(plan(&Kind::Deb, file, Who::Proxy, win, true), None);
         assert_eq!(plan(&Kind::Portable, file, Who::Window, win, true), None);
 
@@ -2481,6 +2493,13 @@ mod tests {
         assert!(warm < init.find("!insertmacro LunacordOneSetup").unwrap());
         assert!(warm < init.find("!insertmacro SetContext").unwrap());
         assert!(nsi.contains("Function .onInstFailed"));
+    }
+
+    #[test]
+    fn a_start_leaves_a_running_discord_alone_unless_asked_by_hand() {
+        assert!(apply_at_start(false, || false));
+        assert!(!apply_at_start(false, || true));
+        assert!(apply_at_start(true, || true));
     }
 
     #[test]

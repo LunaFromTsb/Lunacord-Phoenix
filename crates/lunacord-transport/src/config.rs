@@ -27,7 +27,15 @@ pub fn holding_plugins() -> bool {
 }
 
 /// Plugins that are on until the user switches them off. Everything else is off by default.
-pub const DEFAULT_ON: &[&str] = &["no_track", "global_badges", "startup_splash"];
+/// The last three only repair a mistake of Discord's own.
+pub const DEFAULT_ON: &[&str] = &[
+    "no_track",
+    "global_badges",
+    "startup_splash",
+    "sticker_server_icons",
+    "fix_codeblock_gap",
+    "valid_reply",
+];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -53,11 +61,14 @@ pub struct Config {
     /// ([`Config::set_enabled`]). While it holds any, no plugin is on by default.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub plugins_off: Vec<String>,
-    /// `[phoenix]`: how `lunacord launch --channel phoenix` runs Desktop Phoenix (2.2.8).
+    /// `[phoenix]`: how `lunacord-phoenix launch --channel phoenix` runs Desktop Phoenix (2.2.8).
     pub phoenix: Phoenix,
     /// `[bypass]`: reaching Discord on networks that block it (`docs/BYPASS.md`). Off by default.
     #[serde(skip_serializing_if = "is_default")]
     pub bypass: lunacord_bypass::Settings,
+    /// `[catalog]`: the user's own plugin sources (4.5.9).
+    #[serde(skip_serializing_if = "is_empty_catalog")]
+    pub catalog: Catalog,
     /// One table per plugin id; `enabled` is a key inside it, the rest are the plugin's own settings.
     pub plugins: BTreeMap<String, toml::Table>,
     /// Safe mode ([`hold_plugins`]): no plugin runs with this config. Never in the file.
@@ -66,6 +77,34 @@ pub struct Config {
     /// Anything else in the file is kept as it is when the config is saved.
     #[serde(flatten)]
     pub extra: toml::Table,
+}
+
+/// `[catalog]` in `config.toml`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Catalog {
+    /// Plugin lists the user added, next to the official one, which is not in this list and
+    /// cannot be removed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<CatalogSource>,
+    /// Keys a newer Lunacord Phoenix wrote are kept.
+    #[serde(flatten)]
+    pub extra: toml::Table,
+}
+
+/// One of `[catalog] sources`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CatalogSource {
+    /// The `https://` link to a list in the format of `catalog/plugins.json`.
+    pub link: String,
+    /// What the user calls it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+fn is_empty_catalog(c: &Catalog) -> bool {
+    *c == Catalog::default()
 }
 
 fn is_default(s: &lunacord_bypass::Settings) -> bool {
@@ -96,6 +135,7 @@ impl Default for Config {
             plugins_off: Vec::new(),
             phoenix: Phoenix::default(),
             bypass: Default::default(),
+            catalog: Catalog::default(),
             plugins,
             held: holding_plugins(),
             extra: toml::Table::new(),
@@ -151,9 +191,9 @@ pub struct Phoenix {
     /// `lunacord-phoenix launch --gate-only` and `--full` override it for one launch.
     pub gate_only: GateOnly,
     /// After two starts in a row that crashed or froze, start once with every plugin off
-    /// (`lunacord_loader::safe_mode`). On by default; `lunacord launch --safe` works either way.
+    /// (`lunacord_loader::safe_mode`). On by default; `lunacord-phoenix launch --safe` works either way.
     pub safe_mode: bool,
-    /// Which Phoenix build `lunacord launch --channel phoenix` starts (2.4.30): `None` (the
+    /// Which Phoenix build `lunacord-phoenix launch --channel phoenix` starts (2.4.30): `None` (the
     /// default) or `latest` follows `release` (2.4.31; `latest` downloads a newer build before
     /// starting), `installed` is the installed one, a version one of the builds kept beside it
     /// (`…\DiscordPhoenix\lunacord-builds\<version>`). `--build` overrides it for one launch. A
@@ -850,6 +890,11 @@ mod tests {
         // A config that leaves things out gets the defaults.
         let sparse: Config = toml::from_str("[plugins.unindent]\nenabled = true\n").unwrap();
         assert!(sparse.is_enabled("no_track") && sparse.is_enabled("unindent"));
+        // The repairs of Discord's own mistakes come on too, ValidUser (it asks for many profiles) not.
+        for id in ["sticker_server_icons", "fix_codeblock_gap", "valid_reply"] {
+            assert!(sparse.is_enabled(id), "{id}");
+        }
+        assert!(!sparse.is_enabled("valid_user"));
         assert_eq!(sparse.listen, Config::default().listen);
         // An explicit `enabled = false` beats the default.
         let off: Config = toml::from_str("[plugins.no_track]\nenabled = false\n").unwrap();
@@ -927,6 +972,33 @@ mod tests {
         c.turn_back_on().unwrap();
         assert!(!c.plugins.contains_key("my_wasm"));
         assert!(c.is_enabled("no_track"), "its own default again");
+    }
+
+    #[test]
+    fn plugin_sources_are_read_and_saved_and_a_config_without_them_is_unchanged() {
+        assert!(Config::default().catalog.sources.is_empty());
+        assert!(
+            !toml::to_string_pretty(&Config::default())
+                .unwrap()
+                .contains("catalog")
+        );
+        let c: Config = toml::from_str(
+            "[catalog]\nsources = [{ link = \"https://a.example/p.json\", name = \"A\" }, { link = \"https://b.example/p.json\" }]\nlater = 1\n",
+        )
+        .unwrap();
+        assert_eq!(c.catalog.sources.len(), 2);
+        assert_eq!(c.catalog.sources[0].name.as_deref(), Some("A"));
+        assert_eq!(c.catalog.sources[1].name, None);
+        let back: Config = toml::from_str(&toml::to_string_pretty(&c).unwrap()).unwrap();
+        assert_eq!(back.catalog, c.catalog);
+        // A Lunacord Phoenix without the key keeps the section as one it does not know.
+        #[derive(Deserialize, Serialize)]
+        struct Older {
+            #[serde(flatten)]
+            extra: toml::Table,
+        }
+        let older: Older = toml::from_str(&toml::to_string_pretty(&c).unwrap()).unwrap();
+        assert!(older.extra.contains_key("catalog"));
     }
 
     #[test]

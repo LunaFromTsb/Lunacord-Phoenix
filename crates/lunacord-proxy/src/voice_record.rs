@@ -8,7 +8,8 @@
 //! hears that its window did ([`Client`]'s drop), and the microphone looks for itself whether the
 //! plugin is on and the window's client is there ([`wanted`]).
 //!
-//! FixEmbeds asks its mirrors only about the channel on screen, which it learns here too ([`only`]).
+//! FixEmbeds asks its mirrors only about the channel on screen, which it learns here too ([`only`]),
+//! as Translate does before it translates a new message by itself.
 
 use crate::{Proxy, modal_relay::ModalRelay};
 use lunacord_core::{CloseReason, UiEvent};
@@ -67,6 +68,7 @@ impl Client {
     pub fn new(pid: Pid) -> Client {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         lunacord_plugins::fix_embeds::shown_channel_with(only);
+        lunacord_plugins::translate::shown_channel_with(only);
         Client {
             pid,
             connection: NEXT.fetch_add(1, Ordering::Relaxed),
@@ -107,7 +109,13 @@ fn was_in(windows: &ModalRelay, client: Pid) -> bool {
 
 /// A click in the chat bar of `client`, which then showed `channel`.
 pub(crate) fn clicked(client: Pid, channel: u64) {
+    lunacord_plugins::jump_to_top::set_shown_channel(clicked_in);
     channels().clicked(client, channel);
+}
+
+/// The channel on screen in the client whose click is handled now (JumpToTop's button).
+fn clicked_in() -> Option<u64> {
+    channels().of(ipc::served_client())
 }
 
 /// The channel on screen in the client whose click is handled now, else in the one the recording

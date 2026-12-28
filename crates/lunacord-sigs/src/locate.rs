@@ -168,6 +168,8 @@ pub mod spotify;
 pub mod staff;
 pub mod startup_splash;
 #[cfg(desktop_locators)]
+pub mod status_bubble;
+#[cfg(desktop_locators)]
 pub mod sticker;
 #[cfg(desktop_locators)]
 pub mod stream;

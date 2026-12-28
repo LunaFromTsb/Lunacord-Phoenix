@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+- Sync Windows/shared updates through upstream `0bb4e93a67cbfa8ab5cd74b09254b96846a99923` for 1.6.4: FontLoader, user catalog sources and native catalog settings, opt-in translation of incoming chat messages, native menu/settings fixes and pending-update restart handling.
+- Keep the custom MessageLogger and original Midnight byte-for-byte unchanged. Midnight v2 stays the upstream Midnight slot; there were no upstream Midnight file changes in this snapshot. Preserve Luna branding, Withermind website names, StartupSplash defaults, existing badges/data paths and signing trust.
+- Include additive Host font methods and declarative message-box control permissions while retaining frozen WASM v1 compatibility. Windows packages only; no Android application is built.
+
 - Use Withermind for the remaining website demo names and review-credit comments previously labeled Ren.
 
 - Sync the Windows/shared runtime and built-in plugins through upstream `48d1c8473a4f4a4a1e7ea022a6f1fd3db0ef7099` as 1.6.3: native role menus/crowns, Decor selection, PinDMs color swatches, group-DM ReadReceipts, translation restoration and theme-editor palette fixes.

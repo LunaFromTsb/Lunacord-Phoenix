@@ -1117,3 +1117,13 @@ Plugin author credits: `lunacord_plugins::author_credit` maps legacy project aut
 - `crates/lunacord-loader/src/hooks/modal/gallery.rs`: native tile gallery and avatar preview for Decor.
 - `crates/lunacord-plugins/src/iphone.rs`: shared legacy-client payload parsing used by ImageLink; no mobile app or phone-listener command is built in this sync.
 - `docs/releases/1.6.3-preserved.json`: source hashes for the custom logger, original Midnight, StartupSplash, command/installer branding, historical TimezoneDB implementation and badge list. Midnight v2 remains the upstream theme slot.
+
+## Windows sync 1.6.4
+
+- `crates/lunacord-core/src/fonts.rs` holds additive font-pack payloads; `Host` has default font methods and `Manifest::hide` declares message-box controls to hide. The frozen WASM WIT remains unchanged.
+- `crates/lunacord-transport/src/fonts.rs` validates and caches SFNT files under `<data>/plugins/font_loader/fonts/`, refuses redirects/symlinks and serializes font apply/clear. `crates/lunacord-loader/src/hooks/fonts_feed.rs` applies proxy font pushes only while FontLoader is enabled.
+- `crates/lunacord-plugins/src/font_loader.rs` provides Google Fonts search and exact-family apply; its optional Fonts settings page is registered in `ui/plugin_pages.rs` and the native sidebar.
+- `crates/lunacord-catalog/src/sources.rs` records user-added catalog sources; `ui/section/catalog.rs` and `ui/section/sources.rs` implement native catalog/source pages. The official endpoint stays in the Lunacord Phoenix repository.
+- `crates/lunacord-plugins/src/translate/incoming.rs` and its tests implement opt-in translation of new messages in selected chats, with consent, bounded queues and backoff.
+- `examples/hide-buttons-js/` is an importable JavaScript example using declarative `hide` permissions.
+- `docs/releases/1.6.4-preserved.json` records exact preserved source hashes for the custom logger, original Midnight, StartupSplash, logos, historical TimezoneDB and badge assignments. Midnight v2 remains the upstream slot.

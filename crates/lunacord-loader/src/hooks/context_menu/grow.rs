@@ -22,7 +22,7 @@ use crate::hooks::ProcessMemory;
 use crate::hooks::abi::Memory;
 use crate::ui::context_menu::{self as layout, ITEM_MAX};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 /// The client's `RawVec<MenuItem>::grow_one(vec)`, set once by `prepare`.
 pub(super) static GROW: AtomicUsize = AtomicUsize::new(0);
@@ -206,7 +206,26 @@ pub(super) fn insert_finished(state: &State, menu: &Menu, vec: usize) -> Result<
     {
         return Err(Skip::NoUserBuild);
     }
-    insert_at_anchor(state, menu, vec)
+    let short = menu.kind == lunacord_core::MenuKind::User
+        && vec_ids(menu, vec).is_some_and(|(_, ids)| {
+            !is_user_menu(ids.iter().cloned(), false) && is_user_menu(ids, true)
+        });
+    insert_at_anchor(state, menu, vec)?;
+    if short {
+        SHORT_MENU_OF.store(super::USER.load(Ordering::Relaxed), Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+/// The user whose menu, handed over by the user menu's own build, held `user-profile` and none of
+/// [`USER_MENU_IDS`] (your own menu in the member list: you cannot message yourself or add a note).
+/// 0: none yet.
+static SHORT_MENU_OF: AtomicU64 = AtomicU64::new(0);
+
+/// Whether the menu of `user` is known to have no more than its profile entry to tell it by
+/// (`short_of` is [`SHORT_MENU_OF`]).
+fn short_menu(user: u64, short_of: u64) -> bool {
+    user != 0 && user == short_of
 }
 
 /// The element ids only a DM row's menu holds (Stable 2.0.101989, #1136): its Vec is told by them
@@ -270,15 +289,15 @@ static DM_SAID: AtomicUsize = AtomicUsize::new(0);
 pub const USER_MENU_IDS: &[&str] = &["message-user", "note"];
 
 /// Whether `ids` (a finished Vec's element ids) are a user menu's: `user-profile` and one of
-/// [`USER_MENU_IDS`]. Your own voice row's menu has neither: while the menu built last is a voice
-/// row's (`voice`), its `user-profile` is enough.
-pub fn is_user_menu(ids: impl IntoIterator<Item = Option<String>>, voice: bool) -> bool {
+/// [`USER_MENU_IDS`]. Your own menu has neither: while the menu built last is known to be one
+/// (`short`: a voice row's, or a [`short_menu`]), its `user-profile` is enough.
+pub fn is_user_menu(ids: impl IntoIterator<Item = Option<String>>, short: bool) -> bool {
     let (mut profile, mut other) = (false, false);
     for id in ids.into_iter().flatten() {
         profile |= id == "user-profile";
         other |= USER_MENU_IDS.contains(&id.as_str());
     }
-    profile && (other || voice)
+    profile && (other || short)
 }
 
 /// The element ids of the records of the Vec at `vec` (`None` per record without one or not
@@ -324,7 +343,12 @@ fn insert_user(state: &State, index: usize, vec: usize) -> bool {
     let Some((len, ids)) = vec_ids(menu, vec) else {
         return false;
     };
-    if !is_user_menu(ids, super::voice_menu_open()) {
+    let short = super::voice_menu_open()
+        || short_menu(
+            super::USER.load(Ordering::Relaxed),
+            SHORT_MENU_OF.load(Ordering::Relaxed),
+        );
+    if !is_user_menu(ids, short) {
         return false;
     }
     super::USER_PENDING.store(false, Ordering::Relaxed);
@@ -1045,6 +1069,16 @@ mod tests {
         ));
         assert!(!is_user_menu(owned([Some("copy-link"), None]), true));
         assert!(!is_user_menu(Vec::<Option<String>>::new(), true));
+    }
+
+    #[test]
+    fn your_own_menu_in_the_member_list_is_told_once_its_build_showed_it() {
+        // Your own menu as the live log has it: no Message, no Add Note.
+        let own = || owned([None, Some("user-profile"), None, None, None]);
+        assert!(!is_user_menu(own(), short_menu(7, 0)), "not seen yet");
+        assert!(is_user_menu(own(), short_menu(7, 7)));
+        assert!(!is_user_menu(own(), short_menu(8, 7)), "someone else's");
+        assert!(!is_user_menu(own(), short_menu(0, 0)), "no user read");
     }
 
     /// A client `Vec` header over a buffer of the global allocator, as the stand-in grow frees it.

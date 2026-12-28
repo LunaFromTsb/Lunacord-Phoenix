@@ -499,22 +499,26 @@ pub unsafe fn draw_lunacord_page(
     let nodes = page.host.section(match which {
         LunacordPage::Main => SectionPage::Lunacord,
         LunacordPage::Plugins => SectionPage::Plugins,
+        LunacordPage::Catalog => SectionPage::Catalog,
         LunacordPage::Themes => SectionPage::Themes,
         LunacordPage::Backup => SectionPage::Backup,
         LunacordPage::Experiments => SectionPage::Experiments,
         LunacordPage::Sessions => SectionPage::Sessions,
         LunacordPage::Implicit => SectionPage::Implicit,
         LunacordPage::Quests => SectionPage::Quests,
+        LunacordPage::FontLoader => SectionPage::FontLoader,
     });
     let section = match which {
         LunacordPage::Main => SectionPage::Lunacord,
         LunacordPage::Plugins => SectionPage::Plugins,
+        LunacordPage::Catalog => SectionPage::Catalog,
         LunacordPage::Themes => SectionPage::Themes,
         LunacordPage::Backup => SectionPage::Backup,
         LunacordPage::Experiments => SectionPage::Experiments,
         LunacordPage::Sessions => SectionPage::Sessions,
         LunacordPage::Implicit => SectionPage::Implicit,
         LunacordPage::Quests => SectionPage::Quests,
+        LunacordPage::FontLoader => SectionPage::FontLoader,
     };
     let list_open = nodes.iter().any(|n| has_dropdown(n, true));
     let frame = page
