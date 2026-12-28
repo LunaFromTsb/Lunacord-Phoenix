@@ -302,3 +302,11 @@ Shared UI tests: the preserved archive/profile regression and native modal tests
 - Decor remains optional. Its own-user menu opens the preview/preset picker; sign-in authorizes the third-party Decor service with identify scope. Sign-out removes its saved token. Do not include plugin `kv.json` files in diagnostics.
 - Translate restores original text when turned off, handles supported snapshots/embeds inline and can return a card to inline display. ReadReceipts in group DMs remains an activity-based estimate, not proof a message was read.
 - Run the existing archive/profile/selection/pagination/media logger regression tests. Compare every hash in `docs/releases/1.6.3-preserved.json`; original Midnight and the custom logger must have zero source changes. Midnight v2 tracks upstream separately.
+
+## Windows sync 1.6.4 checks
+
+- Check the native Catalog and Fonts sidebar pages after restarting Discord. FontLoader is optional: search/apply contacts Google Fonts; cached READY restores do not download. Resetting it must restore the active theme's fonts.
+- A catalog source is a user-chosen HTTPS index. Review origin and permissions before install/update; an unavailable official catalog must not select another source silently. Existing custom package author aliases still display as Luna.
+- Translation of new messages is off by default and asks for consent before sending text to Google. Check the channel/DM menu on/off entries and the single-failure notification/backoff.
+- Check that restarting Discord from inside the client applies a verified waiting update; old inherited resume marks must expire. Keep the existing owner signing keys and data/shortcut identity.
+- Compare all source hashes in `docs/releases/1.6.4-preserved.json` and run the preserved logger/modal/archive regressions. No original Midnight or logger changes are authorized.

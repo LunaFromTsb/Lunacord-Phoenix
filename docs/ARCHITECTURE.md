@@ -367,3 +367,11 @@ MessageLogger appends lightweight message records through the transport host. A 
 ## 1.6.0 integration boundary
 
 The Windows/shared runtime follows upstream `6cf0c75d5da46993f1b02090e44b840ca0ab57e0`. Additive host/event interfaces support the new built-in plugins and card surfaces. The custom logger and archive retain their existing interfaces; adapters in menu gates and click actions use those interfaces rather than replacing the logger. Author-local message timestamps retain historical IANA-zone conversion, while the new user-menu interface reads a separate current-time clock. Optional connectivity support is off by default and never installs a service or driver during an update.
+
+## Additive desktop integrations in 1.6.4
+
+FontLoader uses the Host font defaults (`font_cache_has`, `apply_fonts`, `font_plugin_toggle`) and plain `FontUpdate` payloads. A validated cache and serialized FontSink in the transport serve both in-process and proxy/IPC modes. Clearing an override restores the active theme; FontLoader starts disabled. The frozen v1 WIT remains unchanged, so existing WASM components retain their contract.
+
+`Manifest::hide` declares named message-box controls through `HidePart`; unknown names are retained but have no effect. Native hosts apply declarations only while the declaring plugin is enabled. Imported packages display those capabilities before installation. Catalog sources keep their provenance and cannot silently replace an unreachable official entry with an unrequested source.
+
+Modal typed-field retention is opt-in (`keep_typed_on_redraw`) for the FontLoader search UI; other modals retain their previous replacement semantics. The custom MessageLogger backend/UI files and original Midnight are not changed by this sync.

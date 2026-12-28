@@ -1,9 +1,9 @@
-//! Lunacord Phoenix's section in Phoenix's settings sidebar (task 2.3.24): a "Lunacord Phoenix" heading with four
-//! entries, from the static pass on Phoenix `0.1.0.2208` (private recon note
+//! Lunacord Phoenix's section in Phoenix's settings sidebar (task 2.3.24): a "Lunacord Phoenix" heading with its
+//! pages, from the static pass on Phoenix `0.1.0.2208` (private recon note
 //! `settings-sidebar-2.3.24-2026-12-01.md`).
 //!
 //! The sidebar's render builds a list of items and hands it to one function. A detour on that
-//! function's entry sees the finished list, and adds to its end a divider, a heading and four page
+//! function's entry sees the finished list, and adds to its end a divider, a heading and the page
 //! rows, built by the client's own row builder and pushed by the client's own `Vec` push. The
 //! open page's row is not a plain item there: it comes boxed inside an item of its own, with its
 //! sub-pages, and is read through that box.
@@ -210,25 +210,30 @@ const MAX_ITEMS: usize = 512;
 pub enum LunacordPage {
     Main,
     Plugins,
+    /// The community catalog (4.5.10).
+    Catalog,
     Themes,
     Backup,
     Experiments,
     Sessions,
     Implicit,
     Quests,
+    FontLoader,
 }
 
 impl LunacordPage {
     /// In the sidebar's order.
-    pub const ALL: [LunacordPage; 8] = [
+    pub const ALL: [LunacordPage; 10] = [
         LunacordPage::Main,
         LunacordPage::Plugins,
+        LunacordPage::Catalog,
         LunacordPage::Themes,
         LunacordPage::Backup,
         LunacordPage::Experiments,
         LunacordPage::Sessions,
         LunacordPage::Implicit,
         LunacordPage::Quests,
+        LunacordPage::FontLoader,
     ];
 
     /// The plugin whose page this is: listed only while it is on.
@@ -238,6 +243,7 @@ impl LunacordPage {
             LunacordPage::Sessions => Some(crate::ui::plugin_pages::SESSIONS),
             LunacordPage::Implicit => Some(crate::ui::plugin_pages::IMPLICIT),
             LunacordPage::Quests => Some(crate::ui::plugin_pages::QUESTS),
+            LunacordPage::FontLoader => Some(crate::ui::plugin_pages::FONTS),
             _ => None,
         }
     }
@@ -247,12 +253,14 @@ impl LunacordPage {
         match self {
             LunacordPage::Main => "phoenix-sidebar-lunacord-phoenix",
             LunacordPage::Plugins => "phoenix-sidebar-plugins",
+            LunacordPage::Catalog => "phoenix-sidebar-catalog",
             LunacordPage::Themes => "phoenix-sidebar-themes",
             LunacordPage::Backup => "phoenix-sidebar-backup",
             LunacordPage::Experiments => "phoenix-sidebar-experiments",
             LunacordPage::Sessions => "phoenix-sidebar-sessions",
             LunacordPage::Implicit => "phoenix-sidebar-implicit",
             LunacordPage::Quests => "phoenix-sidebar-quests",
+            LunacordPage::FontLoader => "phoenix-sidebar-font-loader",
         }
     }
 
@@ -261,12 +269,14 @@ impl LunacordPage {
         match self {
             LunacordPage::Main => "lunacord-sidebar-main",
             LunacordPage::Plugins => "lunacord-sidebar-plugins",
+            LunacordPage::Catalog => "lunacord-sidebar-catalog",
             LunacordPage::Themes => "lunacord-sidebar-themes",
             LunacordPage::Backup => "lunacord-sidebar-backup",
             LunacordPage::Experiments => "lunacord-sidebar-experiments",
             LunacordPage::Sessions => "lunacord-sidebar-sessions",
             LunacordPage::Implicit => "lunacord-sidebar-implicit",
             LunacordPage::Quests => "lunacord-sidebar-quests",
+            LunacordPage::FontLoader => "lunacord-sidebar-font-loader",
         }
     }
 
@@ -279,16 +289,18 @@ impl LunacordPage {
         match self {
             LunacordPage::Main => &[CARRIER, 17],
             LunacordPage::Plugins => &[23, 21],
+            LunacordPage::Catalog => &[23, 21],
             LunacordPage::Themes => &[11],
             LunacordPage::Backup => &[2],
             LunacordPage::Experiments => &[CARRIER, 17],
             LunacordPage::Sessions => &[1],
             LunacordPage::Implicit => &[3],
             LunacordPage::Quests => &[11],
+            LunacordPage::FontLoader => &[11],
         }
     }
 
-    /// 1 to 8; 0 stands for no page of Lunacord Phoenix's.
+    /// 1 to 10; 0 stands for no page of Lunacord Phoenix's.
     const fn number(self) -> u8 {
         self as u8 + 1
     }
@@ -359,13 +371,13 @@ pub static SELECTION: Selection = Selection::new();
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Labels {
     pub heading: &'static str,
-    pub pages: [&'static str; 8],
+    pub pages: [&'static str; 10],
 }
 
 impl Labels {
     /// `ui` gives a key's text. `None` when a string cannot be kept ([`intern`] is full).
     pub fn new(ui: &dyn Fn(&str) -> String) -> Option<Labels> {
-        let mut pages = [""; 8];
+        let mut pages = [""; 10];
         for (slot, page) in pages.iter_mut().zip(LunacordPage::ALL) {
             *slot = intern(&ui(page.title_key()))?;
         }
@@ -420,7 +432,7 @@ pub struct Sidebar {
     functions: Functions,
     /// The address a client page row carries.
     row_vtable: usize,
-    wrappers: &'static [VTable; 9],
+    wrappers: &'static [VTable; 11],
     captures: CaptureLayout,
 }
 
@@ -814,13 +826,13 @@ fn calls<const PAGE: u8>() -> [usize; 3] {
 }
 
 /// Lunacord Phoenix's vtables, made once for the client's one: the client rows' first, then each page's
-/// at its number (1 to 8), so one more than there are pages.
+/// at its number (1 to 10), so one more than there are pages.
 fn wrappers(
     drop_in_place: usize,
     client: [usize; 3],
     size: usize,
-) -> Result<&'static [VTable; 9], SidebarError> {
-    static WRAPPERS: OnceLock<(usize, [usize; 3], usize, [VTable; 9])> = OnceLock::new();
+) -> Result<&'static [VTable; 11], SidebarError> {
+    static WRAPPERS: OnceLock<(usize, [usize; 3], usize, [VTable; 11])> = OnceLock::new();
     let (made_drop, made_for, made_size, tables) = WRAPPERS.get_or_init(|| {
         for (slot, call) in CLIENT_CALLS.iter().zip(client) {
             slot.store(call, Ordering::Release);
@@ -841,6 +853,8 @@ fn wrappers(
             table(calls::<6>()),
             table(calls::<7>()),
             table(calls::<8>()),
+            table(calls::<9>()),
+            table(calls::<10>()),
         ];
         (drop_in_place, client, size, tables)
     });

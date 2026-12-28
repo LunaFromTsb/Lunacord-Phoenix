@@ -8,6 +8,7 @@ pub mod archived;
 pub mod atomic;
 pub mod client_link;
 pub mod etf;
+pub mod fonts;
 pub mod message_facts;
 pub mod modal;
 pub mod plugin;
@@ -17,14 +18,16 @@ pub mod stall;
 mod val;
 pub mod verbose;
 
+pub use fonts::{FontFile, FontPack, FontUpdate};
+
 pub use modal::{
     ButtonTone, CloseReason, MAX_IMAGE_SIDE, MAX_ROWS, Modal, ModalButton, ModalError, ModalItem,
     ModalTile,
 };
 pub use plugin::{
-    ChainHost, Event, EventKind, FilePart, FrameScript, Host, HostResponse, LOCAL_DELETE_EVENT,
-    Layer, Manifest, MenuEntry, MenuKind, MenuWhen, MessageCommand, Plugin, SettingKind,
-    SettingSpec, TIMER_EVENT, UiEvent, Verdict,
+    ChainHost, Event, EventKind, FilePart, FrameScript, HidePart, Host, HostResponse,
+    LOCAL_DELETE_EVENT, Layer, Manifest, MenuEntry, MenuKind, MenuWhen, MessageCommand, Plugin,
+    SettingKind, SettingSpec, TIMER_EVENT, UiEvent, Verdict,
 };
 pub use val::Val;
 

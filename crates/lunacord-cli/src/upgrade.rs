@@ -75,6 +75,12 @@ pub fn at_run_start(paths: &Paths, l10n: &Localizer) -> bool {
     }
     let ready = if waited { Ok(None) } else { u.ready() };
     match ready {
+        Ok(Some((p, _))) if !update::apply_at_start(false, update::discord_running) => {
+            tracing::info!(
+                "Lunacord Phoenix {} waits: Discord is running; it installs once Discord is closed",
+                p.version
+            );
+        }
         Ok(Some((p, file))) => {
             let actions = update::plan(
                 &u.kind,
@@ -196,6 +202,18 @@ fn apply_while_idle(paths: &Paths, u: &Updater<'_>) {
     }
 }
 
+/// How long a mark of [`resume_launch`] holds, in seconds: that launch reads it within moments.
+const RESUMED_FOR: u64 = 120;
+
+/// Whether this launch is the one an update has just started again, by its mark
+/// ([`ENV_RESUMED`], when that was). The client inherits the mark, and so does every restart from
+/// inside it, for days: an old one (or the `1` of builds up to 1.6.13) must not keep the next
+/// update out.
+fn just_resumed(mark: Option<&str>, now: u64) -> bool {
+    mark.and_then(|m| m.parse::<u64>().ok())
+        .is_some_and(|at| now.abs_diff(at) <= RESUMED_FOR)
+}
+
 /// Start of `lunacord-phoenix launch` (the "Discord Phoenix (Lunacord Phoenix)" shortcut): a downloaded, verified
 /// update is installed first when no Discord runs ([`update::apply_at_launch`]); the setup then
 /// starts this launch again through the new build (`/LAUNCHCLIENT`, [`resume_launch`]). `env` is
@@ -205,7 +223,7 @@ pub fn at_launch_start(paths: &Paths, l10n: &Localizer, env: Vec<(String, String
     let fetch = HttpFetch;
     let u = updater(paths, &fetch);
     say_applied(&u, l10n);
-    if std::env::var_os(ENV_RESUMED).is_some() {
+    if just_resumed(std::env::var(ENV_RESUMED).ok().as_deref(), update::now()) {
         return false;
     }
     if u.being_applied() {
@@ -350,7 +368,7 @@ fn leave_to_running_setup(
     update::take_relaunch(&paths.data, update::now()).is_none()
 }
 
-/// The client of `lunacord launch` is starting: closes the update splash, if one is up
+/// The client of `lunacord-phoenix launch` is starting: closes the update splash, if one is up
 /// ([`update_splash::finish`] does nothing otherwise).
 pub fn splash_done(paths: &Paths) {
     update_splash::finish(&paths.data, update::now(), &update_splash::Outcome::Started);
@@ -406,7 +424,9 @@ pub fn resume_launch(paths: &Paths, l10n: &Localizer) -> Result<()> {
     };
     let exe = std::env::current_exe()?;
     let mut cmd = std::process::Command::new(exe);
-    cmd.args(&r.args).envs(r.env).env(ENV_RESUMED, "1");
+    cmd.args(&r.args)
+        .envs(r.env)
+        .env(ENV_RESUMED, update::now().to_string());
     lunacord_proxy::process::hide_console(&mut cmd);
     cmd.spawn()?;
     Ok(())
@@ -485,4 +505,21 @@ pub fn stop(l10n: &Localizer) -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_launch_an_update_started_skips_the_next_update() {
+        assert!(just_resumed(Some("1000"), 1000));
+        assert!(just_resumed(Some("1000"), 1000 + RESUMED_FOR));
+        // Inherited by a restart from inside the client, hours later.
+        assert!(!just_resumed(Some("1000"), 1001 + RESUMED_FOR));
+        // The mark of builds up to 1.6.13, still in a running client.
+        assert!(!just_resumed(Some("1"), 1_798_470_000));
+        assert!(!just_resumed(Some("x"), 1000));
+        assert!(!just_resumed(None, 1000));
+    }
 }

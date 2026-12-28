@@ -231,6 +231,8 @@ pub mod fake_pictures;
 /// An open server folder in a column of its own beside the server list (BetterFolders).
 #[cfg(all(native_hooks, target_arch = "x86_64"))]
 pub mod folder_column;
+/// FontLoader's active cached font packs pushed by the proxy.
+pub mod fonts_feed;
 /// FormattingBar: a code block button in the client's bar over selected text.
 pub mod format_bar;
 pub mod gateway;
@@ -337,6 +339,9 @@ pub mod pending_redraw;
 #[cfg(feature = "dll")]
 pub mod picture_feed;
 pub mod plain_folder_icon;
+/// The parts of Discord's window that plugins hide, by element rules of Lunacord Phoenix's own.
+#[cfg(all(native_hooks, feature = "dll"))]
+pub mod plugin_parts;
 pub mod portable;
 /// Programs of the PC that a portable client starts (the browser) get the PC's own folders.
 #[cfg(windows)]
@@ -346,7 +351,7 @@ pub mod profile;
 pub mod profile_probe;
 /// QuickSwitcherFilter (P.108): people who are no friends go last in the quick switcher's list.
 pub mod quick_switcher;
-/// Phoenix's own restart (Ctrl+R) goes through `lunacord launch`, so it keeps Lunacord Phoenix.
+/// Phoenix's own restart (Ctrl+R) goes through `lunacord-phoenix launch`, so it keeps Lunacord Phoenix.
 #[cfg(windows)]
 pub mod restart;
 /// PermissionsViewer's button beside the client's own role pills, on the roles section's builder

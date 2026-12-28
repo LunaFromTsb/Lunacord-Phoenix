@@ -18,6 +18,8 @@
 //! | `ui.event` | loader → proxy | `name`, `payload` (any JSON); `menu_action`: see [`menu_action`] |
 //! | `menu.get` | loader → proxy | `id` |
 //! | `menu.items` | proxy → loader | `id`, `items` ([`MenuItem`]: `plugin`, `entry`, `label`) |
+//! | `parts.get` | loader → proxy | `id` |
+//! | `parts.hidden` | proxy → loader | `id`, `parts` (names of the parts the plugins hide) |
 //! | `plugins.get` | loader → proxy | `id` |
 //! | `modal.poll` | loader → proxy | `id`; the proxy answers when it has something, or after a while |
 //! | `avatars.sub` | loader → proxy | subscribe to the avatar hashes of users mentioned in channel history |
@@ -54,6 +56,8 @@
 //! | `mic.push` | proxy → loader | `id`, `until?`, `gain?`, `samples?`, `more?` (SoundboardToVoice: play a sound, or without `gain` ask about the microphone) |
 //! | `mic.done` | loader → proxy | `id`, `mic` ([`WireMic`]), `full?` (the answer, on its own connection) |
 //! | `voice.outcome` | loader → proxy | `works` (whether the voice server answered, for the bypass ladder) |
+//! | `fonts.sub` | loader → proxy | subscribe to FontLoader's active cached font packs; the proxy keeps this connection and pushes `fonts.push` lines on it |
+//! | `fonts.push` | proxy → loader | `generation`, `main?`, `mono?` ([`WireFontPack`]: family, slug, files; no font bytes) |
 //!
 //! A line longer than [`MAX_LINE`] bytes, invalid JSON, an unknown `type` or another `v` is an
 //! error, and the receiver drops the connection.
@@ -118,6 +122,13 @@ pub enum Msg {
     /// The proxy's answer to `menu.get`: the entries of the plugins that run now.
     #[serde(rename = "menu.items")]
     MenuItems { id: u64, items: Vec<MenuItem> },
+    /// Ask which parts of Discord's window the plugins hide.
+    #[serde(rename = "parts.get")]
+    PartsGet { id: u64 },
+    /// The proxy's answer to `parts.get`: the names of `lunacord_core::HidePart`, those of every
+    /// plugin that runs now.
+    #[serde(rename = "parts.hidden")]
+    PartsHidden { id: u64, parts: Vec<String> },
     /// Wait for the next window a plugin of the proxy opens or closes: on the proxy transport
     /// the plugins run in the proxy, and only the loader can draw.
     #[serde(rename = "modal.poll")]
@@ -564,6 +575,27 @@ pub enum Msg {
     /// ended. The same again is a keep-alive.
     #[serde(rename = "replay.push")]
     ReplayPush { state: WireReplay, seconds: u32 },
+    /// Subscribe to FontLoader's active cached font packs; the proxy pushes `fonts.push` lines on
+    /// this connection until it closes.
+    #[serde(rename = "fonts.sub")]
+    FontsSub,
+    /// Active FontLoader slots pushed on `fonts.sub`; omitted slots reset to the theme font.
+    #[serde(rename = "fonts.push")]
+    FontsPush {
+        generation: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        main: Option<WireFontPack>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mono: Option<WireFontPack>,
+    },
+}
+
+/// Cached font pack metadata sent on `fonts.push` without raw font bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireFontPack {
+    pub family: String,
+    pub slug: String,
+    pub files: Vec<String>,
 }
 
 /// What VoiceTimeMachine does for a client.
@@ -2077,6 +2109,49 @@ mod tests {
     }
 
     #[test]
+    fn fonts_sub_and_push_round_trip_without_font_bytes() {
+        let both = super::Msg::FontsPush {
+            generation: 3,
+            main: Some(super::WireFontPack {
+                family: "Inter".into(),
+                slug: "inter-reg-v1".into(),
+                files: vec!["Inter-400.ttf".into(), "Inter-700.ttf".into()],
+            }),
+            mono: Some(super::WireFontPack {
+                family: "JetBrains Mono".into(),
+                slug: "jetbrains-mono-v1".into(),
+                files: vec!["JetBrainsMono-400.ttf".into()],
+            }),
+        };
+        let cleared = super::Msg::FontsPush {
+            generation: 4,
+            main: None,
+            mono: None,
+        };
+        for msg in [super::Msg::FontsSub, both, cleared] {
+            let wire = super::encode_line(&msg).unwrap();
+            let text = String::from_utf8(wire.clone()).unwrap();
+            assert!(
+                !text.contains("\"bytes\""),
+                "unexpected bytes field: {text}"
+            );
+            assert_eq!(super::decode_line(&wire).unwrap(), msg);
+        }
+        let cleared_wire = String::from_utf8(
+            super::encode_line(&super::Msg::FontsPush {
+                generation: 4,
+                main: None,
+                mono: None,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(!cleared_wire.contains("\"main\""), "{cleared_wire}");
+        assert!(!cleared_wire.contains("\"mono\""), "{cleared_wire}");
+        assert!(cleared_wire.contains("\"fonts.push\""), "{cleared_wire}");
+    }
+
+    #[test]
     fn a_message_click_and_its_commands_cross_the_pipe() {
         use lunacord_core::MessageCommand;
         let ask = super::Msg::MessageClick {
@@ -2427,6 +2502,11 @@ mod tests {
                 payload: json!({"tab": 3, "list": [1, 2]}),
             },
             menu_action("view_raw", "view_raw", &message_click(11, 50)),
+            Msg::PartsGet { id: 5 },
+            Msg::PartsHidden {
+                id: 5,
+                parts: vec!["gift".into()],
+            },
             Msg::MenuGet { id: 7 },
             Msg::MenuItems {
                 id: 7,

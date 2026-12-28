@@ -2892,7 +2892,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lunacord-bypass"
-version = "1.6.3"
+version = "1.6.4"
 dependencies = [
  "serde",
  "serde_json",
@@ -2901,7 +2901,7 @@ dependencies = [
 
 [[package]]
 name = "lunacord-catalog"
-version = "1.6.3"
+version = "1.6.4"
 dependencies = [
  "anyhow",
  "lunacord-core",
@@ -2920,7 +2920,7 @@ dependencies = [
 
 [[package]]
 name = "lunacord-cli"
-version = "1.6.3"
+version = "1.6.4"
 dependencies = [
  "anyhow",
  "clap",
@@ -2955,7 +2955,7 @@ dependencies = [
 
 [[package]]
 name = "lunacord-core"
-version = "1.6.3"
+version = "1.6.4"
 dependencies = [
  "anyhow",
  "flate2",
@@ -2965,7 +2965,7 @@ dependencies = [
 
 [[package]]
 name = "lunacord-flow"
-version = "1.6.3"
+version = "1.6.4"
 dependencies = [
  "base64 0.23.1",
  "blake2",
@@ -2977,7 +2977,7 @@ dependencies = [
 
 [[package]]
 name = "lunacord-i18n"
-version = "1.6.3"
+version = "1.6.4"
 dependencies = [
  "fluent-bundle",
  "sys-locale",
@@ -2987,7 +2987,7 @@ dependencies = [
 
 [[package]]
 name = "lunacord-installer"
-version = "1.6.3"
+version = "1.6.4"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -3019,7 +3019,7 @@ dependencies = [
 
 [[package]]
 name = "lunacord-installer-gui"
-version = "1.6.3"
+version = "1.6.4"
 dependencies = [
  "anyhow",
  "dirs",
@@ -3048,7 +3048,7 @@ dependencies = [
 
 [[package]]
 name = "lunacord-loader"
-version = "1.6.3"
+version = "1.6.4"
 dependencies = [
  "base64 0.22.1",
  "blake2",
@@ -3073,15 +3073,15 @@ dependencies = [
  "tempfile",
  "toml",
  "ureq 3.6.0",
- "windows 0.61.3",
- "windows-numerics 0.2.0",
+ "windows 0.62.2",
+ "windows-numerics 0.3.1",
  "windows-sys 0.101.0",
  "zip",
 ]
 
 [[package]]
 name = "lunacord-plugin-runtime"
-version = "1.6.3"
+version = "1.6.4"
 dependencies = [
  "lunacord-core",
  "lunacord-i18n",
@@ -3098,7 +3098,7 @@ dependencies = [
 
 [[package]]
 name = "lunacord-plugin-sdk"
-version = "1.6.3"
+version = "1.6.4"
 dependencies = [
  "lunacord-plugin-sdk-macros",
  "wit-bindgen 0.64.1",
@@ -3106,11 +3106,11 @@ dependencies = [
 
 [[package]]
 name = "lunacord-plugin-sdk-macros"
-version = "1.6.3"
+version = "1.6.4"
 
 [[package]]
 name = "lunacord-plugins"
-version = "1.6.3"
+version = "1.6.4"
 dependencies = [
  "image",
  "jiff",
@@ -3122,13 +3122,13 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "symphonia",
+ "symphonia 0.6.1",
  "time",
 ]
 
 [[package]]
 name = "lunacord-proxy"
-version = "1.6.3"
+version = "1.6.4"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3160,14 +3160,14 @@ dependencies = [
  "toml",
  "tracing",
  "webpki-roots 1.0.12",
- "windows 0.61.3",
+ "windows 0.62.2",
  "windows-sys 0.101.0",
  "zstd",
 ]
 
 [[package]]
 name = "lunacord-sigs"
-version = "1.6.3"
+version = "1.6.4"
 dependencies = [
  "iced-x86",
  "memchr",
@@ -3177,7 +3177,7 @@ dependencies = [
 
 [[package]]
 name = "lunacord-transport"
-version = "1.6.3"
+version = "1.6.4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3489,6 +3489,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367"
 dependencies = [
  "num-integer",
+ "num-traits",
+]
+
+[[package]]
+name = "num-complex"
+version = "0.4.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "73f88a1307638156682bada9d7604135552957b7818057dcef22705b4d509495"
+dependencies = [
  "num-traits",
 ]
 
@@ -4422,6 +4431,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "regex-lite"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cab834c73d247e67f4fae452806d17d3c7501756d98c8808d7c9c7aa7d18f973"
+
+[[package]]
 name = "regex-syntax"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4508,7 +4523,7 @@ dependencies = [
  "cpal",
  "dasp_sample",
  "num-rational",
- "symphonia",
+ "symphonia 0.5.5",
  "thiserror 2.0.21",
 ]
 
@@ -4981,25 +4996,37 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5773a4c030a19d9bfaa090f49746ff35c75dfddfa700df7a5939d5e076a57039"
 dependencies = [
  "lazy_static",
+ "symphonia-codec-pcm 0.5.5",
+ "symphonia-core 0.5.5",
+ "symphonia-format-riff 0.5.5",
+ "symphonia-metadata 0.5.5",
+]
+
+[[package]]
+name = "symphonia"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7edef6a96b696d4e0cab5ee9ebb7ca155ed95f30a6b45bbb8b97d2727f02424"
+dependencies = [
+ "lazy_static",
  "symphonia-bundle-mp3",
- "symphonia-codec-pcm",
+ "symphonia-codec-pcm 0.6.1",
  "symphonia-codec-vorbis",
- "symphonia-core",
+ "symphonia-core 0.6.1",
  "symphonia-format-ogg",
- "symphonia-format-riff",
- "symphonia-metadata",
+ "symphonia-format-riff 0.6.1",
+ "symphonia-metadata 0.6.1",
 ]
 
 [[package]]
 name = "symphonia-bundle-mp3"
-version = "0.5.5"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4872dd6bb56bf5eac799e3e957aa1981086c3e613b27e0ac23b176054f7c57ed"
+checksum = "98ea5ffc8716bff677dfb3b01b420c7b758de901a72b8c330bf2040ab74b4add"
 dependencies = [
  "lazy_static",
  "log",
- "symphonia-core",
- "symphonia-metadata",
+ "symphonia-core 0.6.1",
 ]
 
 [[package]]
@@ -5009,18 +5036,39 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e89d716c01541ad3ebe7c91ce4c8d38a7cf266a3f7b2f090b108fb0cb031d95"
 dependencies = [
  "log",
- "symphonia-core",
+ "symphonia-core 0.5.5",
+]
+
+[[package]]
+name = "symphonia-codec-pcm"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e04ba75686acbe43542fdd374571195f0530c0b7785ca25cc6840e9c6c4b6eea"
+dependencies = [
+ "log",
+ "symphonia-core 0.6.1",
 ]
 
 [[package]]
 name = "symphonia-codec-vorbis"
-version = "0.5.5"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f025837c309cd69ffef572750b4a2257b59552c5399a5e49707cc5b1b85d1c73"
+checksum = "73d90b4fcf796137cc683c538282804ff9629f8ad9dbfd881fcbba331ac4e986"
 dependencies = [
  "log",
- "symphonia-core",
- "symphonia-utils-xiph",
+ "symphonia-common",
+ "symphonia-core 0.6.1",
+]
+
+[[package]]
+name = "symphonia-common"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2acc3fcc18ec9b8cdd48614e259c4cf0d27b71d41e5d9b120b42c5adab12d7c4"
+dependencies = [
+ "log",
+ "symphonia-core 0.6.1",
+ "symphonia-metadata 0.6.1",
 ]
 
 [[package]]
@@ -5037,15 +5085,29 @@ dependencies = [
 ]
 
 [[package]]
-name = "symphonia-format-ogg"
-version = "0.5.5"
+name = "symphonia-core"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b4955c67c1ed3aa8ae8428d04ca8397fbef6a19b2b051e73b5da8b1435639cb"
+checksum = "01c412864d599d4750d0c3d684d7e093ec05e5309681ef5252cc1096a437f6e0"
+dependencies = [
+ "bitflags 2.13.2",
+ "bytemuck",
+ "lazy_static",
+ "log",
+ "num-complex",
+ "smallvec",
+]
+
+[[package]]
+name = "symphonia-format-ogg"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b5495e7f7e3c7035328d82b6d6e377eef289bb0c4105bdeb557fc93a833f994"
 dependencies = [
  "log",
- "symphonia-core",
- "symphonia-metadata",
- "symphonia-utils-xiph",
+ "symphonia-common",
+ "symphonia-core 0.6.1",
+ "symphonia-metadata 0.6.1",
 ]
 
 [[package]]
@@ -5056,8 +5118,20 @@ checksum = "c2d7c3df0e7d94efb68401d81906eae73c02b40d5ec1a141962c592d0f11a96f"
 dependencies = [
  "extended",
  "log",
- "symphonia-core",
- "symphonia-metadata",
+ "symphonia-core 0.5.5",
+ "symphonia-metadata 0.5.5",
+]
+
+[[package]]
+name = "symphonia-format-riff"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ff70929083a8c1a5f6cd7c904b6071c7914ad04739b510c2f7239dfc9b7dabe"
+dependencies = [
+ "extended",
+ "log",
+ "symphonia-core 0.6.1",
+ "symphonia-metadata 0.6.1",
 ]
 
 [[package]]
@@ -5069,17 +5143,20 @@ dependencies = [
  "encoding_rs",
  "lazy_static",
  "log",
- "symphonia-core",
+ "symphonia-core 0.5.5",
 ]
 
 [[package]]
-name = "symphonia-utils-xiph"
-version = "0.5.5"
+name = "symphonia-metadata"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee27c85ab799a338446b68eec77abf42e1a6f1bb490656e121c6e27bfbab9f16"
+checksum = "83713a97705d77bdef7cdbc0768fd6e5a54e4cd7e48d60a806ae85639e2c87c6"
 dependencies = [
- "symphonia-core",
- "symphonia-metadata",
+ "lazy_static",
+ "log",
+ "regex-lite",
+ "smallvec",
+ "symphonia-core 0.6.1",
 ]
 
 [[package]]

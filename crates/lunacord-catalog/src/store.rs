@@ -90,6 +90,25 @@ pub struct Asks {
     pub rights: Vec<String>,
     #[serde(default)]
     pub fetch: Vec<String>,
+    /// Parts of Discord it hides while it is on.
+    #[serde(default)]
+    pub hide: Vec<String>,
+}
+
+/// What an update brings that the user has not said yes to.
+#[derive(Clone, Debug, Default)]
+pub struct NewInUpdate {
+    /// Events, rights and hosts the installed version did not ask for.
+    pub asks: Asks,
+    /// The installed version had been read by the team, this one has not.
+    pub unchecked: bool,
+}
+
+impl NewInUpdate {
+    /// Nothing new: the update needs no further question.
+    pub fn is_empty(&self) -> bool {
+        self.asks.is_empty() && !self.unchecked
+    }
 }
 
 /// A checked package waiting in `plugins-staging/` for the user's yes.
@@ -103,6 +122,15 @@ pub struct Candidate {
     pub replaces: Option<String>,
     /// Set when it came from the catalog: [`Store::commit`] records it so updates are offered.
     pub from_catalog: Option<crate::index::Mark>,
+}
+
+impl Asks {
+    pub fn is_empty(&self) -> bool {
+        self.events.is_empty()
+            && self.rights.is_empty()
+            && self.fetch.is_empty()
+            && self.hide.is_empty()
+    }
 }
 
 impl Candidate {
@@ -127,8 +155,10 @@ pub enum Msg {
     Staged(Result<Box<Candidate>, Error>),
     Installed(Result<String, Error>),
     Removed(Result<String, Error>),
-    /// The catalog index was fetched.
-    Index(Result<Box<crate::index::Index>, Error>),
+    /// The lists of the catalog were fetched: the official one first.
+    Lists(Vec<crate::sources::Loaded>),
+    /// "Update all" is through.
+    Updated(Vec<crate::sources::Applied>),
 }
 
 /// Checks that the plugin code really loads; the window passes the WASM runtime's check, tests a
@@ -197,6 +227,37 @@ impl Store {
             .collect();
         out.sort_by(|a, b| a.id.cmp(&b.id));
         out
+    }
+
+    /// The installed package `id`: `None` when there is none, `Some(None)` when it did not come
+    /// from a list (a file or a link), else its mark.
+    pub fn installed_from(&self, id: &str) -> Option<Option<crate::index::Mark>> {
+        self.list()
+            .into_iter()
+            .find(|p| p.id == id)
+            .map(|p| crate::index::Mark::read(&p.dir))
+    }
+
+    /// What is new in `c` against the installed package it replaces. The asks are read from
+    /// that package's own manifest (not from what a list says about it): all of them are new
+    /// when it cannot be read. Nothing, when `c` replaces nothing.
+    pub fn new_in_update(&self, c: &Candidate) -> NewInUpdate {
+        if c.replaces.is_none() {
+            return NewInUpdate::default();
+        }
+        let old: Asks = package::manifest_text(&self.root.join(c.id()))
+            .ok()
+            .filter(|text| PackageManifest::parse(text).is_ok())
+            .and_then(|text| toml::from_str(&text).ok())
+            .unwrap_or_default();
+        let was_checked = self
+            .installed_from(c.id())
+            .flatten()
+            .is_some_and(|m| m.checked);
+        NewInUpdate {
+            asks: crate::asks::added(&old, &c.asks),
+            unchecked: was_checked && !c.from_catalog.as_ref().is_some_and(|m| m.checked),
+        }
     }
 
     fn fresh_staging(&self) -> Result<PathBuf, Error> {
@@ -650,6 +711,38 @@ fetch = ["api.example.com"]
             w.write_all(body).unwrap();
         }
         w.finish().unwrap().into_inner()
+    }
+
+    /// The package says it in `plugin.toml` or in its `.js` header; an update asks again only
+    /// for more.
+    #[test]
+    fn what_a_package_hides_is_asked_and_more_of_it_is_new() {
+        let t = tempfile::tempdir().unwrap();
+        let s = store(t.path());
+        let js = |hide: &str| format!("/** @name Quiet {hide} */\nexport default {{}}");
+        let stage = |source: String| {
+            s.stage_download("https://example.com/q.js", source.as_bytes(), &ok)
+                .unwrap()
+        };
+        let first = stage(js("@hide gift"));
+        assert_eq!(first.asks.hide, ["gift"]);
+        assert!(s.new_in_update(&first).is_empty());
+        s.commit(&first).unwrap();
+
+        let same = stage(js("@hide gift"));
+        assert!(s.new_in_update(&same).is_empty());
+        let more = stage(js("@hide gift, apps"));
+        assert_eq!(s.new_in_update(&more).asks.hide, ["apps"]);
+        s.discard(&more);
+
+        // From a version that hid nothing.
+        s.commit(&stage(js(""))).unwrap();
+        assert_eq!(s.new_in_update(&stage(js("@hide gif"))).asks.hide, ["gif"]);
+
+        let toml = format!("{TOML}hide = [\"stickers\", \"wardrobe\"]\n");
+        let z = zip_of(&[("plugin.toml", toml.as_bytes()), ("plugin.wasm", b"x")]);
+        let c = s.stage_zip(&z, &ok).unwrap();
+        assert_eq!(c.asks.hide, ["stickers", "wardrobe"]);
     }
 
     #[test]

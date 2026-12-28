@@ -211,7 +211,7 @@ struct Report {
 fn run() {
     let log = Logger::from_env();
     log.begin_session();
-    // Portable mode (`lunacord_core::portable`): `lunacord launch` gave this client its folders.
+    // Portable mode (`lunacord_core::portable`): `lunacord-phoenix launch` gave this client its folders.
     if let Some(root) = std::env::var_os(lunacord_core::portable::ENV_ROOT) {
         log.log(&format!(
             "portable: root {}",
@@ -239,7 +239,7 @@ fn run() {
     crate::ui_check::start();
     if crate::choice::gate_only_from_env() {
         // Gate-only (2.4.30): the access gate, the message alerts it leaves held (#1096) and
-        // Phoenix's own restart through `lunacord launch` (so the next start is gate-only too);
+        // Phoenix's own restart through `lunacord-phoenix launch` (so the next start is gate-only too);
         // no other hook, no plugins, no transport.
         log.log(&format!(
             "lunacord-loader {} gate-only: only the access gate and the message alerts are hooked",
@@ -569,6 +569,7 @@ fn analyze(log: &Logger) -> Option<Report> {
         let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
         crate::hooks::element_ids::start(log, base, image_len() as usize, v.file_version.clone());
         crate::hooks::element_rules::start(log, base, image_len() as usize);
+        crate::hooks::plugin_parts::start(log);
         crate::hooks::icon_pack::start(log, base);
         #[cfg(target_arch = "x86_64")]
         {
@@ -632,8 +633,8 @@ fn configure_access_gate(log: &Logger) {
     }
 }
 
-/// Phoenix's own restart (Ctrl+R) through `lunacord launch` (`hooks::restart`), so the new process
-/// gets the loader again. Only in a client a `lunacord launch` started and said where it is. In
+/// Phoenix's own restart (Ctrl+R) through `lunacord-phoenix launch` (`hooks::restart`), so the new process
+/// gets the loader again. Only in a client a `lunacord-phoenix launch` started and said where it is. In
 /// portable mode the same detour gives the PC's programs their own folders back
 /// (`hooks::portable_env`).
 #[cfg(target_arch = "x86_64")]
@@ -721,7 +722,7 @@ fn start_oneko(log: &Logger) {
     }
 }
 
-/// Whether `lunacord launch` chose the in-process transport: no proxy runs then.
+/// Whether `lunacord-phoenix launch` chose the in-process transport: no proxy runs then.
 fn launched_in_process() -> bool {
     crate::choice::Launched::from_env().is_some_and(|l| l.mode == crate::choice::Mode::InProcess)
 }
@@ -1713,6 +1714,14 @@ fn install_settings_page(
             }),
             Err(e) => {
                 log.log(&format!("settings page: no text fields ({e})"));
+                builders
+            }
+        };
+        // The client's bin beside a plugin source; without its icons, a glyph.
+        let builders = match crate::worker::located_icons(base) {
+            Ok(icons) => builders.with_icons(icons),
+            Err(e) => {
+                log.log(&format!("settings page: no icons, glyphs only ({e})"));
                 builders
             }
         };
@@ -4493,7 +4502,7 @@ fn install_volume_booster(
         let targets = groups.map(|(name, sites)| {
             let found = sites
                 .iter()
-                .map(|&s| scan.volume_load(s).map(|f| (f.rva, s.opcode())))
+                .map(|&s| scan.volume_load(s).map(|f| (f.rva, s.opcodes())))
                 .collect::<Result<Vec<_>, _>>();
             (name, found)
         });
@@ -4513,7 +4522,7 @@ fn install_volume_booster(
                 Ok(places) => {
                     let places: Vec<_> = places
                         .into_iter()
-                        .map(|(rva, opcode)| (base + rva as usize, opcode))
+                        .map(|(rva, opcodes)| (base + rva as usize, opcodes))
                         .collect();
                     // SAFETY: the host image is mapped for the life of the process; each address
                     // is the unique match of its locator, and the client has not run it yet.
@@ -5345,6 +5354,56 @@ fn install_list_order(
                 Err(e) => log.log(&format!("pin_dms: forced DM list sync off ({e})")),
             }
         }
+        // The header's line above a category's first DM (#1526): the rows get their new heights
+        // in a forced sync, so it needs that too. Without either detour the header stays a chip.
+        let mut line = false;
+        if sync {
+            match (
+                scan.dm_list_row_height(),
+                scan.dm_list_row(),
+                scan.window_view_stack(),
+            ) {
+                (Ok(height), Ok(row), Ok(views)) => {
+                    // SAFETY: each target is the unique match of its structural locator.
+                    let placed = unsafe {
+                        crate::hooks::lists::prepare_dm_row_height(
+                            &mut set,
+                            base + height.rva as usize,
+                        )
+                        .and_then(|()| {
+                            crate::hooks::lists::prepare_dm_row(
+                                &mut set,
+                                base + row.rva as usize,
+                                views,
+                            )
+                        })
+                    };
+                    match placed {
+                        Ok(()) => line = true,
+                        Err(e) => log.log(&format!("pin_dms: header line off ({e})")),
+                    }
+                }
+                (Err(e), ..) | (_, Err(e), _) | (.., Err(e)) => {
+                    log.log(&format!("pin_dms: header line off ({e})"));
+                }
+            }
+        }
+        if line {
+            match scan.dm_list_scroll_to() {
+                // SAFETY: the target is the unique match of its structural locator.
+                Ok(found) => {
+                    if let Err(e) = unsafe {
+                        crate::hooks::lists::prepare_dm_scroll_to(
+                            &mut set,
+                            base + found.rva as usize,
+                        )
+                    } {
+                        log.log(&format!("pin_dms: scroll past header lines off ({e})"));
+                    }
+                }
+                Err(e) => log.log(&format!("pin_dms: scroll past header lines off ({e})")),
+            }
+        }
         if placed_now && let Err(e) = set.install_since(before) {
             log.log(&format!("lists: order not installed ({e})"));
             return false;
@@ -5357,12 +5416,18 @@ fn install_list_order(
         if sync {
             crate::hooks::lists::set_sync_hooked();
         }
+        if line {
+            crate::hooks::lists::set_line_hooked();
+        }
         let mut names = Vec::new();
         if dm {
             names.push("DM list");
         }
         if sync {
             names.push("DM list sync");
+        }
+        if line {
+            names.push("DM header lines");
         }
         if dm {
             watch_pins();
@@ -5395,6 +5460,8 @@ fn shortcut_surface(hooks: &mut crate::hooks::view_wrap::ViewHooks, log: &Logger
     // VoiceMessages in the proxy ends a take when another channel is opened.
     typing::on_shown(crate::hooks::shown_account::channel_teller());
     lunacord_plugins::fix_embeds::shown_channel_with(typing::shown_channel);
+    lunacord_plugins::jump_to_top::set_shown_channel(typing::shown_channel);
+    lunacord_plugins::translate::shown_channel_with(typing::shown_channel);
     let keys = shortcut::Shortcuts::new(std::sync::Arc::new(LazyMenu), typing::shown_channel);
     if !keys.start() {
         return log.log("shortcuts: off, no thread for the keys");
@@ -5919,7 +5986,7 @@ fn install_view_wraps(
         shortcut_surface(&mut hooks, log);
         if avatar_known {
             avatar_surface(&mut hooks, &scan, base, log);
-            crate::worker::radial_status_surface(&mut hooks, &scan, base, log);
+            crate::worker::radial_status_surface(&mut hooks, None, &scan, base, log);
         } else if lunacord_transport::config::Config::load(
             &lunacord_transport::config::Paths::resolve().config,
         )
