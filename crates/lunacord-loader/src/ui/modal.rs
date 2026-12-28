@@ -533,6 +533,11 @@ static AVAILABLE: AtomicBool = AtomicBool::new(false);
 /// plugin does that on its own thread, which cannot mark the client's view dirty (2.4.10).
 static REDRAW: AtomicBool = AtomicBool::new(false);
 
+/// A local archive worker changed the visible page. The UI thread performs the redraw.
+pub(crate) fn request_redraw() {
+    REDRAW.store(true, Ordering::Relaxed);
+}
+
 /// Whether the root view has to draw again for a plugin's modal; asking clears it.
 pub fn take_redraw() -> bool {
     REDRAW.swap(false, Ordering::Relaxed)

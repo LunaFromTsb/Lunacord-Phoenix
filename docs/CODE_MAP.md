@@ -1131,3 +1131,5 @@ Plugin author credits: `lunacord_plugins::author_credit` maps legacy project aut
 - `site/src/lib/settings.ts` resolves constant-backed built-in setting keys from their Rust module declarations, so FontLoader detail pages show actual config keys instead of translation labels.
 
 - `TERMS.md` / `TERMS.ru.md` are the embedded version 2 consent texts; `docs/TERMS.md` / `docs/TERMS.ru.md` mirror them for documentation. They retain the fork's daily update schedule, public-key instructions and support contact.
+
+Archive memory: `crates/lunacord-loader/src/ui/archive_store.rs` indexes record byte spans, metadata and media-patch locations without retaining full JSON or image originals. `ui/message_archive.rs` materializes a single requested page off the render thread, bounds thumbnails to 16 MiB and resolves internal image references from the read-only archive on click. `hooks/modal.rs` no longer preloads the archive during hook registration.

@@ -375,3 +375,7 @@ FontLoader uses the Host font defaults (`font_cache_has`, `apply_fonts`, `font_p
 `Manifest::hide` declares named message-box controls through `HidePart`; unknown names are retained but have no effect. Native hosts apply declarations only while the declaring plugin is enabled. Imported packages display those capabilities before installation. Catalog sources keep their provenance and cannot silently replace an unreachable official entry with an unrequested source.
 
 Modal typed-field retention is opt-in (`keep_typed_on_redraw`) for the FontLoader search UI; other modals retain their previous replacement semantics. The custom MessageLogger backend/UI files and original Midnight are not changed by this sync.
+
+## Bounded message archive viewer
+
+The custom viewer opens its append-only JSONL archive read-only, on demand. An incremental compact index retains byte locations, media-patch locations and searchable scalar metadata; full JSON and embedded image originals are not session caches. Filter evaluation, page reads and thumbnail decoding run on a single archive worker, with superseded requests discarded before publication. Open views freeze their record count, preserving pagination while new messages arrive. Page thumbnails have a combined 16 MiB budget; originals are addressed by internal archive spans and loaded by a separate single-flight worker on image expansion. Closing the viewer drops its current page/click references. The logging backend, file format, saved originals, modal layout and themes are unchanged.

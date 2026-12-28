@@ -36,6 +36,8 @@ pub mod account;
 pub mod accounts;
 pub mod actions;
 #[cfg(feature = "dll")]
+mod archive_store;
+#[cfg(feature = "dll")]
 pub mod avatar_zoom;
 #[cfg(feature = "dll")]
 pub mod backup;

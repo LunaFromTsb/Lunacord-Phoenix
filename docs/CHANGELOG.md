@@ -4,6 +4,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+- Stop preloading the full message archive at Discord startup. Keep a compact read-only disk index, load/filter pages on a worker, retain at most 16 MiB of page thumbnails, and read saved image originals only when opened. Preserve the logger UI, saved history/media, logging backend and Midnight. Closing the archive releases its page and image references.
+
 - Sync version 2 of the embedded terms and external-service disclosures, retaining the fork's daily update schedule, existing signing-key instructions and support contact. Existing users are asked to accept the updated terms.
 
 - Resolve Rust constant-backed setting keys for generated plugin pages, including FontLoader, without duplicating the defaults.
