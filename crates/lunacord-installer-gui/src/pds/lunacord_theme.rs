@@ -811,7 +811,10 @@ mod tests {
             std::fs::read(dir.path().join("mine.bg.gif")).unwrap(),
             std::fs::read(&source).unwrap()
         );
-        assert_eq!(moving(&dir.path().join("mine.bg.gif")), Moving::Plays("gif"));
+        assert_eq!(
+            moving(&dir.path().join("mine.bg.gif")),
+            Moving::Plays("gif")
+        );
 
         gif(&source, 1);
         assert!(matches!(background_picture(&s), Some(Ok(Saved::Still(_)))));
