@@ -1135,3 +1135,9 @@ Plugin author credits: `lunacord_plugins::author_credit` maps legacy project aut
 Archive memory: `crates/lunacord-loader/src/ui/archive_store.rs` indexes record byte spans, metadata and media-patch locations without retaining full JSON or image originals. `ui/message_archive.rs` materializes a single requested page off the render thread, bounds thumbnails to 16 MiB and resolves internal image references from the read-only archive on click. `hooks/modal.rs` no longer preloads the archive during hook registration.
 
 Release 1.6.5: `docs/releases/1.6.5.md` describes the memory fix; `docs/releases/1.6.5-preserved.json` freezes the approved logger/viewer/theme source for the version-only release build.
+
+### Windows theme-animation sync (2026-12-29)
+
+- `lunacord-installer-gui/src/pds/lunacord_theme.rs`: `Moving`, `Saved` and `background_picture` detect animation from file bytes and preserve supported originals when saving a custom theme. GIF/WebP/APNG use the loader limits; still pictures retain baked blur/brightness.
+- `lunacord-loader/src/theme/mod.rs`: optional `[background].color` paints under the picture; Discord+ supplies a dark fallback.
+- `lunacord-loader/src/hooks/reaction_nodes.rs`: Windows x64 reaction-button avatars, with the existing message-line fallback if installation fails.

@@ -4,6 +4,9 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+- Sync Windows/shared fixes through upstream `5268403ca8ee7bb7c4fcda4fe39e1805b8e5ecec`: current client layouts, reaction-button avatars, group-DM pinning, call timers, taskbar icon repair and clearer pending-update controls. Preserve the custom MessageLogger (including its bounded archive memory fix), original Midnight, Midnight v2 and Lunacord Phoenix branding.
+- Fix the launcher custom-theme editor saving animations as still PNGs: supported GIF, animated WebP and APNG backgrounds keep their original bytes through save, reopen and resave. Animation limits match the loader; blur/brightness baking continues for still images only.
+
 - Sync version 2 of the embedded terms and external-service disclosures, retaining the fork's daily update schedule, existing signing-key instructions and support contact. Existing users are asked to accept the updated terms.
 
 - Resolve Rust constant-backed setting keys for generated plugin pages, including FontLoader, without duplicating the defaults.

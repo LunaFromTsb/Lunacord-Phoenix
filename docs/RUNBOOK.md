@@ -312,3 +312,9 @@ Shared UI tests: the preserved archive/profile regression and native modal tests
 - Compare all source hashes in `docs/releases/1.6.4-preserved.json` and run the preserved logger/modal/archive regressions. No original Midnight or logger changes are authorized.
 
 Archive memory regression: compare fresh launches, then open the archive and navigate/filter pages. No archive read or image decoding should occur when registering modal hooks at startup. The viewer retains a compact metadata index and one page (up to 16 MiB of thumbnails), not all embedded originals. Verify that cached images still expand/download after their remote URLs expire, filters and older/newer navigation agree, and closing an image/profile keeps the archive open. Do not delete messages.jsonl or saved media as a memory workaround. First-open indexing is background work; test a large archive without publishing its contents or a process dump.
+
+### Custom theme animation saves as a still picture
+
+In the launcher editor, choose the original animated GIF, WebP or APNG and save it to Lunacord Phoenix again. Supported animations are copied beside the theme rather than baked to PNG; an older already-flattened PNG cannot recover its missing frames. The editor reports when animation exceeds the loader limits and saves a still frame instead. Animated backgrounds keep the original pixels, so blur/brightness baking applies only to still pictures. The editor thumbnail itself remains a still preview.
+
+A downloaded update deferred while Discord is open now has an explicit waiting note and Update now control in the launcher; this avoids mistaking the deferred install for a failed download.
