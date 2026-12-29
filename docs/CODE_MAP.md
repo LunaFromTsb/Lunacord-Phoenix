@@ -1141,3 +1141,5 @@ Release 1.6.5: `docs/releases/1.6.5.md` describes the memory fix; `docs/releases
 - `lunacord-installer-gui/src/pds/lunacord_theme.rs`: `Moving`, `Saved` and `background_picture` detect animation from file bytes and preserve supported originals when saving a custom theme. GIF/WebP/APNG use the loader limits; still pictures retain baked blur/brightness.
 - `lunacord-loader/src/theme/mod.rs`: optional `[background].color` paints under the picture; Discord+ supplies a dark fallback.
 - `lunacord-loader/src/hooks/reaction_nodes.rs`: Windows x64 reaction-button avatars, with the existing message-line fallback if installation fails.
+
+Release 1.6.6: `docs/releases/1.6.6.md` describes the Windows sync and launcher animation fix; `docs/releases/1.6.6-preserved.json` freezes the logger, themes and branding during release preparation.
