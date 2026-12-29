@@ -180,11 +180,28 @@ fn has_line(pins: &Pins, dm: u64) -> bool {
         .is_some_and(|r| r.header.is_some() && !r.hidden)
 }
 
-/// What the DM list's row `row` of `rows` gets on top of its own height: the header line's, for
-/// an open category's first DM.
+/// The section state's count of the rows between the first one and the DMs, and the flag of one
+/// more: what `dm_list_row_height` itself tells a DM's row by. The same on Stable 2.0.102170 and
+/// Canary 2.0.102253 and 2.0.102263. Up to 2.0.102170 the function was also given the number of
+/// all rows; the two Canary builds pass no such argument.
+const TOP_ROWS: usize = 0x10;
+const TOP_ROW_MORE: usize = 0x18;
+/// More rows above the DMs than the list has.
+const MOST_TOP_ROWS: usize = 64;
+
+/// The DM list's row that draws the first DM, by the section state at `state`.
 #[cfg_attr(not(all(windows, target_arch = "x86_64")), allow(dead_code))]
-fn line_room(pins: &Pins, row: usize, rows: usize) -> f32 {
-    let dm = lines().dm_of(row, rows);
+fn first_dm_row(mem: &dyn Memory, state: usize) -> Option<usize> {
+    let rows = mem.word(state.checked_add(TOP_ROWS)?)?;
+    let more = mem.word(state.checked_add(TOP_ROW_MORE)?)? & 0xff;
+    (rows <= MOST_TOP_ROWS && more <= 1).then(|| rows + more + 1)
+}
+
+/// What the DM list's row `row` gets on top of its own height: the header line's, for an open
+/// category's first DM. `first` is the first DM's row ([`first_dm_row`]).
+#[cfg_attr(not(all(windows, target_arch = "x86_64")), allow(dead_code))]
+fn line_room(pins: &Pins, row: usize, first: Option<usize>) -> f32 {
+    let dm = lines().dm_of(row, first);
     match dm {
         Some(dm) if lines_on() && has_line(pins, dm) => crate::ui::kit::LIST_LINE,
         _ => 0.0,
@@ -938,8 +955,11 @@ mod install {
             return height;
         }
         height
-            + std::panic::catch_unwind(|| super::line_room(&shared_pins(), row, rows))
-                .unwrap_or(0.0)
+            + std::panic::catch_unwind(|| {
+                let first = super::first_dm_row(&crate::hooks::ProcessMemory, state);
+                super::line_room(&shared_pins(), row, first)
+            })
+            .unwrap_or(0.0)
     }
 
     unsafe extern "C-unwind" fn on_scroll_to(
@@ -1357,7 +1377,8 @@ mod tests {
         let _ = DRAW_LINE.set(Box::new(|_, _| {}));
         lines().listed(&[60, 61, 50]);
         // Two rows above the DMs and the space after them.
-        let heights = |pins: &Pins| [0, 1, 2, 3, 4, 5].map(|row| line_room(pins, row, 6));
+        let first = Some(2);
+        let heights = |pins: &Pins| [0, 1, 2, 3, 4, 5].map(|row| line_room(pins, row, first));
         let line = crate::ui::kit::LIST_LINE;
         assert_eq!(heights(&pins), [0.0, 0.0, line, 0.0, 0.0, 0.0]);
         assert_eq!([0, 9].map(|at| lines_above(&pins, at)), [1, 1]);
@@ -1394,6 +1415,18 @@ mod tests {
         LINE_HOOKED.store(false, Ordering::Release);
         assert_eq!(heights(&pins), [0.0; 6]);
         SECTIONS.store(false, Ordering::Release);
+    }
+
+    #[test]
+    fn the_first_dms_row_is_read_from_the_lists_state() {
+        let state =
+            |rows, more| Words([(STATE + TOP_ROWS, rows), (STATE + TOP_ROW_MORE, more)].into());
+        assert_eq!(first_dm_row(&state(4, 0xab00), STATE), Some(5));
+        assert_eq!(first_dm_row(&state(4, 0xab01), STATE), Some(6));
+        // Another build's fields: no row is taken for a DM's.
+        assert_eq!(first_dm_row(&state(1 << 40, 1), STATE), None);
+        assert_eq!(first_dm_row(&state(4, 7), STATE), None);
+        assert_eq!(first_dm_row(&Words([].into()), STATE), None);
     }
 
     #[test]

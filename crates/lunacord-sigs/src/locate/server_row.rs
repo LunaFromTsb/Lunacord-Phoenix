@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use crate::{
-    Found,
+    Found, arm64,
     index::{
         Func, Index, Isa, Native, Op, Reg, Step, Value,
         flow::{self, Val},
@@ -332,7 +332,9 @@ fn captures_area(ix: &Index<'_>, steps: &[Step], arg: Reg) -> bool {
                         .iter()
                         .any(|a| !a.write && a.offset == 0 && a.size == 4 && a.base == reg)
                 }
-                _ => false,
+                _ => floats(step).is_some_and(|a| {
+                    a.load && a.regs.1.is_none() && a.offset == 0 && a.size == 4 && a.base == reg
+                }),
             })
     };
     height != progress && reads(height) && reads(progress)
@@ -347,17 +349,47 @@ fn writes_transition(ix: &Index<'_>, func: usize) -> bool {
     let written = steps
         .iter()
         .zip(&held)
-        .filter(|(step, _)| matches!(step.native, Native::X86(_)))
         .flat_map(|(step, &mask)| {
-            selectable::accesses(ix, step)
+            writes(ix, step)
                 .into_iter()
-                .filter(move |access| access.write && mask & 1 << access.base != 0)
-                .map(|access| (access.offset, access.size))
+                .filter(move |&(base, ..)| mask & 1 << base != 0)
+                .map(|(_, offset, size)| (offset, size))
         })
         .collect::<Vec<_>>();
     [(0, 4), (4, 4), (8, 1), (9, 1)]
         .iter()
         .all(|field| written.contains(field))
+}
+
+/// The floating-point registers an arm64 step loads or stores.
+const fn floats(step: &Step) -> Option<arm64::FloatAccess> {
+    match step.native {
+        Native::Arm64(insn) => arm64::float_access(insn),
+        _ => None,
+    }
+}
+
+/// The memory a step writes, `(base, offset, size)`, an arm64 pair of floats as its two fields.
+fn writes(ix: &Index<'_>, step: &Step) -> Vec<(Reg, isize, usize)> {
+    if matches!(step.native, Native::X86(_)) {
+        return selectable::accesses(ix, step)
+            .into_iter()
+            .filter(|access| access.write)
+            .map(|access| (access.base, access.offset, access.size))
+            .collect();
+    }
+    if let Some(floats) = floats(step).filter(|floats| !floats.load) {
+        let mut fields = vec![(floats.base, floats.offset, floats.size)];
+        if floats.regs.1.is_some() {
+            let second = floats.offset + floats.size.cast_signed();
+            fields.push((floats.base, second, floats.size));
+        }
+        return fields;
+    }
+    if matches!(step.op, Op::Store { .. } | Op::StorePair { .. }) {
+        return memory(ix, step);
+    }
+    Vec::new()
 }
 
 /// What the folder drawer reads of its tile and `Rail`.
@@ -573,7 +605,8 @@ fn entry_head(ix: &Index<'_>, steps: &[Step], rails: &[u32]) -> Found<Head> {
     else {
         return Err("the entry's kind is no load".to_owned());
     };
-    let entries = steps[..kind_at]
+    let (pointer, reach) = element_of(&steps[..kind_at], base).unwrap_or((base, kind_at));
+    let entries = steps[..reach]
         .iter()
         .enumerate()
         .rev()
@@ -583,7 +616,7 @@ fn entry_head(ix: &Index<'_>, steps: &[Step], rails: &[u32]) -> Found<Head> {
                 base: from,
                 offset,
                 size: 8,
-            } if reg == base && through(at, from) => Some(offset),
+            } if reg == pointer && through(at, from) => Some(offset),
             _ => None,
         })
         .ok_or("the entries' pointer is never loaded from Rail")?;
@@ -604,6 +637,19 @@ fn entry_head(ix: &Index<'_>, steps: &[Step], rails: &[u32]) -> Found<Head> {
         base,
         entries,
     })
+}
+
+/// The array `base` points into where arm64 took an element's address first, `add base, array,
+/// index, lsl #n`, and that step: the register the array's pointer is in before it.
+fn element_of(steps: &[Step], base: Reg) -> Option<(Reg, usize)> {
+    let at = steps
+        .iter()
+        .rposition(|step| step.writes & 1 << base != 0)?;
+    let Native::Arm64(insn) = steps[at].native else {
+        return None;
+    };
+    let (_, array, ..) = arm64::add_shifted(insn)?;
+    Some((array, at))
 }
 
 fn entry_copy(steps: &[Step], head: &Head) -> Found<Copied> {
@@ -702,13 +748,17 @@ fn tile_case(
                 || (at + 1 + TILE_REACH).min(steps.len()),
                 |end| at + 1 + end,
             );
-        let stride = steps[at + 1..end]
-            .iter()
-            .find_map(|step| match step.op {
-                Op::Imm { value, .. } if value >= 16 && value % 8 == 0 => Some(value),
-                _ => imul_imm(ix, step),
-            })
-            .or_else(|| scaled_index(ix, index, &steps[at + 1..end]));
+        let stride = if ix.isa == Isa::Aarch64 {
+            multiplied(&steps[at + 1..end], index)
+        } else {
+            steps[at + 1..end]
+                .iter()
+                .find_map(|step| match step.op {
+                    Op::Imm { value, .. } if value >= 16 && value % 8 == 0 => Some(value),
+                    _ => imul_imm(ix, step),
+                })
+                .or_else(|| scaled_index(ix, index, &steps[at + 1..end]))
+        };
         let fields = (at + 1..end)
             .flat_map(|read| {
                 memory(ix, &steps[read])
@@ -733,8 +783,34 @@ fn tile_case(
     one("the entry drawer's tile case", &cases)
 }
 
+/// What arm64 multiplies `index` by for a tile's address, `mov w, #size; madd x, index, w, tiles`.
+fn multiplied(steps: &[Step], index: Reg) -> Option<u64> {
+    let mut sizes = HashMap::<Reg, u64>::new();
+    for step in steps {
+        if let Native::Arm64(insn) = step.native
+            && let Some((_, a, b, _)) = arm64::madd(insn)
+        {
+            let by = if a == index { b } else { a };
+            if (a == index || b == index)
+                && let Some(&size) = sizes.get(&by)
+            {
+                return (size >= 16 && size.is_multiple_of(8)).then_some(size);
+            }
+        }
+        if step.writes & 1 << index != 0 {
+            return None;
+        }
+        sizes.retain(|&reg, _| step.writes & 1 << reg == 0);
+        if let Op::Imm { reg, value } = step.op {
+            sizes.insert(reg, value);
+        }
+    }
+    None
+}
+
 /// The entry kind whose jump table case runs into the tile's index load at
-/// `steps[load_at]`. The tables hold `i32`s from the table's own address.
+/// `steps[load_at]`. The tables hold `i32`s from the table's own address, on
+/// arm64 counts of instructions from the address the branch adds them to.
 fn tile_kind(
     ix: &Index<'_>,
     steps: &[Step],
@@ -773,6 +849,19 @@ fn tile_kind(
     });
     let (at, start, size) = table.ok_or("the entry's kind picks no jump table")?;
     let target: Box<dyn Fn(u32) -> Option<usize>> = match (ix.isa, size) {
+        (Isa::Aarch64, 1 | 2) => {
+            let from = branch_base(ix, &steps[..load_at], at)
+                .ok_or_else(|| format!("the jump table at {start:#x} is added to no address"))?;
+            Box::new(move |kind| {
+                let size = usize::from(size);
+                let entry = ix.image.read(start + size * kind as usize, size)?;
+                let count = entry
+                    .iter()
+                    .rev()
+                    .fold(0, |count, &byte| count << 8 | usize::from(byte));
+                Some(from + 4 * count)
+            })
+        }
         (Isa::X86_64 { .. }, 4) => Box::new(move |kind| {
             let entry = ix.image.read(start + 4 * kind as usize, 4)?;
             let entry = i32::from_le_bytes(entry.try_into().ok()?);
@@ -797,6 +886,49 @@ fn tile_kind(
         .filter(|&kind| target(kind).is_some_and(|target| block.contains(&target)))
         .collect::<Vec<u32>>();
     one("the tile's entry kind", &kinds)
+}
+
+/// The address arm64 adds the jump table entry loaded at `steps[at]` to, in instructions, before
+/// it branches there: `adr x9, from; ldrh w10, [table, kind, lsl #1]; add x9, x9, x10, lsl #2;
+/// br x9`.
+fn branch_base(ix: &Index<'_>, steps: &[Step], at: usize) -> Option<usize> {
+    let Op::LoadIndexed { reg: entry, .. } = steps[at].op else {
+        return None;
+    };
+    let add = at
+        + 1
+        + steps[at + 1..]
+            .iter()
+            .take(BRANCH_REACH)
+            .position(|step| step.writes & 1 << entry != 0 || added(step, entry).is_some())?;
+    let (to, base) = added(&steps[add], entry)?;
+    let branch = steps.get(add + 1)?;
+    if !matches!(branch.native, Native::Arm64(arm64::Insn::Br { rn }) if rn == to) {
+        return None;
+    }
+    let mut from = None;
+    flow::walk(ix.isa, &steps[..=add], |index, _, regs| {
+        if index == add
+            && let Val::Addr(at) = regs[usize::from(base)]
+        {
+            from = Some(at);
+        }
+    });
+    from
+}
+
+/// How many steps past loading a jump table's entry arm64 adds it to an address.
+const BRANCH_REACH: usize = 4;
+
+/// `(rd, rn)` of `add rd, rn, entry, lsl #2`.
+const fn added(step: &Step, entry: Reg) -> Option<(Reg, Reg)> {
+    match step.native {
+        Native::Arm64(insn) => match arm64::add_shifted(insn) {
+            Some((rd, rn, rm, 2)) if rm == entry => Some((rd, rn)),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// What carries a value through [`holding`]: the registers holding a copy,
@@ -1098,10 +1230,16 @@ const SIDEBAR_HANDLE_ID: &[u8] = b"channel-sidebar-resize";
 /// Where the call at `site` returns.
 fn returns(ix: &Index<'_>, site: usize) -> Found<usize> {
     // Linux Canary 2.0.102216 calls `rail()` through its address table: `call [rip + rel32]`.
-    if ix.image.read(site, 1) == Some(&[0xE8]) {
+    let x86 = ix.isa != Isa::Aarch64;
+    if x86 && ix.image.read(site, 1) == Some(&[0xE8]) {
         Ok(site + 5)
-    } else if ix.image.read(site, 2) == Some(&[0xFF, 0x15]) {
+    } else if x86 && ix.image.read(site, 2) == Some(&[0xFF, 0x15]) {
         Ok(site + 6)
+    } else if ix.isa == Isa::Aarch64
+        && let Some(word) = ix.image.read_u32(site)
+        && matches!(arm64::decode(word, site), arm64::Insn::Bl { .. })
+    {
+        Ok(site + 4)
     } else {
         Err(format!("the call at {site:#x} is no direct call"))
     }
@@ -1129,7 +1267,14 @@ fn negated(ix: &Index<'_>, steps: &[Step], site: usize) -> bool {
                     return true;
                 }
             }
-            Native::X86(iced_x86::Mnemonic::Call) => {
+            // arm64 turns the sign as it multiplies with the zoom, `fnmul sd, sn, sm`, or alone,
+            // `fneg sd, sn`.
+            Native::Arm64(arm64::Insn::Other(word))
+                if word & 0xFFE0_FC00 == 0x1E20_8800 || word & 0xFFFF_FC00 == 0x1E21_4000 =>
+            {
+                return true;
+            }
+            _ if flow::calls(step) => {
                 calls += 1;
                 if calls == 2 {
                     return false;
@@ -1207,6 +1352,14 @@ fn tests_flag(ix: &Index<'_>, func: usize) -> bool {
     };
     if head[..branch].iter().any(flow::calls) {
         return false;
+    }
+    // arm64 tests and branches in one: `tbz w2, #0` or `cbz w2`.
+    if let Native::Arm64(insn) = head[branch].native {
+        return head[..branch]
+            .iter()
+            .all(|step| step.writes & 1 << flag == 0)
+            && matches!(insn, arm64::Insn::Tbz { rt, bit: 0, .. } | arm64::Insn::Cbz { rt, .. }
+                if rt == flag);
     }
     let Some(test) = branch.checked_sub(1).map(|at| &head[at]) else {
         return false;
@@ -1297,5 +1450,110 @@ mod tests {
         };
         assert!(matches(16));
         assert!(!matches(24));
+    }
+
+    fn arm64<T>(words: &[u32], read: impl Fn(&Index<'_>, &[Step]) -> T) -> T {
+        crate::index::test_image::arm64(words, |ix| read(ix, &ix.func(BASE).unwrap().steps()))
+    }
+
+    #[test]
+    fn arm64_reaches_an_entry_through_its_address() {
+        let words = [
+            0xF941_C409, // ldr x9, [x0, #0x388]
+            0xEB09_003F, // cmp x1, x9
+            0xF941_C009, // ldr x9, [x0, #0x380]
+            0x8B01_112A, // add x10, x9, x1, lsl #4
+            0xB940_015B, // ldr w27, [x10]
+            0x3100_077F, // cmn w27, #1
+            0xD65F_03C0, // ret
+        ];
+        let head = |words: &[u32]| {
+            arm64(words, |ix, steps| {
+                entry_head(ix, steps, &holding(ix.isa, steps, 0))
+                    .map(|head| (head.entries, head.kind, head.base))
+            })
+        };
+        assert_eq!(head(&words), Ok((0x380, 27, 10)));
+        // ldr x9, [x2, #0x380]: another struct's
+        let mut other = words;
+        other[2] = 0xF941_C049;
+        assert!(head(&other).is_err());
+    }
+
+    #[test]
+    fn arm64_multiplies_the_index_by_the_tiles_size() {
+        // mov w11, #0x48; madd x9, x8, x11, x9; ret
+        let words = [0x5280_090B, 0x9B0B_2509, 0xD65F_03C0];
+        assert_eq!(arm64(&words, |_, steps| multiplied(steps, 8)), Some(0x48));
+        assert_eq!(arm64(&words, |_, steps| multiplied(steps, 10)), None);
+    }
+
+    #[test]
+    fn arm64_branches_past_the_address_the_table_counts_from() {
+        let base = |words: &[u32]| arm64(words, |ix, steps| branch_base(ix, steps, 1));
+        // adr x9, #0x10; ldrh w10, [x8, x27, lsl #1]; add x9, x9, x10, lsl #2; br x9
+        let words = [0x1000_0089, 0x787B_790A, 0x8B0A_0929, 0xD61F_0120];
+        assert_eq!(base(&words), Some(BASE + 0x10));
+        // ret in the branch's place
+        assert_eq!(base(&[words[0], words[1], words[2], 0xD65F_03C0]), None);
+    }
+
+    #[test]
+    fn arm64_reads_both_floats_of_the_folder_area() {
+        let matches = |last| {
+            let words = [
+                0xF940_0028, // ldr x8, [x1]
+                0x3940_0108, // ldrb w8, [x8]
+                0x3600_0088, // tbz w8, #0, done
+                0xA940_A829, // ldp x9, x10, [x1, #8]
+                0xBD40_0128, // ldr s8, [x9]
+                last,
+                0xD65F_03C0, // done: ret
+            ];
+            arm64(&words, |ix, steps| captures_area(ix, steps, 1))
+        };
+        assert!(matches(0xBD40_0149)); // ldr s9, [x10]
+        assert!(!matches(0xBD40_0549)); // ldr s9, [x10, #4]
+    }
+
+    #[test]
+    fn arm64_writes_a_transitions_floats_as_a_pair() {
+        let writes = |pair| {
+            let words = [
+                0xAA08_03F4, // mov x20, x8
+                0xF940_0008, // ldr x8, [x0]
+                0x3900_2288, // strb w8, [x20, #8]
+                pair,
+                0x3900_2681, // strb w1, [x20, #9]
+                0xD65F_03C0,
+            ];
+            crate::index::test_image::arm64(&words, |ix| writes_transition(ix, BASE))
+        };
+        assert!(writes(0x2D00_0281)); // stp s1, s0, [x20]
+        assert!(!writes(0x2D01_0281)); // stp s1, s0, [x20, #8]
+    }
+
+    #[test]
+    fn arm64_turns_the_width_as_it_multiplies() {
+        let turned = |word| {
+            // bl; <word>; ret
+            arm64(&[0x9400_0000, word, 0xD65F_03C0], |ix, steps| {
+                (returns(ix, BASE), negated(ix, steps, BASE))
+            })
+        };
+        assert_eq!(turned(0x1E20_8900), (Ok(BASE + 4), true)); // fnmul s0, s8, s0
+        assert_eq!(turned(0x1E21_4020), (Ok(BASE + 4), true)); // fneg s0, s1
+        assert_eq!(turned(0x1E20_0900), (Ok(BASE + 4), false)); // fmul s0, s8, s0
+    }
+
+    #[test]
+    fn arm64_tests_the_cached_flag_as_it_branches() {
+        // mov x19, x0; <branch>; ret; ret
+        let words = |branch| [0xAA00_03F3, branch, 0xD65F_03C0, 0xD65F_03C0];
+        let tests =
+            |branch| crate::index::test_image::arm64(&words(branch), |ix| tests_flag(ix, BASE));
+        assert!(tests(0x3600_0042)); // tbz w2, #0
+        assert!(tests(0x3400_0042)); // cbz w2
+        assert!(!tests(0x3600_0043)); // tbz w3, #0
     }
 }

@@ -170,7 +170,12 @@ fn split_builder(ix: &Index<'_>, toggle: &crate::index::Func<'_>) -> Found<usize
         return Ok(bodies.one("profile roles body")?.start);
     }
     one_decoded("profile roles body", bodies.iter(), |body| {
-        popout_roles(ix, body).map(|_| body.start)
+        if ix.isa == Isa::Aarch64 {
+            popout_roles_arm64(ix, body)
+        } else {
+            popout_roles(ix, body)
+        }
+        .map(|_| body.start)
     })
 }
 
@@ -285,25 +290,52 @@ fn popout_roles(ix: &Index<'_>, body: &crate::index::Func<'_>) -> Found<[CodePat
 /// roles shown, then `ldrb w8, [x8]` into `csel w20, w9, w8, eq` with `w9 = 2`, the toggle's
 /// state, 2 (no toggle) when no role is hidden. The first read becomes `mov w3, #1` and the
 /// `csel` a `mov w20, w9`, so every role is drawn and the toggle is always left out.
+///
+/// Since 2.0.102170 the frame keeps the popout's own pointer, and both reads reload it from the
+/// same slot (`ldr x8, [sp, #0x128]; ldrb w3, [x8, #0xf61]`). Another view draws the section
+/// there too, as on Windows: the profile's is the one whose popout has both reads.
 fn split_roles_arm64(ix: &Index<'_>, toggle: &crate::index::Func<'_>) -> Found<[CodePatch; 2]> {
     let section = toggle.callers().one("profile roles section")?;
-    let body = section.callers().one("profile roles body")?;
+    one_decoded("profile roles body", section.callers().iter(), |body| {
+        popout_roles_arm64(ix, body)
+    })
+}
+
+/// Where a byte the popout reads twice comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Expanded {
+    /// This far into the popout.
+    Popout(isize),
+    /// This far from the pointer the frame slot `(base, offset)` holds.
+    Kept((Reg, isize), isize),
+}
+
+/// [`split_roles_arm64`]'s patches in the popout that calls the section's builder `body`.
+fn popout_roles_arm64(ix: &Index<'_>, body: &crate::index::Func<'_>) -> Found<[CodePatch; 2]> {
     let mut candidates = Vec::new();
     for popout in body.callers().iter() {
         let steps = popout.flat_steps();
         let bases = arg_bases(ix, &steps);
-        let mut reads = HashMap::<isize, Vec<usize>>::new();
+        let mut reads = HashMap::<Expanded, Vec<usize>>::new();
         for (at, step) in steps.iter().enumerate() {
-            if let (
-                Op::Load {
-                    offset, size: 1, ..
+            let Op::Load {
+                base,
+                offset,
+                size: 1,
+                ..
+            } = step.op
+            else {
+                continue;
+            };
+            let from = match bases[at] {
+                Some(popout) if popout + offset >= 0x100 => Expanded::Popout(popout + offset),
+                None if offset >= 0x100 => match kept_in(ix.isa, &steps, at, base) {
+                    Some(slot) => Expanded::Kept(slot, offset),
+                    None => continue,
                 },
-                Some(base),
-            ) = (step.op, bases[at])
-                && base + offset >= 0x100
-            {
-                reads.entry(base + offset).or_default().push(at);
-            }
+                _ => continue,
+            };
+            reads.entry(from).or_default().push(at);
         }
         candidates.extend(
             reads
@@ -321,6 +353,19 @@ fn split_roles_arm64(ix: &Index<'_>, toggle: &crate::index::Func<'_>) -> Found<[
             Ok([on, state])
         },
     )
+}
+
+/// The frame slot `reg` was loaded from in the step before the one at `at`.
+fn kept_in(isa: Isa, steps: &[Step], at: usize, reg: Reg) -> Option<(Reg, isize)> {
+    match steps[at.checked_sub(1)?].op {
+        Op::Load {
+            reg: loaded,
+            base,
+            offset,
+            size: 8,
+        } if loaded == reg && base == isa.sp() => Some((base, offset)),
+        _ => None,
+    }
 }
 
 /// `mov wt, #1` over the `ldrb wt, [xn, #imm]` at `read`.
@@ -810,5 +855,51 @@ mod movzx_tests {
         assert_eq!(movzx_on(Register::R8D, 4), None);
         assert_eq!(movzx_on(Register::R8D, 10), None);
         assert_eq!(movzx_on(Register::R8, 8), None);
+    }
+}
+
+#[cfg(test)]
+mod popout_tests {
+    use super::popout_roles_arm64;
+    use crate::index::test_image::{BASE, arm64_functions};
+
+    /// As macOS 2.0.102263's popout reads its expanded byte, the second time from `slot`.
+    fn popout(slot: u32, against: u32) -> Vec<u32> {
+        vec![
+            0xF940_97E8,                // ldr x8, [sp, #0x128]
+            0x397D_8503,                // ldrb w3, [x8, #0xf61]
+            0x9400_0009,                // bl <the body>
+            0xF940_03E8 | slot << 10,   // ldr x8, [sp, #slot * 8]
+            0x397D_8508,                // ldrb w8, [x8, #0xf61]
+            0xF100_00FF,                // cmp x7, #0
+            0x5280_0009 | against << 5, // mov w9, #against
+            0x1A88_0128,                // csel w8, w9, w8, eq
+            0x9400_0003,                // bl <the body>
+            0xD65F_03C0,                // ret
+            0xD503_201F,                // nop
+            0xD65F_03C0,                // ret, the body
+        ]
+    }
+
+    fn patches(words: &[u32]) -> crate::Found<[(usize, Vec<u8>); 2]> {
+        arm64_functions(words, &[0, 11], |ix| {
+            let found = popout_roles_arm64(ix, &ix.func(BASE + 11 * 4)?)?;
+            Ok(found.map(|patch| (patch.site, patch.patched[..patch.len].to_vec())))
+        })
+    }
+
+    #[test]
+    fn arm64_reads_the_expanded_byte_through_a_kept_pointer() {
+        let word = |word: u32| word.to_le_bytes().to_vec();
+        assert_eq!(
+            patches(&popout(0x25, 2)),
+            Ok([
+                (BASE + 4, word(0x5280_0023)),     // mov w3, #1
+                (BASE + 7 * 4, word(0x2A09_03E8)), // mov w8, w9
+            ])
+        );
+        // The second read through another pointer, or no "no toggle" to pick.
+        assert!(patches(&popout(0x26, 2)).is_err());
+        assert!(patches(&popout(0x25, 1)).is_err());
     }
 }

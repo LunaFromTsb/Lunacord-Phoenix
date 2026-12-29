@@ -28,8 +28,8 @@ use crate::{
 /// Callers passing `img(&str)` an asset path, 26 to 30 on Windows, Linux and
 /// macOS builds so far; 6 on Canary 2.0.101987, which moved the rest to an
 /// `img(&str, cx)` that builds the element one call further down. Counted over
-/// all copies of it ([`joined_copies`]): 5 on Canary 2.0.102250.
-const MIN_PATH_SITES: usize = 5;
+/// all copies of it ([`joined_copies`]): 5 on Canary 2.0.102250, 3 on Windows Canary 2.0.102272.
+const MIN_PATH_SITES: usize = 3;
 
 /// Callers of `img(&str)` that move the `Img` into `into_any_element`: 3 on
 /// Windows and Linux x86-64, 2 on macOS and 1 on Linux arm64, where the rest
@@ -190,9 +190,21 @@ pub fn img_builders(ix: &Index<'_>, interactivity: usize) -> Found<ImgBuilders> 
     let style_box = match box_votes[..] {
         [(offset, _)] => offset,
         [(offset, count), (_, next), ..] if count > next => offset,
-        // A tie (1 to 1 on Canary 2.0.101584): `Svg` opens with the same
-        // `Interactivity`, so its style box sits where `Img`'s does (0x410
-        // on both everywhere the vote was clear).
+        // A tie (1 to 1 on Canary 2.0.101584) or no vote at all (Windows and Linux Canary
+        // 2.0.102272, whose few callers left inline no setter): `Svg` opens with the same
+        // `Interactivity`, so its style box sits where `Img`'s does (0x410 on both everywhere
+        // the vote was clear).
+        [] => {
+            let svg = crate::locate::svg::svg_builders(ix)
+                .map_err(|err| format!("Img style box votes: []; {err}"))?;
+            if svg.style_box + 8 > interactivity.min(size) {
+                return Err(format!(
+                    "Svg's style box {:#x} is past the Interactivity",
+                    svg.style_box
+                ));
+            }
+            svg.style_box
+        }
         [(_, count), ..] => {
             let svg = crate::locate::svg::svg_builders(ix)
                 .map_err(|err| format!("Img style box votes: {box_votes:x?}; {err}"))?;
@@ -207,7 +219,6 @@ pub fn img_builders(ix: &Index<'_>, interactivity: usize) -> Found<ImgBuilders> 
                     )
                 })?
         }
-        [] => return Err(format!("Img style box votes: {box_votes:x?}")),
     };
     Ok(ImgBuilders {
         new,

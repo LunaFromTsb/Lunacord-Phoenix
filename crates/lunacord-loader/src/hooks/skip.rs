@@ -25,6 +25,30 @@ pub fn skipped(part: &str) -> bool {
     std::env::var(VAR).is_ok_and(|list| names(&list, part))
 }
 
+/// Parts `lunacord sigs` finds on macOS that have not run on a Mac yet, by their [`names`]. They
+/// stay out there until a live test, which names them in [`TRY`]; one that passed it leaves this
+/// list.
+#[cfg(any(target_os = "macos", test))]
+const NOT_RUN_ON_MAC: [&str; 3] = ["call_timer_stack", "expand_roles", "radial_status"];
+
+/// The environment variable that lets parts of [`NOT_RUN_ON_MAC`] in for one launch, a list as
+/// [`VAR`]'s.
+#[cfg(any(target_os = "macos", test))]
+pub const TRY: &str = "LUNACORD_MAC_TRY";
+
+/// Why macOS leaves `part` out of this launch, if it does.
+#[cfg(target_os = "macos")]
+pub fn not_run_on_mac(part: &str) -> Option<String> {
+    held_back(part, &std::env::var(TRY).unwrap_or_default())
+}
+
+/// [`not_run_on_mac`] with the list of [`TRY`].
+#[cfg(any(target_os = "macos", test))]
+fn held_back(part: &str, tried: &str) -> Option<String> {
+    (NOT_RUN_ON_MAC.contains(&part) && !names(tried, part))
+        .then(|| format!("not run on a Mac yet, {TRY}={part} tries it"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -34,5 +58,15 @@ mod tests {
         assert!(names("app_render, observer", "observer"));
         assert!(!names("app_render", "render"));
         assert!(!names("", "observer"));
+    }
+
+    #[test]
+    fn a_part_not_run_on_a_mac_waits_for_its_name() {
+        assert!(held_back("expand_roles", "").is_some());
+        assert!(held_back("expand_roles", "call_timer_stack").is_some());
+        assert!(held_back("expand_roles", "call_timer_stack, expand_roles").is_none());
+        assert!(held_back("radial_status", "expand_roles").is_some());
+        assert!(held_back("radial_status", "radial_status").is_none());
+        assert!(held_back("app_render", "").is_none());
     }
 }

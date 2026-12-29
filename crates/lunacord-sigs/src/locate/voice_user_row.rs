@@ -147,6 +147,11 @@ fn name_colour(ix: &Index<'_>, func: &Func<'_>) -> Found<usize> {
     }
     found.sort_unstable();
     found.dedup();
+    if found.len() > 1 {
+        // Canary 2.0.102272 reads the hovered name's colour first and keeps it over the calls
+        // that set the plain one.
+        found.retain(|&at| !kept(ix.isa, &steps, at));
+    }
     match found.as_slice() {
         [one] => Ok(*one),
         [] => Err(format!(
@@ -159,6 +164,23 @@ fn name_colour(ix: &Index<'_>, func: &Func<'_>) -> Found<usize> {
             many.len()
         )),
     }
+}
+
+/// Whether every 4-byte load of `steps` at `at` puts what it read in a register that outlives
+/// calls, so the next call does not take it.
+fn kept(isa: Isa, steps: &[Step], at: usize) -> bool {
+    let mut loads = steps.iter().filter_map(|step| match step.op {
+        Op::Load {
+            reg,
+            offset,
+            size: 4,
+            ..
+        } if usize::try_from(offset) == Ok(at) => Some(isa.caller_saved() & 1 << reg == 0),
+        _ => None,
+    });
+    loads
+        .next()
+        .is_some_and(|first| first && loads.all(|kept| kept))
 }
 
 /// The offsets of the 4-byte loads from a register that one of the [`PICK_REACH`] steps before
@@ -319,6 +341,30 @@ mod tests {
             load(12, RAX, 0x1fc, 4),
         ];
         assert_eq!(palette_reads(&steps), vec![0x1fc]);
+    }
+
+    /// Windows Canary 2.0.102272: `mov ebx, [rax+0x6b4]` is kept for the hovered name, and
+    /// `mov edx, [rax+0x1fc]` goes to the next call.
+    #[test]
+    fn a_colour_kept_over_the_calls_is_not_the_name_s() {
+        let read = |at, reg, offset| {
+            step(
+                at,
+                Op::Load {
+                    reg,
+                    base: RAX,
+                    offset,
+                    size: 4,
+                },
+            )
+        };
+        let isa = Isa::X86_64 { win64: true };
+        let steps = [read(0, 3, 0x6b4), read(4, 2, 0x1fc)];
+        assert!(kept(isa, &steps, 0x6b4));
+        assert!(!kept(isa, &steps, 0x1fc));
+        // Read a second time for a call.
+        let twice = [read(0, 3, 0x6b4), read(4, 2, 0x6b4)];
+        assert!(!kept(isa, &twice, 0x6b4));
     }
 
     #[test]

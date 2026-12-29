@@ -47,7 +47,7 @@ use crate::div_layout::{Groups, NAME_LEN};
 use crate::hooks::abi::Memory;
 use crate::hooks::click::Clicks;
 use crate::hooks::input::{Draw, Fields, Inputs};
-use crate::hooks::style::{self, Style};
+use crate::hooks::style::{self, Hsla, Style};
 use lunacord_sigs::locate::gpui_layout::DivLayout;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -2357,13 +2357,14 @@ impl Builders {
         children: &[Child],
     ) -> Result<bool, ElementError> {
         // SAFETY: forwarded.
-        unsafe { self.layer(mem, out, children, false) }
+        unsafe { self.layer(mem, out, children, false, None) }
     }
 
     /// Puts `children` behind the whole of the element at `out` (3.1.4, a theme's background
     /// picture behind `DiscordApp`'s content): as [`Builders::cover`], but the pinned `div` is the
     /// root's first child, so it is painted first and the element over it. It takes no room in
-    /// the column. The element shows the children only where it is itself translucent.
+    /// the column. The element shows the children only where it is itself translucent. `ground`
+    /// is painted on the pinned `div`, under the children (only with [`Builders::with_layout`]).
     ///
     /// # Safety
     /// As [`Builders::mark`].
@@ -2372,9 +2373,10 @@ impl Builders {
         mem: &dyn Memory,
         out: usize,
         children: &[Child],
+        ground: Option<Hsla>,
     ) -> Result<bool, ElementError> {
         // SAFETY: forwarded.
-        unsafe { self.layer(mem, out, children, true) }
+        unsafe { self.layer(mem, out, children, true, ground) }
     }
 
     /// [`Builders::cover`] or, `behind`, [`Builders::underlay`].
@@ -2384,6 +2386,7 @@ impl Builders {
         out: usize,
         children: &[Child],
         behind: bool,
+        ground: Option<Hsla>,
     ) -> Result<bool, ElementError> {
         let Some(styling) = self.styling else {
             return Ok(false);
@@ -2425,6 +2428,17 @@ impl Builders {
         };
         if !styled {
             return Ok(false);
+        }
+        if ground.is_some() && self.layout {
+            let fill = Style {
+                background: ground,
+                ..Style::default()
+            };
+            // SAFETY: the holder is a live `Div` of the matched build, its background unset.
+            unsafe {
+                let at = (styling.style)(address(&mut holder)) as *mut u8;
+                style::write(at, &fill);
+            }
         }
         // SAFETY: as in `overlay`: each value is moved once, and `original` is moved into the
         // root before `out` is written over.
@@ -3624,7 +3638,7 @@ mod tests {
         stand_in::take();
         stand_in::take_looks();
         // SAFETY: the builders are the stand-ins and `out` is four writable words.
-        let done = unsafe { stand_in::BUILDERS.underlay(&mem, at, &[Child::EmptyDiv]) };
+        let done = unsafe { stand_in::BUILDERS.underlay(&mem, at, &[Child::EmptyDiv], None) };
         assert_eq!(done, Ok(true));
         let looks = stand_in::take_looks();
         assert!(
@@ -3650,6 +3664,29 @@ mod tests {
         assert_ne!(into_root[0].1, ORIGINAL, "the pinned div is painted first");
         assert_eq!(into_root[1].1, ORIGINAL, "the element is painted over it");
         assert_ne!(out, ORIGINAL, "`out` holds the new root");
+    }
+
+    #[test]
+    fn a_ground_is_painted_on_the_pinned_div_alone() {
+        let fills = |ground| {
+            let mut out = ORIGINAL;
+            let at = (&raw mut out) as usize;
+            let mem = Words {
+                at,
+                words: ORIGINAL,
+            };
+            stand_in::take();
+            stand_in::take_raw();
+            // SAFETY: the builders are the stand-ins and `out` is four writable words.
+            let done = unsafe { stand_in::BUILDERS.underlay(&mem, at, &[Child::EmptyDiv], ground) };
+            assert_eq!(done, Ok(true));
+            stand_in::take_raw()
+                .iter()
+                .filter_map(|(style, _)| crate::hooks::style::stand_in::background_alpha(style))
+                .collect::<Vec<_>>()
+        };
+        assert!(fills(None).is_empty());
+        assert_eq!(fills(Some(Hsla::rgb(0x17_0812, 1.0))), [1.0]);
     }
 
     #[test]

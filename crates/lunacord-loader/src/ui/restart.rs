@@ -199,9 +199,14 @@ pub fn needs_restart(id: &str) -> bool {
     needs_restart_with(id, ROWS_ARE_IN.load(Ordering::Relaxed))
 }
 
+/// WhoReacted draws in the client's own reaction buttons there, hooked at start.
+const BUTTON_FACES: bool = cfg!(any(
+    target_os = "linux",
+    all(windows, target_arch = "x86_64")
+));
+
 fn needs_restart_with(id: &str, rows_are_in: bool) -> bool {
-    // Linux draws WhoReacted in the client's own reaction buttons, hooked at start.
-    let own_hook = cfg!(target_os = "linux") && id == "who_reacted";
+    let own_hook = BUTTON_FACES && id == "who_reacted";
     AT_START.contains(&id) || (IN_ROWS.contains(&id) && (!rows_are_in || own_hook))
 }
 
@@ -243,10 +248,7 @@ mod tests {
             assert!(needs_restart_with(id, false), "{id}");
             assert!(!needs_restart_with(id, true), "{id}");
         }
-        assert_eq!(
-            needs_restart_with("who_reacted", true),
-            cfg!(target_os = "linux")
-        );
+        assert_eq!(needs_restart_with("who_reacted", true), BUTTON_FACES);
         // Which clocks a header gets is read once, whatever else the rows draw.
         assert!(needs_restart_with("message_latency", true));
         assert!(!needs_restart_with("no_track", false));

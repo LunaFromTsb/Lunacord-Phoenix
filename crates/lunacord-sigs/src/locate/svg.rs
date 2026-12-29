@@ -142,7 +142,7 @@ const MIN_PATH_SITES: usize = 5;
 /// [`SvgBuilders`] by what the draws of all bundled icons do. `path` takes the object the call
 /// before made, `svg()`'s, with an icon's path and its length, and copies it into its result,
 /// which gives the size. A function taking that object next is a style setter, which loads the
-/// style box from it, or `into_any`, the one that copies all of it into its own frame and hands
+/// style box from it or from its copy of it ([`framed_field`]), or `into_any`, the one that copies all of it into its own frame and hands
 /// the copy on at once ([`moves_on`]). Each is the one most functions agree on.
 fn builders_by_paths(ix: &Index<'_>) -> Found<SvgBuilders> {
     use std::collections::{BTreeMap, BTreeSet};
@@ -177,7 +177,7 @@ fn builders_by_paths(ix: &Index<'_>) -> Found<SvgBuilders> {
             if moves_on(isa, &ix.func(taker)?.head(HEAD)) == Some(size) {
                 *anys.entry(taker).or_default() += 1;
             } else if moved_size(ix, taker) == Some(size) {
-                fields.extend(style_field(ix, taker));
+                fields.extend(style_field(ix, taker).or_else(|| framed_field(ix, taker, size)));
             }
         }
         for field in fields.into_iter().filter(|&field| field + 8 <= size) {
@@ -307,6 +307,38 @@ fn style_field(ix: &Index<'_>, setter: usize) -> Option<usize> {
             }
             _ => None,
         })
+}
+
+/// The boxed field the style setter `setter` loads from the copy of the element, `size` bytes, it
+/// makes in its frame first: the only kind of setter the icons' draws call on macOS Canary
+/// 2.0.102263.
+fn framed_field(ix: &Index<'_>, setter: usize, size: usize) -> Option<usize> {
+    let (to, len) = (ix.isa.arg(0)?, ix.isa.arg(2)?);
+    let mut copy = None;
+    let mut found = None;
+    flow::walk(ix.isa, &ix.func(setter).ok()?.steps(), |_, step, regs| {
+        let val = |reg: Reg| regs[usize::from(reg)];
+        if flow::calls(step) {
+            if let (None, Val::Stack(at), Val::Imm(len)) = (copy, val(to), val(len))
+                && usize::try_from(len) == Ok(size)
+            {
+                copy = Some(at);
+            }
+        } else if let Op::Load {
+            base,
+            offset,
+            size: 8,
+            ..
+        } = step.op
+            && found.is_none()
+            && let (Some(copy), Val::Stack(at)) = (copy, val(base))
+        {
+            found = usize::try_from(at + offset - copy)
+                .ok()
+                .filter(|field| (0x100..0x800).contains(field) && field + 8 <= size);
+        }
+    });
+    found
 }
 
 /// Discord's asset loader, `(sret, path ptr, path len) -> Option<Vec<u8>>`.

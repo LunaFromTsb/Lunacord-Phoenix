@@ -98,18 +98,57 @@ fn typing_shift(ix: &Index<'_>) -> Found<usize> {
         Ok(found) => Ok(found),
         // Canary 2.0.101329 moved the body into a callee the render hands its view to, still in
         // the second argument.
-        Err(callee) => {
-            let callee = callee.ok_or("TypingIndicator's render compares no view word with 2")?;
-            server_tag(ix, callee, view, HEAD).map_err(|_| {
-                "TypingIndicator's render and its body compare no view word with 2".to_owned()
-            })
-        }
+        Err(callee) => match callee.map(|callee| server_tag(ix, callee, view, HEAD)) {
+            Some(Ok(found)) => Ok(found),
+            _ => wrapped_server_tag(ix, render, HEAD),
+        },
     }
     .and_then(|offset| {
         offset
             .checked_sub(TYPING_GUILD)
             .ok_or_else(|| format!("TypingIndicator's server tag at {offset:#x}"))
     })
+}
+
+/// The server tag where the render's body sits inside tracing closures (Canary 2.0.102253 and
+/// 2.0.102263): the view goes down in their captures, and the body takes it in its first
+/// argument. The closures and the body are made for this render alone, so only functions with one
+/// caller are looked at, level by level; the first level that compares such a word tells it.
+fn wrapped_server_tag(ix: &Index<'_>, render: usize, head: usize) -> Found<usize> {
+    /// How deep the body may be: 6 calls on both builds.
+    const DEPTH: usize = 8;
+    let args = [0, 1].map(|n| ix.isa.arg(n));
+    let mut seen = vec![render];
+    let mut level = vec![render];
+    for _ in 0..DEPTH {
+        let mut below = level
+            .iter()
+            .filter_map(|&at| ix.func(at).ok())
+            .flat_map(|func| func.calls())
+            .filter(|at| !seen.contains(at))
+            .collect::<Vec<_>>();
+        below.sort_unstable();
+        below.dedup();
+        below.retain(|&at| {
+            ix.func(at)
+                .is_ok_and(|func| func.callers().one("closure caller").is_ok())
+        });
+        let mut tags = below
+            .iter()
+            .flat_map(|&at| {
+                args.into_iter()
+                    .flatten()
+                    .filter_map(move |arg| server_tag(ix, at, arg, head).ok().map(|tag| (at, tag)))
+            })
+            .collect::<Vec<_>>();
+        tags.dedup_by_key(|(_, tag)| *tag);
+        if !tags.is_empty() {
+            return crate::only(tags, "typing server tag").map(|(_, tag)| tag);
+        }
+        seen.extend(&below);
+        level = below;
+    }
+    Err("TypingIndicator's render and what it alone calls compare no view word with 2".into())
 }
 
 /// The offset of the first 8-byte word of the view (in `view` at `func`'s entry) that `func`
@@ -694,9 +733,17 @@ pub struct HeaderNodes {
     /// `node_new`, `text_color` and `push_text`; `None` where [`locate::header::node_text`]
     /// missed (only the name's colour is then changed).
     pub text: Option<HeaderText>,
-    /// The producers whose fourth argument is the name's colour, an `Option<Hsla>` passed by
-    /// pointer; empty where [`locate::header::name_color`] missed.
+    /// The producers taking the name's colour, an `Option<Hsla>` passed by pointer; empty where
+    /// [`locate::header::name_color`] missed.
     pub name_color: Vec<usize>,
+    /// Which argument of theirs the colour is, from 0: 3, or 2 since Canary 2.0.102263.
+    #[serde(default = "fourth")]
+    pub name_color_arg: usize,
+}
+
+/// [`HeaderNodes::name_color_arg`] up to Canary 2.0.102253.
+const fn fourth() -> usize {
+    3
 }
 
 /// [`locate::header::NodeText`] as RVAs.
@@ -721,9 +768,10 @@ pub fn header_nodes(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<Heade
             text_color: rva(text.color),
             push_text: rva(text.push),
         });
-    let name_color: Vec<usize> = locate::header::name_color(ix, &header)
-        .map(|found| found.producers.into_iter().map(rva).collect())
-        .unwrap_or_default();
+    let (name_color, name_color_arg) = locate::header::name_color(ix, &header).map_or_else(
+        |_| (Vec::new(), fourth()),
+        |found| (found.producers.into_iter().map(rva).collect(), found.arg),
+    );
     if text.is_none() && name_color.is_empty() {
         return Err(
             "neither the header's text functions nor its name colour were found".to_owned(),
@@ -739,6 +787,7 @@ pub fn header_nodes(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<Heade
         child_node: rva(header.child_node),
         text,
         name_color,
+        name_color_arg,
     })
 }
 
@@ -750,6 +799,10 @@ pub fn header_nodes(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<Heade
 pub struct MemberNodes {
     /// `builder(user_id, ..) -> node`, reading `stack_args` words from the stack.
     pub builder: usize,
+    /// The builder's other copies, which macOS arm64 keeps ([`locate::rows::MemberName::Builder`]):
+    /// a hook on the builder has to be on each of them too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub copies: Vec<usize>,
     pub stack_args: usize,
     /// The `call rel32`s of the builder in the row renderers.
     pub sites: Vec<usize>,
@@ -783,6 +836,7 @@ pub fn member_nodes(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<Membe
         sites,
         stack_args,
         adds,
+        copies,
     } = row.name
     else {
         return Err("the member row adds its name as a GPUI element (no node builder)".to_owned());
@@ -791,6 +845,7 @@ pub fn member_nodes(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<Membe
     let text = locate::header::node_text(ix, &header)?;
     Ok(MemberNodes {
         builder: rva(row.func),
+        copies: copies.into_iter().map(rva).collect(),
         stack_args,
         sites: sites.into_iter().map(rva).collect(),
         adds: adds.into_iter().map(rva).collect(),

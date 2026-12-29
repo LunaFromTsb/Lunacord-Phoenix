@@ -342,6 +342,7 @@ mod tests {
             image: Some(Picture::File(name.into())),
             effect: None,
             fit: BackgroundFit::Contain,
+            color: None,
         }
     }
 

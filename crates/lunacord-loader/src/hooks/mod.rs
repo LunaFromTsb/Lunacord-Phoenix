@@ -174,10 +174,18 @@ pub mod mention_colour;
 pub mod menu_gate;
 /// What a menu hook shows and where its clicks go, on every target (`context_menu`, `chat_bar`, `shortcut`).
 pub mod menu_sink;
-#[cfg(all(native_hooks, target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(
+    native_hooks,
+    any(windows, target_os = "linux"),
+    target_arch = "x86_64"
+))]
 pub mod node_image;
 pub mod radial_status;
-#[cfg(all(native_hooks, target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(
+    native_hooks,
+    any(windows, target_os = "linux"),
+    target_arch = "x86_64"
+))]
 pub mod reaction_nodes;
 /// WhoReacted's reactions on the proxy transport, asked of the proxy for the drawn rows.
 #[cfg(native_hooks)]

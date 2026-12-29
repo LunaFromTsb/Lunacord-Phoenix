@@ -372,17 +372,24 @@ fn section_captures(
 ) -> Found<Option<(usize, RenderCaptures)>> {
     let outer = ix.isa.slot_arg(1).ok_or("no third argument register")?;
     let mut loads = Vec::new();
-    flow::follow(ix.isa, head, outer, |step, holds| {
-        if let Op::Load {
+    flow::follow(ix.isa, head, outer, |step, holds| match step.op {
+        Op::Load {
             reg,
             base,
             offset,
             size: 8,
-        } = step.op
-            && holds(base)
-        {
-            loads.push((step.at, reg, offset));
+        } if holds(base) => loads.push((step.at, reg, offset)),
+        // macOS 2.0.102267 reads them two at a time.
+        Op::LoadPair {
+            regs,
+            base,
+            offset,
+            size: 8,
+        } if holds(base) => {
+            loads.push((step.at, regs[0], offset));
+            loads.push((step.at, regs[1], offset + 8));
         }
+        _ => {}
     });
     let after = |at: usize| head.iter().position(|step| step.at == at).map(|i| i + 1);
     let Some((page_offset, this)) = loads.iter().find_map(|&(at, reg, offset)| {
@@ -419,7 +426,9 @@ fn section_captures(
 }
 
 /// The page byte `steps` read off `this` or a copy of it: the `switched` one if they read it,
-/// else the first byte, unless `far`.
+/// else the first byte, unless `far`. Where neither is read in the order of the code, the
+/// `switched` one read along its branches (Canary 2.0.102263), or on arm64, whose jump tables
+/// [`page_tables`] does not read, the first byte read so.
 fn page_byte(
     ix: &Index<'_>,
     steps: &[Step],
@@ -427,8 +436,7 @@ fn page_byte(
     switched: Option<usize>,
     far: bool,
 ) -> Option<usize> {
-    let mut read = Vec::new();
-    flow::follow(ix.isa, steps, this, |step, holds| {
+    let note = |read: &mut Vec<usize>, step: &Step, holds: &dyn Fn(Reg) -> bool| {
         match step.op {
             // Build 2383 compares the byte in place.
             Op::Load {
@@ -447,9 +455,20 @@ fn page_byte(
             }
             _ => {}
         }
+    };
+    let (mut straight, mut branched) = (Vec::new(), Vec::new());
+    flow::follow(ix.isa, steps, this, |step, holds| {
+        note(&mut straight, step, holds)
     });
-    let first = read.first().copied().filter(|_| !far);
-    switched.filter(|page| read.contains(page)).or(first)
+    flow::follow_branches(ix.isa, steps, this, |step, holds| {
+        note(&mut branched, step, holds)
+    });
+    let first = |read: &[usize]| read.first().copied().filter(|_| !far);
+    let picked = |read: &[usize]| switched.filter(|page| read.contains(page));
+    picked(&straight)
+        .or_else(|| first(&straight))
+        .or_else(|| picked(&branched))
+        .or_else(|| (ix.isa == crate::index::Isa::Aarch64).then(|| first(&branched))?)
 }
 
 /// Settings pages' loading placeholders, which only [`settings_section`] names several of. Every

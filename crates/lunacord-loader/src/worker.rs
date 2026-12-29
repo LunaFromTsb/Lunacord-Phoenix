@@ -791,6 +791,11 @@ fn prepare_mac_panel_stack(
         PANEL_STACK.store(2, Ordering::Release);
         return;
     }
+    if let Some(why) = crate::hooks::skip::not_run_on_mac("call_timer_stack") {
+        log.log(&format!("panel stack: off ({why})"));
+        PANEL_STACK.store(2, Ordering::Release);
+        return;
+    }
     let placed = scan
         .user_panel()
         .map_err(|e| e.to_string())
@@ -852,7 +857,7 @@ pub fn prepare_macos_views(
                 profile_user: 0x718,
                 member_user: 0,
                 member_element: 0,
-                typing_shift: 0,
+                typing_shift: Some(0),
             })
         });
     match layout {
@@ -862,7 +867,16 @@ pub fn prepare_macos_views(
                 "view layout: build {} (profile user at {:#x})",
                 scan.build, layout.profile_user
             ));
-            role_dots_surface(&mut hooks, scan, base, log);
+            // The places of the window and the app above are 2.0.101321's. The builder found on
+            // 2.0.102170 and later takes 12 arguments after the return slot, not 14, so those
+            // places are past its own there.
+            if version == "2.0.101321" {
+                role_dots_surface(&mut hooks, scan, base, log);
+            } else {
+                log.log(
+                    "role dots: off (the roles builder's arguments are not read on this build)",
+                );
+            }
         }
         _ => log.log("role dots: off (the viewed user's offset is not known on this build)"),
     }
@@ -870,6 +884,7 @@ pub fn prepare_macos_views(
     prepare_mac_panel_stack(set, scan, base, log);
     title_bar_surface(&mut hooks, scan, base, log);
     call_timer_surface(&mut hooks, scan, base, log);
+    radial_status_surface(&mut hooks, Some(&mut *set), scan, base, log);
     let skip = std::env::var(crate::hooks::skip::VAR).unwrap_or_default();
     hooks.skip(|view| crate::hooks::skip::names(&skip, view.signature()));
     if hooks.is_empty() {
@@ -1278,7 +1293,7 @@ fn show_theme(state: &ThemeState, log: &Logger) {
     }
     #[cfg(windows)]
     crate::hooks::colour_remap::set_remap(&theme.remap);
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     apply_background(theme, state.look.covers, log);
 }
 
@@ -1328,8 +1343,8 @@ pub fn client_tint(config: &std::path::Path, log: &Logger) -> Option<crate::them
     tint.or_else(|| Tint::parse(DEFAULT_COLOR))
 }
 
-/// The theme on Linux (3.4.4): the structural `ManaTheme` hook only (the palette accessor's AOB,
-/// the colour remap and the background picture are Windows' for now), prepared in `set`. Returns
+/// The theme on Linux (3.4.4): the structural `ManaTheme` hook only (the palette accessor's AOB
+/// and the colour remap are Windows' for now), prepared in `set`. Returns
 /// what [`start_linux_theme`] needs once the set is installed.
 pub fn prepare_linux_theme(
     log: &Logger,
@@ -1400,6 +1415,8 @@ pub struct LinuxTheme {
 /// Logs the installed theme hook and starts its live reload.
 pub fn start_linux_theme(log: &Logger, t: LinuxTheme) {
     log.log(&t.line);
+    #[cfg(target_os = "linux")]
+    apply_background(&t.theme, false, log);
     watch_theme(t.path, t.config, t.theme);
 }
 
@@ -1724,7 +1741,8 @@ pub fn avatar_surface(
 /// `Avatar` (`radial_status::VIEWS`: the `RefCell` one ViewIcons hooks and the two plain-cell
 /// ones the lists draw through on Windows Stable 2.0.101321). Without the avatar's status byte
 /// the ring is drawn and the client's dot stays. `set` is the hook set the caller holds and
-/// installs (Linux); without one the detours go into the global set at once.
+/// installs (Linux, macOS); without one the detours go into the global set at once. On macOS all
+/// of it waits for its first run on a Mac (`skip::not_run_on_mac`).
 pub fn radial_status_surface(
     hooks: &mut crate::hooks::view_wrap::ViewHooks,
     set: Option<&mut crate::hook::HookSet>,
@@ -1737,6 +1755,10 @@ pub fn radial_status_surface(
     let config = Config::load(&Paths::resolve().config).unwrap_or_default();
     if !config.is_enabled(lunacord_plugins::radial_status::PLUGIN_ID) {
         return;
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(why) = crate::hooks::skip::not_run_on_mac("radial_status") {
+        return log.log(&format!("radial status: off ({why})"));
     }
     let found = (|| {
         let builders = scan.element_builders().map_err(|e| e.to_string())?;
@@ -1818,6 +1840,13 @@ fn radial_status_bubble_box(
     let Some(Ok(target)) = found.rva("status_bubble_box") else {
         return false;
     };
+    // arm64 reads the node's `style_mut` off the box itself, x86-64 off the message header.
+    #[cfg(target_arch = "aarch64")]
+    let style_mut = found
+        .rva("node_style_mut")
+        .and_then(Result::ok)
+        .map(|rva| rva as usize);
+    #[cfg(not(target_arch = "aarch64"))]
     let style_mut = crate::structural::layouts()
         .and_then(|layouts| layouts.member_nodes.as_ref().ok())
         .and_then(|nodes| nodes.style);
@@ -1825,9 +1854,9 @@ fn radial_status_bubble_box(
         log.log("radial status: the status bubble's box is found, but not the node style");
         return false;
     };
-    // SAFETY: both are the unique matches of their structural locators in this image, x86-64
-    // only: the box's builder was seen to take two arguments, and `style_mut` is the function the
-    // member rows' nodes are styled with.
+    // SAFETY: both are the matches of their structural locators in this image: the box's builder
+    // was seen to take two arguments and to return the node in the return register, and
+    // `style_mut` is the client's own function that the setters of a node's style go through.
     let prepare = |set: &mut crate::hook::HookSet| unsafe {
         crate::hooks::radial_status::bubble_box::prepare(
             set,
@@ -2448,13 +2477,18 @@ impl crate::hooks::menu_sink::MenuSink for InProcessMenu {
 }
 
 /// The client's image functions (2.4.12), for the surfaces that draw pictures. An error where the
-/// client's own image element is not located (arm64): the surface then says so and draws a link,
-/// a glyph or nothing. GPUI's `img` is no stand-in there, as it takes the app, which only the
+/// client's own image element is not located, and on macOS: the surface then says so and draws a
+/// link, a glyph or nothing. GPUI's `img` is no stand-in there, as it takes the app, which only the
 /// background has ([`background_images`]).
 pub fn located_images(
     scan: &crate::hooks::found::Scan<'_>,
     base: usize,
 ) -> Result<crate::hooks::image::Images, String> {
+    // The constructor returns through `x8` there, which `Images::at` calls without a thunk, and no
+    // picture was drawn on a Mac yet.
+    if cfg!(target_os = "macos") {
+        return Err("the client's image element is not tried on macOS yet".to_owned());
+    }
     let found = scan.element_image().map_err(|e| e.to_string())?;
     let abs = |rva: u32| base + rva as usize;
     // SAFETY: each address is the unique match of that function's locator in this image, and the
@@ -2469,7 +2503,7 @@ pub fn located_images(
 }
 
 /// The theme's background picture's builders: GPUI's `img(&str)` alone where the client's own
-/// image element is not located (arm64); it loads a URL through the client's HTTP client.
+/// image element is not used (macOS); it loads a URL through the client's HTTP client.
 fn background_images(
     scan: &crate::hooks::found::Scan<'_>,
     base: usize,
@@ -2899,6 +2933,8 @@ pub fn prepare_macos_settings(
     // through the slot, so each is called through a thunk; `Entity::read` returns a pointer and
     // `__rust_dealloc` nothing, so they are called as they are.
     let inputs = crate::hooks::input::bar_len_for_build(build)
+        // The calls are written for arm64, but no field was drawn on a Mac yet: labels until then.
+        .filter(|_| !cfg!(target_os = "macos"))
         .ok_or_else(|| "the text field's size is not known on this build".to_owned())
         .and_then(|len| {
             scan.element_input()
@@ -3189,6 +3225,31 @@ pub fn server_records(
     })
 }
 
+/// The menu of a group chat in the DM list (#1584) gets the user menu's entries that need no
+/// user (PinDMs'), on a build whose menu builders inline their push. Call after
+/// `context_menu::prepare`, before `set` is installed.
+#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+pub fn hook_group_menu(
+    log: &Logger,
+    set: &mut crate::hook::HookSet,
+    found: &dyn Fn(&str) -> Option<Result<usize, String>>,
+) {
+    let at = |name: &str| found(name).unwrap_or_else(|| Err("not located".into()));
+    let hooked = at("group_menu_builder").and_then(|builder| {
+        let anchor = at("group_menu_anchor")?;
+        // SAFETY: the unique match of the group chat menu's builder in this image, checked to be
+        // hookable, with the signature the detour has.
+        unsafe { crate::hooks::context_menu::hook_group_builder(set, builder, anchor) }
+            .map_err(|e| e.to_string())
+    });
+    match hooked {
+        Ok(()) => log.log("context menu: group chat menu builder hooked; PinDMs' entries go there"),
+        Err(e) => log.log(&format!(
+            "context menu: a group chat's menu gets no entries ({e})"
+        )),
+    }
+}
+
 /// The context menus on Linux (3.4.4) and macOS arm64 (P.89): plugin entries in the client's
 /// message, user, channel and server menus, prepared into `set` with the other UI hooks (on Linux
 /// the message menu's build call is redirected at once, as on Windows; on macOS its build
@@ -3410,7 +3471,13 @@ pub fn prepare_unix_menus(
     // SAFETY: every target is the unique match of its locator inside this image; the entries
     // take System V arguments on Linux and AAPCS64 arguments on macOS.
     match unsafe { context_menu::prepare(set, targets, menus.item_size, icons, sink, hook_log) } {
-        Ok(()) => Some(names),
+        Ok(()) => {
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            if grows {
+                hook_group_menu(log, set, &found);
+            }
+            Some(names)
+        }
         Err(e) => {
             let _ = set.roll_back(before);
             log.log(&format!("context menu: not installed ({e})"));
@@ -4741,7 +4808,11 @@ pub fn character_counter_surface(
         Err(e) => return log.log(&format!("character counter: off ({e})")),
     };
     // Only the `LUNACORD_DEBUG_COMPOSER` probes use the client's text field functions.
-    let input = scan.element_input().ok();
+    // They are called as they are, without arm64's return slot, so not on macOS.
+    let input = scan
+        .element_input()
+        .ok()
+        .filter(|_| !cfg!(target_os = "macos"));
     // SAFETY: each address is the unique match of that function's locator in this image, and
     // the style's layout was located in it.
     let (builders, inputs) = unsafe {
@@ -4947,6 +5018,9 @@ pub fn typing_surface(
         );
         return;
     }
+    let Some(shift) = crate::hooks::view_layout::current().typing_shift else {
+        return log.log("typing line: off (the typing view's fields are not known on this build)");
+    };
     let found = match scan.element_builders() {
         Ok(found) => found,
         Err(e) => return log.log(&format!("typing line: off ({e})")),
@@ -4996,7 +5070,7 @@ pub fn typing_surface(
         } else {
             "NoTypingAnimation"
         },
-        crate::hooks::view_layout::current().typing_shift,
+        shift,
         if images && tweaks { "on" } else { "off" },
         if still { "still" } else { "moving" }
     ));
@@ -7002,6 +7076,7 @@ fn header_nodes_hook(
         } else {
             Vec::new()
         },
+        color_arg: nodes.name_color_arg,
     };
     let decorate: header_nodes::Decorate =
         Box::new(move |message| row_ui::header_decor(&plugins, message));
@@ -7666,7 +7741,7 @@ pub fn ask_proxy_for_timeouts() {
 
 /// Whether the proxy runs `plugin` for this launch: the observer follows the same `config.toml`,
 /// and an in-process launch has no observer (its own plugins answer).
-fn proxy_runs(plugin: &str) -> bool {
+pub(crate) fn proxy_runs(plugin: &str) -> bool {
     crate::start::observer().is_some_and(|e| e.cfg().is_enabled(plugin))
 }
 
@@ -8166,7 +8241,11 @@ pub fn toolbox_surface(
 /// while the background surface is not registered. The loopback server starts on the first
 /// picture. `covered`: the animated background ([`crate::backdrop`]) shows it, or something else in
 /// its place.
-#[cfg(any(all(windows, target_arch = "x86_64"), target_os = "macos"))]
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    target_os = "macos",
+    target_os = "linux"
+))]
 pub(crate) fn apply_background(theme: &crate::theme::Theme, covered: bool, log: &Logger) {
     use crate::theme::serve::PictureServer;
     static SERVER: std::sync::OnceLock<Option<PictureServer>> = std::sync::OnceLock::new();
@@ -8179,6 +8258,7 @@ pub(crate) fn apply_background(theme: &crate::theme::Theme, covered: bool, log: 
             .as_ref()
             .is_none_or(|b| b.fit == crate::theme::BackgroundFit::Cover),
     );
+    crate::hooks::background::set_ground(theme.background.as_ref().and_then(|b| b.color));
     // An animated picture or an effect that is shown behind the client already.
     let image = theme
         .background

@@ -433,12 +433,25 @@ fn new_layout(ix: &Index<'_>, func: &Func<'_>) -> Option<TextLayout> {
     let steps = func.steps();
     let outs = holders(ix.isa, &steps, out);
     let callers = holders(ix.isa, &steps, caller);
+    let mut zeros = vec![0_u32; steps.len()];
+    flow::walk(ix.isa, &steps, |at, _, regs| {
+        zeros[at] = (0..32_u8)
+            .filter(|&reg| regs[usize::from(reg)] == Val::Imm(0))
+            .fold(0, |mask, reg| mask | 1 << reg);
+    });
     let mut stored = Vec::new();
     let mut dangling = Vec::new();
     let mut zeroed = Vec::new();
+    let mut written = Vec::new();
     let mut text = None;
-    for ((step, outs), callers) in steps.iter().zip(outs).zip(callers) {
+    for (((step, outs), callers), zeros) in steps.iter().zip(outs).zip(callers).zip(zeros) {
         let into_out = |base: Reg| outs & 1 << base != 0;
+        written.extend(
+            accesses(ix, step)
+                .into_iter()
+                .filter(|access| access.write && into_out(access.base))
+                .map(|access| access.offset),
+        );
         match step.op {
             Op::Store {
                 value: Value::Reg(value),
@@ -452,6 +465,12 @@ fn new_layout(ix: &Index<'_>, func: &Func<'_>) -> Option<TextLayout> {
                 offset,
                 size: 8,
             } if into_out(base) => dangling.push(offset),
+            Op::Store {
+                value: Value::Reg(value),
+                base,
+                offset,
+                size: 8,
+            } if into_out(base) && zeros & 1 << value != 0 => zeroed.push(offset),
             Op::Store {
                 value: Value::Imm(0),
                 base,
@@ -471,6 +490,8 @@ fn new_layout(ix: &Index<'_>, func: &Func<'_>) -> Option<TextLayout> {
             _ => {}
         }
     }
+    // Text that is a `SharedString` already is copied in after the highlights, not converted.
+    let text = text.or_else(|| copied_text(&dangling, &written));
     layout_of(stored, &dangling, &zeroed, text)
 }
 
@@ -504,6 +525,16 @@ fn layout_of(
     })
 }
 
+/// Where a text copied in right after the empty highlights `Vec` (`cap`, `ptr`, `len`) goes, from
+/// the `Vec`'s one dangling pointer and the offsets written.
+fn copied_text(dangling: &[isize], written: &[isize]) -> Option<isize> {
+    const VEC: isize = 0x18;
+    dangling
+        .first()
+        .map(|pointer| pointer - 8 + VEC)
+        .filter(|text| written.contains(text))
+}
+
 /// The stores that build one `SelectableText`, per stack address it starts at.
 #[derive(Default)]
 struct Built {
@@ -519,7 +550,6 @@ struct Built {
 /// right after the highlights `Vec` (`cap`, `ptr`, `len`) instead of converted
 /// in place.
 fn inline_layouts(ix: &Index<'_>, func: &Func<'_>) -> Vec<TextLayout> {
-    const VEC: isize = 0x18;
     let mut frames = HashMap::<isize, Built>::new();
     flow::walk(ix.isa, &func.steps(), |_, step, regs| {
         let frame = |base: Reg| match regs[usize::from(base)] {
@@ -563,11 +593,7 @@ fn inline_layouts(ix: &Index<'_>, func: &Func<'_>) -> Vec<TextLayout> {
     frames
         .into_values()
         .filter_map(|built| {
-            let text = built
-                .dangling
-                .first()
-                .map(|pointer| pointer - 8 + VEC)
-                .filter(|text| built.written.contains(text));
+            let text = copied_text(&built.dangling, &built.written);
             layout_of(built.stored, &built.dangling, &built.zeroed, text)
         })
         .collect()

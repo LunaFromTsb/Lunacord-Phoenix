@@ -16,6 +16,8 @@ use crate::{
 };
 
 const MEMBER_ID: &[u8] = b"member-{}-{}";
+/// The group a member's name with a gradient is hovered by, which the name builder names.
+const NAME_GROUP: &[u8] = b"member-role-name-gradient";
 /// The tooltip of the crown a member row draws.
 const OWNER: &[u8] = b"Server Owner";
 const DM_NAME_BOX: &[u8] = b"dm-name-bounds";
@@ -72,6 +74,9 @@ pub enum MemberName {
         sites: Vec<usize>,
         stack_args: usize,
         adds: Vec<usize>,
+        /// The builder's other copies: macOS arm64 keeps two of the same code, one of them for
+        /// one kind of row alone. `sites` and `adds` are those of every copy.
+        copies: Vec<usize>,
     },
 }
 
@@ -158,6 +163,9 @@ pub fn member_row(ix: &Index<'_>) -> Found<MemberRow> {
 /// Locates [`MemberName::Builder`]: each row loads its user id from a frame
 /// slot next to formatting `member-{}-{}`, itself or through a helper, and
 /// hands the same slot to one name builder as its first argument.
+///
+/// macOS arm64 hands the id on to more functions than that, and keeps two copies of the builder:
+/// there they are told by the name group they alone name ([`arm64_builders`]).
 fn name_builder(ix: &Index<'_>, anchors: &[usize]) -> Found<MemberRow> {
     let first = ix.isa.arg(0).ok_or("no argument registers")?;
     let formatters = loaders(ix, anchors);
@@ -206,27 +214,54 @@ fn name_builder(ix: &Index<'_>, anchors: &[usize]) -> Found<MemberRow> {
     // window also sees the slots of the row's other parts, whose shared helpers every row calls
     // too (an element's `child`, a string's clone), so there the builder must also be called by
     // nothing but those rows, one call each, as the name builder is on every build read so far.
-    let builder =
-        most_handed(NEAR, false).or_else(|err| most_handed(ID_REACH, true).map_err(|_| err))?;
+    let builders = if ix.isa == Isa::Aarch64 {
+        arm64_builders(ix, &rows, anchors, &starts, first)?
+    } else {
+        vec![most_handed(NEAR, false).or_else(|err| most_handed(ID_REACH, true).map_err(|_| err))?]
+    };
+    let (builder, copies) = (builders[0], builders[1..].to_vec());
     let func = ix.func(builder)?;
-    let sites = func.flat_call_sites();
+    let mut sites = Vec::new();
+    let mut named = Vec::new();
+    for &builder in &builders {
+        let func = ix.func(builder)?;
+        sites.extend(func.flat_call_sites());
+        named.extend(func.flat_callers().iter().map(|row| (*row, builder)));
+    }
     let mut adds = Vec::new();
-    for row in func.flat_callers().iter() {
-        let code = Code::new(ix, row.flat_steps());
-        for built in (0..code.steps.len()).filter(|&at| callee(&code.steps[at]) == Some(builder)) {
-            let add = adds_name(ix.isa, &code, built)
-                .or_else(|| adds_kept_name(ix.isa, &code, built))
-                .ok_or_else(|| {
-                    format!(
-                        "no row adds the member name built at {:#x}",
-                        code.steps[built].at
-                    )
-                })?;
+    for (row, builder) in named {
+        let read = |steps: Vec<Step>| {
+            let code = Code::new(ix, steps);
+            (0..code.steps.len())
+                .filter(|&at| callee(&code.steps[at]) == Some(builder))
+                .map(|built| {
+                    adds_name(ix.isa, &code, built)
+                        .or_else(|| adds_kept_name(ix.isa, &code, built))
+                        .map(|add| (code.steps[add].at, callee(&code.steps[add])))
+                        .ok_or_else(|| {
+                            format!(
+                                "no row adds the member name built at {:#x}",
+                                code.steps[built].at
+                            )
+                        })
+                })
+                .collect::<Found<Vec<_>>>()
+        };
+        // Since 2.0.102170 a small function the macOS rows call on the way, read in place of its
+        // call, saves and reloads the frame pointer the node is spilled by.
+        let added = read(row.flat_steps()).or_else(|err| {
+            if ix.isa == Isa::Aarch64 {
+                read(row.steps()).map_err(|_| err)
+            } else {
+                Err(err)
+            }
+        })?;
+        for (site, add) in added {
             // arm64 hooks the adds at their entries.
-            if let Some(target) = callee(&code.steps[add]) {
+            if let Some(target) = add {
                 super::entry_hookable(ix, target)?;
             }
-            adds.push(code.steps[add].at);
+            adds.push(site);
         }
     }
     if matches!(ix.isa, Isa::X86_64 { .. })
@@ -237,7 +272,9 @@ fn name_builder(ix: &Index<'_>, anchors: &[usize]) -> Found<MemberRow> {
     {
         return Err(format!("member name call at {site:#x} cannot be hooked"));
     }
-    super::entry_hookable(ix, builder)?;
+    for &builder in &builders {
+        super::entry_hookable(ix, builder)?;
+    }
     let registers = (0..16).take_while(|&n| ix.isa.arg(n).is_some()).count();
     let stack_args = super::stack_arity(ix, &func).map_or(0, |args| args - registers);
     Ok(MemberRow {
@@ -246,9 +283,69 @@ fn name_builder(ix: &Index<'_>, anchors: &[usize]) -> Found<MemberRow> {
             sites,
             stack_args,
             adds,
+            copies,
         },
         window: None,
     })
+}
+
+/// The member name builder and its copies on macOS arm64, the one most rows call first.
+///
+/// It takes what the one on Windows does, `(user id: x0, name: x1, x2, x3, x4, bool: w5) -> node:
+/// x0`, all in registers, and the call adding the node `(row: x0, &parts: x1) -> row: x0`. The
+/// arguments between the name and the flag are pointers into the row's frame.
+///
+/// A builder names [`NAME_GROUP`], and nothing calls it but rows, once each, with the member's id.
+/// A second one counts as a copy only when it is the same code ([`alike`]).
+fn arm64_builders(
+    ix: &Index<'_>,
+    rows: &[Func<'_>],
+    anchors: &[usize],
+    formatters: &[usize],
+    first: Reg,
+) -> Found<Vec<usize>> {
+    let handed = rows
+        .iter()
+        .flat_map(|row| handed_id(ix, row, anchors, formatters, first, ID_REACH))
+        .collect::<Vec<_>>();
+    let mut builders = loaders(ix, &ix.literal_bases(NAME_GROUP))
+        .iter()
+        .map(|func| {
+            let given = handed.iter().filter(|&&to| to == func.start).count();
+            (given, func.start, func.flat_call_sites().len())
+        })
+        .filter(|&(given, _, calls)| given > 0 && given == calls)
+        .collect::<Vec<_>>();
+    builders.sort_unstable_by_key(|&(given, start, _)| (std::cmp::Reverse(given), start));
+    let builders = builders.iter().map(|found| found.1).collect::<Vec<_>>();
+    match builders[..] {
+        [builder] => Ok(vec![builder]),
+        [builder, copy] if alike(ix, builder, copy) => Ok(builders),
+        _ => Err(format!(
+            "member name builder matched {} times",
+            builders.len()
+        )),
+    }
+}
+
+/// Whether two arm64 functions run the same instructions, whatever addresses those reach: a copy's
+/// calls may go to copies of their own.
+fn alike(ix: &Index<'_>, first: usize, second: usize) -> bool {
+    let body = |start: usize| {
+        let func = ix.func(start).ok()?;
+        func.steps()
+            .iter()
+            .map(|step| match step.op {
+                Op::Call(_) => Some((0, 0)),
+                Op::Jump(_) => Some((1, 0)),
+                Op::Addr { reg, .. } => Some((2, u32::from(reg))),
+                Op::Global { store, .. } => Some((3, u32::from(store))),
+                // What an `add` or a load after an `adrp` reaches is in `op`, not here.
+                _ => Some((4, ix.image.read_u32(step.at)?)),
+            })
+            .collect::<Option<Vec<_>>>()
+    };
+    body(first).is_some_and(|steps| Some(steps) == body(second))
 }
 
 /// What a member row's renderer reads off the row item it is handed as its second argument, as
@@ -1250,13 +1347,20 @@ pub(crate) fn same_code(ix: &Index<'_>, first: usize, second: usize) -> bool {
 }
 
 /// [`same_code`] on arm64: the same words, but for what an instruction reaches relative to itself,
-/// which has to be the same address.
+/// which has to be the same address. One without a `ret` may end by jumping on to another.
 fn same_code_arm64(ix: &Index<'_>, first: usize, second: usize) -> bool {
     let body = |start: usize| {
         let func = ix.func(start).ok()?;
         let steps = func.head(0x100);
-        let end = steps.iter().position(|step| step.op == Op::Ret)?;
         let local = func.start..func.end;
+        let leaves = |step: &Step| matches!(step.op, Op::Jump(target) if !local.contains(&target));
+        let end = steps
+            .iter()
+            .position(|step| step.op == Op::Ret)
+            .or_else(|| {
+                let whole = steps.len() * 4 == func.size() && steps.last().is_some_and(leaves);
+                whole.then_some(steps.len())
+            })?;
         steps[..end]
             .iter()
             .map(|step| match step.op {
@@ -1394,7 +1498,7 @@ mod tests {
 
 #[cfg(test)]
 mod copy_tests {
-    use super::same_code;
+    use super::{alike, same_code};
     use crate::index::test_image::{BASE, arm64_functions};
 
     /// `mov x2, #0x4f8; bl <callee>; cbz x0, +8; nop; ret` at word `at`.
@@ -1420,6 +1524,32 @@ mod copy_tests {
         arm64_functions(&words, &[0, 5, 10, 15, 25], |ix| {
             assert!(same_code(ix, BASE, BASE + 5 * 4));
             assert!(!same_code(ix, BASE, BASE + 10 * 4));
+        });
+    }
+
+    #[test]
+    fn arm64_code_is_alike_whatever_it_calls() {
+        let mut words = [body(0, 15), body(5, 25), body(10, 15)].concat();
+        words[10] = 0xD280_A002; // mov x2, #0x500
+        words.extend([0xD503_201F; 9]);
+        words.push(0xD65F_03C0);
+        words.extend([0xD503_201F; 9]);
+        words.push(0xD65F_03C0);
+        arm64_functions(&words, &[0, 5, 10, 15, 25], |ix| {
+            assert!(alike(ix, BASE, BASE + 5 * 4));
+            assert!(!alike(ix, BASE, BASE + 10 * 4));
+        });
+    }
+
+    #[test]
+    fn arm64_copies_without_a_return_jump_on_to_the_same_function() {
+        // `mov x0, #n; b <there>`: the first two go to word 6, the third to word 7.
+        let jumps = |at: u32, to: u32| [0xD280_0020, 0x1400_0000 | (to - at - 1)];
+        let mut words = [jumps(0, 6), jumps(2, 6), jumps(4, 7)].concat();
+        words.extend([0xD65F_03C0; 2]);
+        arm64_functions(&words, &[0, 2, 4, 6, 7], |ix| {
+            assert!(same_code(ix, BASE, BASE + 2 * 4));
+            assert!(!same_code(ix, BASE, BASE + 4 * 4));
         });
     }
 }

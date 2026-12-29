@@ -236,11 +236,11 @@ impl Lines {
         }
     }
 
-    /// The DM drawn by the list's row `row` of `rows`, as its sync counts them: the DMs come last
-    /// but for one row, the space after them.
-    pub fn dm_of(&mut self, row: usize, rows: usize) -> Option<u64> {
-        if let Some(first) = rows.checked_sub(self.ids.len() + 1) {
-            self.first = Some(first);
+    /// The DM drawn by the list's row `row`, where its state says the first DM's row is `first`
+    /// (`None`: that did not read, and what was told before stays).
+    pub fn dm_of(&mut self, row: usize, first: Option<usize>) -> Option<u64> {
+        if first.is_some() {
+            self.first = first;
         }
         self.drawn(row)
     }
@@ -412,13 +412,13 @@ mod tests {
     }
 
     #[test]
-    fn a_row_is_matched_to_its_dm_from_the_end_of_the_list() {
+    fn a_row_is_matched_to_its_dm_from_the_first_ones_row() {
         let mut lines = Lines::default();
         lines.listed(&[7, 8, 9]);
-        assert_eq!(lines.dm_of(0, 2), None, "fewer rows than DMs");
+        assert_eq!(lines.dm_of(0, None), None, "the state did not read");
         assert!(!lines.known() && lines.drawn(0).is_none());
         // Three rows above the DMs, one after them.
-        let dms: Vec<_> = (0..8).map(|row| lines.dm_of(row, 7)).collect();
+        let dms: Vec<_> = (0..8).map(|row| lines.dm_of(row, Some(3))).collect();
         assert_eq!(
             dms,
             [None, None, None, Some(7), Some(8), Some(9), None, None]
@@ -429,7 +429,7 @@ mod tests {
         lines.listed(&[7, 8, 9]);
         assert_eq!([0, 2, 50].map(|at| lines.down_to(at).len()), [1, 3, 3]);
         lines.listed(&[]);
-        assert_eq!(lines.dm_of(2, 4), None);
+        assert_eq!(lines.dm_of(3, Some(3)), None);
     }
 
     const BOTH: On = On { pin_dms: true };
