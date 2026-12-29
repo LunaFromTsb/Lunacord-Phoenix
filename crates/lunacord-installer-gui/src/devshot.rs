@@ -4,9 +4,11 @@
 //! and closes it. `LUNACORD_GUI_SIZE=<w>x<h>` sets the window size, `LUNACORD_GUI_TAB=<n>` opens
 //! tab `n` (0-based), `LUNACORD_GUI_NOONBOARD=1` skips the onboarding and the terms, and `LUNACORD_GUI_STEP=<n>` the onboarding step `n`.
 //! `LUNACORD_GUI_ANDROID=<state>` shows the Android page in a state of `crate::android::State::pretend`.
-//! `LUNACORD_GUI_FLOW=dialog|downloading|blocked` shows the Flow card's question or that state. Use with `--dry-run`
+//! `LUNACORD_GUI_FLOW=dialog|downloading|blocked` shows the Flow card's question or that state.
+//! `LUNACORD_GUI_UPDATE=ready|waiting` acts as if an update were downloaded. Use with `--dry-run`
 //! (and `--demo`) so nothing real is touched. Release builds compile none of it.
 
+use crate::update::Note;
 use eframe::egui;
 
 #[derive(Clone, Copy)]
@@ -35,6 +37,15 @@ pub fn main_window() -> bool {
 /// `LUNACORD_GUI_FLOW`: the Bypass tab's Flow card in a state that needs a real download.
 pub fn flow() -> Option<String> {
     var("LUNACORD_GUI_FLOW")
+}
+
+/// `LUNACORD_GUI_UPDATE`: a downloaded update, or one this start skipped because Discord is open.
+pub fn update() -> Option<Note> {
+    let v = "9.9.9".to_string();
+    match var("LUNACORD_GUI_UPDATE")?.as_str() {
+        "waiting" => Some(Note::Waiting(v)),
+        _ => Some(Note::Ready(v)),
+    }
 }
 
 pub fn step() -> Option<u8> {
