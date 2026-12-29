@@ -318,3 +318,11 @@ Archive memory regression: compare fresh launches, then open the archive and nav
 In the launcher editor, choose the original animated GIF, WebP or APNG and save it to Lunacord Phoenix again. Supported animations are copied beside the theme rather than baked to PNG; an older already-flattened PNG cannot recover its missing frames. The editor reports when animation exceeds the loader limits and saves a still frame instead. Animated backgrounds keep the original pixels, so blur/brightness baking applies only to still pictures. The editor thumbnail itself remains a still preview.
 
 A downloaded update deferred while Discord is open now has an explicit waiting note and Update now control in the launcher; this avoids mistaking the deferred install for a failed download.
+
+### Permanent local MessageLogger removal
+
+Right-click a saved message, choose permanent local removal, and type the displayed code. This is not a Discord 2FA code. The action removes that message's archived edits and media as well as its saved in-chat history; it does not delete a server message or an exported download. MessageLogger must be enabled to handle its confirmation, and is never enabled automatically.
+
+`messages.jsonl.purged.json` contains only suppressed IDs. Keep it: both the text/media writer and saved-history writes use it to prevent removed content returning. `messages.jsonl.lock` is a persistent synchronization file, not a content backup. A failed disk write, damaged record, incomplete tail or damaged suppression/history file reports incomplete deletion rather than success. Resolve the I/O or data error and retry through a fresh confirmation; do not remove suppression to retry. No new content backup is created by removal. Tests use synthetic temporary archives only; never reproduce a report by reading or posting someone's real archive.
+
+Closing and reopening keeps the last view in the current Discord session, including filters, page and scroll. Closing still releases media/page payloads. Reopening after an archive replacement reloads and clamps the page as needed.

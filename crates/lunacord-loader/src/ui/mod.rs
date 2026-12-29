@@ -35,6 +35,8 @@ pub mod account;
 #[cfg(feature = "dll")]
 pub mod accounts;
 pub mod actions;
+#[cfg(all(native_hooks, feature = "dll"))]
+pub(crate) mod archive_actions;
 #[cfg(feature = "dll")]
 mod archive_store;
 #[cfg(feature = "dll")]

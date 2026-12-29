@@ -256,6 +256,11 @@ impl Modals {
         match self.find(plugin, id) {
             Some(at) => {
                 self.finish(at, None);
+                if plugin == lunacord_plugins::message_logger::PLUGIN_ID
+                    && id == lunacord_plugins::message_logger::ARCHIVE_PURGE_MODAL
+                {
+                    crate::ui::message_archive::invalidate();
+                }
                 true
             }
             None => false,

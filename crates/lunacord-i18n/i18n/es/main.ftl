@@ -2359,3 +2359,8 @@ phoenix-sources-copied = Enlaces copiados.
 phoenix-sources-save = Guardar en un archivo
 phoenix-sources-saved = Archivo guardado.
 phoenix-sources-gone = Este plugin ya no está en la lista.
+
+# Local archive action availability
+logger-actions-title = Acciones del mensaje
+logger-actions-disabled = Activa MessageLogger para gestionar tus mensajes guardados.
+logger-actions-unavailable = MessageLogger no está disponible. Inténtalo de nuevo cuando esté funcionando.

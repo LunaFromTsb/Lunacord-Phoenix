@@ -52,6 +52,10 @@ fn id(row: &Value) -> Option<String> {
 }
 
 impl<M> Store<M> {
+    pub fn invalidate(&mut self) {
+        self.reset();
+    }
+
     fn reset(&mut self) {
         let epoch = self.epoch.wrapping_add(1);
         *self = Self::default();

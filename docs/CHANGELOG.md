@@ -4,6 +4,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+- Add a right-click permanent local removal action to the custom logger, guarded by a random typed confirmation. Remove all archived versions/media and saved in-chat history of that message; suppress queued or later copies. Discord messages and separately exported files are unchanged.
+
 - Keep the custom logger page, filters and native scroll position when closing and reopening it, while still releasing page/media payloads on close. Reserve its parked input state so another modal cannot overwrite the saved search.
 
 

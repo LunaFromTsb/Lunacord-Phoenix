@@ -2366,3 +2366,8 @@ phoenix-sources-copied = Link disalin.
 phoenix-sources-save = Simpan sebagai file
 phoenix-sources-saved = File disimpan.
 phoenix-sources-gone = Plugin ini sudah tidak ada di daftar.
+
+# Local archive action availability
+logger-actions-title = Tindakan pesan
+logger-actions-disabled = Aktifkan MessageLogger untuk mengelola pesan tersimpan.
+logger-actions-unavailable = MessageLogger tidak tersedia. Coba lagi setelah berjalan.

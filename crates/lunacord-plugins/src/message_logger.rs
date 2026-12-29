@@ -51,6 +51,7 @@
 //! messages remembered before an edit or deletion) and `write_log` (true). Ephemeral messages are
 //! never kept.
 
+mod permanent;
 mod pings;
 
 use lunacord_core::route::message_route_channel;
@@ -64,6 +65,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 /// File name inside the plugin's data folder.
 pub const LOG_FILE: &str = "messages.jsonl";
+pub const ARCHIVE_PURGE_MODAL: &str = "archive_permanent_delete";
+pub const ARCHIVE_PURGE_REQUEST: &str = "archive_permanent_request";
 /// The reference mod red (`#F23F43`), as ARGB.
 pub const RED: u32 = 0xFFF2_3F43;
 /// Earlier versions kept per message.
@@ -1066,6 +1069,10 @@ fn wants_history(method: &str, route: &str) -> bool {
 
 #[derive(Default)]
 struct State {
+    purged: HashSet<u64>,
+    purges_loaded: bool,
+    purge_error_said: bool,
+    pending_purge: Option<permanent::Pending>,
     cache: Cache,
     pings: pings::Pings,
     /// Messages kept with a deletion or a history.
@@ -1105,6 +1112,9 @@ impl State {
 
     /// The message as last seen, logged or only cached.
     fn known(&self, id: u64) -> Option<&Val> {
+        if self.purged.contains(&id) {
+            return None;
+        }
         self.logged.get(&id).map(|e| &e.msg).or(self.cache.get(id))
     }
 }
@@ -1285,7 +1295,10 @@ impl MessageLogger {
             let (Some(id), Some(msg)) = (row.id_at(&["id"]), row.get("msg")) else {
                 continue;
             };
-            if st.logged.contains_key(&id) || msg.id_at(&["id"]) != Some(id) {
+            if st.purged.contains(&id)
+                || st.logged.contains_key(&id)
+                || msg.id_at(&["id"]) != Some(id)
+            {
                 continue;
             }
             let changes: Vec<Change> = row
@@ -1501,6 +1514,9 @@ impl MessageLogger {
         let Some(id) = msg.id_at(&["id"]) else {
             return;
         };
+        if st.purged.contains(&id) {
+            return;
+        }
         if let Some(channel) = msg.id_at(&["channel_id"]) {
             self.marks.seen_live(channel, id);
             let top = st.newest.entry(channel).or_insert(id);
@@ -1618,6 +1634,9 @@ impl MessageLogger {
         channel: Option<u64>,
         guild: Option<u64>,
     ) -> Option<Val> {
+        if st.purged.contains(&id) {
+            return None;
+        }
         self.marks.forget_live(id);
         if let Some(e) = st.logged.get(&id)
             && e.deleted_at.is_some()
@@ -1701,6 +1720,9 @@ impl MessageLogger {
         let Some(id) = m.id_at(&["id"]) else {
             return Verdict::Pass;
         };
+        if st.purged.contains(&id) {
+            return Verdict::Pass;
+        }
         let flags_of = |v: &Val| v.get("flags").and_then(Val::as_i64).unwrap_or(0);
         if flags_of(&m) & EPHEMERAL != 0 {
             return Verdict::Pass;
@@ -2208,7 +2230,14 @@ impl Plugin for MessageLogger {
             }
             EventKind::RestRequest { method, route } => edit_route(method, route).is_some(),
             EventKind::Ui { name } => {
-                matches!(*name, "menu_action" | "user_menu_action" | "modal_action")
+                matches!(
+                    *name,
+                    "menu_action"
+                        | "user_menu_action"
+                        | "modal_action"
+                        | "modal_field"
+                        | "modal_closed"
+                )
             }
             _ => false,
         }
@@ -2222,6 +2251,15 @@ impl Plugin for MessageLogger {
         let s = Settings::read(host);
         let mut st = self.lock();
         let st = &mut *st;
+        let purges_ready = self.load_purged(host, st);
+        if let Event::Ui(event) = &event
+            && self.permanent_event(host, &s, st, event)
+        {
+            return Verdict::Pass;
+        }
+        if !purges_ready {
+            return Verdict::Pass;
+        }
         self.load(host, &s, st);
         self.refresh(host, &s, st);
         self.unline(host, st);

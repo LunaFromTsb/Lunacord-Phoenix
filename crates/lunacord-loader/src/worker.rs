@@ -3740,6 +3740,60 @@ pub fn connect_plugin_pages(log: crate::hooks::guard::LogFn) {
 }
 
 /// Sends the proxy what the user did with its plugins' windows, off the UI thread.
+pub fn builtin_modal_action(plugin: &str, modal: &str, action: String) {
+    use lunacord_transport::config::{Config, Paths};
+    use std::sync::Arc;
+    let (plugin, modal) = (plugin.to_owned(), modal.to_owned());
+    let spawned = std::thread::Builder::new()
+        .name("lunacord-archive-actions".into())
+        .spawn(move || {
+            use lunacord_transport::modal::ModalSink;
+            let transport = in_process();
+            let config = transport
+                .as_ref()
+                .map(|t| t.engine().cfg())
+                .unwrap_or_else(|| {
+                    Arc::new(Config::load(&Paths::resolve().config).unwrap_or_default())
+                });
+            let unavailable = |key: &str| {
+                let tr = lunacord_i18n::Localizer::new(&crate::ui::settings::language(&config));
+                let modal =
+                    lunacord_core::Modal::new("archive_action_error", tr.t("logger-actions-title"))
+                        .text(tr.t(key))
+                        .button(lunacord_core::ModalButton::new("close", tr.t("gui-close")));
+                let _ = crate::ui::modal::SharedSink.open(crate::ui::message_archive::OWNER, modal);
+            };
+            if !config.is_enabled(&plugin)
+                || transport
+                    .as_ref()
+                    .is_some_and(|t| !t.engine().chain.enabled_ids().contains(&plugin))
+            {
+                unavailable("logger-actions-disabled");
+                return;
+            }
+            let said = crate::ui::modal::Outgoing::Action {
+                plugin,
+                modal,
+                action,
+            };
+            if let Some(transport) = transport {
+                transport.modal_said(vec![said]);
+            } else {
+                let sent = pipe::current_pipe_name().and_then(|name| {
+                    let message = crate::ipc::modal_event(said.plugin(), &said.event())
+                        .ok_or_else(|| std::io::Error::other("invalid archive action"))?;
+                    pipe::send_all(&name, &[message])
+                });
+                if sent.is_err() {
+                    unavailable("logger-actions-unavailable");
+                }
+            }
+        });
+    if let Err(error) = spawned {
+        Logger::from_env().log(&format!("archive actions: {error}"));
+    }
+}
+
 pub fn relay_said(said: Vec<crate::ui::modal::Outgoing>) {
     let spawned = std::thread::Builder::new()
         .name("lunacord-modal-relay".into())

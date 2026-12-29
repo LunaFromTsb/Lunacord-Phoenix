@@ -38,3 +38,17 @@ note-deleted = Deleted · { $time }
 note-edited = edited { $time }
 note-removed = Removed { $files } · { $time }
 note-empty = (empty)
+
+# Permanent local archive removal
+purge-menu-title = Message actions
+purge-message-id = Message ID: { $id }
+purge-title = Permanently delete local copy?
+purge-body = Removes this saved message, its edit history and cached images from this computer. Discord and separately exported copies are unchanged.
+purge-code = Type { $code } to confirm. This is a local confirmation code, not Discord 2FA.
+purge-field = Confirmation code
+purge-confirm = Permanently delete local copy
+purge-wrong = The code did not match.
+purge-expired = The confirmation expired or the account changed. Open the message actions again.
+purge-failed = Local deletion could not be completed: { $why }
+purge-complete = The local saved message and media were permanently removed.
+purge-unavailable = Local deletion is unavailable: { $why }
