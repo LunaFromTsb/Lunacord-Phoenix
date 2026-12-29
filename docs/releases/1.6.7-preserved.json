@@ -1,0 +1,25 @@
+{
+  "baseline": "55a2e799a632074d387b7e2dcb97bfe4621d89c7",
+  "previous_release": "v1.6.6",
+  "purpose": "Preserve both Midnight variants and branding. Logger changes in 1.6.7 are explicitly requested: permanent local removal and resume; bounded page/cache architecture retained.",
+  "files": {
+    "LICENSES/MIT-midnight-discord.txt": "b2848a6b8449aba40f3cbfc53c0975e6fa2ac65eeb2a859970b672691aeef577",
+    "crates/lunacord-installer-gui/assets/icon/icon-1024.png": "df38eddedd944bb1cde21f0a0962b6bea79f1781b05b43cf7628cb60fc903ff7",
+    "crates/lunacord-installer-gui/assets/icon/icon-256.png": "141fca12d46087c8f5f26694031c58763679f29ee81b4cfaafa77b7f12404aaf",
+    "crates/lunacord-installer-gui/assets/icon/icon.icns": "87e9c8825f7918ec0dafa77e3eadc7aa71f87755109596a37625dee3b8ffbe47",
+    "crates/lunacord-installer-gui/assets/icon/icon.ico": "93630f43e0e704cbec6205e181f597d3a8181c5a5415093601346e9130c5bf7c",
+    "crates/lunacord-installer-gui/assets/icon/icon.svg": "ce65da932c1ee29f94ca1982f0c9239404954e7c593442e0957174ae8ba45c8a",
+    "crates/lunacord-installer-gui/assets/icon/lunacord-phoenix.png": "394231d3e275ee262b3578544139ce5f27989861a6b6748e7f8bdc3d77ca933b",
+    "crates/lunacord-installer-gui/assets/icon/phoenix-icon.ico": "f82b97766ee7c2aeaf3b65a210ffae6b0d5ba29ef75f1316a33eff5d32cc6bbd",
+    "crates/lunacord-installer-gui/tests/pds/expected/preset-midnightTide.css": "efc03ac0e6b0f05a09c61fe910c1b767322c597430df9ad27eb6d490e332020d",
+    "crates/lunacord-loader/src/theme/midnight/element-paths.txt": "48be60f6b3dc340186431d92ee1806d122c6e014e1da31b8ce79a4fb82c86bb2",
+    "crates/lunacord-loader/src/theme/midnight/midnight.theme.css": "70981accbba0a5c737b75c0ea277944c5d383b19eb98c62ce372bf5b49892756",
+    "crates/lunacord-loader/src/theme/midnight/module.css": "1aecedf97a7ccfd5eb1b9e34a01aead6f5eff886b8e2ff6c7e90820cfe791ec2",
+    "crates/lunacord-loader/src/theme/midnight/reference.txt": "e34431d8ccdb55c1f2147f979d3d8be9c71994029af3473803ab15fb7cffc5e8",
+    "crates/lunacord-loader/src/theme/midnight_elements.rs": "07567c5d333d88aac2278dee8b5fdafc8e708d7e94c238b7b7f2a879201768a9",
+    "crates/lunacord-plugins/assets/command-logo.png": "394231d3e275ee262b3578544139ce5f27989861a6b6748e7f8bdc3d77ca933b",
+    "themes/fonts/MidnightMoon.ttf": "859a83e07dbfe8232c112227e6067530534cacc10f4612a0f48260d11e80a08d",
+    "themes/midnight-v2.toml": "9245f002394e2dad417c6f316f1f004de2f5046112666965815d18667b007ed3",
+    "themes/midnight.toml": "90e39adefbba746e7026a3a5a774b96d8282492845c5915c066e7c4a5a41698d"
+  }
+}

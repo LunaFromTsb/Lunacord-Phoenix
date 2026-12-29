@@ -4,9 +4,7 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
-- Add a right-click permanent local removal action to the custom logger, guarded by a random typed confirmation. Remove all archived versions/media and saved in-chat history of that message; suppress queued or later copies. Discord messages and separately exported files are unchanged.
 
-- Keep the custom logger page, filters and native scroll position when closing and reopening it, while still releasing page/media payloads on close. Reserve its parked input state so another modal cannot overwrite the saved search.
 
 
 - Sync version 2 of the embedded terms and external-service disclosures, retaining the fork's daily update schedule, existing signing-key instructions and support contact. Existing users are asked to accept the updated terms.
@@ -29,6 +27,11 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 - Sync desktop runtime, native Discord compatibility and built-in plugins through upstream `e12e7bc6381e850e0a9b13a77fa98ba45b115acd` for Windows release 1.6.2. Include BetterFolders, decoration/badge fixes and one-file JavaScript plugin support.
 - Preserve the custom MessageLogger, both Midnight themes, StartupSplash, logos, badge assignments, data paths and update signing trust.
 - Bring the animated phoenix, burning download buttons, adaptive rendering and reduced-motion fallback to the existing branded English/Russian website and plugin routes.
+
+## [1.6.7] - 2026-12-29
+
+- Add a right-click permanent local removal action to the custom logger, guarded by a random typed confirmation. Remove all archived versions/media and saved in-chat history of that message; suppress queued or later copies. Discord messages and separately exported files are unchanged.
+- Keep the custom logger page, filters and native scroll position when closing and reopening it, while still releasing page/media payloads on close. Reserve its parked input state so another modal cannot overwrite the saved search.
 
 ## [1.6.6] - 2026-12-29
 
