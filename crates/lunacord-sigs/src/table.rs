@@ -18,6 +18,7 @@ pub mod views;
 pub mod voice;
 pub mod voice_over;
 pub mod volume;
+mod volume_arm64;
 
 /// The table names [`locate`] covers, in the order it reports them.
 pub const NAMES: &[&str] = &[
@@ -54,6 +55,8 @@ pub const NAMES: &[&str] = &[
     "channel_menu_anchor",
     "dm_menu_builder",
     "dm_menu_inline",
+    "group_menu_builder",
+    "group_menu_anchor",
     "voice_user_row",
     "user_panel_render",
     "user_panel_wrap",
@@ -109,6 +112,7 @@ pub const NAMES: &[&str] = &[
     "status_dot_metrics",
     "status_bubble_render",
     "status_bubble_render_2",
+    "node_style_mut",
     "status_bubble_box",
     "banner_render",
     "banner_render_2",
@@ -355,6 +359,7 @@ pub const LAYOUT_NAMES: &[&str] = &[
     "sidebar captures",
     "sidebar list call",
     "view layout",
+    "typing view",
     "viewer layout",
     "text field",
     "interactivity",
@@ -874,6 +879,15 @@ impl Layouts {
                     .as_ref()
                     .map(|v| format!("{v:x?}"))
                     .map_err(Clone::clone),
+            ),
+            // On its own: inside "view layout" a miss was read by nobody, and Canary 2.0.102253
+            // ran without Lunacord Phoenix's windows and message marks until someone looked (#1626).
+            (
+                "typing view",
+                self.view_layout
+                    .clone()
+                    .and_then(|v| v.typing_shift)
+                    .map(|shift| format!("fields at {shift:#x}")),
             ),
             (
                 "viewer layout",

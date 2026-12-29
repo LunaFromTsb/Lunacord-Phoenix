@@ -210,7 +210,7 @@ pub fn focus(ix: &Index<'_>) -> Found<RichTextFocus> {
                 size: 4,
                 ..
             } = step.op
-            && regs.get(base) == parameter(ix, 1)
+            && let Some(offset) = window_field(&regs.get(base), &parameter(ix, 1), offset)
         {
             focused = usize::try_from(offset).ok();
         }
@@ -222,6 +222,15 @@ pub fn focus(ix: &Index<'_>) -> Found<RichTextFocus> {
         handle,
         focused: focused.ok_or("window focus read")?,
     })
+}
+
+/// The offset in `window` of what is `offset` bytes on from `base`. The focused id lies past what an
+/// arm64 load reaches, which adds the high part to the window's address first.
+fn window_field(base: &Expr, window: &Expr, offset: isize) -> Option<isize> {
+    match base {
+        Expr::Offset(of, high) if **of == *window => high.checked_add(offset),
+        _ => (base == window).then_some(offset),
+    }
 }
 
 /// A call to `target` cloning the `&WeakEntity` the captures in the first
@@ -735,5 +744,14 @@ mod tests {
         assert!(drawn(&[(0x1C00, OTHER_NAME)]).is_empty());
         // Two of them: the caller cannot tell the message's, and refuses.
         assert_eq!(drawn(&[(0x1B28, NAME), (0x1C00, NAME)]), [0x1B28, 0x1C00]);
+    }
+
+    #[test]
+    fn a_field_past_a_loads_reach_is_told_from_the_window() {
+        let window = Expr::Arg(1);
+        let high = |of: u8| Expr::Offset(Box::new(Expr::Arg(of)), 0x5000);
+        assert_eq!(window_field(&window, &window, 0x748), Some(0x748));
+        assert_eq!(window_field(&high(1), &window, 0x748), Some(0x5748));
+        assert_eq!(window_field(&high(0), &window, 0x748), None);
     }
 }

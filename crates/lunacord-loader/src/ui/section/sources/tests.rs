@@ -175,6 +175,43 @@ fn the_window_lists_searches_adds_and_deletes_sources() {
 }
 
 #[test]
+fn a_long_link_leaves_room_for_the_question() {
+    let link = format!("https://example.com/{}/plugins.json", "a".repeat(200));
+    let source = CatalogSource {
+        link: link.clone(),
+        name: None,
+    };
+    let mut state = state(&[]);
+    state.sources.have = vec![source.clone()];
+    state.catalog.load = ready(vec![Loaded {
+        origin: Origin::Custom(source.clone()),
+        index: Ok(index(&[("one", "1.0.0")])),
+    }]);
+    let local = Local {
+        sources: vec![source],
+        ..Local::default()
+    };
+    state.press(&Press::Sources, true);
+    // Found by the end of its link, which the row does not show while it asks.
+    state.typed(&FieldId::SourceSearch, "plugins.json");
+    let shown = |state: &State| words(&modal_of(&page(state, &local)).unwrap().children);
+    let count = "phoenix-sources-count[count=1]".to_string();
+    assert!(shown(&state).contains(&link) && shown(&state).contains(&count));
+    state.press(&Press::SourceDelete(link.clone()), true);
+    let said = shown(&state);
+    assert!(said.contains(&"phoenix-sources-delete-yes".to_string()));
+    assert!(!said.contains(&count) && !said.contains(&link), "{said:?}");
+    assert!(
+        said.iter()
+            .filter(|s| s.starts_with("https://example.com/a"))
+            .all(|s| s.chars().count() <= LABEL_ASKING),
+        "{said:?}"
+    );
+    state.press(&Press::SourceKeep, true);
+    assert!(shown(&state).contains(&link));
+}
+
+#[test]
 fn the_links_are_given_away_as_text() {
     let (mut state, mut local) = (state(&[]), local());
     state.press(&Press::Sources, true);

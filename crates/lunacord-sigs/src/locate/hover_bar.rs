@@ -18,7 +18,7 @@ use super::favorite_media::{
 };
 use crate::{
     Found,
-    index::{Index, Isa, Op, Value},
+    index::{Index, Isa, Op, Value, flow},
     one,
 };
 use iced_x86::Register;
@@ -227,10 +227,10 @@ fn sysv_mount(
 
 /// Whether `func(node, id, id_len)` sets the element id as Linux Canary 2.0.102113 and 2.0.102198
 /// do: the id is an enum there, built on the stack (a tag byte, then the `id` and `id_len` it was
-/// given and `-1`) and copied whole to `+0x60` of the node's boxed style, where Stable 2.0.102170
+/// given and `-1`) and copied whole to `+0x60` (`+0xa0` since 2.0.102272) of the node's boxed style, where Stable 2.0.102170
 /// writes the two words to `+0x70` and `+0x78` themselves.
 fn sets_tagged_id(ix: &Index<'_>, func: usize) -> Option<bool> {
-    const ID: isize = 0x60;
+    const IDS: [isize; 2] = [0x60, 0xa0];
     let (id, len) = (ix.isa.arg(1)?, ix.isa.arg(2)?);
     let func = ix.func(func).ok()?;
     let steps = func.steps();
@@ -262,7 +262,7 @@ fn sets_tagged_id(ix: &Index<'_>, func: usize) -> Option<bool> {
         built
             && steps
                 .iter()
-                .any(|s| matches!(s.op, Op::Offset { reg, base, offset: ID } if reg == base)),
+                .any(|s| matches!(s.op, Op::Offset { reg, base, offset } if reg == base && IDS.contains(&offset))),
     )
 }
 
@@ -376,7 +376,9 @@ fn node_mount(
         && has(body(wrap)?.get(..50)?, &[0x0f, 0x28, 0xf1])
         // Stable stores ptr/len directly. Canary stores a tagged static string.
         && ((has(body(set_id)?, &[0x48, 0x89, 0x78, 0x70]) && has(body(set_id)?, &[0x48,0x89,0x70,0x78]))
-            || (has(body(set_id)?, &[0xc6,0x45,0xc8,0x18]) && has(body(set_id)?, &[0x4c,0x89,0x45,0xd8]) && has(body(set_id)?, &[0x48,0x83,0xc1,0x60])))
+            || (has(body(set_id)?, &[0xc6,0x45,0xc8,0x18]) && has(body(set_id)?, &[0x4c,0x89,0x45,0xd8]) && (has(body(set_id)?, &[0x48,0x83,0xc1,0x60])
+                // 0xa0 since Canary 2.0.102272.
+                || has(body(set_id)?, &[0x48,0x81,0xc1,0xa0,0,0,0]))))
         && has(body(*name)?, &[0x80, 0xa0, 0xfc, 0, 0, 0, 0xfb])
         && has(inner, &[0x48, 0x8d, 0xbe, 0xb0, 0, 0, 0])
         && has(inner, &[0x48, 0x8b, 0x81, 0xd0, 0, 0, 0])
@@ -416,10 +418,7 @@ fn component_mount(ix: &Index<'_>, append: usize, name: usize) -> Option<[usize;
         || !has(keyed, &[0x48, 0x8b, 0x55, 0x48])
         || !has(keyed, &[0x48, 0x89, 0x4e, 8, 0x48, 0x89, 0x7e, 0x10])
         || !has(keyed, &[0x48, 0x89, 0x86, 0x60, 1, 0, 0])
-        || !has(
-            body(render)?.get(..128)?,
-            &[0x48, 0x8b, 0x82, 0xd8, 4, 0, 0],
-        )
+        || !reads_captures(ix, render)?
     {
         return None;
     }
@@ -475,6 +474,29 @@ fn component_mount(ix: &Index<'_>, append: usize, name: usize) -> Option<[usize;
     Some([path.keyed, path.push, *boxer])
 }
 
+/// Whether the Win64 renderer at `render` opens by reading its closure's word at `+0x4d8` through
+/// its second argument, so its first is the slot for the element. Which register takes the word
+/// is the compiler's choice: `rax`, `r12` on Canary 2.0.102263.
+fn reads_captures(ix: &Index<'_>, render: usize) -> Option<bool> {
+    const FIELD: isize = 0x4d8;
+    const HEAD: usize = 128;
+    let captures = ix.isa.arg(1)?;
+    let mut held = true;
+    Some(
+        ix.func(render)
+            .ok()?
+            .steps()
+            .iter()
+            .take_while(|s| s.at < render + HEAD && !flow::calls(s))
+            .any(|s| {
+                let read = held
+                    && matches!(s.op, Op::Load { base, offset: FIELD, size: 8, .. } if base == captures);
+                held &= s.writes & 1 << captures == 0;
+                read
+            }),
+    )
+}
+
 // An AnyElement return initializes four words, including the final zero
 // following the dynamic element's vtable. Only inspect the normal path.
 fn returns_element(code: &[u8], slot: Register) -> bool {
@@ -506,9 +528,28 @@ fn returns_element(code: &[u8], slot: Register) -> bool {
     false
 }
 
-#[cfg(test)]
+#[cfg(all(test, desktop_locators))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_captures_are_read_into_any_register() {
+        use crate::index::test_image::{BASE, x86_functions};
+        let read = |code: &[u8]| {
+            let mut code = code.to_vec();
+            code.push(0xc3);
+            x86_functions(&[(0, code)], &[], |ix| reads_captures(ix, BASE))
+        };
+        // The test image is System V, whose second argument is rsi: mov rax, [rsi+4D8h], then
+        // the same into r12.
+        assert_eq!(read(&[0x48, 0x8b, 0x86, 0xd8, 4, 0, 0]), Some(true));
+        assert_eq!(read(&[0x4c, 0x8b, 0xa6, 0xd8, 4, 0, 0]), Some(true));
+        // Another field, another argument, and rsi written before the read (xor esi, esi).
+        assert_eq!(read(&[0x4c, 0x8b, 0xa6, 0xd0, 4, 0, 0]), Some(false));
+        assert_eq!(read(&[0x4c, 0x8b, 0xa7, 0xd8, 4, 0, 0]), Some(false));
+        let late = [0x31, 0xf6, 0x4c, 0x8b, 0xa6, 0xd8, 4, 0, 0];
+        assert_eq!(read(&late), Some(false));
+    }
 
     /// `mov r14, rdi`, the four words of an `AnyElement` through `r14`, `mov rax, r14; ret`, as
     /// Linux Phoenix writes them.

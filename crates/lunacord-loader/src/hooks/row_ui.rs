@@ -362,7 +362,16 @@ impl RowSource for Plugins {
             // if that optional hook misses, never repeat the emoji below the row.
             #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
             reactions: None,
-            #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+            // On Windows the line stays where the button's hook did not go in.
+            #[cfg(all(windows, target_arch = "x86_64"))]
+            reactions: (!super::reaction_nodes::installed())
+                .then(|| {
+                    lunacord_plugins::who_reacted::shared_reactors()
+                        .show(id)
+                        .or_else(|| (REMOTE_MARKS.get()?.reactions)(id).map(|shown| (shown, false)))
+                })
+                .flatten(),
+            #[cfg(not(all(any(windows, target_os = "linux"), target_arch = "x86_64")))]
             reactions: lunacord_plugins::who_reacted::shared_reactors()
                 .show(id)
                 .or_else(|| (REMOTE_MARKS.get()?.reactions)(id).map(|shown| (shown, false))),

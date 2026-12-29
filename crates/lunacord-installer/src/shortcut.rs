@@ -450,7 +450,62 @@ pub fn is_branded(lnk: &[u8], icon: Option<&Path>, app_id: &str) -> bool {
         && icon.is_none_or(|i| contains(lnk, &utf16le(&i.display().to_string())))
 }
 
-/// Gives the shortcut an explicit Lunacord Phoenix icon (the launcher exe) and [`PHOENIX_APP_ID`]. A failure only
+/// The icon a `.lnk` names (MS-SHLLINK: the last of the strings behind the target's id list and
+/// link info); `None` when it names none or does not read. A path as it is written, not expanded.
+fn icon_of(lnk: &[u8]) -> Option<String> {
+    const HEADER: usize = 0x4c;
+    /// Name, relative path, working folder, arguments, then the icon.
+    const STRINGS: [u32; 5] = [0x04, 0x08, 0x10, 0x20, 0x40];
+    const UNICODE: u32 = 0x80;
+    let bytes = |at: usize, n: usize| lnk.get(at..at.checked_add(n)?);
+    let u16_at = |at| {
+        Some(usize::from(u16::from_le_bytes(
+            bytes(at, 2)?.try_into().ok()?,
+        )))
+    };
+    let u32_at = |at| Some(u32::from_le_bytes(bytes(at, 4)?.try_into().ok()?));
+    if u32_at(0)? as usize != HEADER {
+        return None;
+    }
+    let flags = u32_at(0x14)?;
+    if flags & UNICODE == 0 {
+        return None;
+    }
+    let mut at = HEADER;
+    if flags & 0x01 != 0 {
+        at += 2 + u16_at(at)?;
+    }
+    if flags & 0x02 != 0 {
+        at = at.checked_add(u32_at(at)? as usize)?;
+    }
+    for bit in STRINGS.into_iter().filter(|bit| flags & bit != 0) {
+        let len = 2 * u16_at(at)?;
+        if bit == STRINGS[4] {
+            let units = bytes(at + 2, len)?.as_chunks().0.iter();
+            let units: Vec<u16> = units.map(|c| u16::from_le_bytes(*c)).collect();
+            return String::from_utf16(&units).ok();
+        }
+        at += 2 + len;
+    }
+    None
+}
+
+/// Whether the icon of the shortcut at `lnk` is the program of a Phoenix version that is gone:
+/// `phoenix-<version>\Discord.exe`, as Lunacord Phoenix writes it, in a folder Discord's update removed.
+/// An icon the user chose, there or not, is never one.
+pub fn icon_left_with_its_version(lnk: &Path) -> bool {
+    let Some(icon) = std::fs::read(lnk).ok().and_then(|b| icon_of(&b)) else {
+        return false;
+    };
+    let mut parts = icon.rsplit(['\\', '/']);
+    parts
+        .next()
+        .is_some_and(|exe| exe.eq_ignore_ascii_case("Discord.exe"))
+        && parts.next().is_some_and(|dir| dir.starts_with("phoenix-"))
+        && std::fs::symlink_metadata(&icon).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// Gives the shortcut an explicit icon (the client's exe) and [`PHOENIX_APP_ID`]. A failure only
 /// costs the icon, so it is logged and not returned. `true` when the shortcut was changed.
 pub fn brand(sys: &dyn System, lnk: &Path, icon: Option<&Path>) -> bool {
     match sys.shortcut_brand(lnk, icon, PHOENIX_APP_ID) {
@@ -475,7 +530,7 @@ pub fn repair(sys: &dyn System, lnk: &Path, icon: &Path) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::install::install_with;
     use crate::system::fake::{FakeSystem, env};
@@ -824,6 +879,52 @@ mod tests {
             "{brands:?}"
         );
         assert!(brands[0].ends_with(PHOENIX_APP_ID), "{brands:?}");
+    }
+
+    /// A `.lnk` with an id list, link info, a name and `icon`, Lunacord Phoenix's id behind them.
+    pub(crate) fn lnk_with_icon(icon: &str) -> Vec<u8> {
+        let mut b = vec![0; 0x4c];
+        b[0] = 0x4c;
+        b[0x14..0x18].copy_from_slice(&(0x01 | 0x02 | 0x04 | 0x40 | 0x80u32).to_le_bytes());
+        b.extend([3, 0, 1, 2, 3]);
+        b.extend([8, 0, 0, 0, 9, 9, 9, 9]);
+        for s in ["Discord", icon] {
+            b.extend((s.encode_utf16().count() as u16).to_le_bytes());
+            b.extend(utf16le(s));
+        }
+        b.extend(utf16le(PHOENIX_APP_ID));
+        b
+    }
+
+    #[test]
+    fn the_icon_is_read_out_of_a_lnk() {
+        let lnk = lnk_with_icon(r"C:\D\phoenix-2.0.1\Discord.exe");
+        assert_eq!(
+            icon_of(&lnk).as_deref(),
+            Some(r"C:\D\phoenix-2.0.1\Discord.exe")
+        );
+        // Cut anywhere, it reads nothing and does not panic.
+        let end = lnk.len() - utf16le(PHOENIX_APP_ID).len();
+        assert!((0..end).all(|n| icon_of(&lnk[..n]).is_none()));
+        assert_eq!(icon_of(&utf16le(PHOENIX_APP_ID)), None);
+    }
+
+    #[test]
+    fn only_a_removed_phoenix_version_leaves_an_icon_behind() {
+        let t = tempfile::tempdir().unwrap();
+        let lnk = t.path().join("pin.lnk");
+        let here = t.path().join("phoenix-2.0.2");
+        std::fs::create_dir(&here).unwrap();
+        std::fs::write(here.join("Discord.exe"), b"").unwrap();
+        let left = |icon: &Path| {
+            std::fs::write(&lnk, lnk_with_icon(&icon.display().to_string())).unwrap();
+            icon_left_with_its_version(&lnk)
+        };
+        assert!(left(&t.path().join("phoenix-2.0.1").join("Discord.exe")));
+        assert!(!left(&here.join("Discord.exe")), "it is there");
+        assert!(!left(&t.path().join("mine.ico")), "the user's own");
+        assert!(!left(&t.path().join("phoenix-2.0.1").join("mine.ico")));
+        assert!(!icon_left_with_its_version(&t.path().join("none.lnk")));
     }
 
     #[test]

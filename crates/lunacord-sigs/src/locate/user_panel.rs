@@ -11,7 +11,9 @@
 //!
 //! Canary 2.0.101917 (Windows) returns the stack `Div` itself: the render's
 //! last call is `Div::child`, straight into the return slot. There is nothing
-//! to wrap, and the stack is reached in the slot once the render is back.
+//! to wrap, and the stack is reached in the slot once the render is back. So do macOS builds
+//! (seen on 2.0.102170, 2.0.102253 and 2.0.102263), whose render takes `x0` to `x5` and the slot
+//! in `x8`.
 
 use crate::{
     Found,
@@ -84,12 +86,16 @@ fn render_parts(ix: &Index<'_>, render: &Func<'_>) -> Found<UserPanel> {
     let wrapper = render
         .through_outlined(target)
         .ok_or_else(|| format!("the wrap call at {call:#x} reaches no function"))?;
-    // Only a call known to leave a `Div` in the slot lets the runtime write there.
-    if returned && !is_child(ix.isa, &ix.func(wrapper)?.steps()) {
+    // Only a call known to leave a `Div` in the slot lets the runtime write there. arm64 sets
+    // `Div::child`'s arguments up right before it as it would the wrapper's, so there what the
+    // call reaches tells.
+    let child = is_child(ix.isa, &ix.func(wrapper)?.steps());
+    if returned && !child {
         return Err(format!(
             "user panel render {render:?}: the last call at {call:#x} is not Div::child"
         ));
     }
+    let returned = returned || ix.isa == Isa::Aarch64 && child;
     Ok(UserPanel {
         render: render.start,
         wrap: (!returned).then_some(Wrap { call, wrapper }),
@@ -137,6 +143,9 @@ const RBP: Reg = 5;
 /// How many steps into the render the prologue saves the return slot. Newer
 /// macOS builds save it 252 steps in, counting the stubs they outline.
 const PROLOGUE: usize = 320;
+/// The same on arm64, where 2.0.102170 keeps the slot in a callee-saved register until the
+/// render first needs that one, some 610 steps in.
+const PROLOGUE_ARM64: usize = 800;
 /// A `call rel32` or `call [rip + slot]`, the calls `hook_call` redirects.
 const CALL_LENS: [u8; 2] = [5, 6];
 /// How many steps before the wrap call set up its arguments.
@@ -154,20 +163,41 @@ fn last_call(isa: Isa, steps: &[Step], div: DivFrom) -> Result<(usize, usize), S
     // The prologue keeps the slot in the frame, on arm64 by way of a
     // callee-saved register. Windows arm64 frames over a page address their
     // locals from a copy of `sp` taken after `__chkstk`.
-    let prologue = &steps[..steps.len().min(PROLOGUE)];
+    let reach = if isa == Isa::Aarch64 {
+        PROLOGUE_ARM64
+    } else {
+        PROLOGUE
+    };
+    let prologue = &steps[..steps.len().min(reach)];
     let sp_copy = prologue.iter().find_map(|step| match step.op {
         Op::Move { dst, src } if src == isa.sp() && isa == Isa::Aarch64 => Some(dst),
         _ => None,
     });
     let mut saves = Vec::new();
     flow::follow(isa, prologue, slot_reg, |step, holds| {
-        if let Op::Store {
-            value: Value::Reg(reg),
-            base,
-            offset,
-            size: 8,
-        } = step.op
-            && holds(reg)
+        let (reg, base, offset) = match step.op {
+            Op::Store {
+                value: Value::Reg(reg),
+                base,
+                offset,
+                size: 8,
+            } => (reg, base, offset),
+            // macOS 2.0.102253 saves the slot along with another argument.
+            Op::StorePair {
+                values: [first, second],
+                base,
+                offset,
+                size: 8,
+            } => {
+                if holds(first) {
+                    (first, base, offset)
+                } else {
+                    (second, base, offset + 8)
+                }
+            }
+            _ => return,
+        };
+        if holds(reg)
             && (base == isa.sp()
                 || Some(base) == sp_copy
                 || isa == (Isa::X86_64 { win64: true }) && base == RBP)
@@ -303,6 +333,34 @@ mod tests {
     fn a_saved_register_holding_no_local_is_not_the_div() {
         let code = render(&[0x48, 0x89, 0xC6]); // mov rsi, rax
         assert!(last_call(WIN64, &steps(&code), DivFrom::Earlier).is_err());
+    }
+
+    /// As macOS 2.0.102263 ends its render: the slot saved beside another argument and taken
+    /// back into a register long before the last call.
+    #[test]
+    fn arm64_saves_the_slot_in_a_pair() {
+        let read = |save: u32| {
+            let code = [
+                0xAA08_03F5, // mov x21, x8
+                save,
+                0x9400_0008, // bl
+                0xF940_0FF8, // ldr x24, [sp, #0x18]
+                0x9400_0006, // bl
+                0x9100_83E0, // add x0, sp, #0x20
+                0x9101_03E1, // add x1, sp, #0x40
+                0xAA18_03E8, // mov x8, x24
+                0x9400_0002, // bl
+                0xD65F_03C0, // ret
+                0xD65F_03C0, // ret
+            ];
+            crate::index::test_image::arm64(&code, |ix| {
+                let steps = op::decode(ix.image, ix.isa, BASE, BASE + 4 * 9);
+                last_call(Isa::Aarch64, &steps, DivFrom::Setup)
+            })
+        };
+        let last = Ok((BASE + 4 * 8, BASE + 4 * 10));
+        assert_eq!(read(0xA901_57F3), last); // stp x19, x21, [sp, #0x10]
+        assert!(read(0xA901_53F3).is_err()); // stp x19, x20, [sp, #0x10]
     }
 
     #[test]

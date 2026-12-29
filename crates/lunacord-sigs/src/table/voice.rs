@@ -13,7 +13,7 @@
 //! function moves it to other registers and to a frame slot that later code may write over
 //! ([`Arg`], [`Frame`]). Read on Linux 2.0.101989, 2.0.102028 and 2.0.102037.
 
-use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
+use iced_x86::{Decoder, DecoderOptions, FlowControl, Instruction, Mnemonic, OpKind, Register};
 use std::collections::BTreeSet;
 
 use crate::{
@@ -119,13 +119,10 @@ pub fn voice_row(ix: &Index<'_>) -> Found<VoiceRowFlags> {
 /// `GuildVoiceUserContextMenu`. Builds that name it elsewhere miss.
 pub fn voice_menu(ix: &Index<'_>) -> Found<usize> {
     let win64 = win64(ix)?;
-    let builder = code(ix, locate::menu::user_menu_builder(ix)?)?;
+    let builder = user_menu(ix, win64)?;
     let names: Vec<u64> = ix.text(VOICE_MENU).iter().map(|&at| at as u64).collect();
     let options =
         fifth(&builder, win64).ok_or("the user menu's options argument is not decoded")?;
-    if !win64 && !steady(&builder) {
-        return Err("the user menu's builder moves its stack pointer past its opening".to_owned());
-    }
     one(
         "the voice menu's flag",
         &place_flags(&builder, options, &names),
@@ -206,13 +203,21 @@ fn makes_row(code: &[Instruction], flags: &VoiceRowFlags, win64: bool) -> bool {
 /// where either of two others is missing ([`fallbacks`]).
 pub fn voice_menu_channel(ix: &Index<'_>) -> Found<usize> {
     let win64 = win64(ix)?;
-    let builder = code(ix, locate::menu::user_menu_builder(ix)?)?;
+    let builder = user_menu(ix, win64)?;
     let options =
         fifth(&builder, win64).ok_or("the user menu's options argument is not decoded")?;
-    if !win64 && !steady(&builder) {
-        return Err("the user menu's builder moves its stack pointer past its opening".to_owned());
-    }
     one("the voice menu's channel", &fallbacks(&builder, options)).map(|at| at as usize)
+}
+
+/// The user menu's builder, with one `[rsp + n]` for one slot all through it.
+fn user_menu(ix: &Index<'_>, win64: bool) -> Found<Vec<Instruction>> {
+    let builder = code(ix, locate::menu::user_menu_builder(ix)?)?;
+    if win64 {
+        return Ok(builder);
+    }
+    level(builder).ok_or_else(|| {
+        "the user menu's builder moves its stack pointer past its opening".to_owned()
+    })
 }
 
 /// Whether the build is a Windows one; an error where it is not x86-64.
@@ -356,10 +361,38 @@ fn sinks(insn: &Instruction) -> bool {
         || insn.mnemonic() == Mnemonic::Sub && insn.op0_register() == Register::RSP
 }
 
-/// Whether `rsp` stays where the opening of `code` puts it until the way out, so that one
-/// `[rsp + n]` is one slot all through it.
-fn steady(code: &[Instruction]) -> bool {
-    !code.iter().skip_while(|insn| sinks(insn)).any(sinks)
+/// `code` with each `[rsp + n]` counted from where the opening leaves `rsp`, so that one `n` is one
+/// slot all through it. Linux Canary 2.0.102272 pushes the stack arguments of three calls and drops
+/// them after. `None` where `rsp` is moved over a branch, or by something else.
+fn level(mut code: Vec<Instruction>) -> Option<Vec<Instruction>> {
+    let opening = code.iter().take_while(|insn| sinks(insn)).count();
+    let mut pushed = 0_u64;
+    for insn in &mut code[opening..] {
+        let sinking = sinks(insn);
+        let by = match insn.mnemonic() {
+            Mnemonic::Push | Mnemonic::Pop => 8,
+            Mnemonic::Sub | Mnemonic::Add if insn.op0_register() == Register::RSP => {
+                insn.try_immediate(1).ok()?
+            }
+            _ => 0,
+        };
+        if pushed != 0
+            && insn.flow_control() != FlowControl::Next
+            && !insn.is_call_near()
+            && !insn.is_call_near_indirect()
+        {
+            return None;
+        }
+        if pushed != 0 && insn.memory_base() == Register::RSP {
+            insn.set_memory_displacement64(insn.memory_displacement64().wrapping_sub(pushed));
+        }
+        if sinking {
+            pushed += by;
+        } else if pushed != 0 {
+            pushed = pushed.checked_sub(by)?;
+        }
+    }
+    (pushed == 0).then_some(code)
 }
 
 /// The registers holding one pointer and the bytes loaded through it, followed down the code in
@@ -1090,12 +1123,18 @@ mod tests {
             ]);
             lea(&mut code, MUTED);
             let code = insns(&code);
-            (steady(&code), place_flags(&code, R8, &[MUTED]))
+            level(code).map(|code| place_flags(&code, R8, &[MUTED]))
         };
-        assert_eq!(menu(&[]), (true, vec![0xb6]));
+        assert_eq!(menu(&[]), Some(vec![0xb6]));
         // Written over by eight bytes at once: mov [rsp + 0x10], rcx.
-        assert_eq!(menu(&[0x48, 0x89, 0x4c, 0x24, 0x10]), (true, vec![]));
-        assert!(!menu(&[0x50]).0, "push rax: another slot is at rsp + 0x17");
+        assert_eq!(menu(&[0x48, 0x89, 0x4c, 0x24, 0x10]), Some(vec![]));
+        assert_eq!(menu(&[0x50]), None, "push rax, never dropped");
+        // push rax; mov [rsp + 0x18], rcx; add rsp, 8: written over all the same.
+        let call = [0x50, 0x48, 0x89, 0x4c, 0x24, 0x18, 0x48, 0x83, 0xc4, 0x08];
+        assert_eq!(menu(&call), Some(vec![]));
+        // push rax; mov [rsp + 0x10], rcx; add rsp, 8: the slot below.
+        let call = [0x50, 0x48, 0x89, 0x4c, 0x24, 0x10, 0x48, 0x83, 0xc4, 0x08];
+        assert_eq!(menu(&call), Some(vec![0xb6]));
     }
 
     #[test]

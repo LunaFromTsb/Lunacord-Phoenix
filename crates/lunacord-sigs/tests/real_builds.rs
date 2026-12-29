@@ -944,6 +944,30 @@ fn the_context_menus_hook_sites_are_found_on_the_given_builds() {
     }
 }
 
+/// PinDMs' group chats (#1584): a group chat's menu builder and its "Edit Group" handler are
+/// found on each given Windows and Linux build whose menu records are 0x220 bytes or more.
+#[test]
+fn the_group_chat_menu_is_found_on_the_given_builds() {
+    let builds = ["LUNACORD_PHOENIX_EXE", "LUNACORD_PHOENIX_ELF"].map(std::env::var_os);
+    for path in builds.iter().flatten().flat_map(std::env::split_paths) {
+        let name = path.display().to_string();
+        let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let parsed = BinaryFile::parse(&name, &data).unwrap_or_else(|e| panic!("{e}"));
+        let isa = parsed
+            .desktop_isa()
+            .unwrap_or_else(|| panic!("{name}: not a desktop client"));
+        let ix = Index::new(parsed.image(), isa);
+        let menu = lunacord_sigs::locate::menu::message_context_menu(&ix)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        if menu.layout.size < 0x220 {
+            continue;
+        }
+        let group = lunacord_sigs::table::menus::group_menu(&ix, &menu)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        eprintln!("{name}: {group:x?}");
+    }
+}
+
 /// RoleColorEverywhere's `memberList` (P.57): the member list's role group header builder is found
 /// through the item builder's `member-group-host-{}-{}` and the members label it formats, and it
 /// reads the header's colour at `channels-default`'s palette slot. Stable 2.0.x only; builds
@@ -1239,5 +1263,38 @@ fn the_playback_speed_controls_are_found_on_the_given_builds() {
                 assert!(last - first < 2 * ALLOWED_LEN + 0x18, "{name}");
             }
         }
+    }
+}
+
+/// What the hooks of the badge pictures, the tray icon, PinDMs' scroll and Translate's toolbar
+/// button take is found on each given build, Windows and Linux.
+#[test]
+fn the_picture_tray_scroll_and_toolbar_targets_are_found_on_the_given_builds() {
+    let builds = ["LUNACORD_PHOENIX_EXE", "LUNACORD_PHOENIX_ELF"].map(std::env::var_os);
+    for path in builds.iter().flatten().flat_map(std::env::split_paths) {
+        let name = path.display().to_string();
+        let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let parsed = BinaryFile::parse(&name, &data).unwrap_or_else(|e| panic!("{e}"));
+        let isa = parsed.desktop_isa().expect("desktop Phoenix build");
+        let ix = Index::new(parsed.image(), isa);
+        let picture = lunacord_sigs::table::elements::media_picture(&ix);
+        eprintln!("{name}: {picture:x?}");
+        let picture = picture.unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!((picture.url, picture.animated), (0x68, 0x9b), "{name}");
+        let tray = lunacord_sigs::locate::system_badge::tray_icon(&ix);
+        let tray = tray.unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!((tray.unread, tray.plain), (1, 0), "{name}");
+        let bar = lunacord_sigs::locate::hover_bar::hover_bar(&ix);
+        let bar = bar.unwrap_or_else(|e| panic!("{name}: {e}"));
+        eprintln!("{name}: {bar:x?}");
+        assert!(bar.mount.is_some(), "{name}");
+        assert!(
+            bar.component.is_some() || bar.node_component.is_some(),
+            "{name}"
+        );
+        let scroll = lunacord_sigs::table::lists::names(&ix, &|at| at)
+            .into_iter()
+            .find(|(n, _)| n == "dm_list_scroll_to");
+        assert!(matches!(scroll, Some((_, Ok(_)))), "{name}: {scroll:x?}");
     }
 }

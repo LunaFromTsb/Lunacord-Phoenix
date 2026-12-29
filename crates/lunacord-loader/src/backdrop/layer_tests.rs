@@ -505,6 +505,7 @@ fn under_a_window(tree_taken: bool) {
         image: None,
         effect: Some(Effect::Gradient),
         fit: Default::default(),
+        color: None,
     };
     lock().settings.pause_unfocused = false;
     let look = super::super::follow(Some(&theme));
