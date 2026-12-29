@@ -1150,3 +1150,6 @@ Release 1.6.6: `docs/releases/1.6.6.md` describes the Windows sync and launcher 
 - `lunacord-core::Host::{purge_data,purged_data}`: additive native-only MessageLogger data capabilities, not added to the frozen WASM WIT. The transport scopes them to MessageLogger's `messages.jsonl`; read-only hosts reject removal.
 - `lunacord-plugins/src/message_logger/permanent.rs`: one-use, expiring typed confirmation, account binding, cancellation and failure/retry behavior. No Discord API deletion.
 - `lunacord-loader/src/ui/archive_actions.rs`: bounded, generation-tagged right-click targets holding IDs and weak page references; stale page callbacks are rejected. Archive page data is invalidated independently from its native scroll identity after removal.
+
+Release 1.6.7: docs/releases/1.6.7.md describes permanent removal and resume; docs/releases/1.6.7-preserved.json freezes both Midnight variants and branding.
+
