@@ -197,6 +197,22 @@ pub(crate) fn read(file: &mut File, span: Span) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn explicit_invalidation_discards_old_spans_and_reindexes_even_an_unchanged_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("messages.jsonl");
+        std::fs::write(&path, b"{\"id\":\"1\"}\n").unwrap();
+        let mut store = super::Store::default();
+        store.refresh(&path, |_| ()).unwrap();
+        let epoch = store.epoch;
+        store.invalidate();
+        assert!(store.records.is_empty());
+        assert_ne!(store.epoch, epoch);
+        assert!(store.refresh(&path, |_| ()).unwrap());
+        assert_eq!(store.records.len(), 1);
+        assert_eq!(store.records[0].source.offset, 0);
+    }
+
     use super::*;
     use std::io::Write;
 
