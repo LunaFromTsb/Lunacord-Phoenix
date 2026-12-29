@@ -384,3 +384,11 @@ The custom viewer opens its append-only JSONL archive read-only, on demand. An i
 
 Reaction-button hooks now support Windows x64, with the existing message-line fallback if optional installation fails. Current client-layout locators disable optional view surfaces with a diagnostic when the layout cannot be identified. The theme editor preserves supported animation bytes through save and reopen; custom logger and original Midnight sources stay unchanged.
 
+
+### Permanent local archive removal
+
+A native archive row's secondary press routes to the enabled MessageLogger backend on a worker, on both native and proxy transports. The backend opens a typed random confirmation bound to one message and account, expiring after five minutes. The code is an accidental-deletion guard, not authentication or Discord 2FA. Missing UI, cancellation, wrong/expired codes and stale actions never initiate deletion.
+
+Native Host capabilities `purge_data` and `purged_data` are additive with default implementations; they do not change WIT or API_VERSION. The real host permits removal only in MessageLogger's own archive and refuses read-only mode. The writer, compactor and MessageLogger KV saves share an OS file lock. An ID-only suppression list is committed before compaction; queued text/media and stale KV caches consult it, so a late download or history save cannot recreate removed content. Compaction streams records to a sibling file, syncs it, and replaces the active archive without a content backup. Saved in-chat history is filtered too. Each file replacement is atomic; an I/O failure can leave cleanup incomplete, is reported as a failure, and offers a fresh-code retry. Suppression remains active after partial failure.
+
+Closing the archive frees page/image payloads while retaining its lightweight filter/page state and native scroll handle. Permanent removal changes a separate request generation, rejecting pre-removal worker results without resetting the native scroll position. The next page is reindexed on the archive worker.

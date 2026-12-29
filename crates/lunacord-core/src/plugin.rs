@@ -1178,6 +1178,19 @@ pub trait Host {
         let _ = (file, max_bytes);
         Err("Host::trim_data is not supported by this host".into())
     }
+    /// Permanently remove these message IDs and their media records from the built-in
+    /// MessageLogger archive. Late appends remain suppressed. Native only, not in the WIT.
+    /// The host scopes `file` to this plugin and reports errors rather than claiming removal.
+    fn purge_data(&mut self, file: &str, message_ids: &[u64]) -> Result<usize, String> {
+        let _ = (file, message_ids);
+        Err("Host::purge_data is not supported by this host".into())
+    }
+    /// IDs permanently suppressed in this plugin's archive, without reading message contents.
+    /// Native only, not in the WIT. Used before restoring saved MessageLogger history.
+    fn purged_data(&self, file: &str) -> Result<Vec<u64>, String> {
+        let _ = file;
+        Ok(Vec::new())
+    }
     /// A string of this plugin's own bundle (`i18n/<lang>.ftl`) in the user's language, with
     /// `args` filled into its `{ $name }` placeholders. Lookup: the user's language, then English,
     /// then the key itself. The default returns the key, so a host without bundles still works.
@@ -1699,6 +1712,8 @@ mod tests {
         assert_eq!(h.rest("GET", "/x", None).map(|_| ()), msg("rest"));
         assert_eq!(h.append_data("f", "l"), msg("append_data"));
         assert_eq!(h.trim_data("f", 0), msg("trim_data"));
+        assert_eq!(h.purge_data("f", &[1]).map(|_| ()), msg("purge_data"));
+        assert_eq!(h.purged_data("f"), Ok(Vec::new()));
         assert_eq!(h.set_plugin_enabled("p", true), msg("set_plugin_enabled"));
         assert_eq!(h.set_streamer_mode(true), msg("set_streamer_mode"));
         assert_eq!(

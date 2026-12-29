@@ -1143,3 +1143,10 @@ Release 1.6.5: `docs/releases/1.6.5.md` describes the memory fix; `docs/releases
 - `lunacord-loader/src/hooks/reaction_nodes.rs`: Windows x64 reaction-button avatars, with the existing message-line fallback if installation fails.
 
 Release 1.6.6: `docs/releases/1.6.6.md` describes the Windows sync and launcher animation fix; `docs/releases/1.6.6-preserved.json` freezes the logger, themes and branding during release preparation.
+
+### Permanent local logger removal and resume
+
+- `lunacord-transport/src/archive_delete.rs`: cross-process archive lock, ID-only suppression list, streaming atomic record/media removal, and saved-history filtering. `archive_writer` checks suppression before appends and media downloads.
+- `lunacord-core::Host::{purge_data,purged_data}`: additive native-only MessageLogger data capabilities, not added to the frozen WASM WIT. The transport scopes them to MessageLogger's `messages.jsonl`; read-only hosts reject removal.
+- `lunacord-plugins/src/message_logger/permanent.rs`: one-use, expiring typed confirmation, account binding, cancellation and failure/retry behavior. No Discord API deletion.
+- `lunacord-loader/src/ui/archive_actions.rs`: bounded, generation-tagged right-click targets holding IDs and weak page references; stale page callbacks are rejected. Archive page data is invalidated independently from its native scroll identity after removal.

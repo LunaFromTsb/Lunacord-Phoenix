@@ -99,3 +99,7 @@ In a private report, describe what you found, how to reproduce it and what it af
 - Never commit tokens, `ca.key`, `ca.pem`, traffic dumps or `.env` files. Where secrets live: [`docs/GOVERNANCE.md`](docs/GOVERNANCE.md#secrets).
 - Changes to `crates/lunacord-proxy/src/ca.rs`, `trust.rs`, the proxy and `lunacord-loader` are reviewed by the owners.
 - A secret leaked? Tell Nanda right away.
+
+## Permanent local MessageLogger removal
+
+Native-only `Host::purge_data`/`purged_data` are restricted by the real host to MessageLogger's own `messages.jsonl` and reject removal on read-only hosts. They add no WASM import or network endpoint. An OS file lock serializes archive appends, media patches, compaction and saved-history writes across processes. Only message IDs remain in the suppression file; removed contents are not copied to a new backup. Incomplete I/O is reported as failure, with suppression retained to prevent a late write recreating the data. The typed random code guards accidental actions and is not account authentication, Discord 2FA or protection against another program running as the same OS user. Loader and native Host changes require owner review before merging.

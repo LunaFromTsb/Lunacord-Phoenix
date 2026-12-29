@@ -269,7 +269,23 @@ impl KvStore {
     }
 
     pub fn set(&mut self, id: &str, key: &str, value: &Val) -> std::io::Result<()> {
+        if id == "message_logger" && self.persist {
+            let archive = self.dir.join(id).join("messages.jsonl");
+            return crate::archive_delete::locked(&archive, || {
+                self.set_unlocked(id, key, value).map_err(|e| e.to_string())
+            })
+            .map_err(std::io::Error::other);
+        }
+        self.set_unlocked(id, key, value)
+    }
+
+    fn set_unlocked(&mut self, id: &str, key: &str, value: &Val) -> std::io::Result<()> {
         self.map(id)?.insert(key.to_string(), value.to_json());
+        if id == "message_logger" {
+            let removed = crate::archive_delete::ids(&self.dir.join(id).join("messages.jsonl"))
+                .map_err(std::io::Error::other)?;
+            crate::archive_delete::prune_history(self.map(id)?, &removed);
+        }
         if !self.persist {
             return Ok(());
         }
@@ -277,6 +293,32 @@ impl KvStore {
         let path = self.file(id);
         std::fs::create_dir_all(path.parent().unwrap())?;
         lunacord_core::atomic::write(&path, &bytes)
+    }
+
+    fn purge_history(&mut self, id: &str) -> Result<(), String> {
+        let archive = self.dir.join(id).join("messages.jsonl");
+        crate::archive_delete::locked(&archive, || {
+            let path = self.file(id);
+            // Read the latest disk copy, rather than overwriting another client's newer
+            // unrelated settings with our cached map. Never create a content backup here.
+            let mut values = match std::fs::read(&path) {
+                Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| {
+                    "saved history is damaged; permanent removal is incomplete".to_string()
+                })?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    self.map(id).map_err(|e| e.to_string())?.clone()
+                }
+                Err(e) => return Err(e.to_string()),
+            };
+            crate::archive_delete::prune_history(
+                &mut values,
+                &crate::archive_delete::ids(&archive)?,
+            );
+            let bytes = serde_json::to_vec_pretty(&values).map_err(|e| e.to_string())?;
+            lunacord_core::atomic::write(&path, &bytes).map_err(|e| e.to_string())?;
+            self.cache.insert(id.to_string(), values);
+            Ok(())
+        })
     }
 }
 
@@ -1081,6 +1123,31 @@ impl Host for ProxyHost<'_> {
         }
     }
 
+    fn purge_data(&mut self, file: &str, ids: &[u64]) -> Result<usize, String> {
+        if self.shared.read_only {
+            return Err("archive is read-only; nothing was removed".into());
+        }
+        if self.plugin != "message_logger" || file != "messages.jsonl" {
+            return Err("permanent archive removal is only supported for MessageLogger".into());
+        }
+        let removed = crate::archive_delete::purge(&self.data_file(file)?, ids)?;
+        self.shared
+            .kv
+            .lock()
+            .map_err(|_| "saved history store is unavailable")?
+            .purge_history(&self.plugin)?;
+        Ok(removed)
+    }
+
+    fn purged_data(&self, file: &str) -> Result<Vec<u64>, String> {
+        if self.plugin != "message_logger" || file != "messages.jsonl" {
+            return Err("permanent archive removal is only supported for MessageLogger".into());
+        }
+        Ok(crate::archive_delete::ids(&self.data_file(file)?)?
+            .into_iter()
+            .collect())
+    }
+
     fn rest(
         &mut self,
         method: &str,
@@ -1241,6 +1308,56 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn permanent_removal_scrubs_saved_history_and_another_clients_stale_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = Shared::new(dir.path().to_path_buf());
+        let cfg = Config::default();
+        let mut host = ProxyHost::new(&shared, &cfg);
+        host.begin_plugin("message_logger");
+        let history = Val::from_json(serde_json::json!([
+            {"id":"11","msg":{"content":"discard-local-copy"}},
+            {"id":"12","msg":{"content":"preserve-other-message"}}
+        ]));
+        host.kv_set("history:1", history);
+        host.kv_set("preference", Val::Bool(true));
+        let mut stale = KvStore::new(dir.path().to_path_buf());
+        assert!(stale.get("message_logger", "history:1").is_some());
+        let archive = dir.path().join("message_logger/messages.jsonl");
+        std::fs::write(&archive, b"{\"id\":\"11\",\"content\":\"discard-local-copy\"}\n{\"id\":\"11\",\"kind\":\"media-cache\",\"data\":\"discard-media\"}\n{\"id\":\"12\"}\n").unwrap();
+        assert_eq!(host.purge_data("messages.jsonl", &[11]).unwrap(), 2);
+        assert_eq!(host.purged_data("messages.jsonl").unwrap(), [11]);
+        assert_eq!(std::fs::read(&archive).unwrap(), b"{\"id\":\"12\"}\n");
+        stale
+            .set("message_logger", "another-preference", &Val::Bool(true))
+            .unwrap();
+        let bytes = std::fs::read(dir.path().join("message_logger/kv.json")).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(
+            !String::from_utf8(bytes)
+                .unwrap()
+                .contains("discard-local-copy")
+        );
+        assert_eq!(saved["history:1"].as_array().unwrap().len(), 1);
+        assert_eq!(saved["history:1"][0]["id"], "12");
+        assert_eq!(saved["preference"], true);
+        host.begin_plugin("other");
+        assert!(host.purge_data("messages.jsonl", &[12]).is_err());
+        assert!(host.purged_data("messages.jsonl").is_err());
+    }
+
+    #[test]
+    fn permanent_removal_on_a_read_only_host_never_claims_success() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shared = Shared::new(dir.path().to_path_buf());
+        shared.read_only = true;
+        let cfg = Config::default();
+        let mut host = ProxyHost::new(&shared, &cfg);
+        host.begin_plugin("message_logger");
+        assert!(host.purge_data("messages.jsonl", &[11]).is_err());
+        assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
     }
 
     #[test]

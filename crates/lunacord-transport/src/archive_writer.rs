@@ -16,19 +16,23 @@ struct Job {
     net: Arc<dyn Network>,
     upstream: Option<String>,
 }
-fn append(path: &std::path::Path, line: &str) -> Result<(), String> {
+fn append(path: &std::path::Path, line: &str) -> Result<bool, String> {
     static WRITE: Mutex<()> = Mutex::new(());
     let _guard = WRITE.lock().unwrap_or_else(|e| e.into_inner());
-    std::fs::create_dir_all(path.parent().ok_or("archive has no directory")?)
-        .map_err(|e| e.to_string())?;
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .map_err(|e| e.to_string())?;
-    file.write_all(format!("{line}\n").as_bytes())
-        .and_then(|_| file.sync_data())
-        .map_err(|e| e.to_string())
+    crate::archive_delete::locked(path, || {
+        if !crate::archive_delete::permits(path, line.as_bytes())? {
+            return Ok(false);
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map_err(|e| e.to_string())?;
+        file.write_all(format!("{line}\n").as_bytes())
+            .and_then(|_| file.sync_data())
+            .map_err(|e| e.to_string())?;
+        Ok(true)
+    })
 }
 pub(crate) fn enqueue(
     path: PathBuf,
@@ -56,9 +60,13 @@ pub(crate) fn enqueue(
             .name("lunacord-archive-writer".into())
             .spawn(move || {
                 while let Ok(job) = rx.recv() {
-                    if let Err(error) = append(&job.path, &job.line) {
-                        tracing::warn!("message archive write: {error}");
-                        continue;
+                    match append(&job.path, &job.line) {
+                        Ok(true) => {}
+                        Ok(false) => continue,
+                        Err(error) => {
+                            tracing::warn!("message archive write: {error}");
+                            continue;
+                        }
                     }
                     if media_tx.try_send(job).is_err() {
                         tracing::warn!("archive media queue full; message text is saved");
@@ -80,10 +88,13 @@ pub(crate) fn enqueue(
         Err(
             std::sync::mpsc::TrySendError::Full(job)
             | std::sync::mpsc::TrySendError::Disconnected(job),
-        ) => append(&job.path, &job.line),
+        ) => append(&job.path, &job.line).map(|_| ()),
     }
 }
 fn archive_images(job: &Job) -> Option<Value> {
+    if !crate::archive_delete::permits(&job.path, job.line.as_bytes()).ok()? {
+        return None;
+    }
     let mut row: Value = serde_json::from_str(&job.line).ok()?;
     if row["kind"] != "deleted" {
         return None;
@@ -220,6 +231,54 @@ mod tests {
             self.fetch(allowed, method, url, body, upstream)
         }
     }
+    #[test]
+    fn a_purged_message_cannot_return_from_queued_text_or_a_late_image_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("messages.jsonl");
+        let (entered, started) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
+        let net = Arc::new(SlowImage {
+            entered,
+            release: Mutex::new(gate),
+        });
+        let first = r#"{"kind":"deleted","id":"1","message":{"attachments":[{"url":"https://cdn.discordapp.com/1.png","content_type":"image/png"}]}}"#;
+        enqueue(path.clone(), first, net, None).unwrap();
+        started.recv_timeout(Duration::from_secs(3)).unwrap();
+        crate::archive_delete::purge(&path, &[1]).unwrap();
+        enqueue(path.clone(), first, Arc::new(NoNetwork), None).unwrap();
+        let (entered_next, next_started) = mpsc::channel();
+        let (release_next, next_gate) = mpsc::channel();
+        let next = Arc::new(SlowImage {
+            entered: entered_next,
+            release: Mutex::new(next_gate),
+        });
+        let second = first.replace("\"id\":\"1\"", "\"id\":\"2\"");
+        enqueue(path.clone(), &second, next, None).unwrap();
+        release.send(()).unwrap();
+        // The media worker has finished the first download/append attempt before fetching
+        // the second message. This is a completion barrier, not a timing-based assertion.
+        next_started.recv_timeout(Duration::from_secs(3)).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            saved
+                .lines()
+                .all(|line| crate::archive_delete::record_id(line.as_bytes()).unwrap() != Some(1))
+        );
+        release_next.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let saved = std::fs::read_to_string(&path).unwrap();
+            if saved.contains("media-cache") {
+                assert!(saved.lines().all(|line| {
+                    crate::archive_delete::record_id(line.as_bytes()).unwrap() == Some(2)
+                }));
+                break;
+            }
+            assert!(Instant::now() < deadline, "second media job did not finish");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     #[test]
     fn blocked_image_download_does_not_block_text_archiving() {
         let directory = std::env::temp_dir().join(format!(

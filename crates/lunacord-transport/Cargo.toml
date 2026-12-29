@@ -17,6 +17,7 @@ lunacord-i18n = { path = "../lunacord-i18n" }
 lunacord-plugin-runtime.workspace = true
 anyhow.workspace = true
 dirs.workspace = true
+fs2 = "0.4.3"
 notify-rust = "4"
 serde = { workspace = true }
 serde_json.workspace = true
@@ -27,6 +28,7 @@ rusqlite = { version = "0.40.2", features = ["bundled"] }
 
 [dev-dependencies]
 lunacord-plugins.workspace = true
+tempfile = "3"
 
 [lints]
 workspace = true

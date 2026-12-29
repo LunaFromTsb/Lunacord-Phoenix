@@ -25,6 +25,7 @@
 use std::sync::atomic::Ordering;
 
 pub mod account;
+mod archive_delete;
 mod archive_writer;
 pub mod client_link;
 pub mod config;
