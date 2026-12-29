@@ -4,6 +4,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+- Keep the custom logger page, filters and native scroll position when closing and reopening it, while still releasing page/media payloads on close. Reserve its parked input state so another modal cannot overwrite the saved search.
+
 
 - Sync version 2 of the embedded terms and external-service disclosures, retaining the fork's daily update schedule, existing signing-key instructions and support contact. Existing users are asked to accept the updated terms.
 

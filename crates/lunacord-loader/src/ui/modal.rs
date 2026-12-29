@@ -240,8 +240,14 @@ impl Modals {
     /// Takes the modal at `at` out of the stack; its field numbers are free again.
     fn take(&mut self, at: usize) -> Open {
         let open = self.open.remove(at);
-        self.free_fields
-            .extend(open.field_keys.values().map(|k| k.state));
+        // Parked archive fields still own their native input states. Giving those slots to
+        // another modal would overwrite the search before the archive is reopened.
+        if open.plugin != crate::ui::message_archive::OWNER
+            || open.modal.id != crate::ui::message_archive::ID
+        {
+            self.free_fields
+                .extend(open.field_keys.values().map(|k| k.state));
+        }
         open
     }
 
@@ -635,6 +641,29 @@ mod tests {
         assert!(modals.dismiss_top(CloseReason::Escape));
         assert!(modals.top().is_none());
         assert_eq!(modals.retained_archive(), Some(expected.clone()));
+        modals
+            .open(OWNER, Modal::new(ID, "Logs").field("filter", "Filter"))
+            .unwrap();
+        assert_eq!(modals.top(), Some(expected));
+    }
+
+    #[test]
+    fn a_closed_archive_reserves_its_input_states_until_reopened() {
+        use crate::ui::message_archive::{ID, OWNER};
+        let mut modals = Modals::new();
+        modals
+            .open(OWNER, Modal::new(ID, "Logs").field("filter", "Filter"))
+            .unwrap();
+        let original = modals.top().unwrap();
+        modals.typed(original.seq, "filter", "saved search");
+        let expected = modals.top().unwrap();
+        modals.dismiss_top(CloseReason::Escape);
+        modals
+            .open("other", Modal::new("other", "Other").field("text", "Text"))
+            .unwrap();
+        let other = modals.top().unwrap();
+        assert_ne!(expected.body[0].field_key, other.body[0].field_key);
+        modals.dismiss_top(CloseReason::Escape);
         modals
             .open(OWNER, Modal::new(ID, "Logs").field("filter", "Filter"))
             .unwrap();

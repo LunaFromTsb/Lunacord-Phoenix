@@ -104,6 +104,13 @@ struct Archive {
 }
 
 impl Archive {
+    fn reopen(&mut self) {
+        // The page payload is released on close, but the lightweight view state and native
+        // scroll handle survive. Reuse their identity so loading the page does not re-anchor it.
+        self.open = true;
+        self.checked = None;
+    }
+
     fn navigate(&mut self, older: bool) {
         self.start_at_bottom = !older;
         self.page = if older {
@@ -657,10 +664,7 @@ fn image_preview_url() -> &'static Mutex<Option<String>> {
 pub fn open() {
     {
         let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
-        archive.snapshot_len = None;
-        archive.open = true;
-        archive.scroll_epoch = archive.scroll_epoch.wrapping_add(1);
-        archive.checked = None;
+        archive.reopen();
     }
     let modal = Modal::new(ID, TITLE)
         .field("filter", "Filter Messages")
@@ -1623,6 +1627,29 @@ fn avatar_for_author(user: &Value, size: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reopening_keeps_the_page_filter_options_and_native_scroll_identity() {
+        let mut archive = super::Archive {
+            snapshot_len: Some(500),
+            tab: 1,
+            page: 3,
+            oldest: true,
+            filters_open: true,
+            file_type: 1,
+            scroll_epoch: 17,
+            ..super::Archive::default()
+        };
+        archive.reopen();
+        assert!(archive.open);
+        assert_eq!(archive.snapshot_len, Some(500));
+        assert_eq!(
+            (archive.tab, archive.page, archive.scroll_epoch),
+            (1, 3, 17)
+        );
+        assert!(archive.oldest && archive.filters_open);
+        assert_eq!(archive.file_type, 1);
+    }
+
     #[test]
     fn compact_index_matches_existing_filters_without_retaining_media() {
         use super::*;
