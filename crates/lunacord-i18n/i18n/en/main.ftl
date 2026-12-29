@@ -2363,3 +2363,8 @@ phoenix-sources-copied = Links copied.
 phoenix-sources-save = Save as a file
 phoenix-sources-saved = File saved.
 phoenix-sources-gone = This plugin is no longer in the list.
+
+# Local archive action availability
+logger-actions-title = Message actions
+logger-actions-disabled = Enable MessageLogger to manage your saved messages.
+logger-actions-unavailable = MessageLogger is unavailable. Try again after it is running.

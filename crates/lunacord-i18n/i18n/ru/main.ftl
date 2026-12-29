@@ -2358,3 +2358,8 @@ phoenix-sources-copied = Ссылки скопированы.
 phoenix-sources-save = Сохранить в файл
 phoenix-sources-saved = Файл сохранён.
 phoenix-sources-gone = Этого плагина больше нет в списке.
+
+# Local archive action availability
+logger-actions-title = Действия с сообщением
+logger-actions-disabled = Включите MessageLogger, чтобы управлять сохранёнными сообщениями.
+logger-actions-unavailable = MessageLogger недоступен. Повторите попытку после его запуска.

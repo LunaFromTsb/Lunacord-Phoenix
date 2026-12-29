@@ -38,3 +38,17 @@ note-deleted = Usunięto · { $time }
 note-edited = edytowano { $time }
 note-removed = Usunięto { $files } · { $time }
 note-empty = (pusta)
+
+# Permanent local archive removal
+purge-menu-title = Działania wiadomości
+purge-message-id = ID wiadomości: { $id }
+purge-title = Trwale usunąć lokalną kopię?
+purge-body = Usuwa zapisaną wiadomość, historię zmian i obrazy z pamięci podręcznej tego komputera. Wiadomość w Discordzie i osobno wyeksportowane kopie pozostają bez zmian.
+purge-code = Wpisz { $code }, aby potwierdzić. To lokalny kod potwierdzenia, a nie kod 2FA Discorda.
+purge-field = Kod potwierdzenia
+purge-confirm = Trwale usuń lokalną kopię
+purge-wrong = Kod jest nieprawidłowy.
+purge-expired = Potwierdzenie wygasło lub zmieniono konto. Ponownie otwórz działania wiadomości.
+purge-failed = Nie udało się dokończyć lokalnego usuwania: { $why }
+purge-complete = Lokalna wiadomość i zapisane multimedia zostały trwale usunięte.
+purge-unavailable = Lokalne usuwanie jest niedostępne: { $why }

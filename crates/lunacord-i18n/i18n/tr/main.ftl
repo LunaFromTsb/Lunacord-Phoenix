@@ -2360,3 +2360,8 @@ phoenix-sources-copied = Bağlantılar kopyalandı.
 phoenix-sources-save = Dosya olarak kaydet
 phoenix-sources-saved = Dosya kaydedildi.
 phoenix-sources-gone = Bu eklenti artık listede yok.
+
+# Local archive action availability
+logger-actions-title = Mesaj işlemleri
+logger-actions-disabled = Kayıtlı mesajlarını yönetmek için MessageLogger eklentisini aç.
+logger-actions-unavailable = MessageLogger kullanılamıyor. Çalışmaya başladıktan sonra tekrar dene.

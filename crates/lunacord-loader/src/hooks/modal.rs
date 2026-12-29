@@ -1118,17 +1118,30 @@ unsafe fn archive_scrim(
                 None,
                 &content,
             ));
-            messages.extend(block(
-                builders,
-                Style {
+            let row_actions = crate::ui::archive_actions::register(row_index, row);
+            let row_block = Block {
+                style: Style {
                     flex: Some(Direction::Row),
                     gap: Some(16.0),
                     padding: Some(Edges::xy(8.0, 6.0)),
                     ..Style::default()
                 },
-                None,
-                &line,
-            ));
+                children: &line,
+                ..Block::default()
+            };
+            if let Ok(built) = builders.block_with(&row_block, |div| {
+                if let Some(key) = row_actions {
+                    // SAFETY: this is the fresh archive row Div, on the UI thread, before
+                    // conversion to an element. The decoded press handler checks its hitbox.
+                    super::secondary::attach(
+                        builders,
+                        div,
+                        KEYS + crate::ui::archive_actions::CLICK_OFFSET + key,
+                    );
+                }
+            }) {
+                messages.push(built.element);
+            }
         }
         if snapshot.can_older {
             messages.extend(archive_page_button(
@@ -2365,6 +2378,13 @@ pub fn route<C: ModalClient>(surface: Surface<C>) -> bool {
     let close_archive = || {
         crate::ui::modal::SharedSink.close(archive::OWNER, archive::ID);
     };
+    crate::hooks::click::route(
+        KEYS + crate::ui::archive_actions::CLICK_OFFSET,
+        move |id, app| {
+            crate::ui::archive_actions::open(id);
+            redraw_if_wanted(app);
+        },
+    );
     crate::hooks::click::route(KEYS + archive::LINK_CLICK_OFFSET, move |id, app| {
         if let Some(url) = archive::link_for_click(id) {
             close_archive();

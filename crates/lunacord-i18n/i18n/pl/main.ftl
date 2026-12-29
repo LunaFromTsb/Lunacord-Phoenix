@@ -2375,3 +2375,8 @@ phoenix-sources-copied = Skopiowano linki.
 phoenix-sources-save = Zapisz do pliku
 phoenix-sources-saved = Zapisano plik.
 phoenix-sources-gone = Tej wtyczki nie ma już na liście.
+
+# Local archive action availability
+logger-actions-title = Działania wiadomości
+logger-actions-disabled = Włącz MessageLogger, aby zarządzać zapisanymi wiadomościami.
+logger-actions-unavailable = MessageLogger jest niedostępny. Spróbuj ponownie po jego uruchomieniu.

@@ -19,6 +19,7 @@ struct TestHost {
     guilds: HashMap<u64, u64>,
     /// Messages the client holds itself (`phoenix_message`).
     cached: Vec<Val>,
+    purged: Vec<u64>,
 }
 
 impl Host for TestHost {
@@ -79,6 +80,9 @@ impl Host for TestHost {
         self.lines.push(line.to_string());
         Ok(())
     }
+    fn purged_data(&self, _: &str) -> Result<Vec<u64>, String> {
+        Ok(self.purged.clone())
+    }
 }
 
 impl lunacord_core::ChainHost for TestHost {}
@@ -90,6 +94,29 @@ fn host() -> TestHost {
     };
     h.settings.insert("write_log".into(), Val::Bool(false));
     h
+}
+
+#[test]
+fn permanently_removed_messages_are_not_restored_from_history_or_the_clients_cache() {
+    let (p, marks) = in_rows();
+    let mut h = host();
+    h.purged.push(44);
+    h.settings.insert("write_log".into(), Val::Bool(true));
+    h.settings
+        .insert("keepAcrossRestarts".into(), Val::Bool(true));
+    let message = serde_json::json!({"id":"44","channel_id":"9","author":{"id":"2"},"content":"discard synthetic content"});
+    h.cached.push(Val::from_json(message.clone()));
+    h.kv.insert(
+        "history:1".into(),
+        Val::from_json(serde_json::json!([
+            {"id":"44","msg":message,"deleted_at":now_ms()}
+        ])),
+    );
+    create(&p, &mut h, 44, 9, 2, "discard synthetic content");
+    delete(&p, &mut h, 44, 9);
+    assert!(marks.get(44).is_none());
+    assert!(h.lines.is_empty());
+    assert!(p.lock().known(44).is_none());
 }
 
 fn j(s: &str) -> Val {

@@ -89,6 +89,8 @@ struct Archive {
     oldest: bool,
     page: usize,
     scroll_epoch: u64,
+    data_epoch: u64,
+    force_reindex: bool,
     start_at_bottom: bool,
     filters_open: bool,
     file_type: usize,
@@ -104,9 +106,22 @@ struct Archive {
 }
 
 impl Archive {
+    fn request_epoch(&self) -> u64 {
+        self.scroll_epoch.wrapping_add(self.data_epoch)
+    }
+
+    fn invalidate_page(&mut self) {
+        // Cancel a worker that read the pre-deletion file, even if the next request uses
+        // exactly the same filter/page. Keep the independent native scroll identity.
+        self.data_epoch = self.data_epoch.wrapping_add(1);
+        self.snapshot_len = None;
+    }
+
     fn reopen(&mut self) {
         // The page payload is released on close, but the lightweight view state and native
         // scroll handle survive. Reuse their identity so loading the page does not re-anchor it.
+        // Refresh the source window so messages logged while closed remain accessible.
+        self.invalidate_page();
         self.open = true;
         self.checked = None;
     }
@@ -174,6 +189,8 @@ fn link_targets() -> &'static Mutex<LinkTargets> {
 /// The archive renders at most 100 rows. Reuse click slots instead of allocating a callback
 /// for every historical URL ever viewed; every occurrence gets its own element identity.
 pub fn begin_frame(page: &Arc<[Value]>) {
+    #[cfg(all(native_hooks, feature = "dll"))]
+    super::archive_actions::begin(page);
     let mut images = image_links().lock().unwrap_or_else(|e| e.into_inner());
     if !images
         .page
@@ -962,10 +979,30 @@ fn store() -> &'static Mutex<Store<EntryMeta>> {
 fn release_page() {
     let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
     archive.open = false;
+    drop(archive);
+    clear_page_payload();
+}
+
+/// A completed permanent removal invalidates the disk-backed page without changing the
+/// native scroll identity. The worker will reindex the replacement file off the UI thread.
+pub fn invalidate() {
+    let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
+    archive.invalidate_page();
+    archive.force_reindex = true;
+    drop(archive);
+    clear_page_payload();
+    crate::ui::modal::request_redraw();
+}
+
+fn clear_page_payload() {
+    let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
     archive.desired = None;
     archive.cached = None;
     archive.cached_sources.clear();
+    archive.checked = None;
     drop(archive);
+    #[cfg(all(native_hooks, feature = "dll"))]
+    super::archive_actions::clear();
     *image_links().lock().unwrap_or_else(|e| e.into_inner()) = ImageLinks::default();
     *profile_links().lock().unwrap_or_else(|e| e.into_inner()) = ProfileLinks::default();
     *link_targets().lock().unwrap_or_else(|e| e.into_inner()) = LinkTargets::default();
@@ -977,7 +1014,7 @@ fn release_page() {
 /// Only compact metadata is retained between pages; all disk I/O, filtering and image decoding
 /// happen on this worker. A new request supersedes an old page without blocking Discord.
 fn refresh(key: PageKey) {
-    let frozen = {
+    let (frozen, force_reindex) = {
         let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
         let changed = archive.desired.as_ref() != Some(&key);
         archive.desired = Some(key.clone());
@@ -992,7 +1029,10 @@ fn refresh(key: PageKey) {
         }
         archive.busy = true;
         archive.checked = Some(Instant::now());
-        archive.snapshot_len
+        (
+            archive.snapshot_len,
+            std::mem::take(&mut archive.force_reindex),
+        )
     };
     let spawned = std::thread::Builder::new()
         .name("lunacord-archive-reader".into())
@@ -1000,6 +1040,9 @@ fn refresh(key: PageKey) {
             let result = (|| {
                 let path = archive_path();
                 let mut store = store().lock().unwrap_or_else(|e| e.into_inner());
+                if force_reindex {
+                    store.invalidate();
+                }
                 store.refresh(&path, |row| {
                     remember_authors(std::slice::from_ref(row));
                     EntryMeta::new(row)
@@ -1125,6 +1168,7 @@ fn refresh(key: PageKey) {
     if let Err(error) = spawned {
         let mut archive = state().lock().unwrap_or_else(|e| e.into_inner());
         archive.busy = false;
+        archive.force_reindex |= force_reindex;
         archive.error = Some(error.to_string());
     }
 }
@@ -1304,7 +1348,7 @@ pub fn snapshot(filter: &str, username: &str) -> Snapshot {
             oldest: archive.oldest,
             page: archive.page,
             filter,
-            epoch: archive.scroll_epoch,
+            epoch: archive.request_epoch(),
         }
     };
     refresh(key.clone());
@@ -1628,6 +1672,23 @@ fn avatar_for_author(user: &Value, size: usize) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn invalidating_rejects_an_old_worker_without_resetting_native_scroll() {
+        let mut archive = super::Archive {
+            scroll_epoch: 17,
+            data_epoch: 4,
+            snapshot_len: Some(100),
+            page: 3,
+            ..super::Archive::default()
+        };
+        let old = archive.request_epoch();
+        archive.invalidate_page();
+        assert_ne!(old, archive.request_epoch());
+        assert_eq!(archive.scroll_epoch, 17);
+        assert_eq!(archive.page, 3);
+        assert_eq!(archive.snapshot_len, None);
+    }
+
+    #[test]
     fn reopening_keeps_the_page_filter_options_and_native_scroll_identity() {
         let mut archive = super::Archive {
             snapshot_len: Some(500),
@@ -1641,7 +1702,7 @@ mod tests {
         };
         archive.reopen();
         assert!(archive.open);
-        assert_eq!(archive.snapshot_len, Some(500));
+        assert_eq!(archive.snapshot_len, None);
         assert_eq!(
             (archive.tab, archive.page, archive.scroll_epoch),
             (1, 3, 17)
