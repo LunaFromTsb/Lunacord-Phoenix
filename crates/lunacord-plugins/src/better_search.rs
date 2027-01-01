@@ -21,7 +21,7 @@
 //!
 //! The search box's menu lists the filters as Vencord's autocomplete does ([`keys`], and the
 //! [`answers`] of those with known ones): `lunacord_loader::hooks::search_menu`, on Windows with
-//! Discord 2.0.x. Elsewhere they can be typed.
+//! Discord 2.0.x, on Linux and macOS only when asked for. Elsewhere they can be typed.
 
 use lunacord_core::plugin::HostResponse;
 use lunacord_core::route::{query_pairs, split_query};
