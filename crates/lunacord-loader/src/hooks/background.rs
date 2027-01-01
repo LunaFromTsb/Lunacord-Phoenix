@@ -247,7 +247,7 @@ impl<M: Memory + Send + Sync + 'static> WrapClient<M> {
 /// The `&mut App` of a render call: the first word of its `&mut Context<T>`
 /// ([`crate::hooks::frames::CX_APP`]). 0 when it cannot be read or is no pointer: GPUI's `img` is
 /// then not called, and the client's own image element builds the picture (fitted whole).
-fn app_of<M: Memory>(memory: &M, call: &RenderCall) -> usize {
+pub(crate) fn app_of<M: Memory>(memory: &M, call: &RenderCall) -> usize {
     memory
         .word(call.cx.wrapping_add(crate::hooks::frames::CX_APP))
         .filter(|&app| crate::hooks::image::is_pointer(app))

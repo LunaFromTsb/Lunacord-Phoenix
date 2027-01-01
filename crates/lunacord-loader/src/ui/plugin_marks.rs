@@ -75,6 +75,19 @@ pub const SHIPPED: &[(&str, &str)] = &[
     ("channel_tabs", "1.6.0"),
     ("better_folders", "1.6.2"),
     ("font_loader", "1.6.4"),
+    ("rich_presence_bridge", "1.6.8"),
+    ("file_upload", "1.6.8"),
+    ("emoji_set", "1.6.8"),
+    ("one_picker", "1.6.8"),
+    ("menu_rows", "1.6.8"),
+    ("mute_mass_mentions", "1.6.8"),
+    ("hdr_streams", "1.6.8"),
+    ("software_video_decode", "1.6.8"),
+    ("more_accounts", "1.6.8"),
+    ("hide_messages", "1.6.8"),
+    ("grammar_check", "1.6.8"),
+    ("hide_channels", "1.6.8"),
+    ("platform_spoofer", "1.6.8"),
 ];
 
 /// The releases the "New" filter looks back over: the running one and the two before it.
@@ -345,7 +358,8 @@ mod tests {
         music_rich_presence mutual_group_dms new_guild_settings no_accidental_calls \
         no_animations no_blocked_messages no_f1 no_mosaic no_onboarding_delay \
         no_pending_count no_profile_themes no_reply_mention no_track no_typing_animation \
-        one_ping_per_dm oneko override_forum_defaults pause_invites_forever \
+        one_ping_per_dm oneko open_links_with override_forum_defaults pause_invites_forever \
+        one_ping_per_dm oneko override_forum_defaults pause_invites_forever plain_call_tiles \
         permission_free_will permissions_viewer petpet picture_in_picture pin_dms \
         plain_folder_icon platform_indicators preview_message quest_master quick_mention \
         quick_reply radial_status read_all_notifications_button relationship_notifier \
@@ -357,7 +371,7 @@ mod tests {
         spotify_share_commands spotify_tweaks streamer_mode_on_stream text_replace translate \
         typing_indicator typing_tweaks unindent unlocked_avatar_zoom unsuppress_embeds \
         user_messages_pronouns user_voice_show usrbg valid_reply valid_user view_icons \
-        view_raw voice_chat_double_click voice_chat_utilities voice_download voice_messages \
+        view_raw voice_chat_double_click voice_chat_utilities voice_download voice_messages voice_ping \
         volume_booster who_reacted";
 
     #[test]

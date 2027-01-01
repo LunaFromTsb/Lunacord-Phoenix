@@ -1320,6 +1320,7 @@ mod tests {
                 "no_track",
                 "startup_splash",
                 "sticker_server_icons",
+                "usrbg",
                 "valid_reply"
             ]
         );

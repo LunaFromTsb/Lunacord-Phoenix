@@ -29,13 +29,22 @@
 //! this crate.
 
 pub mod aob;
+/// What another process plays (VoiceTimeMachine), for the proxy.
+#[cfg(any(all(target_os = "linux", feature = "dll"), test))]
+mod app_audio;
 /// What moves behind the client: effects and animated pictures.
 #[cfg(feature = "dll")]
 pub mod backdrop;
+/// OnePicker's chat bar format in the client's own preferences, at start.
+#[cfg(feature = "dll")]
+pub mod chat_bar;
 pub mod check;
 pub mod choice;
 pub mod div_layout;
 pub mod element_ids;
+/// The account's favourite emoji, asked of the proxy.
+#[cfg(feature = "dll")]
+pub mod favorites_fetch;
 /// The typed locators of the in-process hook targets (`hooks::found` is this module). Built without
 /// the `dll` feature too: `lunacord-phoenix launch` runs the same locators on `Discord.exe` on disk to pick
 /// Phoenix's transport (2.2.8).
@@ -51,9 +60,11 @@ mod kept;
 pub mod linux;
 pub mod locators;
 pub mod log;
-/// What another process plays (VoiceTimeMachine), for the proxy.
 #[cfg(windows)]
 pub mod loopback;
+/// The card after a Discord update: the plugins whose hooks were not found.
+#[cfg(feature = "dll")]
+pub mod lost_hooks;
 /// The servers, roles and names of the logins the observer missed, asked of the proxy.
 #[cfg(feature = "dll")]
 pub mod names_fetch;
@@ -62,6 +73,8 @@ pub mod names_fetch;
 pub mod next_build;
 /// oneko's cat window (P.79).
 pub mod oneko_window;
+#[cfg(windows)]
+pub mod overlay_window;
 /// A server's owner the gateway never told, asked of the proxy.
 #[cfg(feature = "dll")]
 pub mod owner_fetch;
@@ -82,6 +95,8 @@ pub mod version;
 /// The light step for voice (`docs/BYPASS.md`): recipes, the discovery packet, the outcome.
 #[cfg(feature = "dll")]
 pub mod voice_flow;
+pub mod voice_ping;
+pub mod voice_quality;
 
 #[cfg(windows)]
 pub mod pipe;
@@ -90,6 +105,10 @@ pub mod pipe;
 #[cfg(unix)]
 #[path = "pipe_unix.rs"]
 pub mod pipe;
+
+/// The local RPC endpoint apps look for, for RichPresenceBridge.
+#[cfg(any(windows, unix))]
+pub mod rpc_endpoint;
 
 /// What the loader reports about its client, told again to a proxy that started anew.
 #[cfg(any(windows, unix))]
@@ -123,10 +142,17 @@ pub mod net;
 #[cfg(any(feature = "dll", feature = "player"))]
 pub mod download;
 
+/// FileUpload's dialog for one file and its upload to a file host, streamed from disk.
+#[cfg(any(feature = "dll", feature = "player"))]
+pub mod file_host;
+
 /// The files ExportMessages writes, page by page.
 #[cfg(any(feature = "dll", feature = "player"))]
 pub mod export_file;
 
+/// What the lens enlarges: the original picture of the viewer's entry, mapped from where it is drawn.
+#[cfg(feature = "dll")]
+pub mod lens_source;
 /// ImageZoom's lens over the client's viewer (2.3.18).
 #[cfg(feature = "dll")]
 pub mod lens_window;
@@ -141,9 +167,17 @@ pub mod video_window;
 #[cfg(any(feature = "dll", feature = "player"))]
 pub mod webview;
 
+/// OpenLinksWith: which browser opens a link.
+#[cfg(all(windows, any(feature = "dll", feature = "player")))]
+pub mod browser;
+
 /// Links, apps, the clipboard and the rest of what a menu entry does outside the client.
 #[cfg(any(feature = "dll", feature = "player"))]
 pub mod shell;
+
+/// The package plugins' sprites over the client's window (`Host::sprite_show`).
+#[cfg(feature = "dll")]
+pub mod sprites;
 
 /// Starting the in-process transport in a launch that chose it: the engine from `config.toml`,
 /// the transport, the clock and the `send` detour (task 2.2.7).
@@ -173,7 +207,13 @@ pub mod entry;
 ))]
 pub mod hook;
 /// SoundboardToVoice's sounds, added to the microphone's block (P.72).
-#[cfg(all(windows, target_arch = "x86_64", feature = "dll"))]
+#[cfg(all(
+    any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ),
+    feature = "dll"
+))]
 pub mod mic_mixer;
 /// The microphone VoiceMessages records from (P.14): in the DLL for the in-process transport, and
 /// with `player` in the CLI for the proxy's.

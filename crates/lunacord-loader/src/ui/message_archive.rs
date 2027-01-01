@@ -634,6 +634,14 @@ fn read_saved_image(path: &std::path::Path, reference: &str) -> Result<String, S
     let slot = usize::try_from(number(3)?).map_err(|_| "invalid image slot")?;
     let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let row = super::archive_store::read(&mut file, span)?;
+    if kind == 3 {
+        let key = if slot % 2 == 0 { "image" } else { "thumbnail" };
+        return row["embeds"][slot / 2][key]["archived_data"]
+            .as_str()
+            .filter(|url| url.starts_with("data:image/"))
+            .map(str::to_owned)
+            .ok_or_else(|| "saved embed image is unavailable".into());
+    }
     if kind == 2 {
         return row["attachments"][slot]
             .as_str()
@@ -1218,6 +1226,21 @@ fn prepare_page_media(row: &mut Value, source: Span, patched: bool, budget: &mut
             }
         }
     }
+    if let Some(embeds) = row["message"]["embeds"].as_array_mut() {
+        for (index, embed) in embeds.iter_mut().enumerate() {
+            for (offset, key) in ["image", "thumbnail"].iter().enumerate() {
+                let item = &mut embed[*key];
+                if let Some(data) = item["archived_data"].as_str() {
+                    if let Some(preview) = thumbnail(data).filter(|p| p.len() <= *budget) {
+                        *budget -= preview.len();
+                        item["archive_preview"] = preview.into();
+                    }
+                    item["archive_original"] = reference(index * 2 + offset, 3).into();
+                    item.as_object_mut().unwrap().remove("archived_data");
+                }
+            }
+        }
+    }
     // Older archives sometimes put an inline image directly in the top-level URL list.
     // Normalize it into the same bounded preview + original-on-disk representation.
     if row["message"]["attachments"]
@@ -1260,7 +1283,7 @@ fn prepare_page_media(row: &mut Value, source: Span, patched: bool, budget: &mut
 /// Generate thumbnails only for the requested page, with a bounded per-image decode.
 fn thumbnail(url: &str) -> Option<String> {
     let (_, encoded) = url.split_once(',')?;
-    if encoded.len() > 8 * 1024 * 1024 {
+    if encoded.len() > 24 * 1024 * 1024 {
         return None;
     }
     let bytes = base64::engine::general_purpose::STANDARD
@@ -1649,7 +1672,11 @@ pub fn author(row: &Value) -> String {
 }
 
 pub fn avatar(row: &Value) -> String {
-    avatar_for_author(&author_identity(row), 64)
+    row["archived_avatar"]
+        .as_str()
+        .filter(|url| url.starts_with("data:image/") && url.len() <= 512 * 1024)
+        .map(str::to_owned)
+        .unwrap_or_else(|| avatar_for_author(&author_identity(row), 64))
 }
 
 fn avatar_for_author(user: &Value, size: usize) -> String {
@@ -1671,6 +1698,41 @@ fn avatar_for_author(user: &Value, size: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn saved_avatar_and_embed_expand_from_disk_without_a_remote_url() {
+        use super::*;
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(2, 2)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let original = format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(png.into_inner())
+        );
+        let row = serde_json::json!({"id":"88","kind":"deleted","message":{"author":{"id":"123","avatar":"old"},"embeds":[{"image":{"url":"https://cdn.discordapp.com/expired.png"}}]}});
+        let patch = serde_json::json!({"id":"88","kind":"media-cache","attachments":[],"embeds":[{"image":{"url":"https://cdn.discordapp.com/expired.png","archived_data":original}}],"archived_avatar":original});
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("messages.jsonl");
+        std::fs::write(&path, format!("{row}\n{patch}\n")).unwrap();
+        let mut store = Store::default();
+        store.refresh(&path, |_| ()).unwrap();
+        let (mut page, source, patched) = store
+            .row(&mut std::fs::File::open(&path).unwrap(), 0)
+            .unwrap();
+        assert_eq!(avatar(&page), original);
+        page["message"]["author"]["avatar"] = "new_profile".into();
+        assert_eq!(avatar(&page), original);
+        let mut budget = PAGE_PREVIEW_BYTES;
+        prepare_page_media(&mut page, source, patched, &mut budget);
+        let image = &page["message"]["embeds"][0]["image"];
+        assert!(image["archived_data"].is_null());
+        assert!(image["archive_preview"].is_string());
+        assert_eq!(
+            read_saved_image(&path, image["archive_original"].as_str().unwrap()).unwrap(),
+            original
+        );
+    }
+
     #[test]
     fn invalidating_rejects_an_old_worker_without_resetting_native_scroll() {
         let mut archive = super::Archive {

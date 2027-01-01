@@ -12,8 +12,6 @@
 //! allocator), a copy into the next slot, the length counted. The appended records are then moved
 //! right after the anchor ([`move_after`]), as Rust moves values: their bytes are copied, nothing
 //! is dropped.
-// macOS has no grow-mode entries yet (`prepare` refuses its targets there).
-#![cfg_attr(target_os = "macos", allow(dead_code))]
 
 use super::place::{self, Native, Place, Step};
 use super::{Menu, STATE, State};
@@ -643,26 +641,40 @@ extern "C" fn on_rows(index: usize, vec: usize) {
                         .map_or("?".to_owned(), |l| l.to_string())
                 ));
             }
-            // A DM row's menu (2.0.101989) gets the user menu's entries at whichever pass it
-            // reaches.
-            if insert_dm(state, index, vec) {
-                return;
-            }
-            // A user menu, at any pass and on every rebuild of the open menu.
-            if insert_user(state, index, vec) {
-                return;
-            }
-            for menu in &state.menus {
-                if menu.grow.as_ref().and_then(|g| g.pass) != Some(index) {
-                    continue;
-                }
-                match insert_finished(state, menu, vec) {
-                    Ok(()) => return,
-                    Err(why) => say_skip(state, menu, vec, why),
-                }
+            let kind = insert_rows(state, index, vec);
+            // MenuRows, after Lunacord Phoenix's entries went in: the menu of that kind, with its shape.
+            if let Some(kind) = kind
+                && let Some(menu) = state.menus.iter().find(|m| m.kind == kind)
+            {
+                super::rows::apply(state, menu, kind, vec);
             }
         },
     );
+}
+
+/// Lunacord Phoenix's entries into the Vec at `vec` that rows pass `index` was entered with; the menu it
+/// is (a DM row's is a user menu), `None` when it is not told as one of the pass's menus.
+fn insert_rows(state: &State, index: usize, vec: usize) -> Option<lunacord_core::MenuKind> {
+    use lunacord_core::MenuKind;
+    // A DM row's menu (2.0.101989) gets the user menu's entries at whichever pass it reaches.
+    if insert_dm(state, index, vec) {
+        return Some(MenuKind::User);
+    }
+    // A user menu, at any pass and on every rebuild of the open menu.
+    if insert_user(state, index, vec) {
+        return Some(MenuKind::User);
+    }
+    for menu in &state.menus {
+        if menu.grow.as_ref().and_then(|g| g.pass) != Some(index) {
+            continue;
+        }
+        match insert_finished(state, menu, vec) {
+            Ok(()) => return Some(menu.kind),
+            Err(why) => say_skip(state, menu, vec, why),
+        }
+    }
+    // Not told as one of the pass's menus: its rows are left alone.
+    None
 }
 
 /// The distinct places the message menu's builder returned to (its callers), logged once each.
@@ -700,9 +712,12 @@ extern "C" fn on_built(out: usize, ret: usize) {
             if let Some(menu) = state.menus.iter().find(|m| {
                 m.kind == lunacord_core::MenuKind::Message
                     && m.grow.as_ref().is_some_and(|g| g.pass.is_none())
-            }) && let Err(why) = insert_finished(state, menu, out)
-            {
-                say_skip(state, menu, out, why);
+            }) {
+                if let Err(why) = insert_finished(state, menu, out) {
+                    say_skip(state, menu, out, why);
+                }
+                // MenuRows, after Lunacord Phoenix's entries went in.
+                super::rows::apply(state, menu, menu.kind, out);
             }
         },
     );
@@ -809,13 +824,26 @@ rows_slot!(rows_entry_0, ROWS_ORIGINAL_0, "mov edi, 0");
 #[cfg(target_os = "linux")]
 rows_slot!(rows_entry_1, ROWS_ORIGINAL_1, "mov edi, 1");
 
-/// Grow mode has no arm64 entries yet: `prepare` refuses its targets on macOS.
+/// macOS arm64: the rows pass takes the Vec in `x0` and its return slot in `x8` (Stable
+/// 2.0.102170, Canary 2.0.102275).
 #[cfg(target_os = "macos")]
-pub(super) unsafe extern "C" fn rows_entry_0() {}
+macro_rules! rows_slot {
+    ($entry:ident, $original:ident, $index:literal) => {
+        #[unsafe(naked)]
+        pub(super) unsafe extern "C" fn $entry() {
+            std::arch::naked_asm!(
+                aapcs_saved!("mov x1, x0", $index; "{hook}"),
+                aapcs_jump!("{original}"),
+                hook = sym on_rows,
+                original = sym $original,
+            );
+        }
+    };
+}
 #[cfg(target_os = "macos")]
-pub(super) unsafe extern "C" fn rows_entry_1() {}
+rows_slot!(rows_entry_0, ROWS_ORIGINAL_0, "mov x0, #0");
 #[cfg(target_os = "macos")]
-pub(super) unsafe extern "C" fn build_entry_after() {}
+rows_slot!(rows_entry_1, ROWS_ORIGINAL_1, "mov x0, #1");
 /// The grow trace is Windows only (it names places by the unwind table).
 #[cfg(not(windows))]
 pub(super) unsafe extern "C" fn grow_trace_entry() {}
@@ -933,6 +961,22 @@ pub(super) unsafe extern "C" fn build_entry_after() {
         "add rsp, 0x40",
         "pop rbx",
         "ret",
+        ids = sym super::on_build,
+        builder = sym super::BUILDER,
+        hook = sym on_built,
+    );
+}
+
+/// macOS arm64: the detour on the message menu's builder on a grow-mode build. The builder returns
+/// its Vec through `x8` and takes the context in `x0` and the weak pair in `x1` (and more, a float
+/// in `s0`), as [`super::on_build`] takes them; then the builder runs with everything as it came,
+/// then [`on_built`] with the return slot and the caller's return address.
+#[cfg(target_os = "macos")]
+#[unsafe(naked)]
+pub(super) unsafe extern "C" fn build_entry_after() {
+    std::arch::naked_asm!(
+        aapcs_saved!(; "{ids}"),
+        aapcs_call_after!("{builder}", "{hook}"),
         ids = sym super::on_build,
         builder = sym super::BUILDER,
         hook = sym on_built,

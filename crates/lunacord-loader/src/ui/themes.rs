@@ -197,18 +197,21 @@ pub(crate) fn slug(name: &str) -> String {
 /// named after `name` ([`slug`]); an id already in use gets `-2`, `-3`, … appended so an import
 /// never overwrites an existing theme (the file is created with `create_new`, so not even one
 /// written between the check and the write). Returns the saved id and what did not carry over
-/// (unsupported variables, then ones with a value Lunacord Phoenix could not read as a colour).
+/// (unsupported variables and rules, then variables with a value Lunacord Phoenix could not read as a colour).
 pub fn import(
     dir: &Path,
     css: &str,
     name: &str,
 ) -> Result<(String, Vec<String>, Vec<String>), ThemeError> {
     let imported = import::import(css);
-    if imported.colors.is_empty() {
+    if imported.is_empty() {
         return Err(ThemeError::NothingImported);
     }
-    let id = save_new(dir, name, &imported.to_toml(name))?;
-    Ok((id, imported.unsupported, imported.bad))
+    let id = save_new(dir, name, &imported.theme_text(name, None))?;
+    let mut unsupported = imported.unsupported;
+    unsupported.extend(imported.rules.not_applied);
+    unsupported.extend(imported.rules.dropped);
+    Ok((id, unsupported, imported.bad))
 }
 
 /// `text` as a new theme file in `dir`, named after `name` ([`slug`]). An id already in use gets

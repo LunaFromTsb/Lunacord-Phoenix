@@ -211,6 +211,103 @@ pub(crate) fn desktop_entry(name: &str, exe: &Path, args: &[String], icon: Optio
     )
 }
 
+/// The `Info.plist` of the macOS launcher bundle `name`. `LSUIElement` keeps it out of the Dock: it
+/// only spawns `lunacord launch` and exits. The bundle id is made from the shortcut's file name, so
+/// two Phoenix shortcuts never share one.
+pub(crate) fn plist_text(name: &str) -> String {
+    let id: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let id = format!("dev.lunacord.launcher.{}", id.trim_matches('-'));
+    let name = name
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
+         \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <plist version=\"1.0\">\n<dict>\n\
+         \t<key>CFBundleName</key>\n\t<string>{name}</string>\n\
+         \t<key>CFBundleDisplayName</key>\n\t<string>{name}</string>\n\
+         \t<key>CFBundleIdentifier</key>\n\t<string>{id}</string>\n\
+         \t<key>CFBundleExecutable</key>\n\t<string>launch</string>\n\
+         \t<key>CFBundleIconFile</key>\n\t<string>icon.icns</string>\n\
+         \t<key>CFBundlePackageType</key>\n\t<string>APPL</string>\n\
+         \t<key>CFBundleInfoDictionaryVersion</key>\n\t<string>6.0</string>\n\
+         \t<key>CFBundleShortVersionString</key>\n\t<string>1.0</string>\n\
+         \t<key>LSUIElement</key>\n\t<true/>\n\
+         </dict>\n</plist>\n"
+    )
+}
+
+/// The executable shell script of the macOS launcher bundle: start Discord through Lunacord Phoenix with no
+/// Terminal. Every word (the path to `lunacord`, a `--client` folder) is single-quoted, so nothing
+/// in it is interpreted.
+pub(crate) fn launcher_script(exe: &Path, args: &[String]) -> String {
+    let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let mut line = format!("exec {}", quote(&exe.display().to_string()));
+    for a in args {
+        line.push(' ');
+        line.push_str(&quote(a));
+    }
+    format!("#!/bin/sh\n{line}\n")
+}
+
+/// Build the macOS launcher `.app` at `bundle`: `Contents/Info.plist` and an executable
+/// `Contents/MacOS/launch` script. Repeating setup rewrites both in place.
+pub(crate) fn write_macos_bundle(
+    bundle: &Path,
+    exe: &Path,
+    name: &str,
+    args: &[String],
+) -> Result<()> {
+    let macos = bundle.join("Contents/MacOS");
+    std::fs::create_dir_all(&macos).with_context(|| format!("creating {}", macos.display()))?;
+    let plist = bundle.join("Contents/Info.plist");
+    std::fs::write(&plist, plist_text(name))
+        .with_context(|| format!("writing {}", plist.display()))?;
+    let script = macos.join("launch");
+    std::fs::write(&script, launcher_script(exe, args))
+        .with_context(|| format!("writing {}", script.display()))?;
+    // The launcher wears Lunacord Phoenix's own icon (the one in `Lunacord Phoenix.app/Contents/Resources`), so it
+    // is not a blank tile in Launchpad and Spotlight. A `lunacord` outside a bundle has none.
+    if let Some(icon) = exe
+        .parent()
+        .and_then(Path::parent)
+        .map(|c| c.join("Resources/icon.icns"))
+        .filter(|i| i.is_file())
+    {
+        let res = bundle.join("Contents/Resources");
+        std::fs::create_dir_all(&res).with_context(|| format!("creating {}", res.display()))?;
+        std::fs::copy(&icon, res.join("icon.icns"))
+            .with_context(|| format!("copying {}", icon.display()))?;
+    }
+    make_executable(&script)
+}
+
+/// Mark `path` runnable (the launcher script). A no-op off Unix, so the Windows build and its tests
+/// still compile.
+#[cfg(unix)]
+fn make_executable(path: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut perms = std::fs::metadata(path)?.permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(path, perms).with_context(|| format!("chmod {}", path.display()))
+}
+
+#[cfg(not(unix))]
+fn make_executable(_path: &Path) -> Result<()> {
+    Ok(())
+}
+
 pub(crate) fn desktop_text(exe: &Path, t: &Target) -> String {
     // Phoenix has no icon of its own to name here; the theme's `discord` is the nearest.
     let icon = (t.channel == Channel::Phoenix).then_some("discord");
@@ -267,7 +364,8 @@ pub fn install_target_shortcut(
                 brand(sys, &file, Some(&env.proxy_exe));
             }
         }
-        _ => std::fs::write(&file, desktop_text(&env.proxy_exe, t))
+        Os::MacOs => write_macos_bundle(&file, &env.proxy_exe, &target_name(t), &target_args(t))?,
+        Os::Linux => std::fs::write(&file, desktop_text(&env.proxy_exe, t))
             .with_context(|| format!("writing {}", file.display()))?,
     }
     if !existed {
@@ -398,6 +496,132 @@ public static class PcLnk {
   }
 }
 "#;
+
+/// C# that reads and writes an existing `.lnk` through `IShellLinkW`, loaded and saved in place, so
+/// whatever else it holds (its AppUserModel ID, which a taskbar pin groups by) stays. `Read`
+/// prints the program, the arguments, the icon (`path,index`, empty when none) and the show
+/// command, one per line, as UTF-8.
+const LNK_IO_CSHARP: &str = r#"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class PcLnkIo {
+  [ComImport, Guid("00021401-0000-0000-C000-000000000046")] class ShellLink {}
+  [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214F9-0000-0000-C000-000000000046")]
+  interface IShellLinkW {
+    void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder f, int c, IntPtr fd, uint fl);
+    void GetIDList(out IntPtr p);
+    void SetIDList(IntPtr p);
+    void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder f, int c);
+    void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string s);
+    void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder f, int c);
+    void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string s);
+    void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder f, int c);
+    void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string s);
+    void GetHotkey(out short h);
+    void SetHotkey(short h);
+    void GetShowCmd(out int c);
+    void SetShowCmd(int c);
+    void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder f, int c, out int i);
+    void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string f, int i);
+    void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string f, uint r);
+    void Resolve(IntPtr w, uint f);
+    void SetPath([MarshalAs(UnmanagedType.LPWStr)] string f);
+  }
+  [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("0000010B-0000-0000-C000-000000000046")]
+  interface IPersistFile {
+    void GetClassID(out Guid g);
+    [PreserveSig] int IsDirty();
+    void Load([MarshalAs(UnmanagedType.LPWStr)] string f, uint m);
+    void Save([MarshalAs(UnmanagedType.LPWStr)] string f, [MarshalAs(UnmanagedType.Bool)] bool r);
+    void SaveCompleted([MarshalAs(UnmanagedType.LPWStr)] string f);
+    void GetCurFile([MarshalAs(UnmanagedType.LPWStr)] out string f);
+  }
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+  static extern void SHChangeNotify(int e, uint f, string p, IntPtr q);
+  public static string Read(string lnk) {
+    object o = new ShellLink();
+    ((IPersistFile)o).Load(lnk, 0);
+    IShellLinkW l = (IShellLinkW)o;
+    StringBuilder t = new StringBuilder(1024);
+    l.GetPath(t, t.Capacity, IntPtr.Zero, 0);
+    StringBuilder a = new StringBuilder(8192);
+    l.GetArguments(a, a.Capacity);
+    StringBuilder i = new StringBuilder(1024);
+    int at = 0;
+    l.GetIconLocation(i, i.Capacity, out at);
+    int show = 1;
+    l.GetShowCmd(out show);
+    string icon = i.Length > 0 ? i.ToString() + "," + at : "";
+    return t.ToString() + "\n" + a.ToString() + "\n" + icon + "\n" + show;
+  }
+  public static void Write(string lnk, string target, string args, string icon, int at, int show) {
+    object o = new ShellLink();
+    ((IPersistFile)o).Load(lnk, 2);
+    IShellLinkW l = (IShellLinkW)o;
+    l.SetPath(target);
+    l.SetArguments(args);
+    l.SetIconLocation(icon, at);
+    l.SetShowCmd(show);
+    ((IPersistFile)o).Save(lnk, true);
+    SHChangeNotify(0x2000, 5, lnk, IntPtr.Zero);
+  }
+}
+"#;
+
+/// The PowerShell that prints what `lnk` runs ([`LNK_IO_CSHARP`]'s `Read`), as UTF-8.
+pub fn read_script(lnk: &Path) -> String {
+    format!(
+        "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -TypeDefinition @'{LNK_IO_CSHARP}'@; \
+         [Console]::Out.Write([PcLnkIo]::Read({}))",
+        powershell_quoted(&lnk.display().to_string()),
+    )
+}
+
+/// `path,index` split at its last comma; a bare path is index 0.
+fn icon_parts(icon: &str) -> (String, i32) {
+    match icon.rsplit_once(',') {
+        Some((path, at)) if at.trim().parse::<i32>().is_ok() => {
+            (path.to_string(), at.trim().parse().unwrap_or(0))
+        }
+        _ => (icon.to_string(), 0),
+    }
+}
+
+/// The PowerShell that makes `lnk` run `link` ([`LNK_IO_CSHARP`]'s `Write`). Every value is a
+/// single-quoted PowerShell string.
+pub fn write_script(lnk: &Path, link: &crate::discord_shortcuts::Link) -> String {
+    let q = powershell_quoted;
+    let (icon, at) = icon_parts(&link.icon);
+    format!(
+        "Add-Type -TypeDefinition @'{LNK_IO_CSHARP}'@; [PcLnkIo]::Write({}, {}, {}, {}, {at}, {})",
+        q(&lnk.display().to_string()),
+        q(&link.target.display().to_string()),
+        q(&link.args),
+        q(&icon),
+        link.show,
+    )
+}
+
+/// What [`read_script`] printed, as a [`crate::discord_shortcuts::Link`]; `None` when it is not
+/// four lines with a number last.
+pub fn parse_read(text: &str) -> Option<crate::discord_shortcuts::Link> {
+    let text = text.trim_end_matches(['\r', '\n']);
+    let mut lines = text.split('\n').map(|l| l.trim_end_matches('\r'));
+    let target = lines.next()?;
+    let args = lines.next()?;
+    let icon = lines.next()?;
+    let show = lines.next()?.trim().parse().ok()?;
+    if target.is_empty() || lines.next().is_some() {
+        return None;
+    }
+    Some(crate::discord_shortcuts::Link {
+        target: PathBuf::from(target),
+        args: args.to_string(),
+        icon: icon.to_string(),
+        show,
+    })
+}
 
 /// The PowerShell that gives `lnk` the icon (index 0 of `icon`, when there is one) and the
 /// AppUserModel ID `app_id`. Every value is a single-quoted PowerShell string.
@@ -535,6 +759,35 @@ pub(crate) mod tests {
     use crate::install::install_with;
     use crate::system::fake::{FakeSystem, env};
     use crate::uninstall::uninstall_all;
+
+    #[test]
+    fn what_the_shell_says_about_a_shortcut_reads_back() {
+        let text = "C:\\Users\\u\\AppData\\Local\\Discord\\Discord.exe\r\n--processStart Discord.exe\r\nC:\\Users\\u\\AppData\\Local\\Discord\\app.ico,0\r\n1";
+        let l = parse_read(text).unwrap();
+        assert_eq!(
+            l.target,
+            Path::new(r"C:\Users\u\AppData\Local\Discord\Discord.exe")
+        );
+        assert_eq!(l.args, "--processStart Discord.exe");
+        assert_eq!(l.icon, r"C:\Users\u\AppData\Local\Discord\app.ico,0");
+        assert_eq!(l.show, 1);
+        // No icon of its own, no arguments.
+        let bare = parse_read("C:\\x.exe\n\n\n7").unwrap();
+        assert_eq!(
+            (bare.args.as_str(), bare.icon.as_str(), bare.show),
+            ("", "", 7)
+        );
+        assert_eq!(parse_read("C:\\x.exe\nargs"), None);
+        assert_eq!(parse_read("\n\n\n1"), None, "no program");
+        assert_eq!(
+            icon_parts(r"C:\a,b\app.ico,3"),
+            (r"C:\a,b\app.ico".into(), 3)
+        );
+        assert_eq!(icon_parts(r"C:\app.ico"), (r"C:\app.ico".into(), 0));
+        let w = write_script(Path::new(r"C:\O’Brien\x.lnk"), &l);
+        assert!(w.contains("'C:\\O’’Brien\\x.lnk'"), "{w}");
+        assert!(w.contains("'--processStart Discord.exe', 'C:\\Users\\u\\AppData\\Local\\Discord\\app.ico', 0, 1)"), "{w}");
+    }
 
     #[test]
     fn names_follow_the_channel() {
@@ -960,4 +1213,9 @@ pub(crate) mod tests {
         assert!(s.contains("$s.Arguments = 'launch --channel canary'"));
         assert!(s.contains("'Start $(evil) through Lunacord'"));
     }
+}
+
+/// Per-profile launcher bundle path; only the macOS backend creates it.
+pub(crate) fn macos_bundle(env: &Env, name: &str) -> PathBuf {
+    env.home.join("Applications").join(format!("{name}.app"))
 }

@@ -1136,6 +1136,7 @@ mod tests {
             proxy_exe: PathBuf::new(),
             proxy_exe_found: true,
             discord_autostart: false,
+            discord_shortcuts: false,
             safe: Vec::new(),
             flow_driver: None,
         }
