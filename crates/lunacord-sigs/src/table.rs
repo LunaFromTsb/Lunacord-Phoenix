@@ -8,6 +8,7 @@
 use crate::{Found, index::Index, locate};
 
 pub mod body;
+mod body_arm64;
 pub mod elements;
 pub mod lists;
 pub mod menus;
@@ -16,9 +17,10 @@ pub mod pictures;
 pub mod settings;
 pub mod views;
 pub mod voice;
+mod voice_arm64;
 pub mod voice_over;
 pub mod volume;
-mod volume_arm64;
+pub(crate) mod volume_arm64;
 
 /// The table names [`locate`] covers, in the order it reports them.
 pub const NAMES: &[&str] = &[
@@ -85,6 +87,9 @@ pub const NAMES: &[&str] = &[
     "volume_stream_slider_drag",
     "volume_stream_slider_fill",
     "volume_stream_slider_keys",
+    "volume_menu_slider_renew",
+    "volume_menu_user_compare",
+    "volume_menu_stream_compare",
     "avatar_crop_zoom_slider_call",
     "picture_url_avatar",
     "picture_url_user_banner",
@@ -118,6 +123,8 @@ pub const NAMES: &[&str] = &[
     "banner_render_2",
     "banner_render_3",
     "banner_render_4",
+    "banner_render_5",
+    "banner_render_6",
     "profile_roles_render",
     "composer_buttons_render",
     "edit_field_render",
@@ -361,6 +368,7 @@ pub const LAYOUT_NAMES: &[&str] = &[
     "view layout",
     "typing view",
     "viewer layout",
+    "viewer entries",
     "text field",
     "interactivity",
     "element writes",
@@ -377,6 +385,7 @@ pub const LAYOUT_NAMES: &[&str] = &[
     "format bar",
     "attach button",
     "dm name",
+    "dm row channel",
     "voice row flags",
     "voice menu flag",
     "voice menu channel",
@@ -434,12 +443,17 @@ pub struct Layouts {
     /// inlined (2.0.x): an RVA.
     #[serde(default = "not_decoded")]
     pub sidebar_list_call: Found<usize>,
+    /// What a settings search needs from the sidebar's render (Windows x86-64).
+    pub sidebar_search: Found<settings::Search>,
     /// What the view wraps read in the views (`hooks::view_layout::ViewLayout`), field by field.
     #[serde(default = "not_decoded")]
     pub view_layout: Found<views::ViewLayoutFound>,
     /// The media viewer's zoom and pan and the window's mouse (`hooks::image_zoom::ViewerLayout`).
     #[serde(default = "not_decoded")]
     pub viewer_layout: Found<views::ViewerLayoutFound>,
+    /// The media viewer's entries and the one on screen (ImageZoom's lens reads its link).
+    #[serde(default = "not_decoded")]
+    pub viewer_entries: Found<views::ViewerEntries>,
     /// The text field `hooks::input` builds (`TextInput`'s size, its placeholder, the state's
     /// pending value).
     #[serde(default = "not_decoded")]
@@ -465,6 +479,10 @@ pub struct Layouts {
     /// `hooks::member_nodes`).
     #[serde(default = "not_decoded")]
     pub member_nodes: Found<views::MemberNodes>,
+    /// The member list's row renderers with where their item keeps the member's id and the owner
+    /// flag, the functions as RVAs (macOS arm64, `hooks::row_owner`).
+    #[serde(default = "not_decoded")]
+    pub row_owners: Found<Vec<locate::rows::RowOwner>>,
     /// The message header's name calls, text functions and name colour producers where headers
     /// are UI nodes (2.0.x, `hooks::header_nodes`).
     #[serde(default = "not_decoded")]
@@ -524,25 +542,32 @@ pub struct Layouts {
     /// server (`locate::stream_policy`, `hooks::stream_policy`, WebScreenShare), as RVAs.
     #[serde(default = "not_decoded")]
     pub stream_policy: Found<locate::stream_policy::StreamPolicy>,
+    /// The start and change of a stream on Linux x86-64, for the sound of one app
+    /// (`hooks::web_screen_share_linux`, WebScreenShare), as RVAs.
+    #[serde(default = "not_decoded")]
+    pub linux_stream_sound: Found<locate::stream_policy::LinuxStreamSound>,
     /// The DM list's name call and the recipient in the row's frame, for the marks after a DM's
     /// name (`hooks::dm_name`, UserVoiceShow's badge) on 2.0.x Windows; the call as an RVA.
     #[serde(default = "not_decoded")]
     pub dm_name: Found<views::DmName>,
+    /// Where a `DmRowView` keeps its DM channel's id (`locate::dm_channel`): UserVoiceShow's icon
+    /// on the DM row (`hooks::voice_dm`) reads it there. x86-64.
+    #[serde(default = "not_decoded")]
+    pub dm_channel: Found<locate::dm_channel::DmChannel>,
     /// Where a voice row's member record keeps the mute and deafen flags its icons are drawn by
-    /// (`hooks::voice_user_row`, FakeDeafen's mark on your own row) on 2.0.x Windows and Linux.
+    /// (`hooks::voice_user_row`, FakeDeafen's mark on your own row) on 2.0.x.
     #[serde(default = "not_decoded")]
     pub voice_row: Found<voice::VoiceRowFlags>,
     /// Where the options of the user menu's builder (its fifth argument) say that the menu is a
-    /// voice row's (`hooks::context_menu`, FakeDeafen's entry in your own) on 2.0.x Windows and
-    /// Linux.
+    /// voice row's (`hooks::context_menu`, FakeDeafen's entry in your own) on 2.0.x.
     #[serde(default = "not_decoded")]
     pub voice_menu: Found<usize>,
     /// Where they keep the voice channel a row's menu of the new channel list names
-    /// ([`voice::voice_menu_channel`]) on 2.0.x Windows and Linux.
+    /// ([`voice::voice_menu_channel`]) on 2.0.x.
     #[serde(default = "not_decoded")]
     pub voice_menu_channel: Found<usize>,
     /// What makes a voice row's values out of its member record in the new channel list
-    /// ([`voice::list_row`], `hooks::voice_user_row`) on 2.0.x Windows and Linux, as an RVA.
+    /// ([`voice::list_row`], `hooks::voice_user_row`) on 2.0.x, as an RVA.
     #[serde(default = "not_decoded")]
     pub voice_list_row: Found<usize>,
     /// The layer over a voice row of the new channel list ([`voice_over::voice_row_over`],
@@ -612,6 +637,12 @@ fn message_row(ix: &Index<'_>, rva: &dyn Fn(usize) -> usize) -> Found<MessageRow
     })
 }
 
+/// `DmRowView`'s plain render, where the build has one.
+fn dm_row_render(ix: &Index<'_>) -> Option<usize> {
+    let gpui = locate::gpui::gpui(ix).ok()?;
+    locate::views::view_render(ix, locate::views::DM_ROW_VIEW.as_bytes(), gpui.div_into_any).ok()
+}
+
 fn not_decoded<T>() -> Found<T> {
     Err("not decoded by this locator code".to_owned())
 }
@@ -635,8 +666,10 @@ impl Layouts {
             menu_submenu: Err(why.to_owned()),
             sidebar_captures: Err(why.to_owned()),
             sidebar_list_call: Err(why.to_owned()),
+            sidebar_search: Err(why.to_owned()),
             view_layout: Err(why.to_owned()),
             viewer_layout: Err(why.to_owned()),
+            viewer_entries: Err(why.to_owned()),
             text_field: Err(why.to_owned()),
             interactivity: Err(why.to_owned()),
             element: Err(why.to_owned()),
@@ -644,6 +677,7 @@ impl Layouts {
             media_picture: Err(why.to_owned()),
             avatar: Err(why.to_owned()),
             member_nodes: Err(why.to_owned()),
+            row_owners: Err(why.to_owned()),
             header_nodes: Err(why.to_owned()),
             reaction_nodes: Err(why.to_owned()),
             message_row: Err(why.to_owned()),
@@ -658,7 +692,9 @@ impl Layouts {
             attach_button: Err(why.to_owned()),
             codec_list: Err(why.to_owned()),
             stream_policy: Err(why.to_owned()),
+            linux_stream_sound: Err(why.to_owned()),
             dm_name: Err(why.to_owned()),
+            dm_channel: Err(why.to_owned()),
             voice_row: Err(why.to_owned()),
             voice_menu: Err(why.to_owned()),
             voice_menu_channel: Err(why.to_owned()),
@@ -725,8 +761,10 @@ impl Layouts {
             }),
             sidebar_captures: settings::captures(ix),
             sidebar_list_call: settings::list_call(ix).map(rva),
+            sidebar_search: settings::search(ix, &rva),
             view_layout: views::view_layout(ix),
             viewer_layout: views::viewer_layout(ix),
+            viewer_entries: views::viewer_entries(ix),
             text_field: text_field(ix),
             interactivity: elements::interactivity_layout(ix),
             element: elements::element_writes(ix),
@@ -737,6 +775,7 @@ impl Layouts {
             }),
             avatar: elements::avatar_layout(ix),
             member_nodes: views::member_nodes(ix, rva),
+            row_owners: views::row_owners(ix, rva),
             header_nodes: views::header_nodes(ix, rva),
             reaction_nodes: locate::reaction_nodes::locate(ix, rva),
             message_row: message_row(ix, rva),
@@ -793,7 +832,9 @@ impl Layouts {
                 ..c
             }),
             stream_policy: locate::stream_policy::stream_policy(ix).map(|p| p.map(rva)),
+            linux_stream_sound: locate::stream_policy::linux_stream_sound(ix).map(|p| p.map(rva)),
             dm_name: views::dm_name(ix, rva),
+            dm_channel: locate::dm_channel::dm_channel(ix, dm_row_render(ix)),
             voice_menu: voice::voice_menu(ix),
             voice_menu_channel: voice::voice_menu_channel(ix),
             voice_list_row: voice::list_row(ix, &voice_row).map(rva),
@@ -874,6 +915,13 @@ impl Layouts {
             ),
             ("sidebar list call", hex(&self.sidebar_list_call)),
             (
+                "sidebar search",
+                self.sidebar_search
+                    .as_ref()
+                    .map(|s| format!("{s:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            (
                 "view layout",
                 self.view_layout
                     .as_ref()
@@ -892,6 +940,13 @@ impl Layouts {
             (
                 "viewer layout",
                 self.viewer_layout
+                    .as_ref()
+                    .map(|v| format!("{v:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "viewer entries",
+                self.viewer_entries
                     .as_ref()
                     .map(|v| format!("{v:x?}"))
                     .map_err(Clone::clone),
@@ -944,6 +999,13 @@ impl Layouts {
             (
                 "member nodes",
                 self.member_nodes
+                    .as_ref()
+                    .map(|v| format!("{v:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "row owners",
+                self.row_owners
                     .as_ref()
                     .map(|v| format!("{v:x?}"))
                     .map_err(Clone::clone),
@@ -1040,10 +1102,24 @@ impl Layouts {
                     .map_err(Clone::clone),
             ),
             (
+                "linux stream sound",
+                self.linux_stream_sound
+                    .as_ref()
+                    .map(|v| format!("{v:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            (
                 "dm name",
                 self.dm_name
                     .as_ref()
                     .map(|v| format!("{v:x?}"))
+                    .map_err(Clone::clone),
+            ),
+            (
+                "dm row channel",
+                self.dm_channel
+                    .as_ref()
+                    .map(|c| format!("view +{:#x} (item +{:#x})", c.view, c.item))
                     .map_err(Clone::clone),
             ),
             (
@@ -1064,6 +1140,15 @@ impl Layouts {
                     .map_err(Clone::clone),
             ),
         ]
+        .into_iter()
+        // arm64 has no DM row channel to read, and says nothing of it.
+        .filter(|(name, found)| {
+            !(*name == "dm row channel"
+                && found
+                    .as_ref()
+                    .is_err_and(|e| e == locate::dm_channel::NOT_X86))
+        })
+        .collect()
     }
 }
 

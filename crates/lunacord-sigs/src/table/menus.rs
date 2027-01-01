@@ -125,7 +125,11 @@ pub fn build_call(ix: &Index<'_>, build: usize) -> Found<usize> {
             .enumerate()
             .take(VEC_READ)
             .any(|(off, step)| match (step.op, built) {
-                (Op::Load { base, offset, .. }, Val::Stack(vec)) => matches!(
+                // arm64 reads the pointer and the capacity with one `ldp`.
+                (
+                    Op::Load { base, offset, .. } | Op::LoadPair { base, offset, .. },
+                    Val::Stack(vec),
+                ) => matches!(
                     regs[at + 1 + off][usize::from(base)],
                     Val::Stack(from) if [0, 8, 0x10].contains(&(from + offset - vec))
                 ),
@@ -140,8 +144,9 @@ pub fn build_call(ix: &Index<'_>, build: usize) -> Found<usize> {
     }
     // Linux 2.0.101652 hands the kept menu straight on, as the second argument of the call that
     // wraps it (`rsi`): there the one caller that does not read the Vec's words at once is it.
-    // Linux x86-64 only, so Windows and macOS keep their result.
-    if ix.isa == (crate::index::Isa::X86_64 { win64: false })
+    // macOS 2.0.102170 does the same in `x0`, a few steps after the call (Windows hands it on
+    // too, past the steps looked at). Not on Windows, which keeps its result.
+    if ix.isa != (crate::index::Isa::X86_64 { win64: true })
         && kept.is_empty()
         && not_read.len() == 1
     {
@@ -484,6 +489,9 @@ fn rows_steps_called(ix: &Index<'_>, builder: usize, item_size: usize) -> Found<
 fn rows_steps_among(ix: &Index<'_>, callees: Vec<usize>, item_size: usize) -> Vec<usize> {
     /// Bytes decoded from a callee's entry.
     const HEAD: usize = 0xc0;
+    if ix.isa == crate::index::Isa::Aarch64 {
+        return rows_steps_arm64(ix, callees, item_size);
+    }
     /// Instructions in which the step reads the Vec's length.
     const READS_LEN: usize = 24;
     let decode = |at: usize| {
@@ -573,6 +581,46 @@ fn rows_steps_among(ix: &Index<'_>, callees: Vec<usize>, item_size: usize) -> Ve
     }
 }
 
+/// [`rows_steps_among`] on arm64 (macOS 2.0.102170): the step is `fn(out: x8, vec: x0)`, reached
+/// through a `b` thunk, and reads the Vec's length (`ldr xN, [x0, #0x10]`) and names the record size
+/// (`mov w3, #0x220`) in its head.
+fn rows_steps_arm64(ix: &Index<'_>, callees: Vec<usize>, item_size: usize) -> Vec<usize> {
+    /// Steps read from the step's entry.
+    const HEAD: usize = 48;
+    /// The Vec's register, past the return slot `x8`.
+    const VEC: u8 = 0;
+    let mut found = callees
+        .into_iter()
+        .filter_map(|callee| {
+            let word = ix.image.read(callee, 4)?;
+            let word = u32::from_le_bytes(word.try_into().ok()?);
+            let step = match crate::arm64::decode(word, callee) {
+                crate::arm64::Insn::B { target } => target,
+                _ => callee,
+            };
+            let head = ix.func(step).ok()?.head(HEAD);
+            let reads_len = head.iter().any(|s| {
+                matches!(
+                    s.op,
+                    Op::Load {
+                        base: VEC,
+                        offset: 0x10,
+                        size: 8,
+                        ..
+                    }
+                )
+            });
+            let names_size = head
+                .iter()
+                .any(|s| matches!(s.op, Op::Imm { value, .. } if value == item_size as u64));
+            (reads_len && names_size).then_some(step)
+        })
+        .collect::<Vec<_>>();
+    found.sort_unstable();
+    found.dedup();
+    found
+}
+
 /// Whether `at` holds a closure's `dyn Fn` vtable: its drop glue, its size and alignment, then its
 /// call slots (code). With `no_drop`, one without drop glue too (null: the closure owns nothing).
 fn closure_vtable(ix: &Index<'_>, at: usize, no_drop: bool) -> bool {
@@ -613,22 +661,41 @@ fn handler_vtable(ix: &Index<'_>, helper: usize, field: usize) -> Found<usize> {
     crate::one("the Copy Link handler's vtable", &found).map_err(|e| format!("{e} {found:x?}"))
 }
 
+/// The frame pointer: `rbp` on x86-64, `x29` on arm64.
+fn frame_reg(ix: &Index<'_>) -> u8 {
+    if ix.isa == crate::index::Isa::Aarch64 {
+        29
+    } else {
+        5
+    }
+}
+
 /// The closure vtables ([`closure_vtable`]) `func` itself stores at `field` of a record (not the frame).
 fn stored_vtables(ix: &Index<'_>, func: usize, field: usize, no_drop: bool) -> Vec<usize> {
     let (Ok(func), Ok(field)) = (ix.func(func), isize::try_from(field)) else {
         return Vec::new();
     };
-    let frame = [ix.isa.sp(), 5];
+    let frame = [ix.isa.sp(), frame_reg(ix)];
     let mut found = Vec::new();
     let mut addr: [Option<usize>; 32] = [None; 32];
     for step in func.steps() {
-        if let Op::Store {
-            value: Value::Reg(reg),
-            base,
-            offset,
-            size: 8,
-        } = step.op
-            && offset == field
+        // arm64 stores the handler and its vtable as one pair (`stp x20, x8, [x19, #0x10]`).
+        let stored = match step.op {
+            Op::Store {
+                value: Value::Reg(reg),
+                base,
+                offset,
+                size: 8,
+            } if offset == field => Some((reg, base)),
+            Op::StorePair {
+                values: [_, reg],
+                base,
+                offset,
+                size: 8,
+            } if offset + 8 == field => Some((reg, base)),
+            _ => None,
+        };
+        if let Some((reg, base)) = stored
             && !frame.contains(&base)
         {
             // A function's address or another table stored there is something else.
@@ -740,6 +807,12 @@ impl VtableArgs {
                 dispatch: 1,
                 submenu: SubmenuArg::Reg(9),
             }),
+            // The return slot is `x8`, so the records are `x0`, the vtables `x2` and `x4`
+            // (2.0.102170).
+            crate::index::Isa::Aarch64 => Some(VtableArgs {
+                dispatch: 2,
+                submenu: SubmenuArg::Reg(4),
+            }),
             _ => None,
         }
     }
@@ -779,11 +852,37 @@ fn server_handoff(ix: &Index<'_>, builder: usize) -> Found<Handoff> {
         .iter()
         .position(|step| step.op == Op::Call(builder))
         .ok_or("the server builder's caller does not call it directly")?;
+    let args = VtableArgs::of(ix.isa).ok_or("the record pass is read on x86-64 and arm64 only")?;
+    if let Some(found) = handoff_in(ix, &steps[at + 1..], args, builder) {
+        return found;
+    }
+    // Canary 2.0.102295 hands the records on in a helper the caller calls right after the builder.
+    let helper = steps[at + 1..]
+        .iter()
+        .take(REACH)
+        .find_map(|step| match step.op {
+            Op::Call(helper) => Some(helper),
+            _ => None,
+        })
+        .and_then(|helper| ix.func(helper).ok());
+    if let Some(found) = helper.and_then(|helper| handoff_in(ix, &helper.steps(), args, builder)) {
+        return found;
+    }
+    Err("no call after the server builder takes two closure vtables".into())
+}
+
+/// The first call in `steps` (within reach) handed both closure vtables, as [`Handoff`].
+fn handoff_in(
+    ix: &Index<'_>,
+    steps: &[Step],
+    args: VtableArgs,
+    builder: usize,
+) -> Option<Found<Handoff>> {
+    const REACH: usize = 40;
     let sp = ix.isa.sp();
-    let args = VtableArgs::of(ix.isa).ok_or("the record pass is read on x86-64 only")?;
     let mut addr: [Option<usize>; 16] = [None; 16];
     let (mut dispatch_vt, mut submenu_vt) = (None, None);
-    for step in steps[at + 1..].iter().take(REACH) {
+    for step in steps.iter().take(REACH) {
         match step.op {
             Op::Addr { reg, target } if usize::from(reg) < addr.len() => {
                 addr[usize::from(reg)] = Some(target);
@@ -804,19 +903,29 @@ fn server_handoff(ix: &Index<'_>, builder: usize) -> Found<Handoff> {
             }
             Op::Call(records) => {
                 if let (Some(_), Some(submenu_vtable)) = (dispatch_vt, submenu_vt) {
-                    record_pass_size(ix, records, builder)?;
-                    return Ok(Handoff {
+                    return Some(record_pass_size(ix, records, builder).map(|_| Handoff {
                         records,
                         submenu_vtable,
-                    });
+                    }));
                 }
                 dispatch_vt = None;
                 submenu_vt = None;
             }
+            // macOS Canary 2.0.102295's helper hands the records on with a tail call.
+            Op::Jump(records)
+                if ix.isa == crate::index::Isa::Aarch64 && ix.image.is_function(records) =>
+            {
+                if let (Some(_), Some(submenu_vtable)) = (dispatch_vt, submenu_vt) {
+                    return Some(record_pass_size(ix, records, builder).map(|_| Handoff {
+                        records,
+                        submenu_vtable,
+                    }));
+                }
+            }
             _ => {}
         }
     }
-    Err("no call after the server builder takes two closure vtables".into())
+    None
 }
 
 /// The record size the pass at `records` multiplies its Vec's length by, when the server builder
@@ -827,15 +936,23 @@ fn record_pass_size(ix: &Index<'_>, records: usize, builder: usize) -> Found<usi
         .image
         .read(records, PROLOGUE)
         .ok_or("the record pass is not readable")?;
-    let vec = match ix.isa {
-        crate::index::Isa::X86_64 { win64: true } => iced_x86::Register::RDX,
-        _ => iced_x86::Register::RSI,
+    let size = match ix.isa {
+        // The records in `x0`, past the return slot `x8`.
+        crate::index::Isa::Aarch64 => crate::arm64::vec_stride(code, 0),
+        crate::index::Isa::X86_64 { win64: true } => {
+            crate::x86::vec_stride(code, iced_x86::Register::RDX)
+        }
+        _ => crate::x86::vec_stride(code, iced_x86::Register::RSI),
+    }
+    .ok_or("the record pass multiplies no Vec length by a record size")?;
+    // Flattened on arm64, where the builder may set the size in an outlined stub.
+    let func = ix.func(builder)?;
+    let steps = if ix.isa == crate::index::Isa::Aarch64 {
+        func.flat_steps()
+    } else {
+        func.steps()
     };
-    let size = crate::x86::vec_stride(code, vec)
-        .ok_or("the record pass multiplies no Vec length by a record size")?;
-    let named = ix
-        .func(builder)?
-        .steps()
+    let named = steps
         .iter()
         .any(|step| matches!(step.op, Op::Imm { value, .. } if value == size as u64));
     if named {
@@ -1192,14 +1309,18 @@ fn push_helper(ix: &Index<'_>, builder: &Func<'_>) -> Found<(usize, usize)> {
 /// through an outlined `mov x2, #0x210; b memcpy`).
 fn record_copy(ix: &Index<'_>, start: usize) -> Option<usize> {
     const SMALL: usize = 0x100;
+    /// The record sizes taken: a `MenuItem` is 0x210 bytes and more, a server record 0x488.
+    const RECORD: std::ops::Range<usize> = 0x40..0x1000;
     const RCX: u8 = 1;
     let func = ix.func(start).ok().filter(|func| func.size() <= SMALL)?;
     if matches!(ix.isa, crate::index::Isa::Aarch64) {
         let steps = func.flat_steps();
         let regs = locate::regs_of(ix, &steps);
         let copies = locate::copies(ix, &steps, &regs);
+        // A copy of a byte or a word, or of a length no constant gives, is no record (callees of
+        // a builder that inlines its push read as records of 0x1 bytes on 2.0.102170).
         return match copies[..] {
-            [ref one] => Some(one.len),
+            [ref one] if RECORD.contains(&one.len) => Some(one.len),
             _ => None,
         };
     }
@@ -1300,7 +1421,7 @@ fn closure_slot(ix: &Index<'_>, helper: usize) -> Found<usize> {
     let id = ix.isa.arg(1).ok_or("no second argument register")?;
     let steps = ix.func(helper)?.steps();
     let mut holds: u32 = 1 << id;
-    let frame = [ix.isa.sp(), 5];
+    let frame = [ix.isa.sp(), frame_reg(ix)];
     let mut slots = Vec::new();
     for step in &steps {
         if let Op::Store {

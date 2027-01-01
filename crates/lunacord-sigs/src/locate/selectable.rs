@@ -128,7 +128,8 @@ pub fn selectable(ix: &Index<'_>) -> Found<Selectable> {
             ));
         }
     }
-    let region_new = region_new(ix, &scope_news)?;
+    let region_news = region_news(ix, &scope_news)?;
+    let region_new = &region_news[0];
     let scope_into_any = *region_new
         .calls()
         .first()
@@ -136,8 +137,8 @@ pub fn selectable(ix: &Index<'_>) -> Found<Selectable> {
     if read_extent(ix, &ix.func(scope_into_any)?, arg(ix, 1)?) != scope.size {
         return Err("the region's first call does not take the scope".to_owned());
     }
-    let region_size = write_extent(ix, &region_new, arg(ix, 0)?).next_multiple_of(8);
-    let region_into_any = region_into_any(ix, &region_new, region_size)?;
+    let region_size = write_extent(ix, region_new, arg(ix, 0)?).next_multiple_of(8);
+    let region_into_any = region_into_any(ix, &region_news, region_size)?;
     let location = ix
         .locations()
         .find(|location| {
@@ -1111,8 +1112,8 @@ fn out_clone(ix: &Index<'_>, scope_new: &Func<'_>) -> Option<(isize, usize)> {
 }
 
 /// The call each caller of the scope constructors makes next with the scope
-/// it built as third argument, and which names itself `"scope"`.
-fn region_new<'ix>(ix: &'ix Index<'ix>, scope_news: &[Func<'ix>]) -> Found<Func<'ix>> {
+/// it built as third argument, and which names itself `"scope"`: one, or the copies of it.
+fn region_news<'ix>(ix: &'ix Index<'ix>, scope_news: &[Func<'ix>]) -> Found<Vec<Func<'ix>>> {
     let (out, scope) = (arg(ix, 0)?, arg(ix, 2)?);
     let starts = scope_news
         .iter()
@@ -1151,18 +1152,33 @@ fn region_new<'ix>(ix: &'ix Index<'ix>, scope_news: &[Func<'ix>]) -> Found<Func<
             })
         })
         .collect::<Vec<Func<'ix>>>();
-    crate::one("selection region constructor", &named)
+    // Canary 2.0.102275 keeps a copy per crate. Copies that box the scope with the same function
+    // and write a region of the same size are one constructor: any of them builds it.
+    let shape = |func: &Func<'ix>| (func.size(), func.calls(), write_extent(ix, func, out));
+    if let [first, rest @ ..] = &named[..]
+        && !rest.is_empty()
+        && rest.iter().all(|copy| shape(copy) == shape(first))
+    {
+        return Ok(named);
+    }
+    crate::one("selection region constructor", &named).map(|only| vec![only])
 }
 
 /// The region's `into_any_element`: the first call each caller of the region
-/// constructor makes after it, a single call that reads a whole region from
-/// its second argument.
-fn region_into_any(ix: &Index<'_>, region_new: &Func<'_>, region_size: usize) -> Found<usize> {
+/// constructor (or of a copy of it) makes after it, a single call that reads a whole region from
+/// its second argument. Canary 2.0.102293 moves the region with a `memcpy` first.
+fn region_into_any(ix: &Index<'_>, region_news: &[Func<'_>], region_size: usize) -> Found<usize> {
     let source = arg(ix, 1)?;
-    let mut found = region_new
-        .callers()
+    let mut found = region_news
         .iter()
-        .filter_map(|parent| {
+        .flat_map(|copy| {
+            let parents = copy.callers();
+            parents
+                .iter()
+                .map(|parent| (copy.start, *parent))
+                .collect::<Vec<_>>()
+        })
+        .filter_map(|(copy, parent)| {
             parent
                 .steps()
                 .iter()
@@ -1170,13 +1186,19 @@ fn region_into_any(ix: &Index<'_>, region_new: &Func<'_>, region_size: usize) ->
                     Op::Call(target) => Some(target),
                     _ => None,
                 })
-                .skip_while(|&target| target != region_new.start)
-                .nth(1)
+                .skip_while(|&target| target != copy)
+                .skip(1)
+                .find(|&target| !ix.is_block_copy(target))
         })
         .filter(|&start| {
             ix.func(start).is_ok_and(|func| {
                 func.size() <= SHORT
-                    && func.calls().len() == 1
+                    && func
+                        .calls()
+                        .into_iter()
+                        .filter(|&callee| !ix.is_block_copy(callee))
+                        .count()
+                        == 1
                     && copies(ix, &func, source) == region_size
             })
         })
@@ -1187,17 +1209,41 @@ fn region_into_any(ix: &Index<'_>, region_new: &Func<'_>, region_size: usize) ->
 }
 
 /// How many bytes `func` copies from what `entry` points at: its reads'
-/// extent, or the count of a `rep movsb` from it.
+/// extent, or the bytes of a `rep movsb` or, since Canary 2.0.102275, a `rep movsq` from it.
 fn copies(ix: &Index<'_>, func: &Func<'_>, entry: Reg) -> usize {
     const RCX: Reg = 1;
     let mut count = None;
+    let mut start = None;
     flow::walk(ix.isa, &func.steps(), |_, step, regs| {
-        let movsb = ix
+        start.get_or_insert(regs[usize::from(entry)]);
+        let unit = ix
             .image
             .read(step.at, usize::from(step.len))
             .map(|code| Decoder::with_ip(64, code, step.at as u64, DecoderOptions::NONE).decode())
-            .is_some_and(|insn| insn.mnemonic() == Mnemonic::Movsb && insn.has_rep_prefix());
-        if movsb && let Val::Imm(bytes) = regs[usize::from(RCX)] {
+            .filter(|insn| insn.has_rep_prefix())
+            .and_then(|insn| match insn.mnemonic() {
+                Mnemonic::Movsb => Some(1),
+                Mnemonic::Movsq => Some(8),
+                _ => None,
+            });
+        if let Some(unit) = unit
+            && let Val::Imm(times) = regs[usize::from(RCX)]
+        {
+            count = usize::try_from(times).ok().map(|times| times * unit);
+        }
+        // Canary 2.0.102293: `memcpy(dest, entry, len)`, on Linux through the GOT.
+        let block_copy = match step.op {
+            Op::Call(target) => ix.is_block_copy(target),
+            _ => flow::calls(step),
+        };
+        if block_copy
+            && let Some(len) = ix.isa.arg(2)
+            && let Val::Imm(bytes) = regs[usize::from(len)]
+            && ix
+                .isa
+                .arg(1)
+                .is_some_and(|src| start == Some(regs[usize::from(src)]))
+        {
             count = usize::try_from(bytes).ok();
         }
     });

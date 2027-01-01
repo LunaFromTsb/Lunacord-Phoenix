@@ -4,6 +4,8 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+- Windows sync with upstream 1.6.28: plugin commands and replies, clickable notifications, profiles, the unified Plugins page, new plugins, and current client compatibility. Custom MessageLogger, bounded archive memory, branding, and original Midnight are retained; upstream Midnight remains Midnight v2.
+
 
 
 

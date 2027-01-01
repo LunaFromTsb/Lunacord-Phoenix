@@ -41,6 +41,8 @@ pub mod bindings {
     });
 }
 
+pub mod ui;
+
 pub use bindings::lunacord::plugin::host;
 pub use bindings::lunacord::plugin::types::{
     Dispatch, Event, EventKind, FilePart, HostResponse, Layer, Manifest, Node, Outcome, Reply,

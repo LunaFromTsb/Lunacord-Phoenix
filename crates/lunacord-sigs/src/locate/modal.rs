@@ -52,7 +52,7 @@ pub struct ModalLayout {
 }
 
 /// What the overlay `backdrop` uses to close on a press outside the dialog.
-#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Dismiss {
     /// `Interactivity` offset of the mouse-down listener `Vec`.
     pub mouse_down_listeners: usize,
@@ -456,8 +456,8 @@ fn pushers(ix: &Index<'_>, element_into_any: usize, size: usize) -> Vec<(usize, 
 
 /// Ids Discord gives its elements, each written in one or two places. The compiler inlines
 /// `Div::id` in more places with every build, so any one of them can stop reaching it: 2.0.102247
-/// has no call with the first.
-const DIV_IDS: [&[u8]; 10] = [
+/// has no call with the first, Canary 2.0.102293 calls it with two of the first ten only.
+const DIV_IDS: [&[u8]; 22] = [
     b"game-server-shop-carousel",
     b"channel-header-title",
     b"clips-home-orbit-stage",
@@ -468,6 +468,18 @@ const DIV_IDS: [&[u8]; 10] = [
     b"shop-checkout-promotion-notice",
     b"soundboard-picker",
     b"sticker-picker",
+    b"channel-header",
+    b"chat-messages",
+    b"composer-field",
+    b"forum-page",
+    b"inbox-list",
+    b"media-viewer",
+    b"popout-title-bar",
+    b"send-feedback",
+    b"sidebar-nav",
+    b"thread-header",
+    b"upload-area",
+    b"window-controls",
 ];
 
 /// `Div::id(out, div, id, len)`, the function the most of [`DIV_IDS`] are passed to.
@@ -671,8 +683,6 @@ fn backdrop_dismiss(
     div: &DivLayout,
     outlined: bool,
 ) -> Found<Dismiss> {
-    const REACH: usize = 0x400;
-    const LEVELS: usize = 3;
     let steps = overlay.steps();
     let backdrops = steps
         .iter()
@@ -682,7 +692,35 @@ fn backdrop_dismiss(
         })
         .map(|step| step.at)
         .collect::<Vec<_>>();
-    let backdrop = one("backdrop load in render_overlays", &backdrops)?;
+    // Canary 2.0.102293 loads the id twice; both lead to the same listener.
+    let mut found = Vec::new();
+    for &backdrop in &backdrops {
+        if let Some(dismiss) = backdrop_listener(ix, &steps, backdrop, div, outlined)
+            && !found.contains(&dismiss)
+        {
+            found.push(dismiss);
+        }
+    }
+    match found[..] {
+        [dismiss] => Ok(dismiss),
+        [] if backdrops.is_empty() => {
+            Err("backdrop load in render_overlays matched 0 times".to_owned())
+        }
+        [] => Err("backdrop on_mouse_down not found".to_owned()),
+        _ => Err(format!("{} backdrop listeners", found.len())),
+    }
+}
+
+/// The `on_mouse_down` reached from the `backdrop` load at `backdrop`.
+fn backdrop_listener(
+    ix: &Index<'_>,
+    steps: &[Step],
+    backdrop: usize,
+    div: &DivLayout,
+    outlined: bool,
+) -> Option<Dismiss> {
+    const REACH: usize = 0x400;
+    const LEVELS: usize = 3;
     let mut frontier = steps
         .iter()
         .filter(|step| (backdrop..backdrop + REACH).contains(&step.at))
@@ -702,13 +740,13 @@ fn backdrop_dismiss(
                 continue;
             }
             if let Some(found) = on_mouse_down(ix, &func, div.interactivity_size, outlined) {
-                return Ok(found);
+                return Some(found);
             }
             next.extend(func.calls());
         }
         frontier = next;
     }
-    Err("backdrop on_mouse_down not found".to_owned())
+    None
 }
 
 /// `Interactivity::on_mouse_down(self, ..)`, adding the listener `Vec` to
@@ -777,6 +815,9 @@ fn on_mouse_down(
     })
 }
 
+/// How many steps into a mouse-down listener wrapper it tests the phase: past its prologue.
+const PHASE_TEST: usize = 10;
+
 /// `(Hitbox::is_hovered, App's propagate_event offset)` from a mouse-down
 /// listener wrapper that skips all but the bubble phase, reads the button,
 /// and clears `propagate_event` when `Hitbox::is_hovered`.
@@ -808,7 +849,8 @@ fn mouse_down_wrapper(
         Native::Arm64(Insn::Cbz { rt, .. } | Insn::Tbz { rt, bit: 0, .. }) => rt == phase,
         _ => false,
     };
-    if !wrapper.iter().take(6).any(tests_phase) {
+    // Canary 2.0.102295 saves six registers before the test, where older builds saved four.
+    if !wrapper.iter().take(PHASE_TEST).any(tests_phase) {
         return None;
     }
     let hovered = wrapper.iter().position(

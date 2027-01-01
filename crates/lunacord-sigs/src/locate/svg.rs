@@ -137,7 +137,8 @@ fn builders_in(ix: &Index<'_>, func: crate::index::Func<'_>, load: usize) -> Fou
 }
 
 /// The fewest functions that hand `Svg::path` a bundled icon's path for the pair to count.
-const MIN_PATH_SITES: usize = 5;
+/// Canary 2.0.102293 gives it a literal path in three places, every other build in five or more.
+const MIN_PATH_SITES: usize = 3;
 
 /// [`SvgBuilders`] by what the draws of all bundled icons do. `path` takes the object the call
 /// before made, `svg()`'s, with an icon's path and its length, and copies it into its result,
@@ -163,6 +164,8 @@ fn builders_by_paths(ix: &Index<'_>) -> Found<SvgBuilders> {
     let draws = paths
         .into_iter()
         .filter(|(_, draws)| draws.len() >= MIN_PATH_SITES)
+        // An object copied in is not made: a `memcpy` before a setter passes for `svg()` too.
+        .filter(|&((new, _), _)| !ix.is_block_copy(new))
         .filter_map(|((new, path), draws)| {
             Some((draws.len(), (new, path, moved_size(ix, path)?, draws)))
         });

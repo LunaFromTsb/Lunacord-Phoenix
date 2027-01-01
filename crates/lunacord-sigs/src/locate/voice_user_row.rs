@@ -27,7 +27,8 @@
 
 use crate::{
     Found,
-    index::{Func, Index, Isa, Op, Reg, Step, op::decode_head},
+    arm64::Insn,
+    index::{Func, Index, Isa, Native, Op, Reg, Step, op::decode_head},
     locate::stack_arity,
 };
 
@@ -36,6 +37,8 @@ pub(crate) const NAME_LEAF: &[u8] = b"voice-user-name-leaf";
 /// The name's box element id, loaded by the builder only.
 pub(crate) const NAME_BOX: &[u8] = b"voice-user-name-box";
 
+/// The integer arguments arm64 passes in registers, `x0` to `x7`.
+const ARM64_REGISTER_ARGS: usize = 8;
 /// How many call sites the theme lookup has at least (5380 on 2.0.101652).
 const THEME_CALLERS: usize = 500;
 
@@ -71,18 +74,23 @@ pub struct VoiceUserRow {
 /// x86-64 only: the theme lookup is asked with the context in the first argument register, which
 /// the hook calls it with too.
 pub fn voice_user_row(ix: &Index<'_>) -> Found<VoiceUserRow> {
-    if !matches!(ix.isa, Isa::X86_64 { .. }) {
-        return Err("read on x86-64 only".into());
-    }
     let func = ix
         .literal(NAME_LEAF)
         .and(&ix.literal(NAME_BOX))
         .one("voice user row builder (voice-user-name-leaf and voice-user-name-box)")?;
     let builder = func.start;
     super::floats::no_floats(ix, builder)?;
-    let args = stack_arity(ix, &func).ok_or_else(|| {
-        format!("the voice user row builder {builder:#x} reads no stack argument")
-    })?;
+    // arm64 takes the out pointer in `x8` and eight more in registers, so the row's nine fit
+    // with none on the stack.
+    let args = match stack_arity(ix, &func) {
+        Some(args) => args,
+        None if ix.isa == Isa::Aarch64 => ARM64_REGISTER_ARGS,
+        None => {
+            return Err(format!(
+                "the voice user row builder {builder:#x} reads no stack argument"
+            ));
+        }
+    };
     let theme = func
         .calls()
         .first()
@@ -183,6 +191,34 @@ fn kept(isa: Isa, steps: &[Step], at: usize) -> bool {
         .is_some_and(|first| first && loads.all(|kept| kept))
 }
 
+/// arm64's pick of the palette (Stable 2.0.102170): `add` of [`PALETTE_BY`] into another register,
+/// then one `csel` after another between the palettes, the last into `base`.
+fn selects_palette(window: &[Step], base: Reg) -> bool {
+    let mut picked = 0u32;
+    for step in window {
+        match (step.op, step.native) {
+            (
+                Op::Offset {
+                    reg,
+                    offset: PALETTE_BY,
+                    ..
+                },
+                Native::Arm64(_),
+            ) => picked |= 1 << reg,
+            (_, Native::Arm64(Insn::Other(word))) if word & 0x7FE0_0C00 == 0x1A80_0000 => {
+                let (rd, rn, rm) = (word & 0x1F, (word >> 5) & 0x1F, (word >> 16) & 0x1F);
+                if picked & (1 << rn | 1 << rm) != 0 {
+                    picked |= 1 << rd;
+                } else {
+                    picked &= !(1 << rd);
+                }
+            }
+            _ => picked &= !step.writes,
+        }
+    }
+    picked & 1 << base != 0
+}
+
 /// The offsets of the 4-byte loads from a register that one of the [`PICK_REACH`] steps before
 /// moved to the palette (`add reg, 0x70`).
 pub(crate) fn palette_reads(steps: &[Step]) -> Vec<usize> {
@@ -196,10 +232,11 @@ pub(crate) fn palette_reads(steps: &[Step]) -> Vec<usize> {
                 size: 4,
                 ..
             } if (0..PALETTE_BYTES).contains(&offset) && offset % 4 == 0 => {
-                let picked = steps[i.saturating_sub(PICK_REACH)..i].iter().any(|p| {
+                let window = &steps[i.saturating_sub(PICK_REACH)..i];
+                let picked = window.iter().any(|p| {
                     matches!(p.op, Op::Offset { reg, base: from, offset: PALETTE_BY }
                         if reg == base && from == base)
-                });
+                }) || selects_palette(window, base);
                 picked.then_some(offset as usize)
             }
             _ => None,
@@ -209,7 +246,7 @@ pub(crate) fn palette_reads(steps: &[Step]) -> Vec<usize> {
 
 /// The register x86-64 returns a pointer in.
 pub(crate) fn returned(isa: Isa) -> Option<Reg> {
-    matches!(isa, Isa::X86_64 { .. }).then_some(0)
+    matches!(isa, Isa::X86_64 { .. } | Isa::Aarch64).then_some(0)
 }
 
 /// The offsets of the 4-byte loads from the palette a call to a picker (`picks`) just returned in
@@ -248,6 +285,8 @@ pub(crate) fn picked_reads(steps: &[Step], ret: Reg, picks: impl Fn(usize) -> bo
 /// Whether `callee` is `palette(&theme) -> &colours`: a short function calling nothing that loads
 /// the tag and the pointer next to it, and adds what the tags `1` and `2` stand for.
 pub(crate) fn picks_palette(ix: &Index<'_>, callee: usize) -> bool {
+    // macOS Canary 2.0.102307 has it too far for a `bl`, which goes through a lone `b` then.
+    let callee = super::rail::through_thunk(ix, callee);
     is_picker(&decode_head(
         ix.image,
         ix.isa,
@@ -259,13 +298,24 @@ pub(crate) fn picks_palette(ix: &Index<'_>, callee: usize) -> bool {
 
 fn is_picker(steps: &[Step]) -> bool {
     let loads = |at: isize| {
-        steps
-            .iter()
-            .any(|s| matches!(s.op, Op::Load { offset, size: 8, .. } if offset == at))
+        steps.iter().any(|s| match s.op {
+            Op::Load {
+                offset, size: 8, ..
+            } => offset == at,
+            // arm64 reads the tag and the pointer with one `ldp`.
+            Op::LoadPair {
+                offset, size: 8, ..
+            } => offset == at || offset + 8 == at,
+            _ => false,
+        })
     };
     let adds = |by: isize| {
         steps.iter().any(
-            |s| matches!(s.op, Op::Offset { reg, base, offset } if reg == base && offset == by),
+            // arm64 adds into another register and picks with `csel`.
+            |s| {
+                matches!(s.op, Op::Offset { reg, base, offset }
+                if offset == by && (reg == base || matches!(s.native, Native::Arm64(_))))
+            },
         )
     };
     // What follows the picker in the image is decoded with it, so only its own part is asked
@@ -428,6 +478,34 @@ mod tests {
         assert!(!is_picker(&steps[..3]), "one palette only");
         steps.insert(2, step(6, Op::Call(0x9000)));
         assert!(!is_picker(&steps), "it calls something");
+    }
+
+    #[test]
+    fn an_arm64_picker_is_known_behind_its_branch_island() {
+        use crate::index::test_image::{BASE, arm64_functions};
+
+        const RET: u32 = 0xD65F_03C0;
+        let picks = |by: u32| {
+            let mut words = vec![
+                0x1400_0002, // b picker
+                RET,
+                0xA940_2009, // ldp x9, x8, [x0]
+                0x9101_C10A, // add x10, x8, #0x70
+                by,
+                0xF100_053F, // cmp x9, #1
+                0x9A8B_0140, // csel x0, x10, x11, eq
+                RET,
+            ];
+            // As much code as is read of a picker.
+            words.resize(2 + PICKER_BYTES / 4, RET);
+            arm64_functions(&words, &[0, 1, 2], |ix| {
+                [BASE, BASE + 8].map(|at| picks_palette(ix, at))
+            })
+        };
+        // add x11, x8, #0x10
+        assert_eq!(picks(0x9100_410B), [true, true]);
+        // add x11, x8, #0x20: not where the third palette is.
+        assert_eq!(picks(0x9100_810B), [false, false]);
     }
 
     #[test]

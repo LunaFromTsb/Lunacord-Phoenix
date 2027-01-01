@@ -83,6 +83,56 @@ pub fn message_author(ix: &Index<'_>) -> Found<MessageAuthor> {
     }
 }
 
+/// Locates [`MessageFields`](super::message::MessageFields): the one `Message` serializer that
+/// writes the `id`, `channel_id` and `edited_timestamp` keys from fields of the same base.
+pub fn message_fields(ix: &Index<'_>) -> Found<super::message::MessageFields> {
+    let mut loaders = ix
+        .text(b"mention_everyone")
+        .into_iter()
+        .flat_map(|hit| ix.flat_loaders(hit..hit + 1))
+        .collect::<Vec<_>>();
+    loaders.sort_unstable_by_key(|func| func.start);
+    loaders.dedup_by_key(|func| func.start);
+    let found = loaders
+        .iter()
+        .filter_map(|func| fields(ix, func))
+        .collect::<Vec<_>>();
+    match found.as_slice() {
+        [one] => Ok(*one),
+        [] => Err("no Message serializer writes its id, channel and edit time".to_owned()),
+        more => Err(format!(
+            "{} Message serializers write an id, channel and edit time",
+            more.len()
+        )),
+    }
+}
+
+/// The id, channel and edit time fields when `func` is the message serializer.
+fn fields(ix: &Index<'_>, func: &Func<'_>) -> Option<super::message::MessageFields> {
+    let steps = func.steps();
+    let keys = based_keys(ix, &steps);
+    let key = |name: &[u8]| keys.iter().find(|key| key.text == name);
+    if keys.iter().any(|key| key.text == b"kind") {
+        return None;
+    }
+    let id = key(b"id")?.field?;
+    let channel = key(b"channel_id")?.field?;
+    let edited = key(b"edited_timestamp")?.field?;
+    let direct = |f: &Field| !f.indirect && f.base == id.base;
+    if !(direct(&id) && direct(&channel) && direct(&edited)) {
+        return None;
+    }
+    let offset = |field: Field| usize::try_from(field.offset).ok();
+    let (id, channel_id, edited) = (offset(id)?, offset(channel)?, offset(edited)?);
+    (id != channel_id && id != edited && channel_id != edited).then_some(
+        super::message::MessageFields {
+            id,
+            channel_id,
+            edited,
+        },
+    )
+}
+
 /// [`MessageAuthor`] when `func` is the message serializer.
 fn decode(ix: &Index<'_>, func: &Func<'_>) -> Option<MessageAuthor> {
     let steps = func.steps();

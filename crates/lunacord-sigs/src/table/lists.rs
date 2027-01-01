@@ -145,7 +145,67 @@ fn last_reads(steps: &[Step]) -> Vec<isize> {
         }
         _ => None,
     };
-    steps.windows(5).filter_map(read).collect()
+    steps
+        .windows(5)
+        .filter_map(|five| read(five).or_else(|| last_read_arm64(five)))
+        .collect()
+}
+
+/// [`last_reads`] on arm64 (macOS Stable 2.0.102170 and Canary 2.0.102275): `ldr n, [w, #at + 8];
+/// cbz n; ldr p, [w, #at]; add a, p, n, lsl #3; ldur r, [a, #-8]`, `r` a general or a vector
+/// register.
+fn last_read_arm64(five: &[Step]) -> Option<isize> {
+    let native = |step: &Step| match step.native {
+        Native::Arm64(insn) => Some(insn),
+        _ => None,
+    };
+    let (
+        Op::Load {
+            reg: len,
+            base: list,
+            offset: len_at,
+            size: 8,
+        },
+        Op::Load {
+            reg: ptr,
+            base: same,
+            offset,
+            size: 8,
+        },
+    ) = (five[0].op, five[2].op)
+    else {
+        return None;
+    };
+    let Some(Insn::Cbz {
+        rt, nonzero: false, ..
+    }) = native(&five[1])
+    else {
+        return None;
+    };
+    // `add xd, xn, xm, lsl #3`.
+    let Some(Insn::Other(add)) = native(&five[3]) else {
+        return None;
+    };
+    let field = |word: u32, at: u32| u8::try_from(word >> at & 0x1f).ok();
+    let added = (add & 0xffe0_fc00 == 0x8b00_0c00
+        && field(add, 5) == Some(ptr)
+        && field(add, 16) == Some(len))
+    .then(|| field(add, 0))
+    .flatten()?;
+    // `ldur xt` or `ldur dt` at `[xd, #-8]`.
+    let last = match (five[4].op, native(&five[4])) {
+        (
+            Op::Load {
+                base, offset: -8, ..
+            },
+            _,
+        ) => base == added,
+        (_, Some(Insn::Other(load))) => {
+            matches!(load & 0xffff_fc00, 0xf85f_8000 | 0xfc5f_8000) && field(load, 5) == Some(added)
+        }
+        _ => false,
+    };
+    (rt == len && same == list && last && len_at == offset + 8).then_some(offset)
 }
 
 /// The function that draws a row of the list: the loader of `dm-item` that reads the ids.
@@ -777,6 +837,28 @@ mod tests {
         assert_eq!(read(0x40), [0x2e38]);
         // The length of another list.
         assert_eq!(read(0x50), []);
+    }
+
+    #[test]
+    fn a_window_field_is_told_by_the_read_of_its_last_word_on_arm64() {
+        // macOS Stable 2.0.102170, the last view's id read into a vector register or a general one.
+        let read = |len_at: u32, last: u32| {
+            let words = [
+                0xF940_02A9 | (len_at / 8) << 10, // ldr x9, [x21, #len_at]
+                0xB400_0809,                      // cbz x9, past the read
+                0xF957_1EAA,                      // ldr x10, [x21, #0x2e38]
+                0x8B09_0D49,                      // add x9, x10, x9, lsl #3
+                last,                             // ldur d1 / x1, [x9, #-8]
+                0xD65F_03C0,                      // ret
+            ];
+            crate::index::test_image::arm64(&words, |ix| {
+                last_reads(&ix.func(BASE).unwrap().steps())
+            })
+        };
+        assert_eq!(read(0x2e40, 0xFC5F_8121), [0x2e38]);
+        assert_eq!(read(0x2e40, 0xF85F_8121), [0x2e38]);
+        // The length of another list.
+        assert_eq!(read(0x2e48, 0xFC5F_8121), []);
     }
 
     #[test]
