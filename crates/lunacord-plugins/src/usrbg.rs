@@ -68,8 +68,7 @@ use crate::picture_overrides::{Picture, PictureOverrides, shared_pictures};
 use crate::state::Shared;
 use crate::usrbg_send;
 use lunacord_core::{
-    Event, EventKind, Host, HostResponse, Manifest, MenuEntry, MenuKind, Plugin, TIMER_EVENT,
-    UiEvent, Val, Verdict,
+    Event, EventKind, Host, HostResponse, Manifest, Plugin, TIMER_EVENT, UiEvent, Val, Verdict,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -400,10 +399,7 @@ impl Usrbg {
                 ];
                 m.vencord = Some("USRBG".into());
                 m.fetch = vec![own::HOST.into(), HOST.into()];
-                m.menu = vec![
-                    MenuEntry::new(usrbg_send::PAGE, usrbg_send::PAGE_LABEL)
-                        .in_menu(MenuKind::SettingsPage),
-                ];
+                // First-party submissions stay hidden until the community service is deployed.
                 m
             },
             pictures,
@@ -421,7 +417,9 @@ impl Usrbg {
 
     /// Asks for the lists that are wanted and neither here nor on their way, `after_ms` from now.
     fn schedule_lists(&self, host: &mut dyn Host, after_ms: u64) {
-        self.schedule(host, OWN_TAG, after_ms);
+        if flag(host, "communityBannersReady", false) {
+            self.schedule(host, OWN_TAG, after_ms);
+        }
         if theirs(host) {
             self.schedule(host, TAG, after_ms);
         }
@@ -436,6 +434,10 @@ impl Usrbg {
     fn refresh(&self, host: &mut dyn Host, tag: &str) {
         if tag == PROFILE_TAG {
             return self.refresh_profiles(host);
+        }
+        if tag == OWN_TAG && !flag(host, "communityBannersReady", false) {
+            self.state.lock().own_pending = None;
+            return;
         }
         if tag == OWN_TAG {
             // The profile backgrounds follow Lunacord Phoenix's banner list.
@@ -502,7 +504,7 @@ impl Usrbg {
     /// Asks for the list of profile backgrounds now, unless it is on its way or not wanted
     /// (then the pictures held go).
     fn schedule_profiles(&self, host: &mut dyn Host) {
-        if !profile_backgrounds(host) {
+        if !flag(host, "communityBannersReady", false) || !profile_backgrounds(host) {
             self.pictures.set_profiles(Vec::new());
             return;
         }
@@ -510,7 +512,7 @@ impl Usrbg {
     }
 
     fn refresh_profiles(&self, host: &mut dyn Host) {
-        if !profile_backgrounds(host) {
+        if !flag(host, "communityBannersReady", false) || !profile_backgrounds(host) {
             self.state.lock().profiles_pending = None;
             self.pictures.set_profiles(Vec::new());
             return;
@@ -704,7 +706,9 @@ impl Plugin for Usrbg {
                     Some(TAG) => self.refresh(host, TAG),
                     Some(OWN_TAG) => self.refresh(host, OWN_TAG),
                     Some(PROFILE_TAG) => self.refresh(host, PROFILE_TAG),
-                    Some(usrbg_send::PICK_TAG) => self.sender.look(host),
+                    Some(usrbg_send::PICK_TAG) if flag(host, "communityBannersReady", false) => {
+                        self.sender.look(host)
+                    }
                     _ => {}
                 }
                 Verdict::Pass
@@ -727,14 +731,18 @@ impl Plugin for Usrbg {
             Event::Ui(UiEvent::SettingsPageAction {
                 entry: usrbg_send::PAGE,
             }) => {
-                self.sender.open(host);
+                if flag(host, "communityBannersReady", false) {
+                    self.sender.open(host);
+                }
                 Verdict::Pass
             }
             Event::Ui(UiEvent::ModalAction {
                 modal: usrbg_send::PAGE,
                 action,
             }) => {
-                self.sender.press(host, action);
+                if flag(host, "communityBannersReady", false) {
+                    self.sender.press(host, action);
+                }
                 Verdict::Pass
             }
             _ => Verdict::Pass,
@@ -754,7 +762,9 @@ mod tests {
 
     /// A host with the USRBG list on, as those had it who used the plugin before there was a choice.
     fn with_theirs() -> Rec {
-        Rec::default().with("usrbgBanners", Val::Bool(true))
+        Rec::default()
+            .with("communityBannersReady", Val::Bool(true))
+            .with("usrbgBanners", Val::Bool(true))
     }
 
     /// The timers of the USRBG list alone.
@@ -825,6 +835,17 @@ mod tests {
                 r#"{{"endpoint":"https://cdn.usrbg.example","bucket":"usrbg","prefix":"v2/","users":{users}}}"#
             ),
         )
+    }
+
+    #[test]
+    fn unconfigured_community_service_never_schedules_or_fetches() {
+        let p = Usrbg::with_pictures(hooked());
+        let mut host = Rec::default();
+        ev(&p, &mut host, "READY", r#"{"op":0,"t":"READY","d":{}}"#);
+        let frame = Rec::timer_frame(OWN_TAG).to_json().to_string();
+        ev(&p, &mut host, TIMER_EVENT, &frame);
+        assert!(host.scheduled.is_empty());
+        assert!(host.fetch_calls.is_empty());
     }
 
     #[test]
@@ -1071,10 +1092,10 @@ mod tests {
     }
 
     #[test]
-    fn from_the_start_only_our_list_is_asked_for() {
+    fn when_configured_only_our_list_is_asked_for() {
         let pictures = hooked();
         let p = Usrbg::with_pictures(pictures.clone());
-        let mut h = Rec::default();
+        let mut h = Rec::default().with("communityBannersReady", Val::Bool(true));
         ev(&p, &mut h, "READY", r#"{"op":0,"t":"READY","d":{}}"#);
         assert_eq!(h.scheduled, [(0, OWN_TAG.to_string())]);
         h = own_arrives(&p, h, &[(5, GIF)]);
@@ -1132,7 +1153,11 @@ mod tests {
     fn a_new_banner_of_ours_shows_and_one_by_hand_stays() {
         let pictures = hooked();
         let p = Usrbg::with_pictures(pictures.clone());
-        let mut h = own_arrives(&p, Rec::default(), &[(5, GIF), (6, GIF)]);
+        let mut h = own_arrives(
+            &p,
+            Rec::default().with("communityBannersReady", Val::Bool(true)),
+            &[(5, GIF), (6, GIF)],
+        );
         profile(&p, &mut h, "/users/5/profile", NO_BANNER);
         assert!(pictures.set_banner(6, "https://e.org/mine.png"));
         let (v, _) = profile(&p, &mut h, "/users/6/profile", r#"{"user":{"id":"6"}}"#);
@@ -1172,7 +1197,11 @@ mod tests {
         let pictures = hooked();
         pictures.mark_hooked(Picture::Profile);
         let p = Usrbg::with_pictures(pictures.clone());
-        let mut h = own_arrives(&p, Rec::default(), &[(5, GIF)]);
+        let mut h = own_arrives(
+            &p,
+            Rec::default().with("communityBannersReady", Val::Bool(true)),
+            &[(5, GIF)],
+        );
         assert_eq!(profile_timers(&h), [(0, PROFILE_TAG.to_string())]);
         h = h.answer_fetch("GET", own::PROFILES, 200, &own_list(&[(5, "0123abcd.png")]));
         profiles_timer(&p, &mut h);
@@ -1218,7 +1247,11 @@ mod tests {
     fn without_the_profile_surface_no_profile_list_is_downloaded() {
         let pictures = hooked();
         let p = Usrbg::with_pictures(pictures.clone());
-        let mut h = own_arrives(&p, Rec::default(), &[(5, GIF)]);
+        let mut h = own_arrives(
+            &p,
+            Rec::default().with("communityBannersReady", Val::Bool(true)),
+            &[(5, GIF)],
+        );
         for _ in 0..HOOK_WAITS + 2 {
             profiles_timer(&p, &mut h);
         }

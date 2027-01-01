@@ -1160,6 +1160,7 @@ Release 1.6.7: docs/releases/1.6.7.md describes permanent removal and resume; do
 - `crates/lunacord-catalog/src/{auto,data,signed}.rs`: signed catalog/data updates, using the fork's existing release public key only.
 - `crates/lunacord-installer/src/profiles.rs`, CLI `profiles.rs`, GUI `tabs/profiles.rs`: profile creation, configuration and launch integration.
 - `crates/lunacord-transport/src/archive_media.rs`: bounded archive downloads of original avatars, up to ten image attachments, and CDN-proxied embed images. `archive_writer.rs` retains asynchronous, purge-aware appends.
+- `crates/lunacord-plugins/src/usrbg.rs`: the internal `communityBannersReady` configuration gate defaults to false; first-party list downloads and submission actions stay inactive until the community service is configured. The separate `usrbgBanners` opt-in is unchanged.
 - `crates/lunacord-loader/src/ui/archive_store.rs`: compact file spans only; merges saved media and avatar patches for deleted/edited records. `message_archive.rs` makes bounded page previews and reads embed originals from disk only on click.
 - `crates/lunacord-loader/src/lost_hooks.rs`, `site/src/lib/builds.ts`: client compatibility information and the missing-hooks card.
 - `crates/lunacord-loader/src/hooks/settings_scroll.rs`, `hooks/section_draw.rs`, UI `section.rs`: unified Plugins/settings page with stable sidebar position.
