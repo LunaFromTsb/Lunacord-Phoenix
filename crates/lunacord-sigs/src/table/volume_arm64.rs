@@ -13,13 +13,13 @@
 use crate::{
     Found,
     arm64::{self, Insn},
-    index::Index,
+    index::{Index, Op},
 };
 
 /// `movz wN, #0x4348, lsl #16`, the upper half of `200.0`, without `wN`.
-const MAKES_200: u32 = 0x52A8_6900;
+pub(crate) const MAKES_200: u32 = 0x52A8_6900;
 /// The same for `100.0`.
-const MAKES_100: u32 = 0x52A8_5900;
+pub(crate) const MAKES_100: u32 = 0x52A8_5900;
 /// The same for `1.0`.
 const MAKES_1: u32 = 0x52A7_F000;
 
@@ -31,7 +31,7 @@ const EQ: u8 = 0;
 
 /// The single precision instructions the shapes are made of.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Fp {
+pub(crate) enum Fp {
     /// `fmov sD, wN`.
     FromGp {
         d: u8,
@@ -98,7 +98,7 @@ enum Fp {
     Other,
 }
 
-fn fp(word: u32) -> Fp {
+pub(crate) fn fp(word: u32) -> Fp {
     let d = (word & 0x1F) as u8;
     let n = ((word >> 5) & 0x1F) as u8;
     let m = ((word >> 16) & 0x1F) as u8;
@@ -136,13 +136,13 @@ fn expand(imm: u8) -> f32 {
 }
 
 /// The words around one place that makes `200.0`, `at(0)` being the `movz`.
-struct Site<'c> {
-    code: &'c [u32],
-    index: usize,
+pub(crate) struct Site<'c> {
+    pub(crate) code: &'c [u32],
+    pub(crate) index: usize,
 }
 
 impl Site<'_> {
-    fn word(&self, delta: isize) -> u32 {
+    pub(crate) fn word(&self, delta: isize) -> u32 {
         self.index
             .checked_add_signed(delta)
             .and_then(|at| self.code.get(at))
@@ -150,7 +150,7 @@ impl Site<'_> {
             .unwrap_or(0)
     }
 
-    fn at(&self, delta: isize) -> Fp {
+    pub(crate) fn at(&self, delta: isize) -> Fp {
         fp(self.word(delta))
     }
 
@@ -167,7 +167,7 @@ impl Site<'_> {
 
     /// `v` when the three instructions ending `before` the `movz` are `fcmp v, #0.0;
     /// movi z, #0; fcsel f, z, v, mi`, with the register `f` of `max(v, 0)`.
-    fn floored(&self, before: isize) -> Option<(u8, u8)> {
+    pub(crate) fn floored(&self, before: isize) -> Option<(u8, u8)> {
         match (self.at(before - 2), self.at(before - 1), self.at(before)) {
             (Fp::CmpZero { n: v }, Fp::Zero { d: zero }, Fp::Csel { d, n, m, cond: MI })
                 if n == zero && m == v =>
@@ -180,9 +180,14 @@ impl Site<'_> {
 
     /// The register `min(floor, ceiling)` goes to when the two instructions after the `fmov` are
     /// `fcmp floor, ceiling; fcsel d, ceiling, floor, gt`.
-    fn capped(&self, floor: u8) -> Option<u8> {
-        let ceiling = self.ceiling()?;
-        match (self.at(2), self.at(3)) {
+    pub(crate) fn capped(&self, floor: u8) -> Option<u8> {
+        self.capped_by(self.ceiling()?, floor, 2)
+    }
+
+    /// [`Site::capped`] with the ceiling in the register `ceiling` and the compare `after` words
+    /// on.
+    pub(crate) fn capped_by(&self, ceiling: u8, floor: u8, after: isize) -> Option<u8> {
+        match (self.at(after), self.at(after + 1)) {
             (
                 Fp::Cmp { n, m },
                 Fp::Csel {
@@ -358,50 +363,124 @@ impl Sites {
 }
 
 /// The seven volume names, as [`super::volume::names`] orders them.
-pub(super) fn names(ix: &Index<'_>) -> [(&'static str, Found<usize>); 7] {
+pub(super) fn names(ix: &Index<'_>) -> [(&'static str, Found<usize>); 10] {
     let sites = Sites::of(ix);
-    let clamps = user_and_stream(ix, &sites.matching(|site| site.clamp()));
+    let clamping = sites.matching(|site| site.clamp());
+    let clamps = user_and_stream(ix, &clamping);
+    let slider = menu_slider(ix, &sites);
+    let renewal = slider
+        .clone()
+        .and_then(|slider| renewal(ix, &sites, slider, &clamping));
+    let [renew, user, stream] = RENEWAL;
+    let part = |at: usize| renewal.clone().map(|parts| parts[at]);
     let one = |shape: fn(&Site<'_>) -> bool, what: &str| crate::one(what, &sites.matching(shape));
     let keys = one(|site| site.stream_keys(), "stream slider keys");
     [
         ("volume_user_ceiling", clamps.clone().map(|(user, _)| user)),
         ("volume_stream_ceiling", clamps.map(|(_, stream)| stream)),
         ("volume_engine_ceiling", engine(ix, &sites)),
-        (
-            "volume_menu_slider_call",
-            one(|site| site.menu_slider(), "volume menu slider"),
-        ),
+        ("volume_menu_slider_call", slider),
         ("volume_stream_slider_drag", drag(ix, &sites, &keys)),
         (
             "volume_stream_slider_fill",
             one(|site| site.stream_fill(), "stream slider fill"),
         ),
         ("volume_stream_slider_keys", keys),
+        (renew, part(0)),
+        (user, part(1)),
+        (stream, part(2)),
     ]
 }
 
-/// The two clamps, told apart by who calls them: one function sets either volume, and it is the
-/// stream's only caller; the user's has others.
-fn user_and_stream(ix: &Index<'_>, clamps: &[usize]) -> Found<(usize, usize)> {
-    let &[first, second] = clamps else {
-        return Err(format!(
-            "volume clamp matched {} times, not 2",
-            clamps.len()
-        ));
+/// The menus' slider where it is made. Since Canary 2.0.102344 the same slider is made once more,
+/// in a closure nothing calls by its address ([`renewal`]).
+fn menu_slider(ix: &Index<'_>, sites: &Sites) -> Found<usize> {
+    let mut found = sites.matching(|site| site.menu_slider());
+    if found.len() > 1 {
+        found.retain(|&site| callers(ix, site).is_ok_and(|callers| !callers.is_empty()));
+    }
+    crate::one("volume menu slider", &found)
+}
+
+/// The names of [`renewal`]'s three places.
+pub(super) const RENEWAL: [&str; 3] = [
+    "volume_menu_slider_renew",
+    "volume_menu_user_compare",
+    "volume_menu_stream_compare",
+];
+
+/// Since Canary 2.0.102344 the menu keeps its slider and, when the volume is no longer the
+/// slider's, makes it again with the same maximum in a closure. Before it compares the two it
+/// clamps the slider's own, a user's and a stream's in a function each, which only the menu calls.
+/// Returns the closure's maximum, then the user's and the stream's clamp.
+fn renewal(ix: &Index<'_>, sites: &Sites, slider: usize, clamping: &[usize]) -> Found<[usize; 3]> {
+    let [menu] = callers(ix, slider)?[..] else {
+        return Err("the volume menu slider has more than one caller".into());
     };
-    let callers = |site: usize| -> Found<Vec<usize>> {
+    let steps = ix.func(menu)?.steps();
+    let mut renewed = sites.matching(|site| site.menu_slider());
+    renewed.retain(|&site| {
+        site != slider
+            && ix.function(site).is_some_and(|closure| {
+                steps.iter().any(|step| {
+                    // The closure's vtable: drop, size and align, then its calls.
+                    matches!(step.op, Op::Addr { target, .. } if (3..6).any(|slot| {
+                        ix.image.read_usize(target + slot * 8) == Some(closure.start)
+                    }))
+                })
+            })
+    });
+    let renew = crate::one("renewed volume menu slider", &renewed)?;
+    let (mut user, mut stream) = (Vec::new(), Vec::new());
+    for &site in clamping {
+        if callers(ix, site)? != [menu] {
+            continue;
+        }
+        // A volume next to the shipped one counts as it: a user's is 100 %, a stream's 18 %.
         let func = ix
             .function(site)
             .ok_or("a volume clamp is in no function")?;
-        Ok(func.flat_callers().iter().map(|f| f.start).collect())
-    };
-    let (of_first, of_second) = (callers(first)?, callers(second)?);
-    let stream = |mine: &[usize], other: &[usize]| matches!(mine, [only] if other.len() > 1 && other.contains(only));
-    match (stream(&of_first, &of_second), stream(&of_second, &of_first)) {
-        (false, true) => Ok((first, second)),
-        (true, false) => Ok((second, first)),
+        let full = (func.start..func.start + func.size())
+            .step_by(4)
+            .filter_map(|at| ix.image.read_u32(at))
+            .any(|word| word & !0x1F == MAKES_100);
+        if full { &mut user } else { &mut stream }.push(site);
+    }
+    Ok([
+        renew,
+        crate::one("volume menu user compare", &user)?,
+        crate::one("volume menu stream compare", &stream)?,
+    ])
+}
+
+/// The functions that call the one `site` is in.
+fn callers(ix: &Index<'_>, site: usize) -> Found<Vec<usize>> {
+    let func = ix
+        .function(site)
+        .ok_or("a volume ceiling is in no function")?;
+    Ok(func.flat_callers().iter().map(|f| f.start).collect())
+}
+
+/// The two clamps that set a volume, told apart by who calls them: one function sets either, and
+/// it is the stream's only caller; the user's has others. The menu's clamps ([`renewal`]) have the
+/// menu alone.
+fn user_and_stream(ix: &Index<'_>, clamps: &[usize]) -> Found<(usize, usize)> {
+    let called = clamps
+        .iter()
+        .map(|&site| Ok((site, callers(ix, site)?)))
+        .collect::<Found<Vec<_>>>()?;
+    let mut pairs = Vec::new();
+    for (user, others) in &called {
+        for (stream, mine) in &called {
+            if matches!(mine[..], [only] if others.len() > 1 && others.contains(&only)) {
+                pairs.push((*user, *stream));
+            }
+        }
+    }
+    match pairs[..] {
+        [pair] => Ok(pair),
         _ => Err(format!(
-            "the volume clamps' callers do not tell the user's from the stream's: {of_first:x?} {of_second:x?}"
+            "the volume clamps' callers do not tell the user's from the stream's: {called:x?}"
         )),
     }
 }
@@ -594,5 +673,81 @@ mod tests {
         // Neither has a second caller.
         let (user, stream) = program(NOP);
         assert!(user.is_err() && stream.is_err());
+    }
+
+    /// Canary 2.0.102344: the menu (function 0) makes its slider, and makes it again in a closure
+    /// whose vtable it loads, after a clamp of a user's or a stream's volume of its own.
+    #[test]
+    fn the_menus_renewed_slider_is_told_from_its_first() {
+        let bl = |from: usize, to: usize| 0x9400_0000 | (to - from) as u32;
+        let slider = |at: usize| {
+            [
+                0xBD40_0102,   // ldr s2, [x8]
+                MAKES_200 | 8, // movz w8, #0x4348, lsl #16
+                0x1E27_0101,   // fmov s1, w8
+                NOP,
+                0x6F00_E400, // movi v0.2d, #0
+                bl(at + 5, 144),
+                MAKES_1 | 8, // movz w8, #0x3f80, lsl #16
+                RET,
+            ]
+        };
+        let program = |closure: usize| {
+            let mut words = Vec::new();
+            let mut put = |at: usize, code: &[u32]| {
+                words.resize(at, NOP);
+                words.extend_from_slice(code);
+            };
+            let vtable = 0x9100_00A5 | (160 * 4) << 10; // add x5, x5, vtable
+            let menu = [0x9000_0005, vtable, bl(2, 112), bl(3, 80), bl(4, 96), RET];
+            put(0, &menu);
+            // Sets either volume; then a user's alone.
+            put(16, &[bl(16, 48), bl(17, 64), RET]);
+            put(32, &[bl(32, 48), RET]);
+            put(48, &[&CLAMP[..], &[RET]].concat());
+            put(64, &[&CLAMP[..], &[RET]].concat());
+            put(80, &[&CLAMP[..], &[MAKES_100 | 8, RET]].concat());
+            put(96, &[&CLAMP[..], &[RET]].concat());
+            put(112, &slider(112));
+            put(128, &slider(128));
+            put(144, &[RET]);
+            let word = (BASE + closure * 4) as u64;
+            put(
+                160,
+                &[
+                    0,
+                    0,
+                    24,
+                    0,
+                    8,
+                    0,
+                    NOP,
+                    NOP,
+                    word as u32,
+                    (word >> 32) as u32,
+                ],
+            );
+            let starts = [0, 16, 32, 48, 64, 80, 96, 112, 128, 144, 160];
+            arm64_functions(&words, &starts, |ix| {
+                let found = names(ix);
+                [
+                    "volume_user_ceiling",
+                    "volume_stream_ceiling",
+                    "volume_menu_slider_call",
+                ]
+                .into_iter()
+                .chain(RENEWAL)
+                .map(|name| {
+                    let (_, at) = found.iter().find(|(n, _)| *n == name).unwrap();
+                    at.as_ref().ok().map(|at| (at - BASE) / 4)
+                })
+                .collect::<Vec<_>>()
+            })
+        };
+        let first = [Some(51), Some(67), Some(113)];
+        let renewed = [Some(129), Some(83), Some(99)];
+        assert_eq!(program(128), [first, renewed].concat());
+        // The vtable is another closure's.
+        assert_eq!(program(144), [first, [None; 3]].concat());
     }
 }

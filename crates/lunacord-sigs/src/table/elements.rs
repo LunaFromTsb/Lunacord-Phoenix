@@ -13,9 +13,10 @@ use std::collections::HashMap;
 use iced_x86::{Decoder, DecoderOptions, Instruction};
 
 use crate::{
-    Found, arm64,
+    Found,
+    arm64::{self, Insn},
     image::Format,
-    index::{Func, Index, Isa, Op, Reg, Step, Value, flow},
+    index::{Func, Index, Isa, Native, Op, Reg, Step, Value, flow},
     locate::{self, fields::TextFields, gpui::Gpui, gpui_layout::GpuiLayout},
     one,
 };
@@ -504,9 +505,6 @@ fn source_from_str(ix: &Index<'_>, func: &Func<'_>) -> bool {
 /// its own (`Rc::make_mut`), then one byte is written there; how the picture fits its box is set by
 /// a twin the header calls on other sources, so the first after `source` is taken.
 fn image_play(ix: &Index<'_>, source: usize) -> Found<usize> {
-    if !matches!(ix.isa, crate::index::Isa::X86_64 { .. }) {
-        return Err("read on x86-64 only".to_owned());
-    }
     let calls = ix
         .literal(locate::animate::HEADER_BANNER)
         .one("the profile header")?
@@ -531,10 +529,16 @@ fn sets_a_byte(ix: &Index<'_>, callee: usize) -> bool {
         let Some(call) = steps.iter().position(|s| matches!(s.op, Op::Call(_))) else {
             return false;
         };
-        // Linux keeps the cleanup after a panic behind the return, Windows elsewhere.
-        let last = steps.iter().rfind(|s| s.op == Op::Ret);
-        last.is_some_and(|last| last.at + usize::from(last.len) - callee <= LARGEST)
-            && func.calls().len() == 1
+        // Linux and macOS keep the cleanup after a panic behind the return, Windows elsewhere.
+        // On macOS it calls more.
+        let arm64 = ix.isa == Isa::Aarch64;
+        let Some(last) = steps.iter().rfind(|s| s.op == Op::Ret) else {
+            return false;
+        };
+        let calls = func.calls_at();
+        let calls = calls.iter().filter(|(at, _)| !arm64 || *at < last.at);
+        last.at + usize::from(last.len) - callee <= LARGEST
+            && calls.count() == 1
             && steps[call..].iter().any(|s| {
                 matches!(s.op, Op::Store { value: Value::Reg(_), base, size: 1, .. } if base == ret)
             })
@@ -553,6 +557,12 @@ fn byte_behind(mut wanted: Reg, steps: &[Step]) -> Option<(Reg, isize)> {
                 size: 1,
             } if reg == wanted => return Some((base, offset)),
             Op::Move { dst, src } if dst == wanted => wanted = src,
+            // arm64 adds the 1 on the way into the argument.
+            Op::Offset {
+                reg,
+                base,
+                offset: 1,
+            } if reg == wanted && matches!(step.native, Native::Arm64(_)) => wanted = base,
             _ => {}
         }
     }
@@ -571,7 +581,8 @@ pub struct MediaPicture {
 }
 
 /// Its render sets how the picture plays ([`image_play`]) only where a byte of the component is 1
-/// (`animated`). `url` is the last field it takes before it looks for `://` in it.
+/// (`animated`). `url` is the last field it takes before it looks for `://` in it. On macOS arm64
+/// the function has no slot in `x8`: it takes the output in `x0`, as on x86-64.
 pub fn media_picture(ix: &Index<'_>) -> Found<MediaPicture> {
     const BEFORE: usize = 10;
     let gpui = locate::gpui::gpui(ix)?;
@@ -600,7 +611,12 @@ pub fn media_picture(ix: &Index<'_>) -> Found<MediaPicture> {
                         size: 1,
                         value: 0 | 1,
                     } => Some((at, (base, offset))),
-                    _ => None,
+                    _ => match s.native {
+                        Native::Arm64(Insn::Cbz { rt, .. } | Insn::Tbz { rt, bit: 0, .. }) => {
+                            Some((at, load(rt, &before[..at])?))
+                        }
+                        _ => None,
+                    },
                 })?;
                 // How it plays is another byte of the same component.
                 load(how, &before[at..])
@@ -649,6 +665,12 @@ const NO_KEY_STATE: &str = "no such function on Linux: it is the one calling Win
      and the Linux client takes its modifiers from X11 and Wayland events (nothing hooks it: \
      ShowAllMessageButtons's target is message_buttons)";
 
+/// Why [`modifier_update`] is never there on macOS either: AppKit hands the client its modifiers
+/// with each event, and the Mac client imports no `GetKeyState`.
+const NO_KEY_STATE_MAC: &str = "no such function on macOS: it is the one calling Win32's \
+     GetKeyState, and the Mac client takes its modifiers from AppKit's events (nothing hooks it: \
+     ShowAllMessageButtons's target is message_buttons)";
+
 /// [`ModifierUpdate`]: the function that opens by asking `GetKeyState` for Control (`0x11`), Alt
 /// (`0x12`), Shift (`0x10`) and the left Windows key (`0x5b`), in that order. The client compiles
 /// it twice, byte for byte the same; the first is taken (the AOB table's on 2498), and the
@@ -663,6 +685,9 @@ fn modifier_update_now(ix: &Index<'_>) -> Found<ModifierUpdate> {
     const KEYS: [u64; 4] = [0x11, 0x12, 0x10, 0x5b];
     if matches!(ix.isa, Isa::X86_64 { win64: false }) {
         return Err(NO_KEY_STATE.to_owned());
+    }
+    if ix.image.format == Format::MachO {
+        return Err(NO_KEY_STATE_MAC.to_owned());
     }
     let key = ix.isa.arg(0).ok_or("no first argument register")?;
     let ret = ix.isa.ret();
@@ -769,6 +794,9 @@ pub fn interactivity_layout(ix: &Index<'_>) -> Found<InteractivityLayout> {
     let this = ix.isa.arg(0).ok_or("no first argument register")?;
     let hover = isize::try_from(hover).map_err(|e| e.to_string())?;
     let cmps = |head: &[Step]| {
+        if ix.isa == crate::index::Isa::Aarch64 {
+            return arm64_field_tests(ix, head, this);
+        }
         head.iter()
             .filter_map(|step| match step.op {
                 Op::CmpMem {
@@ -815,6 +843,54 @@ pub fn interactivity_layout(ix: &Index<'_>) -> Found<InteractivityLayout> {
     match found[..] {
         [only] => Ok(only),
         _ => Err(format!("interactivity layouts: {found:x?}")),
+    }
+}
+
+/// `(offset, size, value)` for each field of `this` that `head` loads and then compares, in order:
+/// arm64's `cmp [base + offset], imm` is a load and a `cmp`, `ccmp`, `cbz` or `cbnz` of the loaded
+/// register (`ldrb w9, [x0, #0x4ef]; cbnz w9`, `ldr x10, [x8, #0x470]; ccmp x10, #0, #0, eq`).
+fn arm64_field_tests(ix: &Index<'_>, head: &[Step], this: Reg) -> Vec<(isize, u8, u64)> {
+    use crate::{arm64::Insn, index::Native};
+    let mut loaded = HashMap::<Reg, (isize, u8)>::new();
+    let mut tests = Vec::new();
+    flow::follow(ix.isa, head, this, |step, holds| {
+        let tested = match (step.op, step.native) {
+            (Op::Cmp { reg, value }, _) => Some((reg, value)),
+            (_, Native::Arm64(Insn::Cbz { rt, .. })) => Some((rt, 0)),
+            _ => ix.image.read_u32(step.at).and_then(ccmp_imm),
+        };
+        if let Some((reg, value)) = tested
+            && let Some(&(offset, size)) = loaded.get(&reg)
+        {
+            tests.push((offset, size, value));
+        }
+        match step.op {
+            Op::Load {
+                reg,
+                base,
+                offset,
+                size,
+            } if holds(base) => {
+                loaded.insert(reg, (offset, size));
+            }
+            _ => {
+                for reg in 0..32 {
+                    if step.writes & 1 << reg != 0 {
+                        loaded.remove(&reg);
+                    }
+                }
+            }
+        }
+    });
+    tests
+}
+
+/// `(rn, imm)` of an arm64 `ccmp rn, #imm, #nzcv, cond`.
+const fn ccmp_imm(word: u32) -> Option<(Reg, u64)> {
+    if word & 0x7FE0_0C10 == 0x7A40_0800 {
+        Some((((word >> 5) & 31) as Reg, ((word >> 16) & 31) as u64))
+    } else {
+        None
     }
 }
 
@@ -2250,11 +2326,13 @@ fn avatar_layout_now(ix: &Index<'_>) -> Found<AvatarLayout> {
 /// The source of `BaseUserProfileBanner`, the banner of a profile and a popout.
 const BANNER_SOURCE: &str = "features_ui/profile_banner.rs";
 /// The names of the banner's render closures, in address order.
-pub const BANNER_RENDERS: [&str; 4] = [
+pub const BANNER_RENDERS: [&str; 6] = [
     "banner_render",
     "banner_render_2",
     "banner_render_3",
     "banner_render_4",
+    "banner_render_5",
+    "banner_render_6",
 ];
 
 /// ViewIcons' click on a profile's banner (P.1): the closures GPUI's cached component path calls
@@ -2265,7 +2343,8 @@ pub const BANNER_RENDERS: [&str; 4] = [
 /// element into an `AnyElement`. 0.1.0.2498 compiles three byte-identical ones (0x148c699b0,
 /// 0x148c87ba0, 0x148ca9780), one per crate that draws a banner. Linux 2.0.101652 and 2.0.101828
 /// compile four: two take the banner out of a `RefCell`, two out of a bare `Option`, both of which
-/// the loader reads.
+/// the loader reads. macOS Stable 2.0.102170 and Canary 2.0.102246 compile six, two and four of
+/// them.
 ///
 /// The render used to be each closure's first call; on Canary 2.0.101405 a cache-slot helper
 /// (`RefCell`'s take, or GPUI's own cached-element check) is called first instead, pushing the
@@ -2444,6 +2523,15 @@ mod tests {
     use crate::file::BinaryFile;
     use crate::index::test_image::{BASE, DATA, arm64, arm64_functions, call, rip, x86_functions};
 
+    /// macOS Stable 2.0.102170's hitbox check tests the hover box with `ccmp x10, #0, #0, eq`.
+    #[test]
+    fn a_ccmp_compares_a_register_with_its_immediate() {
+        assert_eq!(ccmp_imm(0xFA40_0940), Some((10, 0)));
+        assert_eq!(ccmp_imm(0x7A42_0960), Some((11, 2)));
+        // `cmp w9, #0xff` is no `ccmp`.
+        assert_eq!(ccmp_imm(0x7103_FD3F), None);
+    }
+
     #[test]
     fn a_setter_is_as_large_as_what_it_returns_from() {
         const MADE: usize = BASE + 0x200;
@@ -2460,6 +2548,48 @@ mod tests {
         // The cleanup Linux keeps behind the return.
         assert!(sets(0x18, 0x26));
         assert!(!sets(0x40, 0));
+    }
+
+    /// macOS Stable 2.0.102170's play setter, with a call in the cleanup behind its return.
+    #[test]
+    fn an_arm64_setter_calls_once_before_it_returns() {
+        const MADE: u32 = 20;
+        let sets = |second: u32| {
+            let mut words = vec![
+                0xD100_C3FF, // sub sp, sp, #0x30
+                0xA901_4FF4, // stp x20, x19, [sp, #0x10]
+                0xAA01_03F3, // mov x19, x1
+                0xF900_07E0, // str x0, [sp, #8]
+                0x9100_23E0, // add x0, sp, #8
+                0x9400_0000 | (MADE - 5),
+                0x3901_D413, // strb w19, [x0, #0x75]
+                second,
+                0xF940_07E0, // ldr x0, [sp, #8]
+                0xD65F_03C0, // ret
+                0x9400_0000 | (MADE - 10),
+                0x9400_0000 | (MADE - 11),
+            ];
+            words.resize(MADE as usize, 0xD503_201F);
+            // The callee is longer than an outlined stub, so its call counts when the image keeps
+            // its function starts (the `file` feature).
+            words.extend([0xD503_201F; 7]);
+            words.push(0xD65F_03C0);
+            arm64_functions(&words, &[0, MADE as usize], |ix| sets_a_byte(ix, BASE))
+        };
+        assert!(sets(0xD503_201F));
+        assert!(!sets(0x9400_0000 | (MADE - 7)));
+    }
+
+    #[test]
+    fn an_arm64_byte_is_followed_through_the_one_added_to_it() {
+        let read = |add: u32| {
+            // ldrb w8, [x20, #0xa1]; add w1, w8, #…; ret
+            arm64_functions(&[0x3942_8688, add, 0xD65F_03C0], &[0], |ix| {
+                byte_behind(1, &ix.func(BASE).unwrap().steps())
+            })
+        };
+        assert_eq!(read(0x1100_0501), Some((20, 0xa1)));
+        assert_eq!(read(0x1100_0901), None); // #2
     }
 
     #[test]

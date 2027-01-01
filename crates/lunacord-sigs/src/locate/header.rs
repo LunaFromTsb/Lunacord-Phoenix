@@ -137,7 +137,7 @@ fn message_header_now(ix: &Index<'_>) -> Found<MessageHeader> {
 
 /// Whether `func` wraps its second argument as a node child: a zero tag and
 /// the handle 8 bytes after it, both on the stack.
-fn is_child_node(ix: &Index<'_>, func: usize) -> bool {
+pub(super) fn is_child_node(ix: &Index<'_>, func: usize) -> bool {
     // 16, not 8: since Canary 2.0.101441 the wrapper has a frame (`push rbp`, `lea rbp`, the
     // `-2` unwind marker) and builds its argument through a second pointer, so the tag and the
     // handle are stored at its 11th and 12th steps.
@@ -681,7 +681,8 @@ fn color_producers(ix: &Index<'_>, header: &MessageHeader, arg: usize) -> Vec<us
 
 /// Whether `producer` reads the tag at the start of what its argument `arg` points to, arm64
 /// stepping past it to the color with the same load. The third argument was no pointer to a color
-/// for long, so there the color's own address must be taken too.
+/// for long, so there the color's own address must be taken too; on arm64 always, where a producer
+/// of Stable 2.0.102170 that is handed a text reads that one's tag the same way.
 fn reads_color_tag(ix: &Index<'_>, producer: usize, arg: usize) -> bool {
     const REACH: usize = 0x100;
     let Some(color) = ix.isa.arg(arg) else {
@@ -692,7 +693,7 @@ fn reads_color_tag(ix: &Index<'_>, producer: usize, arg: usize) -> bool {
     };
     let flat = func.flat_steps();
     let mut tagged = false;
-    let mut stepped = arg == 3;
+    let mut stepped = arg == 3 && ix.isa != crate::index::Isa::Aarch64;
     flow::follow(
         ix.isa,
         &flat[..flat.len().min(REACH)],
@@ -964,10 +965,22 @@ fn converts_color(ix: &Index<'_>, func: usize, push_child: usize) -> bool {
     let (Some(convert), Some(set)) = (at(*convert), at(*set)) else {
         return false;
     };
-    let into = regs[convert][usize::from(node)];
-    carries(ix.isa, &steps, convert, color, color)
+    // arm64 returns the converted color through `x8` and passes the color as the conversion's
+    // only argument: `mov x0, x1; add x8, sp, #0x10; bl convert; add x1, sp, #0x10; bl set`.
+    let (into_reg, color_in) = match ix.isa.slot() {
+        Some(slot) if ix.isa == Isa::Aarch64 => (slot, node),
+        _ => (node, color),
+    };
+    let into = regs[convert][usize::from(into_reg)];
+    carries(ix.isa, &steps, convert, color, color_in)
         && matches!(into, Val::Stack(_))
         && regs[set][usize::from(color)] == into
+}
+
+/// The argument a color setter's conversion takes the color in: the second after the output, the
+/// first on arm64, whose output goes through `x8`.
+fn color_arg(ix: &Index<'_>) -> usize {
+    usize::from(ix.isa != Isa::Aarch64)
 }
 
 /// Whether `func` loads through its argument `index` in its first steps, as a pointer.
@@ -1094,7 +1107,7 @@ pub fn node_text(ix: &Index<'_>, header: &MessageHeader) -> Found<NodeText> {
         shared.retain(|&func| {
             straight_calls(ix, func)
                 .first()
-                .is_some_and(|&(_, convert)| !derefs_arg(ix, convert, 1))
+                .is_some_and(|&(_, convert)| !derefs_arg(ix, convert, color_arg(ix)))
         });
     }
     let color = only(shared, "node text_color")?;
@@ -1244,11 +1257,11 @@ fn tagged_pushes(ix: &Index<'_>, steps: &[Step], tag: u64) -> Vec<usize> {
     for (at, step) in steps.iter().enumerate() {
         match step.op {
             Op::Store {
-                value: Value::Imm(value),
+                value,
                 base,
                 offset,
                 size: 4,
-            } if value == tag => {
+            } if crate::locate::stored_imm(ix, &regs[at], value) == Some(tag) => {
                 if let Val::Stack(sp) = regs[at][usize::from(base)] {
                     tagged.push(sp + offset);
                 }
@@ -1479,6 +1492,18 @@ mod tests {
     use crate::index::Isa;
     use crate::index::test_image::{BASE, arm64_functions, image};
 
+    /// A producer of macOS 2.0.102170 takes the color, another a text whose tag is a byte.
+    #[test]
+    fn arm64_tells_a_name_color_from_a_text() {
+        let reads = |tag: u32| {
+            // mov x25, x3; <tag>; ret
+            let words = [0xAA03_03F9, tag, 0xD65F_03C0];
+            arm64_functions(&words, &[0], |ix| reads_color_tag(ix, BASE, 3))
+        };
+        assert!(reads(0xB840_4728)); // ldr w8, [x25], #4
+        assert!(!reads(0x3940_0328)); // ldrb w8, [x25]
+    }
+
     /// How macOS 2.0.102263 styles a name, with fewer steps in between.
     #[test]
     fn arm64_names_are_styled_with_a_picked_style_and_a_scaled_height() {
@@ -1620,5 +1645,52 @@ mod tests {
         assert!(!moves(&builder));
         let large = [&text[..], &[0x90; 0x100], &CALL, &[0xc3]].concat();
         assert!(!moves(&large));
+    }
+
+    /// How macOS's `child_node` tags its child: 0 stored from `xzr`.
+    #[test]
+    fn arm64_pushes_a_child_tagged_by_the_zero_register() {
+        let pushes = |store: u32| {
+            let words = [
+                store,
+                0xF900_1FF3, // str x19, [sp, #0x38]
+                0x9100_C3E1, // add x1, sp, #0x30
+                0x9400_0002, // bl <push>
+                0xD65F_03C0, // ret
+                0xD65F_03C0, // push: ret
+            ];
+            arm64_functions(&words, &[0, 5], |ix| {
+                tagged_pushes(ix, &ix.func(BASE).unwrap().steps(), 0)
+            })
+        };
+        assert_eq!(pushes(0xB900_33FF), [BASE + 5 * 4]); // str wzr, [sp, #0x30]
+        assert!(pushes(0xB900_33F4).is_empty()); // str w20, [sp, #0x30]
+    }
+
+    /// The color setter of macOS 2.0.102170: the conversion's slot is in `x8`.
+    #[test]
+    fn arm64_converts_a_color_into_a_slot_and_sets_it() {
+        let converts = |slot: u32, taken: u32| {
+            let words = [
+                0xD101_03FF, // sub sp, sp, #0x40
+                0xAA00_03F3, // mov x19, x0
+                slot,
+                taken,
+                0x9400_0005, // bl <convert>
+                0x9100_43E1, // add x1, sp, #0x10
+                0xAA13_03E0, // mov x0, x19
+                0x9400_0003, // bl <set>
+                0xD65F_03C0, // ret
+                0xD65F_03C0, // convert: ret
+                0xD65F_03C0, // set: ret
+            ];
+            arm64_functions(&words, &[0, 9, 10], |ix| converts_color(ix, BASE, 0))
+        };
+        // add x8, sp, #0x10; mov x0, x1
+        assert!(converts(0x9100_43E8, 0xAA01_03E0));
+        // Another slot than the one set.
+        assert!(!converts(0x9100_63E8, 0xAA01_03E0));
+        // mov x0, x2: not the color.
+        assert!(!converts(0x9100_43E8, 0xAA02_03E0));
     }
 }

@@ -371,6 +371,19 @@ pub const fn add_shifted(insn: Insn) -> Option<(Reg, Reg, Reg, u32)> {
     }
 }
 
+/// `(rt, rn, rm)` of `strb wt, [xn, xm]`, a byte at an offset too far for the instruction.
+#[must_use]
+pub const fn store_byte_at(insn: Insn) -> Option<(Reg, Reg, Reg)> {
+    match insn {
+        Insn::Other(word) if word & 0xFFE0_FC00 == 0x3820_6800 => Some((
+            (word & 0x1F) as Reg,
+            ((word >> 5) & 0x1F) as Reg,
+            ((word >> 16) & 0x1F) as Reg,
+        )),
+        _ => None,
+    }
+}
+
 /// `(rd, rn, rm, ra)` of `madd xd, xn, xm, xa`, an element's address where its size is no power
 /// of two.
 #[must_use]
@@ -384,6 +397,90 @@ pub const fn madd(insn: Insn) -> Option<(Reg, Reg, Reg, Reg)> {
         )),
         _ => None,
     }
+}
+
+/// The element size the straight-line head of `code` multiplies the length of the `Vec` whose
+/// address `vec` holds by: the length read at `+0x10` (`ldr`, or the second word of an `ldp` at
+/// `+8`), the size set with `mov`, then `madd`/`mul` of the two. The arm64 form of
+/// [`crate::x86::vec_stride`] (the server menu's record pass, `mov w12, #0x4b0; madd x11, x11,
+/// x12, x10` on 2.0.102170).
+#[must_use]
+pub fn vec_stride(code: &[u8], vec: Reg) -> Option<usize> {
+    const LEN: usize = 0x10;
+    let mut len = 0u32;
+    let mut imm = [None::<u64>; 32];
+    for (_, insn) in decode_all(code, 0) {
+        let wrote = match insn {
+            Insn::Load {
+                rt,
+                rn,
+                offset: LEN,
+                size: 8,
+            } if rn == vec => {
+                len |= 1 << rt;
+                Some(rt)
+            }
+            Insn::MovZ { rd, imm: value, .. } => {
+                imm[usize::from(rd)] = Some(value);
+                len &= !(1 << rd);
+                None
+            }
+            Insn::Bl { .. } | Insn::B { .. } | Insn::Ret | Insn::Br { .. } | Insn::Blr { .. } => {
+                return None;
+            }
+            Insn::Load { rt: rd, .. }
+            | Insn::LoadReg { rt: rd, .. }
+            | Insn::AddImm { rd, .. }
+            | Insn::MovReg { rd, .. }
+            | Insn::MovK { rd, .. }
+            | Insn::MovN { rd, .. }
+            | Insn::Adrp { rd, .. } => {
+                len &= !(1 << rd);
+                Some(rd)
+            }
+            Insn::Other(word) if word & 0xFFC0_0000 == 0xA940_0000 => {
+                // ldp xT, xT2, [xN, #imm7 * 8]
+                let (rt, rt2) = ((word & 0x1F) as Reg, ((word >> 10) & 0x1F) as Reg);
+                let offset = sign_extend((word >> 15) & 0x7F, 7) * 8;
+                let rn = ((word >> 5) & 0x1F) as Reg;
+                len &= !(1 << rt | 1 << rt2);
+                imm[usize::from(rt)] = None;
+                imm[usize::from(rt2)] = None;
+                if rn == vec && offset == 8 {
+                    len |= 1 << rt2;
+                } else if rn == vec && offset == 0x10 {
+                    len |= 1 << rt;
+                }
+                if rt == vec || rt2 == vec {
+                    return None;
+                }
+                continue;
+            }
+            _ => match madd(insn) {
+                Some((_, n, m, _)) => {
+                    let held = |r: Reg| len & (1 << r) != 0;
+                    let size = |r: Reg| imm[usize::from(r)];
+                    let by = match (held(n), held(m)) {
+                        (true, false) => size(m),
+                        (false, true) => size(n),
+                        _ => None,
+                    };
+                    if let Some(by) = by {
+                        return usize::try_from(by).ok();
+                    }
+                    None
+                }
+                None => None,
+            },
+        };
+        if let Some(rt) = wrote {
+            imm[usize::from(rt)] = None;
+            if rt == vec {
+                return None;
+            }
+        }
+    }
+    None
 }
 
 /// A load or store of floating-point registers through a base register and an immediate, which
@@ -441,6 +538,27 @@ pub const fn float_access(insn: Insn) -> Option<FloatAccess> {
         offset,
         size,
     })
+}
+
+/// `(rd, value)` of `orr xd, xzr, #value`, how a 64-bit constant that is one run of ones is set,
+/// around the ends included: an enum's tag `1 << 63 | 1`.
+#[must_use]
+pub const fn mov_mask(insn: Insn) -> Option<(Reg, u64)> {
+    let Insn::Other(word) = insn else {
+        return None;
+    };
+    // N 1, the form of a run over all 64 bits; `imms` is its length less one.
+    if word & 0xFFC0_03E0 != 0xB240_03E0 {
+        return None;
+    }
+    let (rotate, ones) = ((word >> 16) & 0x3F, ((word >> 10) & 0x3F) + 1);
+    if ones == 64 {
+        return None;
+    }
+    Some((
+        (word & 0x1F) as Reg,
+        ((1u64 << ones) - 1).rotate_right(rotate),
+    ))
 }
 
 /// The instructions of `code` at `pc`, one per word.
@@ -1264,6 +1382,34 @@ pub fn call_site_patch(site: usize, stub: usize) -> Option<[u8; 8]> {
 mod tests {
     use super::*;
 
+    /// The words of `code` as bytes.
+    fn bytes(code: &[u32]) -> Vec<u8> {
+        code.iter().flat_map(|word| word.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn the_stride_is_the_size_the_length_of_the_vec_is_multiplied_by() {
+        // The server menu's record pass on 2.0.102170: stp x1, x2, [sp]; stp x3, x4, [sp, #0x10];
+        // ldp x9, x10, [x0]; ldr x11, [x0, #0x10]; mov w12, #0x4b0; madd x11, x11, x12, x10.
+        let pass = [
+            0xA900_0BE1,
+            0xA901_13E3,
+            0xA940_2809,
+            0xF940_080B,
+            0x5280_960C,
+            0x9B0C_296B,
+        ];
+        assert_eq!(vec_stride(&bytes(&pass), 0), Some(0x4b0));
+        // The Vec in another register: no length read.
+        assert_eq!(vec_stride(&bytes(&pass), 1), None);
+        // ldp x10, x11, [x0, #8]: the length is the second word.
+        let pair = [0xA940_AC0A, 0x5280_960C, 0x9B0C_296B];
+        assert_eq!(vec_stride(&bytes(&pair), 0), Some(0x4b0));
+        // A call before the multiply ends the head.
+        let called = [0xF940_080B, 0x9400_0000, 0x5280_960C, 0x9B0C_296B];
+        assert_eq!(vec_stride(&bytes(&called), 0), None);
+    }
+
     #[test]
     fn adrp_reaches_pages_both_ways() {
         // adrp x16, 0x2000 at 0x1000 is +1 page.
@@ -1415,6 +1561,17 @@ mod tests {
                 target: 0x10000 - 0x30A8,
             }
         );
+    }
+
+    #[test]
+    fn a_constant_that_is_a_run_of_ones_is_read() {
+        let value = |word| mov_mask(decode(word, 0));
+        // `mov x8, #-0x7fffffffffffffff`, `mov x8, #-0x7ffffffffffffffd`, `mov x9, #0xff`.
+        assert_eq!(value(0xB241_07E8), Some((8, 1 << 63 | 1)));
+        assert_eq!(value(0xB241_0BE8), Some((8, 1 << 63 | 3)));
+        assert_eq!(value(0xB240_1FE9), Some((9, 0xFF)));
+        // `orr x8, x9, #1` keeps what `x9` holds.
+        assert_eq!(value(0xB240_0128), None);
     }
 
     #[test]
