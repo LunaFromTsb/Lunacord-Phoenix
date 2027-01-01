@@ -157,7 +157,7 @@ pub fn selectable(ix: &Index<'_>) -> Found<Selectable> {
         scope_into_any,
         region_new: region_new.start,
         region_size,
-        region_flags: region_flags(ix, &region_new, region_size),
+        region_flags: region_flags(ix, region_new, region_size),
         region_into_any,
         copy_selection: copy_selection(ix),
         location,
