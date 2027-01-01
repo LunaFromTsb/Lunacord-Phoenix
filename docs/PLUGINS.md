@@ -236,6 +236,7 @@ Desktop plugins outside Vencord's official list, agreed for 2.4.23 (ruling 2026-
 
 | Plugin | What it does | Layer | Since | Where |
 |:---|:---|:---|:---|:---|
+| IgnoreCalls | Silence incoming calls from chosen users / DMs / everyone (not a Vencord plugin) | 🌐 + 🎨 | 1.3.7 | done (the reference mod port): `ignore_calls` (`all`, `ids`, `notify`) takes you out of `ringing` in `CALL_CREATE` / `CALL_UPDATE`; user menu entry toggles a person; live test pending |
 | StartupSplash | Plays a fiery welcome startup | 🎨 UI | 1.4.12 | done: enabled by default on supported Windows clients; custom title and PNG logo, preview through Phoenix → Rise again → Play. |
 | BlockKeywords | Hide messages with words or patterns you choose | 🌐 Network | 1.0.0 | done: live messages dropped, history filtered and topped up (`blockedWords`, `useRegex`, `caseSensitive`, `checkEmbeds`, `notifyInvalidRegex`) |
 | FixEmbeds | Rewrite X, Instagram, TikTok and your own sites' links you send to embed mirrors; optionally preview such links other people send | 🌐 Network | 1.0.0 | done: sends and edits; presets and custom hosts per site, `customRules`; `fixReceived` (1.6.0, off by default): previews for received X, Instagram and TikTok links, only for you; the mirror sees your IP address and the links |
