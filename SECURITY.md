@@ -64,7 +64,7 @@ Checked against code: `main` after PR #132, 2026-11-26. Scope: the CA, the proxy
 | A5 | Loader | Two `unsafe { mem::zeroed() }` in `inject.rs` had no `// SAFETY:` comment (repository rule). Both were sound. | Info | Fixed |
 | A6 | Proxy | Any process on this computer can use the proxy as a `CONNECT` tunnel to any host and port, including other local services. | Low | Accepted: only loopback peers are served, and such a process can open those connections itself. Nothing is decrypted outside `intercept` |
 | A7 | Proxy | JSON request bodies and `/interactions` multipart bodies are read whole without a size cap (message bodies with files: 64 MiB, then streamed). | Low | Accepted: only the local client sends them |
-| A8 | Plugins | `Host::fetch` does not look at what a host resolves to, so a plugin's own listed host could resolve to `127.0.0.1`. | Info | Accepted: only `https://` on port 443, no redirects, no credentials or cookies, 5 MB answers; a local service would also need TLS on 443 |
+| A8 | Plugins | `Host::fetch` does not look at what a host resolves to, so a plugin's own listed host could resolve to `127.0.0.1`. | Info | Accepted: only `https://` on port 443, no redirects, no credentials or cookies, 16 MiB answers; a local service would also need TLS on 443 |
 
 Verified and holding:
 

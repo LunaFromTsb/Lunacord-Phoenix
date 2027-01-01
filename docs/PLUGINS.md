@@ -10,7 +10,7 @@ Visual plugins and panels are in scope, not only network ones: every 🎨 plugin
 
 **Language:** a plugin's notifications and `/lunacord-phoenix` answers speak the user's language (English, Russian, Polish, Spanish, Turkish, Indonesian or Arabic) through `Host::t` and the plugin's own `.ftl` bundle; how a plugin adds strings is in [`PORTING_PLUGINS.md`](PORTING_PLUGINS.md) §3.3. Translated so far: the `/lunacord-phoenix` command itself (`plugins`, `toggle`, the "plugin is off" answer), RelationshipNotifier and BetterSessions (alert, `/lunacord-phoenix sessions` and the sessions window). The other plugins' `/lunacord-phoenix` answers stay English: translating them is not planned (owner's ruling, 2026-11-25).
 
-Total: 188 rows in the four tables below: 158 under "Vencord plugins" (a few of them are Lunacord Phoenix's own, marked "not a Vencord plugin"), 4 Vencord core modules, 10 userplugins and 16 other desktop plugins. They do not count the 18 plugins under "Removed" or the 1 under "Archived". Counts are made from the rows (release 1.3.3, 2026-12-16); Phase 1, closed on 26.11.2026, shipped 67 of the first 183 rows, fully or in their network part.
+Total: 226 documented plugin/module rows: 165 under Vencord plugins, 4 core modules, 10 userplugins and 47 other desktop plugins. Removed and archived entries are outside this count.
 
 Release targets (owner's rulings, 2026-11-26), in the **v1.0** column of every table:
 
@@ -23,7 +23,6 @@ Release targets (owner's rulings, 2026-11-26), in the **v1.0** column of every t
 | ♻️ Replaced | Lunacord Phoenix or Discord does it in another form | 8 |
 | ⛔ N/A | Web-only, DevTools-only, Vencord internals or out of scope | 17 |
 
-Total: 236 rows in the four tables below: 168 under "Vencord plugins" (a few of them are Lunacord Phoenix's own, marked "not a Vencord plugin"), 4 Vencord core modules, 10 userplugins and 54 other desktop plugins. They do not count the 13 plugins under "Removed" or the one under "Archived".
 
 The 29 🎨 plugins picked for v1.0 (RoleColorEverywhere moved to 1.x, 3.2.3, ruling 2026-12-04): ShowMeYourName, CallTimer, ImageZoom, PinDMs, ShowConnections, ReverseImageSearch, FavoriteEmojiFirst, MessageClickActions, ReplyTimestamp, TypingTweaks, VolumeBooster, VoiceDownload, AlwaysTrust, SpotifyControls, CopyUserURLs, ShowAllMessageButtons, UserMessagesPronouns, ForceOwnerCrown, BiggerStreamPreview, ExpressionManager, ShikiCodeblocks, QuickReply, NoUnblockToJump, ShowTimeoutDuration, MoreQuickReactions and PictureInPicture; BetterFolders, BetterRoleContext and BlurNSFW were also on the list and were removed on 2026-12-13. No usage data exists, so this is a judgment, not a measurement; reserves: ServerListIndicators, MutedServersActivityBadge, AlwaysAnimate, CopyEmojiMarkdown, FullSearchContext, KeepCurrentChannel, oneko, BetterActivities.
 

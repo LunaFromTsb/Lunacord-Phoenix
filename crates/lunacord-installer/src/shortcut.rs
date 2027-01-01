@@ -753,6 +753,11 @@ pub fn repair(sys: &dyn System, lnk: &Path, icon: &Path) -> bool {
     brand(sys, lnk, Some(icon))
 }
 
+/// Per-profile launcher bundle path; only the macOS backend creates it.
+pub(crate) fn macos_bundle(env: &Env, name: &str) -> PathBuf {
+    env.home.join("Applications").join(format!("{name}.app"))
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1213,9 +1218,4 @@ pub(crate) mod tests {
         assert!(s.contains("$s.Arguments = 'launch --channel canary'"));
         assert!(s.contains("'Start $(evil) through Lunacord'"));
     }
-}
-
-/// Per-profile launcher bundle path; only the macOS backend creates it.
-pub(crate) fn macos_bundle(env: &Env, name: &str) -> PathBuf {
-    env.home.join("Applications").join(format!("{name}.app"))
 }
