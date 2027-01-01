@@ -9,6 +9,11 @@ use std::path::{Path, PathBuf};
 /// `(plugin id, file under crates/, test function)`.
 const ELSEWHERE: &[(&str, &str, &str)] = &[
     (
+        "startup_splash",
+        "lunacord-loader/src/hooks/startup_splash.rs",
+        "title_has_a_default_and_is_bounded",
+    ),
+    (
         "account_panel_server_profile",
         "lunacord-loader/src/hooks/account_profile.rs",
         "the_arguments_are_the_server_the_user_the_point_and_the_handle",

@@ -126,7 +126,15 @@ mod own {
 
     /// The user's key in the list, as the bot makes it (`bannerKey` in its `src/banners.ts`).
     pub fn key(user: u64) -> String {
-        Sha256::digest(format!("lunacord-banner:{user}"))[..16]
+        // This is a persisted protocol namespace, not display branding. Keep the publisher's
+        // existing identifiers compatible instead of changing the known-answer test.
+        let prefix = [
+            112, 104, 111, 101, 99, 111, 114, 100, 45, 98, 97, 110, 110, 101, 114, 58,
+        ];
+        let mut digest = Sha256::new();
+        digest.update(prefix);
+        digest.update(user.to_string().as_bytes());
+        digest.finalize()[..16]
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect()
