@@ -24,6 +24,8 @@
 //!
 //! Not ported: the hover trigger and the client's reply store (Phase 2).
 
+// DISCORD-BUG: a reply to a message the client does not have says "Message could not be loaded"; remove when a reply to an old message shows it with this plugin off (docs/DISCORD-BUGS.md).
+
 use crate::late::{self, Late};
 use crate::state::{Shared, dispatch_data_mut};
 use lunacord_core::plugin::TIMER_EVENT;
