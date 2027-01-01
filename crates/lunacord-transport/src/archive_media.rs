@@ -8,6 +8,16 @@ const ROW_LIMIT: usize = 64 * 1024 * 1024;
 const HOSTS: [&str; 2] = ["cdn.discordapp.com", "media.discordapp.net"];
 
 fn mime(bytes: &[u8], hint: &str) -> Option<&'static str> {
+    if bytes.starts_with(b"BM") {
+        return Some("image/bmp");
+    }
+    if bytes.get(4..8) == Some(b"ftyp")
+        && bytes[..bytes.len().min(32)]
+            .windows(4)
+            .any(|b| b == b"avif" || b == b"avis")
+    {
+        return Some("image/avif");
+    }
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Some("image/png");
     }
@@ -113,6 +123,12 @@ pub(crate) fn archive(line: &str, net: &dyn Network, upstream: Option<&str>) -> 
     }
     let mut budget = ROW_LIMIT;
     let mut changed = false;
+    let author = &row["message"]["author"];
+    let avatar = author["id"].as_str().zip(author["avatar"].as_str()).and_then(|(id, hash)| {
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) || hash.is_empty()
+            || !hash.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') { return None; }
+        download(net, &json!({"url":format!("https://cdn.discordapp.com/avatars/{id}/{hash}.png?size=64"), "content_type":"image/png"}), upstream, &mut budget, 256 * 1024)
+    });
     let mut attachments = row["message"]["attachments"]
         .as_array()
         .cloned()
@@ -148,12 +164,6 @@ pub(crate) fn archive(line: &str, net: &dyn Network, upstream: Option<&str>) -> 
             }
         }
     }
-    let author = &row["message"]["author"];
-    let avatar = author["id"].as_str().zip(author["avatar"].as_str()).and_then(|(id, hash)| {
-        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) || hash.is_empty()
-            || !hash.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') { return None; }
-        download(net, &json!({"url":format!("https://cdn.discordapp.com/avatars/{id}/{hash}.png?size=64"), "content_type":"image/png"}), upstream, &mut budget, 256 * 1024)
-    });
     if !changed && avatar.is_none() {
         return None;
     }
@@ -249,6 +259,7 @@ mod tests {
         );
         assert!(patch["embeds"][0]["image"]["archived_data"].is_string());
         let calls = net.0.lock().unwrap();
+        assert!(calls[0].contains("/avatars/123/original_hash.png"));
         assert!(
             calls
                 .iter()
