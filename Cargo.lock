@@ -3181,14 +3181,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lunacord-root-module"
-version = "1.6.7"
-dependencies = [
- "jni-sys 0.4.1",
- "libc",
-]
-
-[[package]]
 name = "lunacord-sigs"
 version = "1.6.7"
 dependencies = [
