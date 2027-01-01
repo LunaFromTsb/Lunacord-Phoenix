@@ -136,3 +136,6 @@ pub mod translation;
 pub mod update_notice;
 #[cfg(feature = "dll")]
 pub mod voice;
+
+/// Plugin-controlled context menu row model.
+pub mod menu_rows;

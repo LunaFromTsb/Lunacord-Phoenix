@@ -124,6 +124,8 @@ impl App {
             }
         });
 
+        self.profiles_setting(ui);
+
         // PDSTheme's UI sounds in the themes tab (3.1.2).
         let t = self.tr.t("gui-settings-sounds");
         let h = self.tr.t("gui-settings-sounds-hint");
@@ -263,6 +265,27 @@ impl App {
                                 })
                         });
                         app.backend.set_discord_autostart(!on, target);
+                    }
+                    ui.add_space(theme::S2);
+                    widgets::body(ui, label);
+                });
+            });
+        }
+
+        // Discord's own shortcuts start Lunacord Phoenix too (Windows).
+        if lunacord_installer::system::Os::current() == lunacord_installer::system::Os::Windows {
+            let t = self.tr.t("gui-settings-discord-shortcuts");
+            let h = self.tr.t("gui-settings-discord-shortcuts-hint");
+            self.setting(ui, &t, &h, |app, ui| {
+                if !app.actions.discord_autostart {
+                    widgets::caption(ui, app.tr.t("gui-portable-note"));
+                    return;
+                }
+                ui.horizontal(|ui| {
+                    let label = app.tr.t("gui-settings-discord-shortcuts-switch");
+                    let on = app.status.as_ref().is_some_and(|s| s.discord_shortcuts);
+                    if widgets::switch(ui, on, &label).clicked() {
+                        app.backend.set_discord_shortcuts(!on);
                     }
                     ui.add_space(theme::S2);
                     widgets::body(ui, label);

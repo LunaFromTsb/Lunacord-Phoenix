@@ -24,8 +24,6 @@ use std::sync::mpsc::Receiver;
 pub enum Tab {
     Install,
     Plugins,
-    /// The community catalog.
-    Catalog,
     Themes,
     Settings,
     /// Reaching Discord on blocked networks (experimental).
@@ -34,10 +32,9 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 7] = [
+    pub const ALL: [Tab; 6] = [
         Tab::Install,
         Tab::Plugins,
-        Tab::Catalog,
         Tab::Themes,
         Tab::Settings,
         Tab::Bypass,
@@ -50,7 +47,6 @@ impl Tab {
         match self {
             Tab::Install => icon::DOWNLOAD_SIMPLE,
             Tab::Plugins => icon::PUZZLE_PIECE,
-            Tab::Catalog => icon::STOREFRONT,
             Tab::Themes => icon::PALETTE,
             Tab::Settings => icon::GEAR_SIX,
             Tab::Bypass => icon::GLOBE_HEMISPHERE_WEST,
@@ -61,7 +57,6 @@ impl Tab {
         match self {
             Tab::Install => "gui-tab-install",
             Tab::Plugins => "gui-tab-plugins",
-            Tab::Catalog => "gui-tab-catalog",
             Tab::Themes => "gui-tab-themes",
             Tab::Settings => "gui-tab-settings",
             Tab::Bypass => "gui-tab-bypass",
@@ -177,9 +172,13 @@ pub struct App {
     pub gateway: HashSet<String>,
     pub config: Config,
     pub search: String,
+    /// What the Plugins tab is filtered by.
+    pub filters: crate::tabs::plugins::Filters,
     pub plugin_busy: bool,
     /// The community catalog (`tabs/catalog.rs`).
     pub catalog: crate::tabs::catalog::State,
+    /// The "Profiles" group of Settings.
+    pub profiles: crate::tabs::profiles::State,
     /// "Open Discord" was clicked and its first seconds are being watched.
     pub launching: bool,
     /// "Collect logs" is running (`tabs/logs.rs`).
@@ -281,8 +280,10 @@ impl App {
             upstream: config.upstream.clone().unwrap_or_default(),
             config,
             search: String::new(),
+            filters: Default::default(),
             plugin_busy: false,
             catalog: Default::default(),
+            profiles: Default::default(),
             launching: false,
             collecting_logs: false,
             leaving: HashSet::new(),
@@ -450,6 +451,7 @@ impl App {
     pub fn reload_plugins(&mut self) {
         self.packages = self.store.list();
         self.catalog.refresh_marks(&self.packages);
+        self.read_plugin_marks();
         if let Ok(c) = Config::load(&self.store.config) {
             self.config = c;
         }
@@ -492,7 +494,7 @@ impl App {
             self.tab = tab;
             motion::forget(ctx, Id::new("tab-enter"));
             motion::forget(ctx, Id::new(TAB_AGE));
-            if tab == Tab::Catalog {
+            if tab == Tab::Plugins {
                 self.open_catalog();
             }
         }
@@ -557,6 +559,7 @@ impl App {
             Msg::Update(n) => self.update_noted(ctx, n),
             Msg::FlowDriver(e) => self.flow_driver(ctx, e),
             Msg::LogsCollected(r) => self.logs_collected(ctx, r),
+            Msg::Profile(done) => self.profile_done(ctx, done),
             Msg::UpdateChecked(st) => {
                 // No toast: the answer is on the button's line in Settings.
                 match &st {
@@ -627,7 +630,7 @@ impl App {
                     },
                 };
             }
-            Msg::DiscordAutostart(r) => {
+            Msg::DiscordAutostart(r) | Msg::DiscordShortcuts(r) => {
                 if let Err(e) = r {
                     let t = self.tr.f("gui-pkg-err-io", &[("why", &e)]);
                     self.toast(ctx, t, Tone::Danger);
@@ -1068,7 +1071,6 @@ impl App {
                         match self.tab {
                             Tab::Install => self.install_tab(ui),
                             Tab::Plugins => self.plugins_tab(ui),
-                            Tab::Catalog => self.catalog_tab(ui),
                             Tab::Settings => self.settings_tab(ui),
                             Tab::Bypass => self.bypass_tab(ui),
                             Tab::About => self.about_tab(ui),

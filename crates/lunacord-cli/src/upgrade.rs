@@ -220,6 +220,10 @@ fn just_resumed(mark: Option<&str>, now: u64) -> bool {
 /// what picked the client and must come back with it. `true`: the setup took over, exit now.
 /// Any failure is logged and kept for the window, and the client starts with this build.
 pub fn at_launch_start(paths: &Paths, l10n: &Localizer, env: Vec<(String, String)>) -> bool {
+    // Lunacord Phoenix is updated by the main launch, not by a profile's.
+    if lunacord_core::profile::current().is_some() {
+        return false;
+    }
     let fetch = HttpFetch;
     let u = updater(paths, &fetch);
     say_applied(&u, l10n);
@@ -386,6 +390,9 @@ pub fn spawn_launch_check(paths: &Paths) -> std::thread::JoinHandle<()> {
         data: paths.data.clone(),
     };
     std::thread::spawn(move || {
+        if lunacord_core::profile::current().is_some() {
+            return;
+        }
         let fetch = HttpFetch;
         let u = updater(&paths, &fetch);
         if !update::launch_check_due(auto_enabled(&paths), &u.state(), update::now()) {

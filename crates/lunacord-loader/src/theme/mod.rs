@@ -61,6 +61,7 @@ pub mod svg_check;
 mod system24_elements;
 pub mod tint;
 pub mod tokens;
+pub mod web_rules;
 
 pub use parse::{ColorError, parse_color};
 pub use remap::Remap;

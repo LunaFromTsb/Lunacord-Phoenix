@@ -237,6 +237,7 @@ Desktop plugins outside Vencord's official list, agreed for 2.4.23 (ruling 2026-
 
 | Plugin | What it does | Layer | Since | Where |
 |:---|:---|:---|:---|:---|
+| StartupSplash | Plays a fiery welcome startup | 🎨 UI | 1.4.12 | done: enabled by default on supported Windows clients; custom title and PNG logo, preview through Phoenix → Rise again → Play. |
 | BlockKeywords | Hide messages with words or patterns you choose | 🌐 Network | 1.0.0 | done: live messages dropped, history filtered and topped up (`blockedWords`, `useRegex`, `caseSensitive`, `checkEmbeds`, `notifyInvalidRegex`) |
 | FixEmbeds | Rewrite X, Instagram, TikTok and your own sites' links you send to embed mirrors; optionally preview such links other people send | 🌐 Network | 1.0.0 | done: sends and edits; presets and custom hosts per site, `customRules`; `fixReceived` (1.6.0, off by default): previews for received X, Instagram and TikTok links, only for you; the mirror sees your IP address and the links |
 | SpoilerMode | Send your messages and files behind a spoiler | 🌐 + 🎨 | 1.0.0 | done: data — `/lunacord-phoenix spoiler [on\|off]` or `enabled` wraps text in `\|\|…\|\|` and prefixes files with `SPOILER_` / 2 (chat bar button, 2.3.15: an eye-slash icon, tooltip "Spoiler") |
@@ -315,7 +316,6 @@ What Discord is building that one of our plugins does already. A plugin goes onl
 
 Look at it again with every release: search the newest Canary client for `20YY-MM-` names, then update this table.
 | TimezoneDB | Shows a message author's local time beside their name | 🌐 + 🎨 | 1.4.14 | done: Windows message-header clock; `/lunacord-phoenix timezone user:<id> zone:Europe/London`. Use IANA timezone names; see the valid names below. |
-| StartupSplash | Plays a fiery welcome startup | 🎨 UI | 1.4.12 | done: enabled by default on supported Windows clients; custom title and PNG logo, preview through Phoenix → Rise again → Play. |
 
 ## Removed
 

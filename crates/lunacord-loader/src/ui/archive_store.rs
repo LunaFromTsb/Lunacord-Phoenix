@@ -44,6 +44,17 @@ impl<M> Default for Store<M> {
     }
 }
 
+fn apply_media(row: &mut Value, patch: &Value) {
+    for field in ["attachments", "embeds"] {
+        if patch[field].is_array() {
+            row["message"][field] = patch[field].clone();
+        }
+    }
+    if patch["archived_avatar"].is_string() {
+        row["archived_avatar"] = patch["archived_avatar"].clone();
+    }
+}
+
 fn id(row: &Value) -> Option<String> {
     row["id"]
         .as_str()
@@ -130,7 +141,7 @@ impl<M> Store<M> {
                         for &index in indices {
                             let record = &mut self.records[index];
                             let mut original = read(&mut file, record.source)?;
-                            original["message"]["attachments"] = row["attachments"].clone();
+                            apply_media(&mut original, &row);
                             record.meta = metadata(&original);
                             record.patch = Some(source);
                         }
@@ -139,12 +150,12 @@ impl<M> Store<M> {
                 continue;
             }
             let mut patch = None;
-            if row["kind"] == "deleted"
+            if matches!(row["kind"].as_str(), Some("deleted" | "edited"))
                 && let Some(key) = key
             {
                 if let Some(&saved) = self.patches.get(&key) {
                     let media = read(&mut file, saved)?;
-                    row["message"]["attachments"] = media["attachments"].clone();
+                    apply_media(&mut row, &media);
                     patch = Some(saved);
                 }
                 self.deleted
@@ -174,7 +185,7 @@ impl<M> Store<M> {
         let mut row = read(file, record.source)?;
         if let Some(source) = record.patch {
             let patch = read(file, source)?;
-            row["message"]["attachments"] = patch["attachments"].clone();
+            apply_media(&mut row, &patch);
             Ok((row, source, true))
         } else {
             Ok((row, record.source, false))
