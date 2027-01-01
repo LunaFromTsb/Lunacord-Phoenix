@@ -326,3 +326,11 @@ Right-click a saved message, choose permanent local removal, and type the displa
 `messages.jsonl.purged.json` contains only suppressed IDs. Keep it: both the text/media writer and saved-history writes use it to prevent removed content returning. `messages.jsonl.lock` is a persistent synchronization file, not a content backup. A failed disk write, damaged record, incomplete tail or damaged suppression/history file reports incomplete deletion rather than success. Resolve the I/O or data error and retry through a fresh confirmation; do not remove suppression to retry. No new content backup is created by removal. Tests use synthetic temporary archives only; never reproduce a report by reading or posting someone's real archive.
 
 Closing and reopening keeps the last view in the current Discord session, including filters, page and scroll. Closing still releases media/page payloads. Reopening after an archive replacement reloads and clamps the page as needed.
+
+### An archived image or avatar is missing
+
+New deleted/edited records save the avatar hash carried by the archived author, not a replacement from the current profile. The worker downloads a small original-avatar snapshot and tries both original and Discord proxy URLs for images, including embed images. It identifies supported images by bytes when the CDN uses a generic MIME type. Downloads remain off the UI thread and are limited to 16 MiB per image / 64 MiB per record (avatar 256 KiB). The viewer keeps thumbnails within its existing page budget and reads saved originals lazily.
+
+A URL already expired before the first successful download cannot be recovered. Existing records without local media still need an accessible remote original/proxy. Do not promise recovery of absent bytes. Permanent local removal purges media-cache patches along with every record for the message, and rejects late downloads as before.
+
+Signed plugin data/catalog updates use only this fork's release key. An absent or invalidly signed index retains the compiled plugin data; never substitute a different upstream signing key or disable signature checks.

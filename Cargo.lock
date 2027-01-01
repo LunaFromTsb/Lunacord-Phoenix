@@ -2914,10 +2914,15 @@ name = "lunacord-catalog"
 version = "1.6.7"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
+ "blake2",
+ "ed25519-dalek",
  "lunacord-core",
+ "lunacord-i18n",
  "lunacord-plugin-runtime",
  "lunacord-plugins",
  "lunacord-transport",
+ "minisign-verify",
  "semver",
  "serde",
  "serde_json",
@@ -3176,6 +3181,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "lunacord-root-module"
+version = "1.6.7"
+dependencies = [
+ "jni-sys 0.4.1",
+ "libc",
+]
+
+[[package]]
 name = "lunacord-sigs"
 version = "1.6.7"
 dependencies = [
@@ -3202,6 +3215,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "tauri-winrt-notification",
  "tempfile",
  "tokio",
  "toml",

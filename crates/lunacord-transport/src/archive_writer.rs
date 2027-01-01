@@ -1,6 +1,5 @@
 //! Message archives reach disk and fetch image copies away from the plugin/gateway locks.
 use crate::host::Network;
-use base64::Engine as _;
 use serde_json::Value;
 use std::{
     io::Write,
@@ -95,73 +94,7 @@ fn archive_images(job: &Job) -> Option<Value> {
     if !crate::archive_delete::permits(&job.path, job.line.as_bytes()).ok()? {
         return None;
     }
-    let mut row: Value = serde_json::from_str(&job.line).ok()?;
-    if row["kind"] != "deleted" {
-        return None;
-    }
-    let items = row["message"]["attachments"].as_array_mut()?;
-    let hosts = vec!["cdn.discordapp.com".into(), "media.discordapp.net".into()];
-    let mut saved = 0;
-    for item in items.iter_mut() {
-        if saved >= 4 {
-            break;
-        }
-        if item["archived_data"].is_string() {
-            continue;
-        }
-        let mime = item["content_type"].as_str().unwrap_or("");
-        let name = item["filename"].as_str().unwrap_or("").to_ascii_lowercase();
-        if !mime.starts_with("image/")
-            && ![".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp"]
-                .iter()
-                .any(|ext| name.ends_with(ext))
-        {
-            continue;
-        }
-        let Some(url) = item["url"].as_str() else {
-            continue;
-        };
-        let Ok(response) = job
-            .net
-            .fetch(&hosts, "GET", url, None, job.upstream.as_deref())
-        else {
-            continue;
-        };
-        if !(200..300).contains(&response.status) {
-            continue;
-        }
-        let Some(bytes) = response
-            .bytes
-            .filter(|bytes| !bytes.is_empty() && bytes.len() <= 5 * 1024 * 1024)
-        else {
-            continue;
-        };
-        let mime = response
-            .headers
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
-            .map(|(_, value)| value.split(';').next().unwrap_or(value).trim())
-            .filter(|value| value.starts_with("image/"))
-            .unwrap_or(mime);
-        if !matches!(
-            mime,
-            "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif" | "image/bmp"
-        ) {
-            continue;
-        }
-        item["archived_data"] = format!(
-            "data:{mime};base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(bytes)
-        )
-        .into();
-        saved += 1;
-    }
-    if saved == 0 {
-        return None;
-    }
-    Some(
-        serde_json::json!({"kind":"media-cache","id":row["id"],"attachments":row["message"]["attachments"]}),
-    )
+    crate::archive_media::archive(&job.line, job.net.as_ref(), job.upstream.as_deref())
 }
 
 #[cfg(test)]

@@ -1153,3 +1153,16 @@ Release 1.6.6: `docs/releases/1.6.6.md` describes the Windows sync and launcher 
 
 Release 1.6.7: docs/releases/1.6.7.md describes permanent removal and resume; docs/releases/1.6.7-preserved.json freezes both Midnight variants and branding.
 
+
+## Windows sync with upstream 1.6.28
+
+- `crates/lunacord-core/src/{profile,overlay,plugin_data}.rs`: isolated profile paths, client overlay state and signed plugin-data descriptions; `plugin.rs` retains the fork's purge API and adds upstream commands/replies/notifications.
+- `crates/lunacord-catalog/src/{auto,data,signed}.rs`: signed catalog/data updates, using the fork's existing release public key only.
+- `crates/lunacord-installer/src/profiles.rs`, CLI `profiles.rs`, GUI `tabs/profiles.rs`: profile creation, configuration and launch integration.
+- `crates/lunacord-transport/src/archive_media.rs`: bounded archive downloads of original avatars, up to ten image attachments, and CDN-proxied embed images. `archive_writer.rs` retains asynchronous, purge-aware appends.
+- `crates/lunacord-loader/src/ui/archive_store.rs`: compact file spans only; merges saved media and avatar patches for deleted/edited records. `message_archive.rs` makes bounded page previews and reads embed originals from disk only on click.
+- `crates/lunacord-loader/src/lost_hooks.rs`, `site/src/lib/builds.ts`: client compatibility information and the missing-hooks card.
+- `crates/lunacord-loader/src/hooks/settings_scroll.rs`, `hooks/section_draw.rs`, UI `section.rs`: unified Plugins/settings page with stable sidebar position.
+- New plugin modules and localized settings: EmojiSet, FileUpload, GrammarCheck, HDRStreams, HideChannels, HideMessages, KeepBluetoothQuality, MenuRows, MoreAccounts, MuteMassMentions, OnePicker, OpenLinksWith, PlainCallTiles, PlatformSpoofer, RichPresenceBridge, SoftwareVideoDecode, USRBGSend and VoicePing. Their source files are under `crates/lunacord-plugins/src/`; the registry remains `lib.rs`.
+- Arabic app/plugin strings: `crates/lunacord-i18n/i18n/ar/`, `crates/lunacord-plugins/i18n/ar/`; the custom logger falls back to its English bundle.
+- Only the Windows package workflow is retained; Android root-module sources are excluded from the workspace.
