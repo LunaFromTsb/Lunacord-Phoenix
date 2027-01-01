@@ -4,6 +4,10 @@ All notable changes to the project ([Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 
+## [1.6.8] — 2027-01-01
+
+- Windows sync through upstream 1.6.28; local avatar/embed-image archive fixes; retain custom logger and Midnight. First-party community banner networking remains inactive pending configuration.
+
 - MessageLogger: retain a local copy of the original archived avatar; download up to ten image attachments and Discord-proxied embed images with original/proxy fallback, MIME detection and bounded larger image support. Saved embed previews expand from local disk.
 
 - Windows sync with upstream 1.6.28: plugin commands and replies, clickable notifications, profiles, the unified Plugins page, new plugins, and current client compatibility. Custom MessageLogger, bounded archive memory, branding, and original Midnight are retained; upstream Midnight remains Midnight v2.

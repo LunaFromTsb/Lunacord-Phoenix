@@ -5,7 +5,7 @@ exclude = ["research", "examples", "crates/lunacord-root-module"]
 default-members = ["crates/lunacord-cli"]
 
 [workspace.package]
-version = "1.6.7"
+version = "1.6.8"
 edition = "2024"
 rust-version = "1.88"
 license = "GPL-3.0-or-later"
