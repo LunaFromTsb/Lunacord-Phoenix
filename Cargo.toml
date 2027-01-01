@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["research", "examples"]
+exclude = ["research", "examples", "crates/lunacord-root-module"]
 default-members = ["crates/lunacord-cli"]
 
 [workspace.package]
