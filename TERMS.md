@@ -1,6 +1,6 @@
 # Lunacord Phoenix terms of use
 
-Version: 2
+Version: 3
 
 Please read this before you install Lunacord Phoenix. It is short. You must accept it once; if it changes, you will be asked again.
 
@@ -46,3 +46,7 @@ Releases are not code-signed (the binaries have no publisher certificate), so yo
 ## 8. Changes
 
 These terms can change. Every version has a number. When the number goes up, Lunacord Phoenix shows the terms again and you must accept them again.
+
+## Plugin updates and optional services
+
+When automatic plugin updates are enabled, Lunacord Phoenix checks its official catalog and signed plugin-data index at startup and every few hours. It accepts only manifests signed by its configured release key and files matching the signed hashes. A plugin update requesting additional permissions requires your approval. These checks contact GitHub and the project website, which see your IP address. Optional plugins such as GrammarCheck and FileUpload send the text or file you explicitly choose to their configured service; review their descriptions before enabling them.

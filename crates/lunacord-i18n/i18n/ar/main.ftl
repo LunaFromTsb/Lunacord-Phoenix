@@ -2236,7 +2236,6 @@ gui-bypass-pick = الاختيار من جديد
 gui-bypass-pick-hint = نسيان ما نجح على هذه الشبكة والبحث من جديد، مثلًا عندما يتوقف تحميل شيء ما.
 gui-bypass-pick-button = الاختيار من جديد
 gui-bypass-pick-done = سيبحث Lunacord Phoenix عن طريقة من جديد.
-gui-bypass-credit = مبني على zapret-discord-youtube من Flowseal
 
 # TextReplace plugin settings editor
 phoenix-text-replace-test-title = اختبار القواعد

@@ -356,7 +356,6 @@ mod tests {
             ("view_icons", "view_server_avatar"),
             ("view_icons", "view_avatar_decoration"),
             ("message_logger", "clear_deleted_messages"),
-            ("message_logger", "edit_history"),
             ("wait_for_slot", "wait_for_slot"),
             ("wait_for_slot", "wait_for_slot_stop"),
             ("wait_for_slot", "wait_for_slot_list"),

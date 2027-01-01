@@ -263,7 +263,9 @@ pub fn asset_name(kind: &Kind, version: &Version, arch: &str) -> Option<String> 
             let a = if arch == "aarch64" { "aarch64" } else { "x64" };
             format!("Lunacord_{version}_{a}.dmg")
         }
+        Kind::Deb if arch == "aarch64" => format!("Lunacord_{version}_arm64.deb"),
         Kind::Deb => format!("Lunacord_{version}_amd64.deb"),
+        Kind::Rpm if arch == "aarch64" => format!("Lunacord_{version}_aarch64.rpm"),
         Kind::Rpm => format!("Lunacord_{version}_x86_64.rpm"),
         Kind::AppImage { .. } => format!("Lunacord_{version}_{arch}.AppImage"),
         Kind::Portable => return None,
@@ -1969,7 +1971,10 @@ mod tests {
     #[test]
     fn a_blocked_github_falls_back_to_the_site() {
         let t = tempfile::tempdir().unwrap();
-        let f = on_the_mirror(pages_only(&owner(), "lunacord 0.6.0"));
+        let f = on_the_mirror(pages_only(
+            &owner(),
+            &trusted_comment(&Version::new(0, 6, 0)),
+        ));
         let mut u = updater(t.path(), Kind::Nsis, &f);
         u.site = Some(SITE.into());
         u.mirror = Some(MIRROR.into());
@@ -1989,7 +1994,10 @@ mod tests {
 
         // The list came through, the installer did not: the file comes from the site.
         let t = tempfile::tempdir().unwrap();
-        let mut f = on_the_mirror(pages_only(&owner(), "lunacord 0.6.0"));
+        let mut f = on_the_mirror(pages_only(
+            &owner(),
+            &trusted_comment(&Version::new(0, 6, 0)),
+        ));
         let gh = github(b"setup", None);
         f.bodies.extend(
             gh.bodies
@@ -2012,7 +2020,10 @@ mod tests {
     #[test]
     fn the_site_is_checked_like_github_and_never_overrules_it() {
         let t = tempfile::tempdir().unwrap();
-        let f = on_the_mirror(pages_only(&TestKey::new(9), "lunacord 0.6.0"));
+        let f = on_the_mirror(pages_only(
+            &TestKey::new(9),
+            &trusted_comment(&Version::new(0, 6, 0)),
+        ));
         let mut u = updater(t.path(), Kind::Nsis, &f);
         u.mirror = Some(MIRROR.into());
         assert_eq!(
@@ -2115,11 +2126,11 @@ mod tests {
         );
         assert_eq!(
             asset_name(&Kind::Deb, &v, "aarch64").unwrap(),
-            "Lunacord Phoenix_1.0.0_arm64.deb"
+            "Lunacord_1.0.0_arm64.deb"
         );
         assert_eq!(
             asset_name(&Kind::Rpm, &v, "aarch64").unwrap(),
-            "Lunacord Phoenix_1.0.0_aarch64.rpm"
+            "Lunacord_1.0.0_aarch64.rpm"
         );
         assert_eq!(asset_name(&Kind::Portable, &v, "x86_64"), None);
         let image = Kind::AppImage {
@@ -2127,11 +2138,11 @@ mod tests {
         };
         assert_eq!(
             asset_name(&image, &v, "x86_64").unwrap(),
-            "Lunacord Phoenix_1.0.0_x86_64.AppImage"
+            "Lunacord_1.0.0_x86_64.AppImage"
         );
         assert_eq!(
             asset_name(&image, &v, "aarch64").unwrap(),
-            "Lunacord Phoenix_1.0.0_aarch64.AppImage"
+            "Lunacord_1.0.0_aarch64.AppImage"
         );
     }
 

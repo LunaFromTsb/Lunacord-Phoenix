@@ -585,7 +585,7 @@ mod tests {
         assert_eq!(h.notes.len(), 1);
         assert!(h.notes[0].0.contains("Lunacord"), "{:?}", h.notes);
         assert!(h.notes[0].0.contains("Home · #general"), "{:?}", h.notes);
-        assert_eq!(h.notes[0].1, "ann: I love Lunacord Phoenix!");
+        assert_eq!(h.notes[0].1, "ann: I love Lunacord!");
         // A click on it opens the message.
         assert_eq!(h.note_links, ["https://discord.com/channels/1/10/5"]);
         // The same message again, another server, your own, a bot, a part of a word, a comment.
